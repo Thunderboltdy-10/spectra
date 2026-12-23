@@ -560,6 +560,12 @@ export async function findPrimaryNode(
   );
 }
 
+/** Whether its owner put it in the Trash: every place it has is there. One with no place at all is not. */
+export async function isInTrash(ctx: OrgCtx, ownerAccountId: Id<"accounts">, artifactId: Id<"spectraArtifacts">) {
+  const node = await findPrimaryNode(ctx, ownerAccountId, "work", artifactId);
+  return node?.deletedAt !== undefined;
+}
+
 /** Every node for a source across accounts — used by migration counts. */
 export async function findNodesForSource(
   ctx: OrgCtx,

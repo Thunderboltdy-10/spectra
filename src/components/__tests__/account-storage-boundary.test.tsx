@@ -119,6 +119,42 @@ describe("account storage boundary before restoring readers", () => {
     render(app());
     expect(session.restored).toEqual(["foreign-table-id"]);
   });
+  it("draws at once for the sign-in that opened this account last time, and keeps it once confirmed", () => {
+    session.account = { accountId: "account-A" };
+    const first = render(app());
+    save();
+    first.unmount();
+    session.authenticated = false;
+    session.account = undefined;
+    const view = render(app());
+    const reader = screen.getByText("Readers mounted");
+    expect(session.restored).toEqual(["foreign-table-id"]);
+    session.authenticated = true;
+    session.account = { accountId: "account-A" };
+    view.rerender(app());
+    expect(screen.getByText("Readers mounted")).toBe(reader);
+  });
+  it("waits for the server when someone else signs in", () => {
+    session.account = { accountId: "account-A" };
+    const first = render(app());
+    save();
+    first.unmount();
+    session.userId = "clerk-B";
+    session.account = undefined;
+    render(app());
+    expect(screen.queryByText("Readers mounted")).toBeNull();
+  });
+  it("clears what was kept when the server names another account", () => {
+    session.account = { accountId: "account-A" };
+    const first = render(app());
+    save();
+    first.unmount();
+    session.account = undefined;
+    const view = render(app());
+    session.account = { accountId: "fresh-account" };
+    view.rerender(app());
+    expect(useSpectraContextStore.getState().openObjects).toEqual([]);
+  });
   it("keeps the same prepared readers mounted through temporary Convex authentication loss", () => {
     session.account = { accountId: "account-A" };
     const view = render(app());

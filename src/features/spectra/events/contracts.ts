@@ -1,3 +1,4 @@
+import type { TrayActionId } from "../tray/tray-model";
 import type { WorkAnchor } from "../work/registry";
 import type { WorkRegion } from "../anchors/locate";
 import type { SpectraPreferences } from "../settings/schema";
@@ -25,13 +26,13 @@ export type SpectraCommands = {
     name?: string;
   };
   "library.delete": { targetIds: string[] };
+  /** One of the tray's actions, on everything in it (tray-model.ts). */
+  "tray.act": { action: TrayActionId };
   "work.open": {
     workId: string;
     surface?: "full" | "panel" | "tile";
     /** Land on this place inside the work (a search hit, a citation); unknown places open the work as usual. */
     region?: WorkRegion;
-    /** Opened from inside the open work, so closing it goes back to that one. */
-    from?: "work";
   };
   "document.executeCommand": {
     artifactId: string;
@@ -55,6 +56,8 @@ export type SpectraCommands = {
    * `instance` names one copy edited in place inside another work; without it
    * the request is for the work's own studio, never those copies.
    */
+  /** Closes an artifact's tab where the Library holds it open, as its own cross does. */
+  "work.closeTab": { workId: string };
   "work.requestClose": { workId: string; instance?: string };
   "work.reveal": { workId: string; path?: string };
   /** A school task's card, beside whatever page is open (docs/workspace/04, "Tasks are items"). */

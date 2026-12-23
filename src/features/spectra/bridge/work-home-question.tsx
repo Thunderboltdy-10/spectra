@@ -30,7 +30,7 @@ export function WorkHomeQuestion() {
             ? "It closed while this artifact was being saved. Open it and try again, or keep this one online."
             : "Your artifacts are kept on this computer, so nothing is put online by itself. Open Spectra for desktop and try again, or keep this one online."
       }
-      confirmLabel={missing ? "Go to Devices" : "Try again"}
+      confirmLabel={missing ? "Go to Computers" : "Try again"}
       cancelLabel={question?.saving ? "Later" : "Cancel"}
       other={{ label: "Keep it online", onSelect: () => question?.answer("online") }}
       onCancel={() => question?.answer("cancel")}

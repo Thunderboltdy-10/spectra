@@ -174,7 +174,10 @@ export const preparePlan = action({
       if (operation.type === "artifact.create" && target.previousOperationId)
         throw new Error("AI_ARTIFACT_CREATION_SOURCE_CHANGED");
       const before = target.content;
-      const resolved = operation.type === "artifact.archive" ? { content: before, resolvedContent: before }
+      // The words of a work kept on the person's computer aren't here to find a passage in. One passage
+      // can't empty the work, and it is looked for again in the words themselves as it is written.
+      const elsewhere = target.artifact.storageHome === "device" && Boolean(input.passageEdit);
+      const resolved = operation.type === "artifact.archive" || elsewhere ? { content: before, resolvedContent: before }
         : resolveArtifactWriteInput(type, before, input, context.prompt);
       const after = resolved.content;
       const wipe = operation.type === "artifact.archive" || operation.type === "artifact.create" ? undefined

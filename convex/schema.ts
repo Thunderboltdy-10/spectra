@@ -5,7 +5,8 @@ import { providerProjectionIntent, providerProjectionReceipt } from "./managebac
 import { EMBEDDING_DIMENSIONS } from "./embeddingDimensions";
 import { vMeteredCost, vTokenKinds } from "./aiCostSchema";
 import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
-import { workUnitFields } from "./workUnitSchema";
+import { vProposalApplied, vProposalStep } from "./proposalSchema";
+import { workArrangement, workUnitFields } from "./workUnitSchema";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
 import {
@@ -137,8 +138,7 @@ export default defineSchema({
 
   /**
    * What a person is trying to finish (docs/product/WORK.md). Private to its
-   * owner even when the linked works are shared. Phase 0 only holds the
-   * synthetic outcomes used to test ChatGPT and Claude (`fixture`).
+   * owner even when what it links is shared.
    */
   workUnits: defineTable({
     ownerAccountId: v.id("accounts"),
@@ -148,11 +148,41 @@ export default defineSchema({
     revision: v.number(),
     /** Synthetic work for testing; the only work an outside assistant can reach for now. */
     fixture: v.boolean(),
+    /** How it was left: what was open beside what. Private, and never a change to the work itself. */
+    arrangement: v.optional(workArrangement),
+    /** Suggested for it and turned down. */
+    notFor: v.optional(v.array(v.id("spectraArtifacts"))),
+    /** The press or request that started it, so a repeat finds the same one. */
+    startKey: v.optional(v.string()),
+    /** Taken away by its owner; it can come back for a week. */
+    removedAt: v.optional(v.number()),
     /** The last edits made through an assistant, so a repeat answers the same. */
     receipts: v.optional(v.array(v.object({ key: v.string(), digest: v.string(), revision: v.number(), changed: v.array(v.string()) }))),
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_owner_updated", ["ownerAccountId", "updatedAt"]),
+
+  /** Something Spectra would make or tidy. Nothing changes until the person accepts it. */
+  proposals: defineTable({
+    ownerAccountId: v.id("accounts"),
+    schoolId: v.id("schools"),
+    /** One line on why. */
+    why: v.optional(v.string()),
+    /** setup: what ChatGPT or Claude already knew, offered the first time Spectra was used there. */
+    source: v.union(v.literal("chat"), v.literal("look"), v.literal("setup")),
+    /** The assistant a setup came from. */
+    assistantName: v.optional(v.string()),
+    /** The thread it was made in, where its card shows. */
+    threadId: v.optional(v.string()),
+    /** The reply it was made in. */
+    runId: v.optional(v.string()),
+    steps: v.array(vProposalStep),
+    /** What it is about, so the same thing isn't offered twice. */
+    evidence: v.array(v.string()),
+    status: v.union(v.literal("offered"), v.literal("accepted"), v.literal("declined"), v.literal("replaced")),
+    applied: v.optional(vProposalApplied),
+    createdAt: v.number(),
+  }).index("by_owner_created", ["ownerAccountId", "createdAt"]),
 
   /** An outside assistant's permission to act for a person. Its tokens name this row, so ending it ends them. */
   assistantGrants: defineTable({
@@ -169,25 +199,35 @@ export default defineSchema({
     refreshedAt: v.optional(v.number()),
     /** Tickets that opened a view, each used once. */
     usedTickets: v.optional(v.array(v.object({ id: v.string(), expiresAt: v.number() }))),
+    /** When it first drew what it knows about them, or they put that away. Passes on to its next connection. */
+    setUpAt: v.optional(v.number()),
+    /** The visits on which it was reminded to, and the last one. */
+    setUpAsks: v.optional(v.number()),
+    setUpAskedAt: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
     expiresAt: v.number(),
     createdAt: v.number(),
   }).index("by_owner_created", ["ownerAccountId", "createdAt"]),
 
-  /** One edit an outside assistant asked for: claimed once by its key, then its receipt. */
+  /** One thing an outside assistant asked for: claimed once by its key, then its receipt. */
   assistantEdits: defineTable({
     ownerAccountId: v.id("accounts"),
     grantId: v.id("assistantGrants"),
     key: v.string(),
     digest: v.string(),
-    artifactId: v.id("spectraArtifacts"),
+    /** The one artifact it changes, when it is an edit. */
+    artifactId: v.optional(v.id("spectraArtifacts")),
     runId: v.id("spectraAiRuns"),
-    state: v.union(v.literal("running"), v.literal("saved"), v.literal("failed")),
+    /** waiting: the person has to answer or allow it first. */
+    state: v.union(v.literal("running"), v.literal("waiting"), v.literal("saved"), v.literal("failed")),
     receipt: v.optional(v.string()),
+    /** Taken back since, or itself the taking back: the next undo looks further back. */
+    undone: v.optional(v.boolean()),
     createdAt: v.number(),
     settledAt: v.optional(v.number()),
   })
     .index("by_owner_key", ["ownerAccountId", "key"])
+    .index("by_run", ["runId"])
     .index("by_owner_created", ["ownerAccountId", "createdAt"]),
 
   /** When each student wakes, so the morning brief is written before then. */
@@ -1987,6 +2027,8 @@ export default defineSchema({
     sourceProvider: v.optional(v.string()),
     sourceRecordId: v.optional(v.id("externalRecords")),
     sourceKey: v.optional(v.string()),
+    /** Copied here from another app through ChatGPT or Claude: which one, when, and the words it had then. The item stays the person's own. */
+    copiedFrom: v.optional(v.object({ app: v.string(), at: v.number(), title: v.string(), notes: v.optional(v.string()) })),
     sourceHash: v.optional(v.string()),
     sourceUrl: v.optional(v.string()),
     sourceFreshAt: v.optional(v.number()),
@@ -2116,6 +2158,7 @@ export default defineSchema({
     legacyArtifactId: v.optional(v.id("spectraArtifacts")),
     legacyEventId: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
+    copiedFrom: v.optional(v.object({ app: v.string(), at: v.number() })),
     revision: v.number(),
     createdBy: v.union(
       v.literal("human"),
@@ -2408,6 +2451,9 @@ export default defineSchema({
     description: v.optional(v.string()),
     icon: v.optional(v.string()),
     color: v.optional(v.string()),
+    /** The engraving chosen for its cover (shared/workspace-motifs.ts), and what its name was found to mean when nobody chose. */
+    motif: v.optional(v.string()),
+    motifGuess: v.optional(v.object({ name: v.string(), motif: v.optional(v.string()) })),
     starterKey: v.optional(v.string()),
     /** The course syllabus this workspace follows (shared/syllabus) and the read-only artifact that shows it. */
     syllabus: v.optional(v.object({
@@ -5991,8 +6037,8 @@ export default defineSchema({
     deletedAt: v.optional(v.number()),
     trashedRootId: v.optional(v.id("orgNodes")),
     isTrashRoot: v.optional(v.boolean()),
-    // Works gathered on a shelf as one card with a tab each (LIBRARY.md,
-    // "Stacks"). Where each lives is unchanged; this only groups how they show.
+    // Stacks are gone; folders replaced them. Only orgTreeIntegrity.stacksToFolders
+    // reads this. It and its index go once that has run everywhere.
     stackId: v.optional(v.string()),
     // The folder on a computer this Library folder stands for. Its files keep
     // coming here wherever it is moved or whatever it is renamed to.

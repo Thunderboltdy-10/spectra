@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sameWorkspace } from "./effects";
+import { sameWorkspace } from "../../../../../../shared/same-workspace";
 
 const places = [
   { id: "bio", title: "IB Biology HL", isClass: true },

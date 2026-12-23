@@ -662,7 +662,7 @@ export class StoryWorld {
           },
         ];
       },
-      [fn("workStacks", "members")]: () => [],
+      [fn("orgTree", "folders")]: () => [],
       [fn("dailyBriefs", "today")]: (args) =>
         args.day === morningDay ? { state: "ready", day: morningDay, ...morningBrief() } : null,
       [fn("bridge", "hasDevice")]: () => true,

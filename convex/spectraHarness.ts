@@ -1,3 +1,5 @@
+import { answersLine, partsOf, QuestionError, readAnswers, type PartAnswer, type QuestionChoice, type QuestionPart } from "../shared/questions";
+import { vPartAnswer } from "./questionValidators";
 import { MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -351,6 +353,16 @@ async function addAlwaysAllow(ctx: MutationCtx, accountId: Id<"accounts">, categ
   if (existing) await ctx.db.patch(existing._id, { values, schemaVersion: PREFERENCE_SCHEMA_VERSION, updatedAt: Date.now() });
 }
 
+/** What was said, held to what was asked. */
+function answersFor(asked: readonly QuestionPart[], given: readonly PartAnswer[]) {
+  try {
+    return readAnswers(asked, given);
+  } catch (error) {
+    if (error instanceof QuestionError) throw new Error(`HARNESS_INPUT_CHANGED: ${error.message} Refresh and answer again.`);
+    throw error;
+  }
+}
+
 /**
  * The user's answer to the open question or approval. An approval is bound
  * to the exact operations recorded for that tool call; their presented scope
@@ -367,6 +379,7 @@ export const answer = projectedMutation({
         kind: v.literal("question"),
         choiceKey: v.optional(v.string()),
         text: v.optional(v.string()),
+        parts: v.optional(v.array(vPartAnswer)),
       }),
       v.object({
         kind: v.literal("approval"),
@@ -403,12 +416,15 @@ export const answer = projectedMutation({
       if (given.choiceKey && !chosen)
         throw new Error("HARNESS_INPUT_CHANGED: That option is no longer offered. Refresh and answer again.");
       const text = given.text?.trim().slice(0, 8_000);
-      if (!chosen && !text) throw new Error("HARNESS_ANSWER_EMPTY: Choose an option or write an answer.");
+      const asked = partsOf({ question: String(pending.question ?? ""), ...(pending as { options?: QuestionChoice[]; parts?: QuestionPart[] }) });
+      const parts = given.parts?.length ? answersFor(asked, given.parts) : [];
+      if (!chosen && !text && !parts.length) throw new Error("HARNESS_ANSWER_EMPTY: Choose an option or write an answer.");
       await ctx.db.patch(row._id, {
         answer: {
           kind: "question",
           ...(chosen ? { choiceKey: String(chosen.key), choiceLabel: String(chosen.label ?? "") } : {}),
           ...(text ? { text } : {}),
+          ...(parts.length ? { parts } : {}),
         },
         updatedAt: now,
       });
@@ -422,7 +438,7 @@ export const answer = projectedMutation({
         updatedAt: now,
       });
       await resumeCards();
-      return { alreadyAnswered: false, label: text || String(chosen?.label ?? "") };
+      return { alreadyAnswered: false, label: parts.length ? answersLine(asked, parts) : text || String(chosen?.label ?? "") };
     }
     const approvalOpen =
       run.status === "awaiting_confirmation" ||

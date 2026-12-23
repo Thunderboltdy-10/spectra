@@ -277,7 +277,7 @@ export function Day({ film = false }: { film?: boolean }) {
 
   /** Henry does the first move still to do: his hand goes to it and presses. */
   const doMove = async (count: number, beat: Beat, since: number) => {
-    const move = homeRef.current?.querySelector<HTMLElement>(".morning-move:not([data-done]) .morning-move-action");
+    const move = homeRef.current?.querySelector<HTMLElement>(".suggestion-row:not([data-done]) .suggestion-row-action");
     if (!move) return void setDone(count);
     const henry = hand(PEOPLE.henry, beat.signal);
     await henry.show(move);
@@ -285,7 +285,7 @@ export function Day({ film = false }: { film?: boolean }) {
       await henry.press();
       if (left.current === since) {
         setDone(count);
-        const row = move.closest<HTMLElement>(".morning-move");
+        const row = move.closest<HTMLElement>(".suggestion-row");
         if (row) flash({ el: row, rx: 260, ry: 60, strength: 0.4, hues: [3, 3.9], hold: 500 });
       }
       await beat.wait(200);
@@ -309,14 +309,14 @@ export function Day({ film = false }: { film?: boolean }) {
     const spectra = hand(PEOPLE.spectra, beat.signal);
     for (const [index, made] of FILM_MADE.entries()) {
       if (!going()) return;
-      const action = homeRef.current?.querySelector<HTMLElement>(".morning-move:not([data-done]) .morning-move-action");
+      const action = homeRef.current?.querySelector<HTMLElement>(".suggestion-row:not([data-done]) .suggestion-row-action");
       const card = madeRefs.current[index];
       const stage = stageRef.current;
       if (!action || !card || !stage) return;
       if (index === 0) await spectra.show(action);
       else await spectra.move(action, { ms: 380 });
       await spectra.press();
-      const row = action.closest<HTMLElement>(".morning-move");
+      const row = action.closest<HTMLElement>(".suggestion-row");
       const from = action.getBoundingClientRect();
       setDone(index + 1);
       if (row) flash({ el: row, rx: 260, ry: 60, strength: 0.45, hues: [made.hue - 0.5, made.hue + 0.5], hold: 400 });

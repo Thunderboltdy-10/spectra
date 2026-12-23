@@ -59,7 +59,7 @@ function ProviderRow({ provider, model, onModel }: {
         label={name}
         mark={<RuntimeLogo provider={provider} size={15} />}
         description={unavailable}
-        control={<Button size="sm" variant="secondary" asChild><Link href={DEVICES_HREF}>Go to Devices</Link></Button>}
+        control={<Button size="sm" variant="secondary" asChild><Link href={DEVICES_HREF}>Go to Computers</Link></Button>}
       />
     );
   }

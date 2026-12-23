@@ -150,7 +150,7 @@ describe("island questions", () => {
     const questions = pendingQuestions(engine, tabs);
     expect(questions.map((question) => question.key)).toEqual(["live:live:call-1", "tab:choice"]);
     expect(questions[0]).toMatchObject({ kind: "approval", alwaysAllow: { description: "Deleting files" }, allowText: false });
-    expect(questions[1]).toMatchObject({ kind: "question", options: [{ key: "a", label: "10A" }, { key: "b", label: "10B" }] });
+    expect(questions[1]).toMatchObject({ kind: "question", parts: [{ kind: "choice", options: [{ key: "a", label: "10A" }, { key: "b", label: "10B" }] }] });
   });
 
   it("asks nothing when nothing is waiting", () => {

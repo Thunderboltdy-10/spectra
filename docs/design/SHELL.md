@@ -152,6 +152,15 @@ screen.
 - **Collapsed:** at 56 px, only the icons remain. Hovering shows the label as a tooltip. The prism stays at the top
   as the brand.
 
+## Inside ChatGPT and Claude
+
+The same shell, given another **place** ([`layout-profile.tsx`](../../src/features/spectra/shell/layout-profile.tsx)).
+A component asks the profile what there is room for, never which assistant it is in.
+
+- The rail starts collapsed and works as usual. There is no island and no window controls.
+- One background everywhere, the host's own. The active and hovered rail items wear the tone the stage would have.
+- A button that would write in the island hands its words to the chat ([MCP.md](../MCP.md#the-same-rail-and-tabs)).
+
 ## Page anatomy
 
 **The header line.**
@@ -164,6 +173,7 @@ screen.
 - **Places keep their header's height.** A workspace or folder title is a size down (`level="place"`) but sits in the
   top title's line box, and the header keeps one greeting line's height even without one, so the bar under it never
   moves as the reader goes in and out.
+- **The Library has no title at all**, in any of its places: the path in its bar is enough ([LIBRARY.md](LIBRARY.md)).
 - Pages are left-aligned to the stage's 32 px gutter. Nothing centres a page's column.
 
 **The bottom centre belongs to the island.**
@@ -179,7 +189,7 @@ screen.
 | Page | Stage | Side by default | Notes |
 | --- | --- | --- | --- |
 | Home | Hub | Nothing | |
-| Library | Overview or list | Quick access (list only, collapsible) | See [LIBRARY.md](LIBRARY.md). Workspaces open inside it. The artifact can go fullscreen. |
+| Library | Cards or list | Its own sidebar on the left, collapsible | See [LIBRARY.md](LIBRARY.md). Workspaces open inside it. The artifact can go fullscreen. |
 | Workspace | A place in the Library | As the Library | `/workspace/<id>` redirects to `/library?workspaceId=<id>` |
 | Calendar | Week or month | **Plans**, collapsible | The grid opens on working hours (about 07:00), with a now line, quiet axes and type-coloured event markers |
 | Calendar › Tasks | Every task from every source, assignments included | Details, collapsible | See `docs/workspace/04-calendar-tasks.md` |

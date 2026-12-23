@@ -270,12 +270,9 @@
     0 14px 26px -18px rgb(52 40 28 / 0.45);
 }
 .shared-slip-kind {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: 9px;
-  background: color-mix(in oklab, var(--kind-ink, var(--brand-primary)) 13%, var(--card-paper));
+  display: flex;
+  height: 24px;
+  align-items: center;
 }
 .shared-slip-title {
   display: -webkit-box;
@@ -1344,7 +1341,7 @@ button.roster-row:hover {
   height: 14px;
 }
 .export-pack[data-active] {
-  background: var(--bg-primary);
+  background: var(--bg-current);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text-primary) 10%, transparent);
   color: var(--text-primary);
 }

@@ -35,6 +35,7 @@ import { EmptyState, ProblemState } from "@/components/ui/page-state";
 import { SelectField } from "@/components/ui/select";
 import { useAgentCatalog } from "../data/use-catalog-pages";
 import { CatalogProgress } from "../components/catalog-progress";
+import { useLayoutProfile } from "../shell/layout-profile";
 
 /*
  * The Agents shelf. Agents the teacher made, and agents shared with them, sit
@@ -332,13 +333,15 @@ export function AgentLibraryShell({ initialAgentId }: { initialAgentId?: string 
     else if (card.artifact) openAgent(card.artifact._id);
   }
 
+  // An agent answers from the island; beside ChatGPT or Claude there is none.
+  const { island } = useLayoutProfile();
   const startChatWith = (agentId: string) => spectraBus.emit("island.compose", { fresh: true, agentId });
 
   const renderEntry = (card: LibraryCard) => (
     <AgentLibraryEntry key={card.id} card={card} busy={busyKey === `public:${card.id}`} onOpen={() => openCard(card)} onPrimary={() => primaryAction(card)} />
   );
   const renderSheet = (card: LibraryCard) => (
-    <AgentShelfCard key={card.id} card={card} onOpen={() => openCard(card)} onUse={card.releaseNumber ? () => startChatWith(card.id) : undefined} />
+    <AgentShelfCard key={card.id} card={card} onOpen={() => openCard(card)} onUse={island && card.releaseNumber ? () => startChatWith(card.id) : undefined} />
   );
   const limitFor = (section: LibrarySection, shelf: boolean) => (expanded.has(section) ? Infinity : shelf ? 7 : 4);
   const expand = (section: LibrarySection) => () => setExpanded((current) => new Set(current).add(section));

@@ -73,9 +73,13 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value) ?? "undefined";
 }
 
-type CalendarItemShape = Omit<Doc<"calendarItems">, "_id" | "_creationTime"> & {
+type CalendarItemShape = Omit<Doc<"calendarItems">, "_id" | "_creationTime" | "copiedFrom"> & {
   _id: string;
+  copiedFrom?: { app: string; at: number };
 };
+
+/** Which app an item was copied from and when; the words it came with stay on the item. */
+const copiedFromOf = (item: Pick<CalendarItemShape, "copiedFrom">) => (item.copiedFrom ? { copiedFrom: { app: item.copiedFrom.app, at: item.copiedFrom.at } } : {});
 
 export function calendarItemWire(item: CalendarItemShape) {
   return {
@@ -131,6 +135,7 @@ export function calendarItemWire(item: CalendarItemShape) {
     taskItemId: item.taskItemId,
     officialDeadlineItemId: item.officialDeadlineItemId,
     linkedWorkIds: item.linkedArtifactIds,
+    ...copiedFromOf(item),
     revision: item.revision,
   };
 }
@@ -168,6 +173,7 @@ export function calendarItemProjection(item: Doc<"calendarItems">) {
     taskItemId: item.taskItemId,
     officialDeadlineItemId: item.officialDeadlineItemId,
     linkedArtifactIds: item.linkedArtifactIds,
+    ...copiedFromOf(item),
     recurrence: item.recurrence,
     legacyArtifactId: item.legacyArtifactId,
     legacyEventId: item.legacyEventId,

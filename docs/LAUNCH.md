@@ -41,7 +41,9 @@ deploys on its own. Order matters: each tier needs the addresses and keys of the
 4. Complete the catalog summaries: `npx convex run spectraArtifacts:backfillSummaries '{"cursor":null,"limit":10}' --prod`,
    then pass each returned cursor until it reports `done` (agent and artifact catalogs need the whole traversal).
 5. Start school usage ceilings from real totals: `npx convex run metering:backfillSchoolUsageTotals '{}' --prod`, once.
-6. Run `npx convex codegen` and confirm `convex/_generated/api.d.ts` has no diff.
+6. Turn stacks into folders: `npx convex run orgTreeIntegrity:stacksToFolders '{}' --prod`, then pass each returned cursor
+   until it reports `done`. After that, `orgNodes.stackId` and its index can leave the schema.
+7. Run `npx convex codegen` and confirm `convex/_generated/api.d.ts` has no diff.
 
 ## 2. Collaboration gateway (Fly)
 
@@ -83,6 +85,10 @@ Its public WebSocket URL is `wss://spectra-collaboration-gateway.fly.dev`.
 2. Sign-up stays open in Clerk, but Spectra is by invitation: `identity:registerSelf` refuses an email with no live
    invitation (`IDENTITY_NOT_INVITED`), except the operators in `SUPER_ADMIN_EMAILS`. Set that name identically on
    Convex and Vercel.
+3. For ChatGPT and Claude, turn on **Native applications → Native API**. A connected assistant keeps working when the
+   person is signed in nowhere: the server signs in as them, once, and checks their connection on every use
+   ([`scheduled-callback.ts`](../src/lib/scheduled-callback.ts)). Without it, a connection stops when their last
+   sign-in ends.
 
 ## 5. Spectra for desktop releases
 

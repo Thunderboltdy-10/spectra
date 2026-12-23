@@ -1,5 +1,7 @@
 "use client";
 
+import { SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
+import { ReplyProposals } from "../proposals/proposal-list";
 import { nextStepsOf, withoutNextSteps } from "../ai/next-steps";
 import { NextStepPills } from "./next-step-pills";
 import { useClosedNotice } from "@/components/ui/closed-notices";
@@ -66,7 +68,7 @@ import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { CopyButton } from "./copy-button";
 import { runTabCard, useRunTabs } from "../island/run-tabs";
-import { AnsweredInputs, HarnessInputPanel, WorkTouchCards, messageTouches } from "./harness-run-parts";
+import { AnsweredInputs, HarnessInputPanel, type ChangedAnswer, WorkTouchCards, messageTouches } from "./harness-run-parts";
 import { HarnessWidgets, messageWidgets } from "./thread-widget";
 import { answerLabel, forgetAnswered, liveAnswerKey, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
 import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveHandoff, type LiveWidget } from "../ai/harness-exchange";
@@ -1219,6 +1221,7 @@ function ChronologicalReply({
   endedAt,
   workedMs,
   renderText,
+  onChangeAnswer,
 }: {
   content: string;
   steps: SpectraLiveExchange["steps"];
@@ -1235,6 +1238,8 @@ function ChronologicalReply({
   endedAt?: number;
   workedMs?: number;
   renderText: (text: string, last: boolean) => ReactNode;
+  /** Takes a new answer to a question answered before, while one still counts. */
+  onChangeAnswer?: (changed: ChangedAnswer) => void;
 }) {
   const blocks = replyBlocks(withoutNextSteps(content), steps, answers, renderWidgets ? widgets : undefined, handoffs);
   const lastIndex = blocks.length - 1;
@@ -1244,7 +1249,7 @@ function ChronologicalReply({
         block.kind === "text" ? (
           <Fragment key={index}>{renderText(block.text, index === lastIndex)}</Fragment>
         ) : block.kind === "answers" ? (
-          <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
+          <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} onChange={onChangeAnswer} />
         ) : block.kind === "widgets" ? (
           <Fragment key={index}>{renderWidgets?.(block.widgets)}</Fragment>
         ) : block.kind === "handoff" ? (
@@ -1305,6 +1310,8 @@ function messageAnswers(metadata: unknown): AnsweredInput[] {
           question: typeof entry.question === "string" ? entry.question : "",
           label: entry.label,
           ...(typeof entry.textAt === "number" ? { textAt: entry.textAt } : {}),
+          ...(Array.isArray(entry.parts) ? { parts: entry.parts as QuestionPart[] } : {}),
+          ...(Array.isArray(entry.said) ? { said: entry.said as PartAnswer[] } : {}),
         }]
       : [],
   );
@@ -2182,6 +2189,14 @@ export function ConversationSurface({
       ...displayedMessages.flatMap((message) => (message.role === "assistant" ? messageAnswers(message.metadata) : [])),
     ].flatMap((answer) => (answer.kind === "approval" ? [] : [answer.toolCallId])),
   );
+  // A new answer still counts while the reply it went into is the last word.
+  const lastMessage = displayedMessages.at(-1);
+  const changeableReply = !liveExchange && lastMessage?.role === "assistant" ? lastMessage._id : null;
+  const threadTitle = renderedDetail?.thread.title;
+  const changeAnswer = useMemo(
+    () => (observedThreadId ? (changed: ChangedAnswer) => spectraBus.emit("island.compose", { ...changed, send: true, thread: { threadId: observedThreadId, title: threadTitle ?? "" } }) : undefined),
+    [observedThreadId, threadTitle],
+  );
   const loadOlder = useCallback(async () => {
     const pageState = olderPage ?? renderedDetail?.messagePage;
     if (!renderedDetail || !pageState?.hasOlder || loadingOlder) return;
@@ -2544,6 +2559,7 @@ export function ConversationSurface({
                           startedAt={replyWork.startedAt}
                           endedAt={replyWork.endedAt}
                           workedMs={messageWorkedMs(message.metadata)}
+                          onChangeAnswer={message._id === changeableReply ? changeAnswer : undefined}
                           renderText={(text) => (
                             <SpectraRichContent
                               reply
@@ -2561,7 +2577,7 @@ export function ConversationSurface({
                           block.kind === "handoff" ? (
                             <AgentMark key={index} agentId={block.handoff.id} title={block.handoff.title} reason={block.handoff.reason} />
                           ) : block.kind === "answers" ? (
-                            <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
+                            <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} onChange={message._id === changeableReply ? changeAnswer : undefined} />
                           ) : block.kind === "widgets" ? (
                             <HarnessWidgets key={index} widgets={block.widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                           ) : block.kind === "text" ? (
@@ -2604,6 +2620,7 @@ export function ConversationSurface({
                           }
                         />
                       ) : null}
+                      {message.role === "assistant" ? <ReplyProposals threadId={observedThreadId} runId={message.runId} /> : null}
                       <ReplyWork
                         threadId={observedThreadId}
                         runId={message.role === "assistant" ? message.runId : undefined}
@@ -2837,6 +2854,7 @@ export function ConversationSurface({
                       // hours still reads as the seconds Spectra worked.
                       startedAt={liveExchange.startedAt + (liveExchange.waitedMs ?? 0)}
                       endedAt={liveExchange.status === "waiting" ? liveExchange.waitingSince : undefined}
+                      onChangeAnswer={openLiveInput ? undefined : changeAnswer}
                       renderText={(text, last) => (
                         <LiveContentReveal
                           content={text}
@@ -2854,6 +2872,7 @@ export function ConversationSurface({
                       touches={liveExchange.artifacts ?? []}
                       onOpen={onOpenArtifact}
                     />
+                    <ReplyProposals threadId={observedThreadId} runId={liveExchange.runId} />
                     <AnsweredInputs answers={justAnswered} />
                     {openLiveInput && liveExchange.runId && onAnswer ? (
                       <HarnessInputPanel
@@ -3067,7 +3086,7 @@ export function ThreadConversation({
       onChoice={(choice) =>
         void runEngine.run(
           choice.title === "Skipped"
-            ? "Skip that question and continue with reasonable defaults."
+            ? SKIP_QUESTION
             : choice.description
               ? `${choice.title}: ${choice.description}`
               : choice.title,

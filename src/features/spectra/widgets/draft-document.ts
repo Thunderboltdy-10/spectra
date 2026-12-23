@@ -49,6 +49,7 @@ window.addEventListener("message",function(e){
   if(d.type==="${WIDGET_MESSAGE.fonts}"&&typeof d.css==="string"&&!document.getElementById("spectra-fonts")){var s=document.createElement("style");s.id="spectra-fonts";s.textContent=d.css;document.head.appendChild(s);}
 });
 if(typeof ResizeObserver==="function")new ResizeObserver(report).observe(document.body);
+window.addEventListener("resize",report);
 parent.postMessage({type:"${DRAFT_MESSAGE.ready}"},"*");
 })();`;
 

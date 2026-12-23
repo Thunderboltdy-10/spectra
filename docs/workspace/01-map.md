@@ -44,6 +44,8 @@ Two panes, and a row of tabs only where it earns its place (changed after Phase 
   the Side and open there; with no Side open, the right edge offers "Open beside" while something is dragged. Thread
   tabs drag within the Side's row to reorder. Ctrl+Shift+click on a thread or artifact link opens it beside.
 - **The tab shows what it holds**: the thread's glyph and name and a dot while the AI is working in it.
+- **Each side has one button, in one place.** The Library's sidebar has its at the start of the top row. What is open
+  beside has its in the page's top right corner, on every page, whether it is showing or put away.
 - **Keys**: with the Side in focus, Ctrl+W closes its thread and Ctrl+Tab and Ctrl+Shift+Tab move between its threads.
   Ctrl+Alt+→ moves what Main shows beside; Ctrl+Alt+← opens what the Side shows full size.
 - **Kept per device**: the Side's threads and their order come back after a reload (device storage).
@@ -221,7 +223,7 @@ included. A chat on the island's bar has its menu above the open thread card, ne
 itself carries Delete chat, so deleting doesn't depend on finding a right-click. Deleting a chat takes all of its
 tabs off the bar, and a work sent to the Trash anywhere leaves every list it shows in at once.
 
-**Choosing several.** List and Overview choose the way a file explorer does: Ctrl (Cmd) adds or drops one, Shift
+**Choosing several.** List and Cards choose the way a file explorer does: Ctrl (Cmd) adds or drops one, Shift
 takes the range in the order shown, Ctrl+A and "Select all" in the view menu take everything in view, a plain click
 opens and lets the choice go. With two or more chosen, a bar floats above the island with Move, Move to Trash, More
 (the menu for all of them), Select all and Clear. Every action, from the bar, the menu or a drag, applies to all
@@ -267,7 +269,7 @@ Images: zoom, pan and rotate. The AI reads them as it reads attachments (07).
 ## The Library in detail
 
 ### Sidebar
-Recent · Classes (when the person has a school) · Workspaces · **Connected** · Shared with me · Trash.
+How it works is in [LIBRARY.md](../design/LIBRARY.md), "The side".
 
 **Connected** lists each computer and each account that has files switched on, each with its glyph, and a state only
 when it isn't Synced. A "+" at the end opens the Connect sheet.
@@ -284,12 +286,10 @@ Opening, say, "Notion · School notes" shows:
    computer). Each has Add; "Add all" uses the placement footer.
 5. **Browse**, which opens the Add sheet on this source.
 
-### Overview and list
-- **List** shows folders and artifacts only. Tasks, events and emails are never rows in the list.
-- **Overview** (the default; today called "Shelf") adds what is coming and what just happened: **Due soon** (tasks,
-  assignments and events in the next 7 days for that place), recent artifacts, workspaces and classes as tiles, loose
-  artifacts. A class's overview keeps To do, Your tasks, Past tasks and Results, read from items (04), and **Shared in
-  this class** (11).
+### Cards and list
+- Both show the same sections in the same order ([LIBRARY.md](../design/LIBRARY.md)). Emails and events are never rows
+  in the Library, and tasks show only when asked for.
+- A class keeps To do, Your tasks, Past tasks and Results, read from items (04), and **Shared in this class** (11).
 - **Widths are remembered.** How wide a work and a thread sit beside a page is kept across pages and reloads.
 - **Counts** ("12 artifacts") count artifacts only. Tasks have their own counts where they matter ("4 due this
   week").

@@ -51,7 +51,8 @@ export function useToday(): TodayData {
     const tick = () => {
       if (document.visibilityState === "visible") setClock(Date.now());
     };
-    tick();
+    // The first reading never waits: a page that opens unseen is drawn whole, and only its clock rests.
+    setClock(Date.now());
     const timer = window.setInterval(tick, 60_000);
     window.addEventListener("focus", tick);
     document.addEventListener("visibilitychange", tick);
@@ -97,21 +98,26 @@ export function useToday(): TodayData {
       .catch(() => live() && setWorks([]));
 
     const from = startOfLocalDay(at);
-    void fetchCalendarOverview(from, addLocalDays(from, AGENDA_DAYS), { signal: controller.signal, maxPages: 2 })
-      .then(({ overview }) => {
-        if (!live()) return;
-        setAgenda(splitAgenda(overview.items, overview.unscheduledTasks, at));
-        setAgendaFailed(false);
-      })
-      .catch((error) => {
-        if (!live()) return;
-        if (readConvexError(error).code === "AUTH_NO_SCHOOL") setNeedsSchool(true);
-        setAgendaFailed(true);
-      });
+    const loadAgenda = () =>
+      void fetchCalendarOverview(from, addLocalDays(from, AGENDA_DAYS), { signal: controller.signal, maxPages: 2 })
+        .then(({ overview }) => {
+          if (!live()) return;
+          setAgenda(splitAgenda(overview.items, overview.unscheduledTasks, at));
+          setAgendaFailed(false);
+        })
+        .catch((error) => {
+          if (!live()) return;
+          if (readConvexError(error).code === "AUTH_NO_SCHOOL") setNeedsSchool(true);
+          setAgendaFailed(true);
+        });
+    loadAgenda();
+    // Added or moved here, by Spectra, or on another page: the week follows.
+    const offCalendar = spectraBus.on("calendar.changed", loadAgenda);
 
     return () => {
       controller.abort();
       offThreads();
+      offCalendar();
     };
   }, [day, story]);
 

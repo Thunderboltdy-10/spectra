@@ -308,7 +308,7 @@ export function describeQuizExperience(experience: QuizExperience) {
         : experience.revealAnswers === "after_deadline"
           ? "answers after the deadline"
           : "answers stay hidden";
-  return `${attempts}, ${timing}, ${reveal}.`;
+  return `${attempts.charAt(0).toUpperCase()}${attempts.slice(1)}, ${timing}, ${reveal}.`;
 }
 
 // ---------------------------------------------------------------- attempts

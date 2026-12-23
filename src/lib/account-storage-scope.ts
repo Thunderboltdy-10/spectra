@@ -14,6 +14,20 @@ export function accountStorageScope() {
   }
 }
 
+/** Whose kept things these are, in one deployment: the sign-in, and the account it opened. */
+export const accountScopeOf = (userId: string | null, accountId: string | null) => JSON.stringify([process.env.NEXT_PUBLIC_CONVEX_URL, userId, accountId]);
+
+/** The account this sign-in opened here last time, or null when what is kept is someone else's or from elsewhere. */
+export function keptAccountScope(userId: string) {
+  try {
+    const kept = accountStorageScope();
+    const accountId = kept && (JSON.parse(kept) as unknown[])[2];
+    return typeof accountId === "string" && kept === accountScopeOf(userId, accountId) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
 export function prepareAccountStorageScope(scope: string) { preparedScope = scope; }
 
 export function accountStorageRevision() {

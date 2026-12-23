@@ -81,7 +81,7 @@ import {
   ArrowLeft,
   Info,
 } from "lucide-react";
-import dynamic from "next/dynamic";
+import { readyPart } from "../shell/ready-part";
 import NextLink from "next/link";
 import { usePathname } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -106,7 +106,7 @@ import { StudioExitContext } from "./studio-exit";
 import { ResourceSurface } from "../bridge/resource-surface";
 import { FileStorageControls } from "../bridge/file-storage-controls";
 import { useNow } from "@/hooks/use-now";
-import { ArtifactHeaderActions, type HeaderCommand } from "./artifact-header-actions";
+import { ArtifactHeaderActions, markCutTitle, type HeaderCommand } from "./artifact-header-actions";
 import { ArtifactStatusControl } from "./artifact-status-control";
 import { useEditorFieldMoments } from "./editor-field-moments";
 import { beginCreation, useLifeLanding, useLifeReturn } from "../life/use-life";
@@ -165,6 +165,8 @@ import {
   noteAiLocation,
   useFollowAi,
 } from "../collaboration/follow-ai";
+import { useHandsOff } from "../collaboration/watch-from-chat";
+import { useLayoutProfile } from "../shell/layout-profile";
 import {
   HELD_DECLINED_EVENT,
   useHeldControlGuard,
@@ -185,6 +187,7 @@ import {
   stateIsVisible,
   type ActorIdentity,
   type InteractionState,
+  type SemanticTarget,
 } from "../collaboration/interaction-model";
 import { resolvePresenceAnchorFromPoint } from "../collaboration/presence-anchor";
 import { useJoinLateArrival } from "../collaboration/presentation-lane";
@@ -223,6 +226,7 @@ import {
 import { normalizeSheetsContent } from "../sheets/model";
 import { encodeDocumentRelativeSelection } from "../work/models/yjs";
 import { getWorkDefinition, workCan, type WorkType } from "../work/registry";
+import { useBesideRail } from "../panes/beside-rail";
 import { noteActivity } from "../activity/activity-beat";
 import {
   aiRegionAttr,
@@ -322,9 +326,9 @@ import { FavoriteAction } from "./artifact-favorite-action";
 /** Kinds that can be given to a class as an assignment (11-sharing.md). */
 const ASSIGNABLE = (blueprintKey: string) => !["agent", "timetable", "thread_reference", "planner_task"].includes(blueprintKey);
 
-const DocumentStudio = dynamic(
+const DocumentStudio = readyPart(
   () => import("./document-studio").then((module) => module.DocumentStudio),
-  { loading: editorSkeleton("document") },
+  editorSkeleton("document"),
 );
 /** A computer reports in once a minute while Spectra for desktop runs. */
 const BRIDGE_SEEN_MS = 4 * 60_000;
@@ -334,35 +338,47 @@ const AI_LIVE_MARK_LIFETIME_MS = 10 * 60_000;
 /** An edit's mark that carries no end of its own. */
 const AI_EFFECT_LIFETIME_MS = 15_000;
 
-const FlashcardStudio = dynamic(
+const FlashcardStudio = readyPart(
   () => import("./flashcard-studio").then((module) => withStudioViewportReady(module.FlashcardStudio)),
-  { loading: editorSkeleton("flashcard_deck") },
+  editorSkeleton("flashcard_deck"),
 );
-const QuizStudio = dynamic(
+const QuizStudio = readyPart(
   () => import("./quiz-studio").then((module) => withStudioViewportReady(module.QuizStudio)),
-  { loading: editorSkeleton("quiz") },
+  editorSkeleton("quiz"),
 );
-const TaskStudio = dynamic(
+const TaskStudio = readyPart(
   () => import("./task-studio").then((module) => withStudioViewportReady(module.TaskStudio)),
-  { loading: editorSkeleton("planner_task") },
+  editorSkeleton("planner_task"),
 );
-const SheetsStudio = dynamic(
+const SheetsStudio = readyPart(
   () => import("./sheets-studio").then((module) => withStudioViewportReady(module.SheetsStudio)),
-  { loading: editorSkeleton("spreadsheet") },
+  editorSkeleton("spreadsheet"),
 );
-const CodeStudio = dynamic(
+const CodeStudio = readyPart(
   () => import("./code-studio").then((module) => withStudioViewportReady(module.CodeStudio)),
-  { loading: editorSkeleton("code") },
+  editorSkeleton("code"),
 );
-const PresentationStudio = dynamic(
+const PresentationStudio = readyPart(
   () =>
     import("./presentation-studio").then((module) => withStudioViewportReady(module.PresentationStudio)),
-  { loading: editorSkeleton("presentation") },
+  editorSkeleton("presentation"),
 );
-const WhiteboardStudio = dynamic(
+const WhiteboardStudio = readyPart(
   () => import("./whiteboard-studio").then((module) => withStudioViewportReady(module.WhiteboardStudio)),
-  { loading: editorSkeleton("whiteboard") },
+  editorSkeleton("whiteboard"),
 );
+const EDITORS: Record<string, readonly { prepare: () => Promise<void> }[]> = {
+  flashcard_deck: [FlashcardStudio],
+  quiz: [QuizStudio],
+  planner_task: [TaskStudio],
+  sheets: [SheetsStudio],
+  code: [CodeStudio],
+  presentation: [PresentationStudio],
+  whiteboard: [WhiteboardStudio],
+};
+/** Reads the editor for this kind of artifact before it is opened. */
+export const prepareEditor = (blueprintKey: string) =>
+  Promise.all((blueprintKey === "document" ? [DocumentStudio, ArtifactRichTextEditor] : (EDITORS[blueprintKey] ?? [])).map((part) => part.prepare()));
 /** Timetables moved into the Calendar, so an old link lands there. */
 function TimetableMoved() {
   const router = useRouter();
@@ -371,9 +387,9 @@ function TimetableMoved() {
   }, [router]);
   return <p className="px-6 py-10 text-[var(--text-secondary)]">Timetables now live in your Calendar. Taking you there.</p>;
 }
-const AgentFoundry = dynamic(
+const AgentFoundry = readyPart(
   () => import("./agent-foundry").then((module) => withStudioViewportReady(module.AgentFoundry)),
-  { loading: editorSkeleton("work") },
+  editorSkeleton("work"),
 );
 
 
@@ -4013,13 +4029,17 @@ function ArtifactStudioEditor({
 
   // While spectating, keep the exact working target on screen: give the studio
   // a beat to switch to the right view, then scroll the control into view.
+  // Beside a chat the change was asked for there, so it is shown the same way
+  // while nobody is using the page.
   const lastRevealedPathRef = useRef<string | null>(null);
+  const besideChat = !useLayoutProfile().ownWindow;
+  const handsOff = useHandsOff(besideChat);
   useEffect(() => {
-    if (!followAi.following) {
-      lastRevealedPathRef.current = null;
+    const target = aiInteractionState?.target;
+    if (!followAi.following && !(target && handsOff())) {
+      if (!target || !besideChat) lastRevealedPathRef.current = null;
       return;
     }
-    const target = aiInteractionState?.target;
     if (!target || lastRevealedPathRef.current === target.path) return;
     lastRevealedPathRef.current = target.path;
     void spectraBus.command("work.reveal", {
@@ -4029,7 +4049,28 @@ function ArtifactStudioEditor({
     return scheduleRevealTarget(() => presenceSurfaceRef.current, target, {
       reducedMotion: getSpectraMotionSnapshot().reduced,
     });
-  }, [followAi.following, aiInteractionState, artifact._id]);
+    // `handsOff` only reads a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followAi.following, aiInteractionState, artifact._id, besideChat]);
+
+  // What was written can be longer than the place it went into, so once it is
+  // all there it is brought into view again.
+  const lastWrittenRef = useRef<SemanticTarget | null>(null);
+  useEffect(() => {
+    if (!besideChat) return;
+    if (aiInteractionState?.target) {
+      lastWrittenRef.current = aiInteractionState.target;
+      return;
+    }
+    const written = lastWrittenRef.current;
+    lastWrittenRef.current = null;
+    if (!written || !handsOff()) return;
+    return scheduleRevealTarget(() => presenceSurfaceRef.current, written, {
+      reducedMotion: getSpectraMotionSnapshot().reduced,
+    });
+    // `handsOff` only reads a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiInteractionState, besideChat]);
 
   /* ---------------------------------------------------------------- *
    * Follow collaborator / presenter (generalized spectator mode)
@@ -4603,6 +4644,8 @@ function ArtifactStudioEditor({
   const pathname = usePathname();
   /* On its own page away from the Library, or brought there from elsewhere,
      a work offers the way back to where it was opened from. */
+  // Beside the page, its tab carries full screen and close.
+  const tabbed = useBesideRail() !== null && mode === "split" && !instanceKey;
   const backTo = useMemo(() => {
     if (mode !== "tab" || compact) return null;
     const origin = fullViewOrigin(artifact._id);
@@ -5806,7 +5849,7 @@ function ArtifactStudioEditor({
             ]
           : []),
       ]
-    : mode === "split" && !compact
+    : mode === "split" && !compact && !tabbed
       ? [{ id: "open-full", label: "Open full", icon: Maximize2, onSelect: onExpand }]
       : [])];
   const syncTruth = useMemo(
@@ -5903,6 +5946,7 @@ function ArtifactStudioEditor({
   const identityBlock = (
     <div className="spectra-artifact-identity">
       <textarea
+        ref={markCutTitle}
         value={presencePreview?.title ?? title}
         readOnly={readOnly}
         onChange={(event) => changeBase({ title: event.target.value })}
@@ -5920,7 +5964,12 @@ function ArtifactStudioEditor({
                 effect.regionIds.includes("metadata:title"),
               )),
         )}
-        data-long={(presencePreview?.title ?? title).length > 34 || undefined}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.currentTarget.blur();
+        }}
+        onBlur={(event) => void (event.currentTarget.scrollLeft = 0)}
         className="spectra-artifact-title min-h-6 resize-none overflow-hidden bg-transparent font-display font-semibold leading-tight text-[var(--text-primary)] outline-none [field-sizing:content]"
         placeholder="Untitled artifact"
       />
@@ -5935,6 +5984,9 @@ function ArtifactStudioEditor({
       ref={studioSurfaceRef}
       className="spectra-artifact-studio relative flex h-full min-h-0 flex-col"
       data-artifact-id={artifact._id}
+      // What a question that asks to be pointed at reads (questions/pointing.ts).
+      data-artifact-title={artifact.title}
+      data-artifact-type={artifact.blueprintKey}
       {...pane.surfaceProps}
       onContextMenu={studioMenu.onContextMenu}
       onPointerMove={handlePresencePointerMove}
@@ -6197,11 +6249,13 @@ function ArtifactStudioEditor({
               </>
             }
             close={
-              <IconButton
-                label="Close"
-                onClick={() => requestStudioClose()}
-                icon={X}
-              />
+              tabbed ? null : (
+                <IconButton
+                  label="Close"
+                  onClick={() => requestStudioClose()}
+                  icon={X}
+                />
+              )
             }
           />
         </div>
@@ -6433,6 +6487,7 @@ function ArtifactStudioEditor({
                   aiChangedPaths={highlightPaths}
                   readOnly={readOnly}
                   synchronizationReady={presentation.ready}
+                  madeByAi={artifact.createdFrom?.source === "ai"}
                 />
               ) : null}
               {artifact.blueprintKey === "planner_task" ? (
@@ -6787,9 +6842,9 @@ function ArtifactStudioEditor({
   );
 }
 
-export const ArtifactRichTextEditor = dynamic(
+export const ArtifactRichTextEditor = readyPart(
   () => import("./artifact-rich-text-editor").then((module) => module.ArtifactRichTextEditor),
-  { loading: () => <GhostLines count={3} className="px-1 py-2" /> },
+  () => <GhostLines count={3} className="px-1 py-2" />,
 );
 
 /**

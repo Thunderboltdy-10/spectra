@@ -18,6 +18,7 @@ import { AgentBuilder, ToldSoFar } from "./agent-builder";
 import { AgentTry } from "./agent-try";
 import { StudioSplitShell } from "../../components/artifact-studio-shell";
 import { useAgentDraft, type ReadyOutcome } from "./use-agent-draft";
+import { useLayoutProfile } from "../../shell/layout-profile";
 
 /*
  * One agent, on a page of its own (no studio): who it is, what it reads, what
@@ -181,7 +182,7 @@ function Wont({ items, onChange, canEdit }: { items: string[]; onChange: (next: 
   );
 }
 
-function Outcome({ outcome, busy, onJustMe, onTeach, onUse }: { outcome: ReadyOutcome; busy: boolean; onJustMe: () => void; onTeach: () => void; onUse: () => void }) {
+function Outcome({ outcome, busy, onJustMe, onTeach, onUse }: { outcome: ReadyOutcome; busy: boolean; onJustMe: () => void; onTeach: () => void; onUse?: () => void }) {
   if (outcome.kind === "checks-failed")
     return (
       <div className="ap-outcome" data-tone="warn" role="status">
@@ -208,11 +209,13 @@ function Outcome({ outcome, busy, onJustMe, onTeach, onUse }: { outcome: ReadyOu
       <p className="ap-outcome-title">
         {outcome.kind === "published" ? `Ready for your school, version ${outcome.releaseNumber}.` : `Ready for you, version ${outcome.releaseNumber}.`}
       </p>
-      <div className="ap-outcome-actions">
-        <Button variant="primary" size="sm" onClick={onUse}>
-          Use in chat
-        </Button>
-      </div>
+      {onUse ? (
+        <div className="ap-outcome-actions">
+          <Button variant="primary" size="sm" onClick={onUse}>
+            Use in chat
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -265,6 +268,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
   const building = canEdit && (teaching || unfinished);
   const latestRun = draft.evalRuns.find((run) => run.contentHash === draft.currentHash);
 
+  const { island } = useLayoutProfile();
   const useInChat = () => spectraBus.emit("island.compose", { fresh: true, agentId });
 
   if (draft.status === "loading")
@@ -344,7 +348,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
                 Share
               </Button>
             ) : null}
-            {release ? (
+            {release && island ? (
               <Button variant="primary" size="md" onClick={useInChat}>
                 <Icon name="conversations" size={15} />
                 Use in chat
@@ -485,7 +489,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
               <Outcome
                 outcome={outcome}
                 busy={Boolean(draft.busy)}
-                onUse={useInChat}
+                onUse={island ? useInChat : undefined}
                 onTeach={() => {
                   setOutcome(null);
                   setTeaching(true);

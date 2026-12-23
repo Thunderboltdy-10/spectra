@@ -50,8 +50,6 @@ export type TreeNode = {
   tucked?: true;
   /** Brought back by a new file from its source: "New files" until opened. */
   returned?: true;
-  /** The shelf stack this work is gathered into, if any. */
-  stackId?: string;
   /** A work in a workspace that its people can see; absent, it is private to its author. */
   sharedWithWorkspace?: boolean;
   target?: {
@@ -70,6 +68,8 @@ export type TreeNode = {
     title: string;
     icon?: string;
     color?: string;
+    /** The engraving on its cover, when its name does not already say it. */
+    motif?: string;
     status: "active" | "archived";
     starterKey?: string;
     isClass?: boolean;
@@ -402,6 +402,8 @@ export function useTreeActions() {
   const createFolder = useOnlineTreeMutation(api.orgTree.createFolder);
   const rename = useOnlineTreeMutation(api.orgTree.rename);
   const move = useOnlineTreeMutation(api.orgTree.move);
+  const folderOf = useOnlineTreeMutation(api.orgTree.folderOf);
+  const undoFolderOf = useOnlineTreeMutation(api.orgTree.undoFolderOf);
   const trash = useOnlineTreeMutation(api.orgTree.trash);
   const restore = useOnlineTreeMutation(api.orgTree.restore);
   const purge = useOnlineTreeMutation(api.orgTree.purge);
@@ -428,6 +430,14 @@ export function useTreeActions() {
             (neighbours?.beforeSiblingId as Id<"orgNodes">) ?? undefined,
           afterSiblingId:
             (neighbours?.afterSiblingId as Id<"orgNodes">) ?? undefined,
+        }),
+      /** A new folder holding these, made where the first of them lives. */
+      folderOf: (nodeIds: string[], name?: string) =>
+        folderOf({ nodeIds: nodeIds as Id<"orgNodes">[], name }),
+      undoFolderOf: (folderId: string, previous: readonly { nodeId: string; parentId: string | null }[]) =>
+        undoFolderOf({
+          folderId: folderId as Id<"orgNodes">,
+          previous: previous as { nodeId: Id<"orgNodes">; parentId: Id<"orgNodes"> | null }[],
         }),
       trash: async (nodeIds: string[]) => {
         const result = await trash({ nodeIds: nodeIds as Id<"orgNodes">[] });
@@ -474,6 +484,8 @@ export function useTreeActions() {
       createFolder,
       rename,
       move,
+      folderOf,
+      undoFolderOf,
       trash,
       restore,
       purge,

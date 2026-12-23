@@ -17,8 +17,7 @@ export const LANGUAGE_NAME: Record<ProofLanguage, string> = {
   it: "Italian",
   pt: "Portuguese",
   nl: "Dutch",
-  // Only the words Catalan does not share with Spanish and French, so it never wins on "la" and "de".
-  ca: "els amb és són però seu seva seus seves aquest aquesta aquests hi ho li ja molt quan perquè fins sense nosaltres vosaltres doncs mentre",
+  ca: "Catalan",
   la: "Latin",
 };
 
@@ -39,12 +38,16 @@ const WORDS = Object.fromEntries(
   Object.entries(COMMON).map(([language, words]) => [language, new Set(words.split(" "))]),
 ) as Record<ProofLanguage, Set<string>>;
 
+/** What finding a word says: a word five languages share ("la", "de") says a fifth of what one language's own does. */
+const WORD_WEIGHT = new Map<string, number>();
+for (const words of Object.values(WORDS)) for (const word of words) WORD_WEIGHT.set(word, (WORD_WEIGHT.get(word) ?? 0) + 1);
+
 /** Letters that point to a language on their own. */
 const MARKS: Array<[RegExp, ProofLanguage, number]> = [
   [/ñ|¿|¡/g, "es", 3],
   [/[ãõ]|ção|ções/g, "pt", 3],
   [/[ßäöü]/g, "de", 2],
-  [/[èêëçœæ]|à\b/g, "fr", 1.5],
+  [/[èêëçœæ]|(?<!\p{L})à(?!\p{L})/gu, "fr", 1.5],
   [/\b(?:l|d|qu|c|n|s|j)['’]\p{L}/gu, "fr", 1],
   [/l·l|ny\b/g, "ca", 2],
 ];
@@ -58,10 +61,14 @@ export function detectLanguage(text: string, fallback: ProofLanguage = "en"): Pr
   const words = lower.match(/[\p{L}'’]+/gu) ?? [];
   if (words.length < 3) return null;
   const score = new Map<ProofLanguage, number>();
+  let common = 0;
   for (const raw of words) {
     const word = raw.replace(/’/g, "'");
+    const shared = WORD_WEIGHT.get(word);
+    if (!shared) continue;
+    common += 1;
     for (const language of Object.keys(WORDS) as ProofLanguage[])
-      if (WORDS[language].has(word)) score.set(language, (score.get(language) ?? 0) + 1);
+      if (WORDS[language].has(word)) score.set(language, (score.get(language) ?? 0) + 0.25 + 0.75 / shared);
   }
   for (const [pattern, language, weight] of MARKS) {
     const found = lower.match(pattern)?.length ?? 0;
@@ -69,7 +76,8 @@ export function detectLanguage(text: string, fallback: ProofLanguage = "en"): Pr
   }
   const ranked = [...score].sort((a, b) => b[1] - a[1]);
   const [best, second] = ranked;
-  if (!best || best[1] < Math.max(1.5, words.length * 0.12)) return null;
+  // Enough small words overall, and enough of them this language's.
+  if (!best || best[1] < Math.max(0.9, Math.max(common, 1) * 0.3) || best[1] < words.length * 0.07) return null;
   if (second && second[1] >= best[1] * 0.8) {
     if (best[0] === fallback || second[0] === fallback) return fallback;
     return null;

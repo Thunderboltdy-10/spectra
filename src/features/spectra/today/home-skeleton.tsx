@@ -6,34 +6,37 @@ const line = "rounded-full bg-[var(--bg-tertiary)]";
 export function HomeSkeleton() {
   return (
     <div className="h-full min-h-0 overflow-hidden" role="status" aria-label="Opening Home" data-spectra-app-surface="true">
-      <div className="today mx-auto flex max-w-[1480px] flex-wrap gap-x-12 gap-y-14 px-4 pt-4 sm:px-6">
+      <div className="today mx-auto flex max-w-[calc(1360px+48px)] flex-wrap gap-x-10 gap-y-9 px-4 pt-4 sm:px-6">
         <div data-life-ghost className="w-full max-w-[760px] pt-2">
           <Skeleton bar className={`h-10 w-72 ${line}`} />
           <Skeleton bar className={`mt-5 h-4 w-96 max-w-full ${line}`} />
         </div>
-        <MorningSkeleton />
-        <div data-life-ghost className="grid h-[200px] w-full grid-cols-7 gap-3 max-sm:grid-cols-3">
-          {Array.from({ length: 7 }, (_, day) => (
-            <span key={day} className="min-w-0 space-y-3 max-sm:[&:nth-child(n+4)]:hidden">
-              <Skeleton bar className="h-8 w-9" />
-              <Skeleton bar className={`h-3 w-4/5 ${line}`} />
-              {day % 2 ? null : <Skeleton bar className={`h-3 w-3/5 ${line}`} />}
-            </span>
-          ))}
+        <div className="min-w-0 flex-1 basis-[420px]">
+          <MorningSkeleton />
+        </div>
+        <div data-life-ghost className="grid min-w-0 flex-1 basis-[420px] grid-cols-2 gap-8">
+          <span className="space-y-4">
+            <Skeleton bar className="h-11 w-14" />
+            {[80, 62, 70].map((width) => (
+              <Skeleton bar key={width} className={`h-3 ${line}`} style={{ width: `${width}%` }} />
+            ))}
+          </span>
+          <span className="grid gap-5">
+            {[70, 48, 82, 40, 64, 54].map((width) => (
+              <Skeleton bar key={width} className={`h-3 ${line}`} style={{ width: `${width}%` }} />
+            ))}
+          </span>
         </div>
       </div>
     </div>
   );
 }
 
-/** The brief on its way: its story, then its moves. */
+/** The brief on its way: its suggestions. */
 export function MorningSkeleton() {
   return (
-    <div data-life-ghost aria-hidden className="w-full max-w-[760px]">
-      {[92, 86, 94, 58].map((width, index) => (
-        <Skeleton bar key={index} className={`mt-3.5 h-4 ${line}`} style={{ width: `${width}%` }} />
-      ))}
-      <span className="mt-10 grid gap-6">
+    <div data-life-ghost aria-hidden className="w-full">
+      <span className="grid gap-6">
         {[46, 54, 40].map((width, index) => (
           <span key={index} className="flex items-center gap-4">
             <Skeleton bar className="size-8 shrink-0" />

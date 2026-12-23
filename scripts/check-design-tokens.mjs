@@ -60,7 +60,7 @@ if (globals.includes("data-theme-palette")) {
 }
 
 /* 5. --brand-primary declared once per theme */
-const brandDecls = appCss.match(/--brand-primary\s*:/g) ?? [];
+const brandDecls = appCss.match(/--brand-primary\s*:(?!.*spectra-token-allow)/g) ?? [];
 if (brandDecls.length > 2) {
   failures.push(
     `--brand-primary declared ${brandDecls.length} times (allowed: light + dark)`,

@@ -109,6 +109,8 @@ const appearanceSchema = z.object({
   sidebarDefault: z.enum(["remember", "expanded", "collapsed"]).default("remember"),
   /** The sidebar's destinations in the order this person dragged them to; empty is Spectra's order. */
   railOrder: z.array(z.string().max(32)).max(20).default([]),
+  /** The options over the folders in the Library's sidebar, the same way. */
+  librarySideOrder: z.array(z.string().max(32)).max(20).default([]),
   /** Library's workspace tiles, the same way. */
   workspaceOrder: z.array(z.string().max(64)).max(300).default([]),
   /** Folders on a shelf: their contents peek out and show on hover, or they stay plain. */
@@ -187,8 +189,6 @@ const integrationsSchema = z.object({
   firstRunSince: z.number().int().min(0).default(0),
   /** Open hints used or closed (08): a used button's hint never returns. */
   hintsDone: z.array(z.string().min(1).max(64)).max(32).default([]),
-  /** Visits to a page while its hint was due; after three it stops appearing. */
-  hintVisits: z.record(z.string().min(1).max(64), z.number().int().min(0).max(99)).default({}),
   /** Pages whose intro was put away, by App Map id. */
   introsSeen: z.array(z.string().min(1).max(64)).max(64).default([]),
   /** New for you cards shown and put away, by ability. */
@@ -580,7 +580,6 @@ export function restoreDefaultPreferences(
       setupStep: current.integrations.setupStep,
       firstRunSince: current.integrations.firstRunSince,
       hintsDone: [...current.integrations.hintsDone],
-      hintVisits: { ...current.integrations.hintVisits },
       introsSeen: [...current.integrations.introsSeen],
       newForYouSeen: [...current.integrations.newForYouSeen],
       reached: [...current.integrations.reached],

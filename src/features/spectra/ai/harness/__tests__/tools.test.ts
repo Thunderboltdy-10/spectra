@@ -73,6 +73,23 @@ describe("harness tools", () => {
     expect(results[0]).not.toMatch(/Cloud notes[^\n]*kept on a computer/);
   });
 
+  it("names the folders in an unfiltered listing, so one can be looked into", async () => {
+    const { backend, run } = setup();
+    const results: string[] = [];
+    backend.listLibrary = async () => [{ id: "a", artifactId: "a", kind: "work", title: "Handout", location: "Biology HL" }];
+    Object.assign(backend, { listPlaces: async () => [{ id: "node-9", kind: "folder", title: "Biology HL" }] });
+    await run(scripted([
+      { text: "", toolCalls: [call("all", "list_library", {}), call("one", "list_library", { folderId: "node-9" })] },
+      messages => {
+        results.push(...messages.filter(message => message.role === "tool").map(message => String(message.content)));
+        return { text: "Done.", toolCalls: [] };
+      },
+    ]).caller);
+    expect(results[0]).toMatch(/Handout[^\n]*in Biology HL/);
+    expect(results[0]).toContain("- Biology HL (folder, folderId node-9)");
+    expect(results[1]).not.toContain("folderId node-9");
+  });
+
   it("every tool has an effect, a prose description and a label without ids", () => {
     const { tools } = setup();
     const names = tools.map((tool) => tool.name);
@@ -273,6 +290,24 @@ describe("harness tools", () => {
     expect([...backend.artifacts.values()]).toHaveLength(1);
   });
 
+  it("puts what it makes in the folder it was given, and says so when that fails", async () => {
+    const { tools, backend } = setup();
+    const create = tools.find((tool) => tool.name === "create_artifact")!;
+    const make = (title: string, toolCallId: string) =>
+      create.execute(
+        { type: "document", title, content: { markdown: "# Rivers\n\nErosion and deposition." }, placeId: "folder-1" },
+        { signal: new AbortController().signal, runId: "r", toolCallId },
+      );
+    const placed = await make("Rivers", "t1");
+    const id = placed.artifacts![0].id;
+    expect(backend.commands.at(-1)).toMatchObject({ command: "organize_library", args: { action: "move", targetIds: [id], destinationId: "folder-1" }, toolCallId: "t1:place" });
+    expect(placed.content).toContain("It is in the place you named.");
+    backend.runCommand = async () => ({ ok: false, content: "That folder is gone." });
+    const lost = await make("Coasts", "t2");
+    expect(lost).toMatchObject({ ok: true });
+    expect(lost.content).toMatch(/NOT put in the place you named \(That folder is gone\.\)/);
+  });
+
   it("asks for listed problems to be fixed together, once", async () => {
     const { tools } = setup();
     const create = tools.find((tool) => tool.name === "create_artifact")!;
@@ -302,7 +337,9 @@ describe("harness tools", () => {
 
   it.each([
     ["calendar", { action: "add_event", title: "Buy boots", start: "2099-11-14", allDay: true }, { command: "create_calendar_personal_event", args: { startLocal: "2099-11-14T00:00", endAt: Date.parse("2099-11-15T00:00:00+01:00"), allDay: true } }],
-    ["calendar", { action: "add_task", title: "Bio essay", start: "2099-12-04" }, { command: "create_calendar_personal_event", args: { kind: "task", title: "Bio essay", startLocal: "2099-12-04T00:00", allDay: true } }],
+    ["calendar", { action: "add_task", title: "Bio essay", start: "2099-12-04" }, { command: "create_calendar_personal_event", args: { kind: "task", title: "Bio essay", startLocal: "2099-12-04T23:59", endLocal: "2099-12-04T23:59", allDay: true } }],
+    ["calendar", { action: "add_event", title: "Hand in the lab", start: "2099-11-14T15:00" }, { command: "create_calendar_personal_event", args: { kind: "task", startLocal: "2099-11-14T15:00", endLocal: "2099-11-14T15:00" } }],
+    ["calendar", { action: "add_task", title: "Trig worksheet", start: "2099-12-04T00:00" }, { command: "create_calendar_personal_event", args: { startLocal: "2099-12-04T23:59", allDay: true } }],
     ["calendar", { action: "add_task", title: "Call grandma" }, { command: "create_calendar_personal_event", args: { kind: "task", title: "Call grandma" } }],
     ["calendar", { action: "complete_block", itemId: "b1", expectedRevision: 2 }, { command: "complete_calendar_block", args: { itemId: "b1", expectedRevision: 2 } }],
     ["calendar", { action: "remove_event", itemId: "e1" }, { command: "remove_calendar_event", args: { itemId: "e1" } }],

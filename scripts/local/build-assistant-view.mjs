@@ -1,20 +1,26 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { brotliCompress, constants } from "node:zlib";
 import { build } from "esbuild";
 import postcss from "postcss";
 import tailwind from "@tailwindcss/postcss";
 
 /*
- * Packs Spectra's own editor into the one view ChatGPT and Claude show:
+ * Packs Spectra into the one view ChatGPT and Claude show:
  *
- *   node scripts/local/build-assistant-view.mjs
+ *   node scripts/local/build-assistant-view.mjs [--plain]
  *
- * The same source as the app, with Next.js, Clerk and Convex replaced by the
- * small stand-ins in assistants/view/shims. The narrow gateway serves it.
+ * The same source as the app, with Next.js and Clerk replaced by the small
+ * stand-ins in assistants/view/shims, and the page's address by the one in
+ * assistants/view/address.ts. The narrow gateway serves it. --plain keeps the
+ * code readable and React's warnings in, for finding what is wrong.
  */
 
+const plain = process.argv.includes("--plain");
+const MODE = JSON.stringify(plain ? "development" : "production");
 const root = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 const view = resolve(root, "src/features/spectra/assistants/view");
 const out = resolve(root, ".spectra-local/assistant-view");
@@ -24,6 +30,30 @@ const hash = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0
 // Earlier builds stay: a chat that was opened with one still asks for its files.
 await mkdir(assets, { recursive: true });
 
+/** Workers are files of their own: each is packed first, and the line that starts it names what came out. */
+const STARTS_WORKER = /new URL\("\.\/([\w.-]+\.worker)\.ts", import\.meta\.url\)/;
+const packedWorkers = new Map();
+const packWorker = (file) => {
+  if (!packedWorkers.has(file))
+    packedWorkers.set(
+      file,
+      build({ entryPoints: [file], outdir: assets, bundle: true, format: "esm", target: "es2022", minify: !plain, metafile: true, entryNames: "worker-[hash]", tsconfig: resolve(root, "tsconfig.json"), define: { "process.env.NODE_ENV": MODE, "process.env": "{}", global: "globalThis" }, logLevel: "warning" }).then(({ metafile }) => basename(Object.keys(metafile.outputs)[0])),
+    );
+  return packedWorkers.get(file);
+};
+const workers = {
+  name: "workers",
+  setup(pack) {
+    pack.onLoad({ filter: /src[\\/].*\.tsx?$/ }, async ({ path }) => {
+      const source = await readFile(path, "utf8");
+      const [line, name] = STARTS_WORKER.exec(source) ?? [];
+      if (!line) return undefined;
+      const packed = await packWorker(resolve(path, "..", `${name}.ts`));
+      return { contents: source.replace(line, `(__spectraEnv.assets + ${JSON.stringify(packed)})`), loader: path.endsWith("x") ? "tsx" : "ts" };
+    });
+  },
+};
+
 const shim = (name) => resolve(view, "shims", name);
 const result = await build({
   entryPoints: [resolve(view, "main.tsx")],
@@ -32,17 +62,26 @@ const result = await build({
   splitting: true,
   format: "esm",
   target: "es2022",
-  minify: true,
+  minify: !plain,
   jsx: "automatic",
   metafile: true,
   entryNames: "view-[hash]",
   chunkNames: "part-[hash]",
   assetNames: "file-[hash]",
   tsconfig: resolve(root, "tsconfig.json"),
-  define: { "process.env.NODE_ENV": '"production"', "process.env": "{}", global: "globalThis" },
+  define: {
+    "process.env.NODE_ENV": MODE,
+    "process.env.NEXT_PUBLIC_CONVEX_URL": "__spectraEnv.convexUrl",
+    "process.env.NEXT_PUBLIC_APP_URL": "__spectraEnv.appUrl",
+    "process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": '"view"',
+    "process.env": "{}",
+    global: "globalThis",
+    // The page's address is the host's; Spectra's own is kept in memory.
+    ...Object.fromEntries(["", "window.", "self.", "globalThis.", "document."].flatMap((of) => [[`${of}location`, "__spectraLocation"], ...(of === "document." ? [] : [[`${of}history`, "__spectraHistory"]])])),
+  },
+  plugins: [workers],
   alias: {
-    "convex/react": shim("convex-react.tsx"),
-    "convex/react-clerk": shim("convex-react.tsx"),
+    "@clerk/nextjs/errors": shim("clerk.tsx"),
     "@clerk/nextjs": shim("clerk.tsx"),
     "next/navigation": shim("next.tsx"),
     "next/link": shim("next-link.ts"),
@@ -97,9 +136,53 @@ for (const file of css.outputFiles) {
 const brought = Object.keys(result.metafile.outputs).filter((name) => name.endsWith(".css"));
 if (brought.length) console.warn("Styles imported by components, not in the page's sheet:", brought);
 
-await writeFile(resolve(assets, "icon.svg"), await readFile(resolve(root, "public/icon.svg")));
-await writeFile(resolve(out, "manifest.json"), JSON.stringify({ version: hash(`${script}${style}`), script, style }));
+for (const file of ["icon.svg", "favicon.png", "icon-192.png", "vendor/pdf.worker-6.2.108.min.mjs", "vendor/sql-wasm.wasm"])
+  await writeFile(resolve(assets, basename(file)), await readFile(resolve(root, "public", file)));
+const python = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
+for (const file of python) await writeFile(resolve(assets, file), await readFile(resolve(root, "node_modules", "pyodide", file)));
+/*
+ * What a view is about to need, named in its page so it is all fetched at
+ * once. Left to itself the browser finds each file only after reading the one
+ * before it, a round trip at a time.
+ */
+const outputs = new Map(Object.entries(result.metafile.outputs).map(([path, output]) => [path, output]));
+const partOf = (source) => [...outputs].find(([, output]) => output.entryPoint === `src/features/spectra/${source}`)?.[0];
+function neededBy(sources) {
+  const needed = new Set();
+  const visit = (path) => {
+    if (!path || needed.has(path) || !path.endsWith(".js")) return;
+    needed.add(path);
+    for (const { path: next, kind, external } of outputs.get(path)?.imports ?? []) if (!external && kind === "import-statement") visit(next);
+  };
+  for (const source of sources) {
+    const part = partOf(source);
+    if (!part) throw new Error(`No part starts at ${source}. Has it moved?`);
+    visit(part);
+  }
+  return [...needed].map((path) => basename(path)).filter((name) => name !== script);
+}
+const first = ["assistants/view/main.tsx", "assistants/view/start.tsx"];
+const ahead = {
+  card: neededBy([...first, "assistants/view/ask.tsx"]),
+  work: neededBy([...first, "assistants/view/app.tsx", "pages/chat-shell.tsx", "pages/spectra-shell.tsx", "components/artifact-studio.tsx", "components/document-studio.tsx", "components/artifact-rich-text-editor.tsx"]),
+};
+
+await writeFile(resolve(out, "meta.json"), JSON.stringify(result.metafile));
+const packed = promisify(brotliCompress);
+/** Kept beside each file, for whoever serves it. */
+const squeeze = async (name) => {
+  const file = resolve(assets, name);
+  if (await access(`${file}.br`).then(() => true, () => false)) return;
+  await writeFile(`${file}.br`, await packed(await readFile(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }));
+};
+await Promise.all(python.filter((name) => !name.endsWith(".zip")).map(squeeze));
+const written = [...outputs.keys()].map((path) => basename(path)).concat([...packedWorkers.values()].length ? await Promise.all(packedWorkers.values()) : [], style).filter((name) => /\.(?:js|css)$/.test(name));
+for (let at = 0; at < written.length; at += 8) await Promise.all(written.slice(at, at + 8).map(squeeze));
+
+await writeFile(resolve(out, "manifest.json"), JSON.stringify({ version: hash(`${script}${style}`), script, style, ahead }));
 
 const size = async (name) => `${Math.round((await stat(resolve(assets, name))).size / 1024)} KB`;
 const parts = Object.values(result.metafile.outputs).reduce((sum, output) => sum + output.bytes, 0);
+const weight = async (names) => `${names.length} files, ${Math.round((await Promise.all(names.map(async (name) => (await stat(resolve(assets, `${name}.br`))).size))).reduce((sum, bytes) => sum + bytes, 0) / 1024)} KB`;
+console.log(`Asked for at once: a card ${await weight(ahead.card)}; Spectra ${await weight(ahead.work)}; styles ${await weight([style])}.`);
 console.log(`Built ${script} (${await size(script)}), ${style} (${await size(style)}), ${Math.round(parts / 1024)} KB of script in all.`);

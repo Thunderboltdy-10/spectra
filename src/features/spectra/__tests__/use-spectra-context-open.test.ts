@@ -15,7 +15,7 @@ vi.mock("sonner", () => ({ toast: { message: vi.fn() } }));
 
 afterEach(() => {
   cleanup();
-  useSpectraContextStore.setState({ continuation: null, visible: [], selectionDraft: [] });
+  useSpectraContextStore.setState({ continuation: null, visible: [] });
 });
 
 describe("what is open, for the run", () => {

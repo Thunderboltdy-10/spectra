@@ -1,0 +1,429 @@
+/* --------------------------------------------------------------------------
+   Proposals (proposals/): what Spectra would make or tidy, drawn as it would
+   look. What isn't there yet is an outline in its own colour; it fills in
+   while Accept is under the pointer or has the focus.
+   -------------------------------------------------------------------------- */
+
+.proposals {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  container-type: inline-size;
+}
+.proposals > * { max-width: 100%; }
+.reply-proposals { margin-top: 20px; }
+.proposal-section { margin-bottom: 36px; }
+.proposal-section > h2 {
+  margin-bottom: 12px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+}
+.today-continue + .proposal-section { margin: 36px 0 0; }
+
+.proposal {
+  display: flex;
+  width: min(100%, 680px);
+  flex-direction: column;
+  gap: 16px;
+  color: var(--text-primary);
+}
+.proposal-why {
+  max-width: 62ch;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.proposal-places {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* A place, and beside it what goes in it. */
+.proposal-place {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px 20px;
+}
+.proposal-place-head { min-width: 0; }
+.proposal-inside {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 18px;
+}
+.proposal-inside .proposal-place { grid-template-columns: 184px minmax(0, 1fr); }
+@container (max-width: 520px) {
+  .proposal-place,
+  .proposal-inside .proposal-place { grid-template-columns: minmax(0, 1fr); }
+  .proposal-place-head { max-width: 280px; }
+  .proposal-place .proposal-inside .proposal-place { padding-left: 18px; }
+}
+.proposal-place[data-out] .proposal-place-head > :first-child { opacity: 0.45; }
+.proposal-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.proposal-into {
+  margin-top: 8px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.proposal-drop {
+  margin-top: 6px;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.proposal-drop:hover { color: var(--text-primary); }
+.proposal-drop:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+
+/* Its name, typed straight on it. */
+.proposal-name {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-overflow: ellipsis;
+  outline: none;
+}
+textarea.proposal-name {
+  display: block;
+  overflow: hidden;
+  resize: none;
+  field-sizing: content;
+}
+.proposal-name:hover,
+.proposal-name:focus { box-shadow: 0 1px 0 color-mix(in oklab, currentColor 55%, transparent); }
+
+/* Nothing here is pressed as a whole, so nothing lifts. */
+.proposal :is(.workspace-cover, .workspace-cover:hover) { translate: none; }
+.proposal .workspace-cover:hover .workspace-cover-motif { scale: none; }
+.proposal .folder-card:hover :is(.folder-card-front, .folder-card-sheets > span) { translate: none; }
+.proposal .unit-card,
+.proposal .unit-card .unit-card-paper { cursor: default; }
+.proposal .unit-card:hover .unit-card-paper { translate: none; }
+
+/* Not there yet. */
+.workspace-cover[data-proposed] {
+  --outline: color-mix(in oklab, var(--class-ink) 62%, transparent);
+  background: color-mix(in oklab, var(--class-ink) 9%, transparent);
+  box-shadow: none;
+  color: color-mix(in oklab, var(--class-ink) 78%, var(--text-primary));
+}
+.workspace-cover[data-proposed]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1.5px dashed var(--outline);
+  border-radius: inherit;
+}
+.workspace-cover[data-proposed] .workspace-cover-foot { color: color-mix(in oklab, var(--class-ink) 50%, var(--text-secondary)); }
+.workspace-cover[data-proposed] .workspace-cover-motif { opacity: 0.5; }
+
+.folder-card[data-proposed]::before {
+  border: 1.5px dashed color-mix(in oklab, var(--folder-kraft) 60%, transparent);
+  background: color-mix(in oklab, var(--folder-kraft) 10%, transparent);
+  box-shadow: none;
+}
+.folder-card[data-proposed] .folder-card-front {
+  border: 1.5px dashed color-mix(in oklab, var(--folder-kraft) 70%, transparent);
+  background: color-mix(in oklab, var(--folder-kraft) 7%, var(--bg-primary));
+  box-shadow: none;
+}
+
+.unit-card[data-proposed] { min-height: 0; padding-bottom: 6px; }
+.unit-card[data-proposed]::before {
+  border: 1.5px dashed color-mix(in oklab, var(--sleeve-a) 45%, var(--border-default));
+  background: color-mix(in oklab, var(--sleeve-a) 6%, transparent);
+  box-shadow: none;
+}
+.unit-card[data-proposed]:hover::before { box-shadow: none; }
+.unit-card[data-proposed] .unit-card-sleeve { filter: none; }
+.unit-card[data-proposed] .unit-card-sleeve::before {
+  border: 1.5px dashed color-mix(in oklab, var(--sleeve-a) 45%, var(--border-default));
+  background: var(--bg-primary);
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* What Accept would leave. */
+:is(.workspace-cover, .folder-card)[data-proposed],
+.folder-card[data-proposed] .folder-card-front {
+  transition: background-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard);
+}
+.proposal:has(.proposal-accept:is(:hover, :focus-visible):not(:disabled)) {
+  .proposal-place:not([data-out]) > .proposal-place-head > .workspace-cover[data-proposed] {
+    background: color-mix(in oklab, var(--class-ink) 82%, #1c1510);
+    color: #fffdf8;
+  }
+  .proposal-place:not([data-out]) > .proposal-place-head > .workspace-cover[data-proposed]::after { border-color: transparent; }
+  .proposal-place:not([data-out]) > .proposal-place-head > .workspace-cover[data-proposed] .workspace-cover-foot { color: rgb(255 253 248 / 0.86); }
+  .proposal-place:not([data-out]) > .proposal-place-head > .folder-card[data-proposed]::before {
+    border-style: solid;
+    background: var(--folder-back);
+  }
+  .proposal-place:not([data-out]) > .proposal-place-head > .folder-card[data-proposed] .folder-card-front {
+    border-style: solid;
+    background: var(--folder-front);
+  }
+  .unit-card[data-proposed]::before,
+  .unit-card[data-proposed] .unit-card-sleeve::before { border-style: solid; }
+  .unit-card[data-proposed] .unit-card-sleeve::before { background: var(--card-paper); }
+}
+.dark .proposal:has(.proposal-accept:is(:hover, :focus-visible):not(:disabled)) .proposal-place:not([data-out]) > .proposal-place-head > .workspace-cover[data-proposed] {
+  background: color-mix(in oklab, oklch(from var(--class-ink) min(l, 0.62) c h) 72%, #1c1510);
+}
+
+/* What goes in it. A press leaves one out. */
+.proposal-items {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 6px;
+}
+.proposal-items > li {
+  min-width: 0;
+  max-width: 100%;
+}
+.proposal-item,
+.proposal-rename {
+  display: flex;
+  max-width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: var(--radius-control);
+  background: var(--card-paper);
+  box-shadow: 0 0 0 1px var(--card-border);
+  font-size: 13px;
+  text-align: left;
+  outline: none;
+}
+.proposal-item:hover,
+.proposal-rename:hover { background: var(--bg-hover); }
+.proposal-item:focus-visible,
+.proposal-rename:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.proposal-item[aria-checked="false"],
+.proposal-rename[aria-checked="false"] {
+  background: transparent;
+  color: var(--text-tertiary);
+}
+.proposal-item[aria-checked="false"] > .truncate { text-decoration: line-through; }
+.proposal-item > svg,
+.proposal-rename > svg { flex: none; }
+.proposal-from {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 16ch;
+  flex: 0 40 auto;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proposal-more {
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.proposal-more:hover { color: var(--text-primary); }
+.proposal-more:focus-visible { outline: 2px solid var(--focus-ring-color); }
+
+.proposal-renames {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.proposal-renames > li { max-width: 100%; }
+.proposal-rename { flex-wrap: wrap; }
+.proposal-rename del { color: var(--text-tertiary); }
+.proposal-rename ins { font-weight: 500; text-decoration: none; }
+.proposal-rename[aria-checked="false"] ins { text-decoration: line-through; font-weight: 400; }
+.proposal-rename[aria-checked="false"] del { text-decoration: none; }
+
+.proposal-work {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px 20px;
+}
+.proposal-work > .proposal-items { padding-top: 26px; }
+@container (max-width: 560px) {
+  .proposal-work { grid-template-columns: minmax(0, 340px); }
+  .proposal-work > .proposal-items { padding-top: 0; }
+}
+
+/* The first setup from ChatGPT or Claude: what it already knows, on one card. */
+.setup-card { width: min(100%, 720px); gap: 20px; }
+.setup-card-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.setup-card .proposal-why { margin-top: 4px; }
+.setup-subjects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.setup-subject {
+  width: 100%;
+  height: 72px;
+  justify-content: flex-end;
+  transition: opacity var(--motion-fast) var(--ease-standard), background-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard);
+}
+.setup-subject .workspace-cover-name { font-size: 17px; }
+.setup-subject .workspace-cover-motif { width: 124px; }
+.setup-subject:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.setup-subject[aria-checked="false"] { opacity: 0.42; }
+.setup-subject[aria-checked="false"] .workspace-cover-name { text-decoration: line-through; }
+.setup-card:has(.proposal-accept:is(:hover, :focus-visible):not(:disabled)) .setup-subject[aria-checked="true"] {
+  background: color-mix(in oklab, var(--class-ink) 82%, #1c1510);
+  color: #fffdf8;
+}
+.dark .setup-card:has(.proposal-accept:is(:hover, :focus-visible):not(:disabled)) .setup-subject[aria-checked="true"] {
+  background: color-mix(in oklab, oklch(from var(--class-ink) min(l, 0.62) c h) 72%, #1c1510);
+}
+.setup-card:has(.proposal-accept:is(:hover, :focus-visible):not(:disabled)) .setup-subject[aria-checked="true"]::after { border-color: transparent; }
+.setup-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px 24px;
+}
+.setup-rows > h4 {
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.setup-row {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 0;
+  border-radius: var(--radius-control);
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  outline: none;
+}
+/* Resting on a line shows what pressing it would do. */
+.setup-row[aria-checked="true"]:hover .setup-row-words { text-decoration: line-through; text-decoration-color: var(--text-tertiary); }
+.setup-row[aria-checked="false"]:hover { color: var(--text-primary); }
+.setup-row:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.setup-row-lead {
+  display: inline-flex;
+  flex: none;
+  align-self: baseline;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.setup-row-lead:has(> time) { min-width: 46px; }
+.setup-row-lead > svg { translate: 0 2px; }
+.setup-row-words { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.setup-row-aside { flex: none; color: var(--text-tertiary); font-size: 13px; }
+.setup-row[aria-checked="false"] { color: var(--text-tertiary); }
+.setup-row[aria-checked="false"]:not(:hover) .setup-row-words { text-decoration: line-through; }
+
+/* The same offer on Home, beside the chat. */
+.setup-strip .finish-strip-row > p {
+  min-width: 0;
+  flex: 1;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+
+/* With little room the sentence gets a line of its own under the title. */
+.today-notices {
+  container-type: inline-size;
+}
+@container (max-width: 760px) {
+  .setup-strip .finish-strip-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    row-gap: 2px;
+    padding-block: 10px;
+  }
+  .setup-strip .finish-strip-row > p {
+    grid-area: 2 / 2 / 3 / 5;
+  }
+}
+
+.proposal-note {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.proposal-note[data-failed] { color: var(--danger); }
+.proposal-foot {
+  display: flex;
+  gap: 4px;
+  margin-left: -12px;
+}
+
+/* The others waiting: a line each. */
+.proposal-row {
+  display: flex;
+  width: min(100%, 680px);
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+  margin-left: -10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: 14px;
+  text-align: left;
+  outline: none;
+}
+.proposal-row:hover { background: var(--bg-hover); }
+.proposal-row:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.proposal-row > svg { flex: none; }
+.proposal-row-title {
+  overflow: hidden;
+  max-width: 60%;
+  flex: none;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proposal-row-why {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proposal-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.proposal-done .today-link { margin-left: 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.workspace-cover, .folder-card)[data-proposed],
+  .folder-card[data-proposed] .folder-card-front { transition: none; }
+}

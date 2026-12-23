@@ -4,10 +4,8 @@ import type { MouseEvent } from "react";
 import { Icon, type IconName } from "@/components/icons";
 
 /*
- * What can be done with several chosen things at once, floating above the
- * island while the choice stands: move them, send them to the Trash, the
- * rest of their menu, choose everything, or let the choice go. Every action
- * here applies to all of them.
+ * What can be done with several things chosen in the Trash, above the island
+ * while the choice stands. Everywhere else what is picked goes in the tray.
  */
 
 type At = { x: number; y: number };
@@ -19,19 +17,15 @@ const at = (event: MouseEvent<HTMLButtonElement>): At => {
 
 export function SelectionBar({
   count,
-  inTrash,
   onSelectAll,
-  onMove,
   onMenu,
-  onTrash,
+  onDelete,
   onClear,
 }: {
   count: number;
-  inTrash: boolean;
   onSelectAll: () => void;
-  onMove: (at: At) => void;
   onMenu: (at: At) => void;
-  onTrash: () => void;
+  onDelete: () => void;
   onClear: () => void;
 }) {
   return (
@@ -43,8 +37,7 @@ export function SelectionBar({
         selected
       </span>
       <span aria-hidden className="selection-bar-rule" />
-      {inTrash ? null : <BarButton icon="arrowRight" label="Move" onClick={(event) => onMove(at(event))} />}
-      <BarButton icon="trash" label={inTrash ? "Delete forever" : "Move to Trash"} danger onClick={onTrash} />
+      <BarButton icon="trash" label="Delete forever" danger onClick={onDelete} />
       <BarButton icon="more" label="More" onClick={(event) => onMenu(at(event))} />
       <span aria-hidden className="selection-bar-rule" />
       <button type="button" className="selection-bar-text" onClick={onSelectAll}>

@@ -56,7 +56,7 @@ export function ShareInvite({
   hasAccess,
   defaultLevel = "read",
 }: {
-  access: ShareAccess;
+  access: Pick<ShareAccess, "busyKey" | "invite">;
   hasAccess: ReadonlySet<string>;
   /** View unless the author has let everyone edit. */
   defaultLevel?: ShareLevel;

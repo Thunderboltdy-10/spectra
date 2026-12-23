@@ -1,3 +1,4 @@
+import { partsOf, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
 import type { HarnessArtifactTouchView, HarnessInputView, SpectraStreamEvent } from "./stream-events";
 
 /*
@@ -37,10 +38,10 @@ export type LiveSource = { id: string; title: string } & ({ workId: string } | {
 
 export type HarnessAnswerValue =
   | { kind: "approval"; allowed: boolean; alwaysAllow?: boolean }
-  | { kind: "question"; choiceKey?: string; text?: string };
+  | { kind: "question"; choiceKey?: string; text?: string; parts?: PartAnswer[] };
 
 /** An answered question or approval, and where in the reply it was asked. */
-export type AnsweredInput = { toolCallId: string; kind: HarnessInputView["kind"]; question: string; label: string; textAt?: number; createdAt?: number };
+export type AnsweredInput = { toolCallId: string; kind: HarnessInputView["kind"]; question: string; label: string; textAt?: number; createdAt?: number; /** What was asked and said, so the answer can be changed. */ parts?: QuestionPart[]; said?: PartAnswer[] };
 
 export type HarnessExchangeFields = {
   steps: LiveStep[];
@@ -245,12 +246,13 @@ export function applyHarnessEvent<T extends HarnessExchangeFields>(exchange: T, 
       if ((exchange.answers ?? []).some((entry) => entry.toolCallId === event.toolCallId))
         return exchange.input?.toolCallId === event.toolCallId ? { ...exchange, input: undefined } : exchange;
       const open = exchange.input?.toolCallId === event.toolCallId ? exchange.input : undefined;
+      const asked = event.asked ?? open;
       return {
         ...exchange,
         input: open ? undefined : exchange.input,
         answers: [
           ...(exchange.answers ?? []),
-          { toolCallId: event.toolCallId, kind: open?.kind ?? "question", question: open?.question ?? "", label: event.label, textAt: writtenSoFar(exchange), createdAt: now },
+          { toolCallId: event.toolCallId, kind: asked?.kind ?? "question", question: asked?.question ?? "", label: event.label, textAt: writtenSoFar(exchange), createdAt: now, ...(asked?.kind === "question" ? { parts: partsOf(asked) } : {}), ...(event.said ? { said: event.said } : {}) },
         ],
       };
     }

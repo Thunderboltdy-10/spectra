@@ -3,6 +3,7 @@ import { makeFunctionReference } from "convex/server";
 import { mutation } from "./functions";
 import type { MutationCtx } from "./_generated/server";
 import { findPrimaryNode } from "./orgTreeShared";
+import { copiedKey } from "./calendarShared";
 import { isTaskProjection, restoreTaskWork } from "./calendarTaskWork";
 import { getAuthenticatedActor } from "./identityShared";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -33,6 +34,16 @@ export async function undoStateFor(ctx: MutationCtx, accountId: Id<"accounts">, 
     case "complete_calendar_block": {
       const item = await calendarItem();
       return item ? { revision: item.revision } : undefined;
+    }
+    case "create_calendar_personal_event": {
+      const from = args.copiedFrom as { id?: unknown } | undefined;
+      if (typeof from?.id !== "string") return undefined;
+      const item = await ctx.db.query("calendarItems")
+        .withIndex("by_source_key", (q) => q.eq("ownerAccountId", accountId).eq("sourceKey", copiedKey(from.id as string)))
+        .first();
+      if (!item) return undefined;
+      const { kind, title, notes, startAt, endAt, allDay, timezone, timePrecision, status, copiedFrom } = item;
+      return { before: { kind, title, notes, startAt, endAt, allDay, timezone, timePrecision, status, copiedFrom } };
     }
     case "remove_calendar_event": {
       const item = await calendarItem();
@@ -91,6 +102,13 @@ export async function undoStateFor(ctx: MutationCtx, accountId: Id<"accounts">, 
       }));
       return { items };
     }
+    case "change_works": {
+      const id = args.action === "start" ? null : ctx.db.normalizeId("workUnits", String(args.workId ?? ""));
+      const unit = id ? await ctx.db.get(id) : null;
+      if (!unit || unit.ownerAccountId !== accountId) return undefined;
+      const { title, goal, cardMessage, next, options, decisions, openQuestions, dueDay, status, links } = unit;
+      return { title, goal, cardMessage, decisions, openQuestions, status, links, ...(next ? { next } : {}), ...(options ? { options } : {}), ...(dueDay ? { dueDay } : {}) };
+    }
     default:
       return undefined;
   }
@@ -104,6 +122,8 @@ function inverseFor(command: string, args: Row, result: Row, state: Row, runId: 
   const itemId = result.id ?? result.itemId ?? args.itemId;
   switch (command) {
     case "create_calendar_personal_event":
+      // Copied over an item that was already here: that one goes back to how it was.
+      if (state.before) return { kind: "events", name: "spectraRunUndo:putBackCopiedItem", args: { itemId, before: state.before } };
       return { kind: "events", name: "calendar:removePersonalItem", args: { itemId, andFollowing: true } };
     case "schedule_calendar_task":
       return { kind: "events", name: "calendar:removePersonalItem", args: { itemId } };
@@ -174,6 +194,13 @@ function inverseFor(command: string, args: Row, result: Row, state: Row, runId: 
       if (args.action === "create_public_link") return { kind: "sharing", name: "authority:revokePublicLink", args: { linkId: result.linkId } };
       if (args.action === "invite") return { kind: "sharing", name: "authority:revokePendingInvitation", args: { invitationId: result.invitationId } };
       return { left: "a sharing change" };
+    case "change_works":
+      if (args.action === "start") return { kind: "library", name: "workUnits:remove", args: { workUnitId: result.workUnitId } };
+      if (args.action === "delete") return { kind: "library", name: "workUnits:restore", args: { workUnitId: args.workId } };
+      return Array.isArray(state.links) ? { kind: "library", name: "workUnits:putBack", args: { workUnitId: args.workId, fields: state } } : { left: "a change to a work" };
+    case "propose":
+      if (args.action === "offer") return null;
+      return { kind: "library", name: "proposals:undo", args: { proposalIds: [result.proposalId, ...(Array.isArray(result.also) ? result.also.map((base) => row(base).proposalId).reverse() : [])] } };
     default:
       return commandHasNothingToUndo(command) ? null : { left: command.replaceAll("_", " ") };
   }
@@ -333,20 +360,31 @@ export const recordReversal = mutation({
     const actor = await getAuthenticatedActor(ctx);
     const [run, previous] = await Promise.all([ctx.db.get(args.runId), ctx.db.get(args.previousRunId)]);
     if (!actor || !run || !previous || run.ownerAccountId !== actor.accountId || previous.ownerAccountId !== actor.accountId ||
-        run.schoolId !== actor.schoolId || previous.schoolId !== actor.schoolId || !run.threadId || run.threadId !== previous.threadId ||
+        run.schoolId !== actor.schoolId || previous.schoolId !== actor.schoolId || run.threadId !== previous.threadId ||
         previous._creationTime >= run._creationTime) throw new Error("AI run not found");
     requireCurrentExecution(run.executionId, args.executionId);
     requireCurrentExecution(previous.executionId, args.previousExecutionId);
     if (run.status !== "running" || !isTerminalRunStatus(previous.status)) throw new Error("This run attempt is no longer active.");
-    const cards = await ctx.db.query("spectraResultCards").withIndex("by_run", (q) => q.eq("runId", previous._id)).collect();
-    const undone = cards.find((card) => card.actions.some((action) => action.key === "undone") && row(card.provenance).undoneByRunId === run._id);
-    if (!undone) throw new Error("The previous run has no committed reversal.");
+    let summary: string;
+    if (run.threadId) {
+      const cards = await ctx.db.query("spectraResultCards").withIndex("by_run", (q) => q.eq("runId", previous._id)).collect();
+      const undone = cards.find((card) => card.actions.some((action) => action.key === "undone") && row(card.provenance).undoneByRunId === run._id);
+      if (!undone) throw new Error("The previous run has no committed reversal.");
+      summary = undone.summary ?? "Undone";
+    } else {
+      // Two steps of one assistant: they have no thread and no card, so their own rows remember it.
+      const stepOf = (runId: typeof run._id) => ctx.db.query("assistantEdits").withIndex("by_run", (q) => q.eq("runId", runId)).first();
+      const [step, before] = await Promise.all([stepOf(run._id), stepOf(previous._id)]);
+      if (!step || !before || step.grantId !== before.grantId || before.state !== "saved") throw new Error("AI run not found");
+      await Promise.all([step, before].map((each) => ctx.db.patch(each._id, { undone: true })));
+      summary = "Undone";
+    }
     const operations = await ctx.db.query("spectraOperations").withIndex("by_run", (q) => q.eq("runId", run._id)).collect();
     const existing = operations.find((operation) => operation.executionId === args.executionId && operation.type === "run.revert" && row(operation.input).runId === previous._id);
     if (existing) return { operationId: existing._id };
     const operationId = await ctx.db.insert("spectraOperations", {
       runId: run._id, executionId: args.executionId, actorType: "ai", type: "run.revert", status: "executed",
-      input: { runId: previous._id, executionId: args.previousExecutionId }, output: { summary: undone.summary },
+      input: { runId: previous._id, executionId: args.previousExecutionId }, output: { summary },
       affected: [{ type: "run", id: String(previous._id) }], requiresConfirmation: false, createdAt: Date.now(), executedAt: Date.now(),
     });
     return { operationId };
@@ -362,6 +400,32 @@ export const bringBackCalendarItem = mutation({
     if (!item || item.ownerAccountId !== actor.accountId || item.status !== "removed") return { restored: false };
     if (isTaskProjection(item)) return { restored: await restoreTaskWork(ctx, item) };
     await ctx.db.patch(item._id, { status: "active", revision: item.revision + 1, updatedAt: Date.now() });
+    return { restored: true };
+  },
+});
+
+export const putBackCopiedItem = mutation({
+  args: { itemId: v.id("calendarItems"), before: v.any() },
+  handler: async (ctx, args) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    const item = await ctx.db.get(args.itemId);
+    if (!item || item.ownerAccountId !== actor.accountId || !item.copiedFrom || item.status === "removed") return { restored: false };
+    const before = args.before as Partial<Doc<"calendarItems">>;
+    await ctx.db.patch(item._id, {
+      kind: before.kind ?? item.kind,
+      title: before.title ?? item.title,
+      notes: before.notes,
+      startAt: before.startAt,
+      endAt: before.endAt,
+      allDay: before.allDay ?? item.allDay,
+      timezone: before.timezone ?? item.timezone,
+      timePrecision: before.timePrecision ?? item.timePrecision,
+      status: before.status ?? item.status,
+      copiedFrom: before.copiedFrom,
+      revision: item.revision + 1,
+      updatedAt: Date.now(),
+    });
     return { restored: true };
   },
 });

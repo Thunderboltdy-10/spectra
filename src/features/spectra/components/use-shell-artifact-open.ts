@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSpectraArtifactForDeepLink, type SpectraArtifact } from "../data/api";
+import { prepareStudio } from "./artifact-studio-part";
 import { createLatestStudioLoad } from "./latest-studio-load";
 
 export type ShellArtifactOpen = {
@@ -53,6 +54,7 @@ export function useShellArtifactOpen(readArtifact = getSpectraArtifactForDeepLin
       return;
     }
     setLoadingId(artifactId);
+    void prepareStudio();
     let artifact: SpectraArtifact | null;
     try {
       artifact = await loader.load(artifactId);
@@ -73,6 +75,7 @@ export function useShellArtifactOpen(readArtifact = getSpectraArtifactForDeepLin
       requestedId.current = null;
       throw new Error("Artifact detail is unavailable.");
     }
+    void prepareStudio(artifact.blueprintKey);
     setPending({ artifact, historyMode, mode, preserveFollow });
   }, [loader]);
   return { pending, loadingId, open, cancel };

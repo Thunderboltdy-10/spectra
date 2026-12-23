@@ -52,6 +52,7 @@ const PAGES: readonly PageManifest[] = [
     sections: [
       { id: "places", title: "Places", purpose: "Folders and workspaces down the side." },
       { id: "contents", title: "Contents", purpose: "What is in the open place." },
+      { id: "in-progress", title: "In progress", purpose: "Works you are finishing. Each opens where you left it.", words: ["works", "continue", "projects"] },
       { id: "connected", title: "Connected", purpose: "Each computer and account with files, and its state." },
       { id: "source", title: "Source", purpose: "One connected source: its synced folders, what of it is here, and what is new there." },
       { id: "recent", title: "Recent", purpose: "What changed lately, across every place.", reveal: { kind: "tab", param: "view", value: "recent" }, words: ["latest", "last opened"] },
@@ -63,6 +64,10 @@ const PAGES: readonly PageManifest[] = [
       { command: "library.import", placement: "header", section: "contents", words: ["upload", "bring in", "add"] },
       { command: "work.create", placement: "header", section: "contents", words: ["new", "make", "create document"] },
       { command: "library.organize", placement: "object-menu", words: ["move", "rename", "new folder"] },
+      { command: "tray.manage", placement: "object-menu", words: ["pick", "tray", "gather", "side by side"] },
+      { command: "works.open", placement: "section", section: "in-progress", words: ["continue", "in progress", "resume"] },
+      { command: "works.manage", placement: "section", section: "in-progress", words: ["work", "project", "goal", "keep as work"] },
+      { command: "library.propose", placement: "section", section: "contents", words: ["suggested", "suggestion", "proposal", "accept", "decline", "tidy up"] },
       { command: "library.trash", placement: "object-menu", words: ["bin", "trash", "remove", "delete"] },
     ],
     objects: ["artifact", "folder", "synced-folder", "workspace", "trashed"],
@@ -453,7 +458,7 @@ const PAGES: readonly PageManifest[] = [
 export const APP_PAGES: readonly PageManifest[] = PAGES.map(withGuide);
 
 /** Routes only for building Spectra, never in the map. */
-export const DEVELOPMENT_ROUTES = ["/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks", "/dev/work"] as const;
+export const DEVELOPMENT_ROUTES = ["/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks"] as const;
 
 /**
  * One menu per object type (01, "Object menus"), shown on right-click, on a
@@ -468,16 +473,18 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
     items: [
       { id: "open", command: "navigation.open_work", label: "Open" },
       { id: "reveal", command: "navigation.open_work", label: "Show where it is" },
+      { id: "tray", command: "tray.manage", label: "Add to tray" },
       { id: "share", command: "sharing.change", label: "Share…" },
       { id: "rename", command: "library.organize", label: "Rename", shortcut: "F2" },
-      { id: "move", command: "library.organize", label: "Move to…", group: 1 },
-      { id: "also-show-in", command: "library.organize", label: "Also show in", group: 1 },
-      { id: "duplicate", command: "library.organize", label: "Duplicate to", group: 1 },
-      { id: "copy", command: "library.organize", label: "Make a copy", group: 1 },
-      { id: "export", command: "library.export", label: "Export…", group: 1 },
-      { id: "favorite", command: "library.pin", label: "Add to Favorites", group: 2 },
-      { id: "share-workspace", command: "sharing.change", label: "Share with this place", group: 2 },
-      { id: "delete", command: "library.trash", label: "Move to Trash", group: 3, danger: true },
+      { id: "move", command: "library.organize", label: "Move to…" },
+      { id: "add-to-work", command: "works.manage", label: "Add to a work", more: true },
+      { id: "favorite", command: "library.pin", label: "Add to Favorites", more: true },
+      { id: "also-show-in", command: "library.organize", label: "Also show in", more: true },
+      { id: "duplicate", command: "library.organize", label: "Duplicate to", more: true },
+      { id: "copy", command: "library.organize", label: "Make a copy", more: true },
+      { id: "export", command: "library.export", label: "Export…", more: true },
+      { id: "share-workspace", command: "sharing.change", label: "Share with this place", more: true },
+      { id: "delete", command: "library.trash", label: "Move to Trash", danger: true, group: 1 },
     ],
   },
   {
@@ -486,14 +493,15 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
     items: [
       { id: "open", command: "library.organize", label: "Open folder" },
       { id: "add", command: "library.import", label: "Add here" },
+      { id: "tray", command: "tray.manage", label: "Add to tray" },
       { id: "rename", command: "library.organize", label: "Rename", shortcut: "F2" },
-      { id: "move", command: "library.organize", label: "Move to…", group: 1 },
-      { id: "also-show-in", command: "library.organize", label: "Also show in", group: 1 },
-      { id: "duplicate", command: "library.organize", label: "Duplicate to", group: 1 },
-      { id: "colour", command: "library.organize", label: "Colour…", group: 2 },
-      { id: "make-workspace", command: "library.workspaces", label: "Make it a workspace", group: 2 },
-      { id: "favorite", command: "library.pin", label: "Add to Favorites", group: 2 },
-      { id: "delete", command: "library.trash", label: "Move to Trash", group: 3, danger: true },
+      { id: "move", command: "library.organize", label: "Move to…" },
+      { id: "favorite", command: "library.pin", label: "Add to Favorites", more: true },
+      { id: "colour", command: "library.organize", label: "Colour…", more: true },
+      { id: "also-show-in", command: "library.organize", label: "Also show in", more: true },
+      { id: "duplicate", command: "library.organize", label: "Duplicate to", more: true },
+      { id: "make-workspace", command: "library.workspaces", label: "Make it a workspace", more: true },
+      { id: "delete", command: "library.trash", label: "Move to Trash", danger: true, group: 1 },
     ],
   },
   {
@@ -502,15 +510,16 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
     items: [
       { id: "open", command: "library.organize", label: "Open folder" },
       { id: "add", command: "library.import", label: "Add here" },
-      { id: "sync-settings", command: "library.sync_policy", label: "Sync settings", group: 1 },
-      { id: "manage-source", command: "library.sync_policy", label: "Manage connection", group: 1 },
-      { id: "keep-in-spectra", command: "library.sync_policy", label: "Stop syncing, keep files", group: 1 },
-      { id: "rename", command: "library.organize", label: "Rename", group: 2, shortcut: "F2" },
-      { id: "move", command: "library.organize", label: "Move to…", group: 2 },
-      { id: "also-show-in", command: "library.organize", label: "Also show in", group: 2 },
-      { id: "colour", command: "library.organize", label: "Colour…", group: 2 },
-      { id: "favorite", command: "library.pin", label: "Add to Favorites", group: 2 },
-      { id: "delete", command: "library.trash", label: "Move to Trash", group: 3, danger: true },
+      { id: "tray", command: "tray.manage", label: "Add to tray" },
+      { id: "sync-settings", command: "library.sync_policy", label: "Sync settings" },
+      { id: "move", command: "library.organize", label: "Move to…" },
+      { id: "rename", command: "library.organize", label: "Rename", shortcut: "F2", more: true },
+      { id: "favorite", command: "library.pin", label: "Add to Favorites", more: true },
+      { id: "colour", command: "library.organize", label: "Colour…", more: true },
+      { id: "also-show-in", command: "library.organize", label: "Also show in", more: true },
+      { id: "manage-source", command: "library.sync_policy", label: "Manage connection", more: true },
+      { id: "keep-in-spectra", command: "library.sync_policy", label: "Stop syncing, keep files", more: true },
+      { id: "delete", command: "library.trash", label: "Move to Trash", danger: true, group: 1 },
     ],
   },
   {
@@ -518,10 +527,12 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
     title: "Workspace",
     items: [
       { id: "open", command: "navigation.open_workspace", label: "Open" },
+      { id: "tray", command: "tray.manage", label: "Add to tray" },
       { id: "rename", command: "library.workspaces", label: "Rename", shortcut: "F2" },
+      { id: "edit", command: "library.workspaces", label: "Edit…" },
       { id: "colour", command: "library.workspaces", label: "Colour…" },
-      { id: "favorite", command: "library.pin", label: "Add to Favorites", group: 1 },
-      { id: "delete", command: "library.trash", label: "Move to Trash", group: 2, danger: true },
+      { id: "favorite", command: "library.pin", label: "Add to Favorites" },
+      { id: "delete", command: "library.trash", label: "Move to Trash", danger: true, group: 1 },
     ],
   },
   {

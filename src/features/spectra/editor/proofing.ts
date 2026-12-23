@@ -6,7 +6,7 @@ import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/p
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { autocorrectChoices, ignoreWord } from "../writing/autocorrect-state";
 import type { ProofIssue, ProofKind } from "../writing/proofing/grammar";
-import type { ProofLanguage } from "../writing/proofing/language";
+import { detectLanguage, type ProofLanguage } from "../writing/proofing/language";
 import { onDictionaryLoaded, suggestWords } from "../writing/proofing/dictionaries";
 import { checkParagraph } from "../writing/proofing/check";
 
@@ -92,13 +92,33 @@ export type ProofingOptions = {
   onOpen?: (finding: ProofFinding & { offers: string[] }, at: { x: number; y: number }) => void;
 };
 
-function findAll(doc: ProseMirrorNode, options: ProofingOptions): { findings: ProofFinding[]; waiting: boolean } {
+/** How much of the writing is read to tell the document's own language. */
+const LANGUAGE_SAMPLE = 6_000;
+
+/** The language most of the document is in: what a line too short or too mixed to tell goes by. */
+function documentLanguage(doc: ProseMirrorNode, writers: ProofLanguage): ProofLanguage {
+  const sample = doc.textBetween(0, Math.min(doc.content.size, LANGUAGE_SAMPLE), "\n", " ");
+  return detectLanguage(sample, writers) ?? writers;
+}
+
+/**
+ * `drawn` is what is marked now. A paragraph whose word list is still arriving
+ * keeps its marks, and a word the caret is still in is left until it is
+ * finished, so nothing blinks while someone writes.
+ */
+export function findAll(
+  doc: ProseMirrorNode,
+  options: ProofingOptions,
+  drawn: readonly ProofFinding[] = [],
+  caret: number | null = null,
+): { findings: ProofFinding[]; waiting: boolean; held: boolean } {
   const findings: ProofFinding[] = [];
   let waiting = false;
-  if (!options.enabled()) return { findings, waiting };
+  let held = false;
+  if (!options.enabled()) return { findings, waiting, held };
   const documentId = options.documentId() ?? "unsaved";
   const ignored = ignoredIn(documentId);
-  const fallback = options.language();
+  const fallback = documentLanguage(doc, options.language());
   let paragraphs = 0;
   doc.descendants((node, pos) => {
     if (paragraphs > PARAGRAPHS_PER_PASS * 10) return false;
@@ -110,6 +130,8 @@ function findAll(doc: ProseMirrorNode, options: ProofingOptions): { findings: Pr
     const paragraph = checkParagraph(text, fallback, excludedRanges(node));
     if (!paragraph) {
       waiting = true;
+      const end = pos + node.nodeSize;
+      findings.push(...drawn.filter((finding) => finding.from > pos && finding.to < end));
       return false;
     }
     const blockKey = typeof node.attrs.id === "string" && node.attrs.id ? node.attrs.id : hash(text);
@@ -119,11 +141,17 @@ function findAll(doc: ProseMirrorNode, options: ProofingOptions): { findings: Pr
       if (word && (ignored.has(`word:${word.toLowerCase()}`) || autocorrectChoices().ignored.has(word.toLowerCase()))) continue;
       const key = `${issue.rule}:${found}:${blockKey}:${issue.from}`;
       if (ignored.has(key) || ignored.has(`${issue.rule}:${found}`)) continue;
+      const from = pos + 1 + issue.from;
+      const to = pos + 1 + issue.to;
+      if (word && caret !== null && caret >= from && caret <= to && !drawn.some((mark) => mark.from === from && mark.to === to && mark.word === word)) {
+        held = true;
+        continue;
+      }
       findings.push({ ...issue, from: pos + 1 + issue.from, to: pos + 1 + issue.to, language: paragraph.language, key, ...(word ? { word } : {}) });
     }
     return false;
   });
-  return { findings, waiting };
+  return { findings, waiting, held };
 }
 
 function decorate(doc: ProseMirrorNode, findings: readonly ProofFinding[]) {
@@ -148,11 +176,17 @@ export const Proofing = Extension.create<ProofingOptions>({
     const options = this.options;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let viewRef: EditorView | null = null;
+    /** Whether a word was left because the caret is in it. */
+    let held = false;
     const run = () => {
       timer = undefined;
       const view = viewRef;
       if (!view || view.isDestroyed) return;
-      const { findings } = findAll(view.state.doc, options);
+      const { selection } = view.state;
+      const caret = view.hasFocus() && selection.empty ? selection.from : null;
+      const found = findAll(view.state.doc, options, proofingKey.getState(view.state)?.findings, caret);
+      const { findings } = found;
+      held = found.held;
       view.dispatch(view.state.tr.setMeta(proofingKey, { findings }).setMeta("addToHistory", false));
     };
     const later = (wait = WAIT_MS) => {
@@ -200,7 +234,7 @@ export const Proofing = Extension.create<ProofingOptions>({
           window.addEventListener(PROOFING_REFRESH, refresh);
           return {
             update: (current, previous) => {
-              if (!current.state.doc.eq(previous.doc)) later();
+              if (!current.state.doc.eq(previous.doc) || (held && !current.state.selection.eq(previous.selection))) later();
             },
             destroy: () => {
               stop();

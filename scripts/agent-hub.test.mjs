@@ -176,6 +176,22 @@ describe("agent hub", () => {
     expect(await refused(connect(`${url}/server?provider=store`, browserTicket))).toBe(401);
   });
 
+  it("lets Spectra inside an assistant in by its ticket, for as long as that ticket lasts", async () => {
+    const { url } = await hub({ browserOrigins: ["https://app.spectra.test"] });
+    const control = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
+    await once(control, "open");
+    const ticket = await signAgentHubTicket({ sub: "acct", exp: Date.now() + 400, use: "browser", view: true }, serverKey);
+    const path = `${url}/browser?provider=rooms&store=store-1`;
+    const asked = nextOpen(control, "rooms");
+    const view = connect(path, ticket, { Origin: "https://view.assistant.example" });
+    await once(view, "open");
+    const pipe = connect(`${url}/pipe?sid=${(await asked).open}`);
+    await once(pipe, "open");
+    expect(await closed(view)).toBe(1012);
+    expect(await refused(connect(path, ticket))).toBe(403);
+    expect(await refused(connect(`${url}/server?provider=rooms`, await signAgentHubTicket({ sub: "acct", exp: soon(), use: "browser", view: true }, serverKey)))).toBe(401);
+  });
+
   it("leaves every other upgrade to the rooms", async () => {
     const { port, roomUpgrades } = await hub();
     const room = connect(`ws://127.0.0.1:${port}/some-room`);

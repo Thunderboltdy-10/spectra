@@ -35,6 +35,7 @@ vi.mock("../data/use-kept-query", () => ({ useQuery: (ref: Parameters<typeof get
   getFunctionName(ref) === "managebac:onboardingStatus" ? { phase: remote.state.phase } : { kinds: [] },
 }));
 vi.mock("../hooks/use-spectra-router", () => ({ useSpectraRouter: () => ({ push: vi.fn() }) }));
+vi.mock("../connections/assistant-connection", () => ({ HOSTS: [{ name: "ChatGPT", after: [] }, { name: "Claude", after: [] }], useAssistantAddress: () => "https://spectra.test/mcp", useAssistantGrants: () => () => [], AssistantSteps: () => <p>Its steps</p> }));
 vi.mock("../bridge/availability", () => ({ useBridgeAvailability: () => "not-installed", SAFARI_BRIDGE_REASON: "" }));
 vi.mock("../devices/this-mac", () => ({ sealedBrowser: () => false }));
 vi.mock("../onboarding/bridge-flow", () => ({ BridgeFlow: () => null }));
@@ -48,6 +49,7 @@ vi.mock("../devices/pairing", () => {
 vi.mock("../devices/bridge-install-steps", () => ({ BridgeInstallSteps: () => null }));
 vi.mock("../devices/pairing-panel", () => ({ PairingPanel: () => null }));
 vi.mock("../devices/work-home-choice", () => ({ WorkHomeChoice: () => null }));
+vi.mock("../profile/passport-import", () => ({ PassportImport: ({ only }: { only: string }) => <p>Import from {only}</p>, useBrought: () => () => null }));
 vi.mock("../ai/provider-setup", () => ({ SubscriptionSetup: () => null }));
 vi.mock("../ai/use-agent-runtime", () => ({ useAgentRuntime: () => ({ status: null }) }));
 vi.mock("../island/phone-rest", () => ({ useIslandShowcase: () => {} }));
@@ -197,6 +199,26 @@ it("moves past Spectra for desktop with Later and stays there after acknowledgem
   view.unmount();
   render(<SetupMount />);
   await screen.findByRole("heading", tryIt);
+});
+
+it("shows every way their AI and Spectra work together, and takes their plan straight to the desktop app", async () => {
+  remote.state.layers[0].values.integrations.setupStep = "assistants";
+  render(<SetupMount />);
+  await screen.findByRole("heading", { name: "Do you already use an AI?" });
+  // Another AI can only hand over what it knows.
+  fireEvent.click(screen.getByRole("button", { name: /Another AI/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Bring over what it knows about you/ }));
+  expect(screen.getByText("Import from Other")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /plan in Spectra/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Claude/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Open Spectra in Claude/ }));
+  expect(screen.getByText("Its steps")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Use your Claude plan in Spectra/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Set up Spectra for desktop" }));
+  await screen.findByRole("heading", { name: "Put Spectra for desktop on this computer" });
+  // The rest of Setup still follows it.
+  fireEvent.click(screen.getByRole("button", { name: "Later" }));
+  await screen.findByRole("heading", { name: "Choose this year's classes" });
 });
 
 it("finishes from any screen with Finish later", async () => {

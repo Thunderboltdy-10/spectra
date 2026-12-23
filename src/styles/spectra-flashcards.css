@@ -393,29 +393,34 @@ button.occlusion-empty:hover {
   font-weight: 500;
 }
 
-/* In the side panel the cards stack, front above back, the turn-over on the seam. */
-[data-studio-mode="split"] .card-sheet-head {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 14px;
+/* Where the editor is narrow (a side panel, a tile), the cards stack: front above back, the turn-over on the seam. */
+.spectra-deck-card-editor {
+  container: deck-editor / inline-size;
 }
-[data-studio-mode="split"] .index-card-pair {
-  grid-template-areas: "front" "turn" "back";
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-}
-[data-studio-mode="split"] .index-card {
-  min-height: 176px;
-}
-[data-studio-mode="split"] .index-card-swap,
-[data-studio-mode="split"] .index-card-gap {
-  z-index: 1;
-  margin: -12px 0;
-}
-[data-studio-mode="split"] .index-card-gap {
-  height: 24px;
-}
-[data-studio-mode="split"] .occlusion-labels {
-  grid-template-columns: minmax(0, 1fr);
+@container deck-editor (max-width: 600px) {
+  .card-sheet-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 14px;
+  }
+  .index-card-pair {
+    grid-template-areas: "front" "turn" "back";
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .index-card {
+    min-height: 176px;
+  }
+  .index-card-swap,
+  .index-card-gap {
+    z-index: 1;
+    margin: -12px 0;
+  }
+  .index-card-gap {
+    height: 24px;
+  }
+  .occlusion-labels {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* The studio's generic field skin does not reach the card's own lines. */

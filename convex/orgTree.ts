@@ -7,6 +7,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   normalizeArtifactId,
+  requireArtifactAuthority,
   requireArtifactCapability,
   requireSpectraActor,
   requireWorkspaceCapability,
@@ -50,6 +51,7 @@ import { workspaceTypeCounts } from "./orgNodeTallies";
 import { enqueueStructureRequest } from "./bridgeStructure";
 import { diskPlaceOf, folderCreated, folderMoved, folderRenamed, folderRestored, folderTrashed } from "./bridgeFolders";
 import { treePagination } from "./orgTreePagination";
+import { suggestFolderName } from "../shared/folder-name";
 
 /**
  * The tree's public surface. Reads are account-scoped; every write validates
@@ -714,6 +716,22 @@ export const recentWorks = query({
   },
 });
 
+/** The path each named work is filed at, as an assistant reads it; what isn't in this Library is left out. */
+export const pathsForWorks = query({
+  args: { ids: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const paths: Record<string, string> = {};
+    for (const id of new Set(args.ids.slice(0, 60))) {
+      const workId = ctx.db.normalizeId("spectraArtifacts", id);
+      const node = workId ? await findPrimaryNode(ctx, actor.accountId, "work", workId) : null;
+      const path = node ? (await breadcrumbNodes(ctx, node)).map((parent) => parent.name).join(" / ") : "";
+      if (path) paths[id] = path;
+    }
+    return paths;
+  },
+});
+
 /** The Library row that places each named work; ids that are not works are left out. */
 export const rowsForWorks = query({
   args: { ids: v.array(v.string()) },
@@ -726,6 +744,79 @@ export const rowsForWorks = query({
       if (node) rows[id] = node._id;
     }
     return rows;
+  },
+});
+
+/**
+ * What the tray holds, as Library rows. Each thing is found at the row it was
+ * picked at, or else where it lives; `gone` says it is in the Trash. Something
+ * the person can open but never filed has no row.
+ */
+export const rowsForTray = query({
+  args: {
+    items: v.array(
+      v.object({
+        key: v.string(),
+        kind: v.union(v.literal("artifact"), v.literal("thread"), v.literal("folder"), v.literal("workspace")),
+        id: v.string(),
+        nodeId: v.optional(v.string()),
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const own = async (id: string | undefined) => {
+      const nodeId = id ? ctx.db.normalizeId("orgNodes", id) : null;
+      const node = nodeId ? await ctx.db.get(nodeId) : null;
+      return node?.accountId === actor.accountId ? node : null;
+    };
+    const found = await Promise.all(
+      args.items.slice(0, 200).map(async (item) => {
+        const picked = await own(item.nodeId);
+        if (picked && picked.deletedAt === undefined) return { key: item.key, node: picked };
+        const home =
+          item.kind === "artifact" || item.kind === "thread"
+            ? await findPrimaryNode(ctx, actor.accountId, item.kind === "artifact" ? "work" : "thread", item.id)
+            : await own(item.id);
+        return { key: item.key, node: home ?? picked };
+      }),
+    );
+    const live = found.flatMap((row) => (row.node && row.node.deletedAt === undefined ? [{ key: row.key, node: row.node }] : []));
+    const views = await hydrateNodes(ctx, live.map((row) => row.node), { withChildCounts: true, withSource: true, accountId: actor.accountId });
+    const parents = new Map(
+      await Promise.all(
+        [...new Set(live.flatMap((row) => (row.node.parentId ? [row.node.parentId] : [])))].map(async (id) => [id, (await ctx.db.get(id))?.name] as const),
+      ),
+    );
+    return {
+      rows: live.map((row, index) => ({ key: row.key, node: views[index]!, place: row.node.parentId ? parents.get(row.node.parentId) : undefined })),
+      gone: found.flatMap((row) => (row.node?.deletedAt !== undefined ? [row.key] : [])),
+    };
+  },
+});
+
+/** What Library rows, artifacts and threads named by id are to the tray, for Spectra putting them there. What the person can't open is left out. */
+export const trayItems = query({
+  args: { ids: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const rows = await Promise.all(
+      [...new Set(args.ids)].slice(0, 100).map(async (id) => {
+        const nodeId = ctx.db.normalizeId("orgNodes", id);
+        const artifactId = ctx.db.normalizeId("spectraArtifacts", id);
+        const named = nodeId ? await ctx.db.get(nodeId) : null;
+        const node = named ?? (await findPrimaryNode(ctx, actor.accountId, artifactId ? "work" : "thread", id));
+        if (node?.accountId === actor.accountId && node.deletedAt === undefined) {
+          const [view] = await hydrateNodes(ctx, [node], { withSource: true, accountId: actor.accountId });
+          return view ? { id, node: view } : null;
+        }
+        const access = artifactId ? await requireArtifactAuthority(ctx, artifactId).catch(() => null) : null;
+        if (!artifactId || access?.artifact.status !== "active") return null;
+        const summary = await artifactSummaryFor(ctx, artifactId);
+        return { id, artifact: { id: artifactId, title: String(summary?.projection?.title ?? "Untitled"), type: access.artifact.blueprintKey } };
+      }),
+    );
+    return rows.flatMap((row) => (row ? [row] : []));
   },
 });
 
@@ -795,6 +886,19 @@ export const seenReturned = mutation({
   },
 });
 
+/** A new folder of the caller's own, on their computer too where it sits in a synced folder. */
+export async function makeOwnFolder(ctx: MutationCtx, name: string, parentId: Id<"orgNodes"> | null) {
+  const actor = await requireSpectraActor(ctx);
+  const node = await createFolderNode(ctx, {
+    accountId: actor.accountId,
+    schoolId: actor.schoolId ?? undefined,
+    name,
+    parentId,
+  });
+  await folderCreated(ctx, actor.accountId, node);
+  return node;
+}
+
 export const createFolder = mutation({
   args: {
     name: v.string(),
@@ -804,30 +908,29 @@ export const createFolder = mutation({
     const actor = await requireSpectraActor(ctx);
     const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
     requireResolvedParent(args.parentId, parentId);
-    const node = await createFolderNode(ctx, {
-      accountId: actor.accountId,
-      schoolId: actor.schoolId ?? undefined,
-      name: args.name,
-      parentId,
-    });
-    await folderCreated(ctx, actor.accountId, node);
+    const node = await makeOwnFolder(ctx, args.name, parentId);
     return { nodeId: node._id, name: node.name, parentId: node.parentId };
   },
 });
+
+/** Renames one of the caller's own items, with its file or folder on their computer. */
+export async function renameOwnNode(ctx: MutationCtx, accountId: Id<"accounts">, nodeId: Id<"orgNodes">, name: string) {
+  const renamed = await renameNode(ctx, await requireOwnNode(ctx, nodeId, accountId), name);
+  if (renamed.kind === "folder") await folderRenamed(ctx, accountId, renamed);
+  if (renamed.kind === "work" && renamed.sourceId) {
+    const replica = (await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", ctx.db.normalizeId("spectraArtifacts", renamed.sourceId!)!).eq("kind", "local")).take(1))[0];
+    const target = replica?.relativePath ? mirroredReplicaPath(replica.relativePath, renamed.name) : null;
+    if (replica?.relativePath && target)
+      await enqueueStructureRequest(ctx, accountId, ctx.db.normalizeId("spectraArtifacts", renamed.sourceId!)!, "rename", replica.relativePath, target, renamed._id);
+  }
+  return renamed;
+}
 
 export const rename = mutation({
   args: { nodeId: v.id("orgNodes"), name: v.string() },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const node = await requireOwnNode(ctx, args.nodeId, actor.accountId);
-    const renamed = await renameNode(ctx, node, args.name);
-    if (renamed.kind === "folder") await folderRenamed(ctx, actor.accountId, renamed);
-    if (renamed.kind === "work" && renamed.sourceId) {
-      const replica = (await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", ctx.db.normalizeId("spectraArtifacts", renamed.sourceId!)!).eq("kind", "local")).take(1))[0];
-      const target = replica?.relativePath ? mirroredReplicaPath(replica.relativePath, renamed.name) : null;
-      if (replica?.relativePath && target)
-        await enqueueStructureRequest(ctx, actor.accountId, ctx.db.normalizeId("spectraArtifacts", renamed.sourceId!)!, "rename", replica.relativePath, target, renamed._id);
-    }
+    const renamed = await renameOwnNode(ctx, actor.accountId, args.nodeId, args.name);
     return { nodeId: renamed._id, name: renamed.name };
   },
 });
@@ -866,6 +969,54 @@ export const setColor = mutation({
   },
 });
 
+/** Moves the caller's own items into one place, on their computer too where both sit in one synced folder. */
+export async function moveOwnNodes(
+  ctx: MutationCtx,
+  accountId: Id<"accounts">,
+  args: {
+    nodeIds: Id<"orgNodes">[];
+    parentId: Id<"orgNodes"> | null;
+    beforeSiblingId?: Id<"orgNodes"> | null;
+    afterSiblingId?: Id<"orgNodes"> | null;
+  },
+) {
+  const moved: Id<"orgNodes">[] = [];
+  // Where each one stood, for the caller's Undo.
+  const previous: Array<{ nodeId: Id<"orgNodes">; parentId: Id<"orgNodes"> | null }> = [];
+  /* Multi-select keeps the order the caller listed: each node lands after the
+     previous one, so a dragged block stays a block. */
+  let afterSiblingId = args.afterSiblingId ?? null;
+  for (const nodeId of args.nodeIds) {
+    const node = await requireOwnNode(ctx, nodeId, accountId);
+    previous.push({ nodeId: node._id, parentId: node.parentId ?? null });
+    const result = await moveNode(ctx, node, {
+      parentId: args.parentId,
+      beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
+      afterSiblingId,
+    });
+    moved.push(result._id);
+    if (result.kind === "folder") await folderMoved(ctx, accountId, result);
+    if (result.kind === "work" && result.sourceId) {
+      const workId = ctx.db.normalizeId("spectraArtifacts", result.sourceId);
+      const replica = workId ? (await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local")).take(1))[0] : null;
+      /* Moved into another folder of the same synced folder, the file moves
+         there on disk too. Moved anywhere else, it stays where it is on disk
+         and keeps syncing (the answer to "Move it out?"); only a name that
+         differs from the file's is mirrored. */
+      const into = replica?.mountId && result.parentId ? await diskPlaceOf(ctx, accountId, (await ctx.db.get(result.parentId))!) : null;
+      const fileName = replica?.relativePath ? replica.relativePath.split("/").pop()! : null;
+      const sameFolder = into && replica?.mountId === into.mount._id && fileName;
+      const placed = sameFolder ? (into.path ? `${into.path}/${fileName}` : fileName) : null;
+      const named = placed ? (mirroredReplicaPath(placed, result.name) ?? placed) : replica?.relativePath ? mirroredReplicaPath(replica.relativePath, result.name) : null;
+      const target = named && named !== replica?.relativePath ? named : null;
+      if (workId && replica?.relativePath && target)
+        await enqueueStructureRequest(ctx, accountId, workId, "move", replica.relativePath, target, result._id);
+    }
+    afterSiblingId = result._id;
+  }
+  return { moved, previous };
+}
+
 export const move = mutation({
   args: {
     nodeIds: v.array(v.id("orgNodes")),
@@ -880,41 +1031,66 @@ export const move = mutation({
       throw new Error("Move at most 200 items at a time.");
     const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
     requireResolvedParent(args.parentId, parentId);
-    const moved: Id<"orgNodes">[] = [];
-    // Where each one stood, for the caller's Undo.
-    const previous: Array<{ nodeId: Id<"orgNodes">; parentId: Id<"orgNodes"> | null }> = [];
-    /* Multi-select keeps the order the caller listed: each node lands after the
-       previous one, so a dragged block stays a block. */
-    let afterSiblingId = args.afterSiblingId ?? null;
-    for (const nodeId of args.nodeIds) {
-      const node = await requireOwnNode(ctx, nodeId, actor.accountId);
-      previous.push({ nodeId: node._id, parentId: node.parentId ?? null });
-      const result = await moveNode(ctx, node, {
-        parentId,
-        beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
-        afterSiblingId,
-      });
-      moved.push(result._id);
-      if (result.kind === "folder") await folderMoved(ctx, actor.accountId, result);
-      if (result.kind === "work" && result.sourceId) {
-        const workId = ctx.db.normalizeId("spectraArtifacts", result.sourceId);
-        const replica = workId ? (await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local")).take(1))[0] : null;
-        /* Moved into another folder of the same synced folder, the file moves
-           there on disk too. Moved anywhere else, it stays where it is on disk
-           and keeps syncing (the answer to "Move it out?"); only a name that
-           differs from the file's is mirrored. */
-        const into = replica?.mountId && result.parentId ? await diskPlaceOf(ctx, actor.accountId, (await ctx.db.get(result.parentId))!) : null;
-        const fileName = replica?.relativePath ? replica.relativePath.split("/").pop()! : null;
-        const sameFolder = into && replica?.mountId === into.mount._id && fileName;
-        const placed = sameFolder ? (into.path ? `${into.path}/${fileName}` : fileName) : null;
-        const named = placed ? (mirroredReplicaPath(placed, result.name) ?? placed) : replica?.relativePath ? mirroredReplicaPath(replica.relativePath, result.name) : null;
-        const target = named && named !== replica?.relativePath ? named : null;
-        if (workId && replica?.relativePath && target)
-          await enqueueStructureRequest(ctx, actor.accountId, workId, "move", replica.relativePath, target, result._id);
-      }
-      afterSiblingId = result._id;
-    }
+    const { moved, previous } = await moveOwnNodes(ctx, actor.accountId, { ...args, parentId });
     return { moved, parentId, previous };
+  },
+});
+
+/**
+ * Puts things together in a new folder: one card dropped on another, or
+ * everything picked. The folder goes where the first of them lives, and is
+ * named after what they share until someone names it.
+ */
+export const folderOf = mutation({
+  args: { nodeIds: v.array(v.id("orgNodes")), name: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const nodeIds = [...new Set(args.nodeIds)];
+    if (!nodeIds.length) throw new Error("Choose something to put in the folder.");
+    if (nodeIds.length > 200) throw new Error("Put at most 200 items in a folder at a time.");
+    const nodes: OrgNode[] = [];
+    for (const nodeId of nodeIds) nodes.push(await requireOwnNode(ctx, nodeId, actor.accountId));
+    if (nodes.some((node) => node.kind === "workspace")) throw new Error("A workspace can't go in a folder.");
+    const folder = await createFolderNode(ctx, {
+      accountId: actor.accountId,
+      schoolId: actor.schoolId ?? undefined,
+      name: args.name?.trim() || suggestFolderName(nodes.map((node) => node.name)),
+      parentId: nodes[0]!.parentId ?? null,
+    });
+    await folderCreated(ctx, actor.accountId, folder);
+    const { previous } = await moveOwnNodes(ctx, actor.accountId, { nodeIds, parentId: folder._id });
+    return { nodeId: folder._id, name: folder.name, parentId: folder.parentId ?? null, previous };
+  },
+});
+
+/** Takes away a folder made for something that was undone, unless something is in it by now. */
+export async function removeEmptyFolder(ctx: MutationCtx, accountId: Id<"accounts">, folder: OrgNode) {
+  if (folder.deletedAt !== undefined || (await listChildNodes(ctx, accountId, folder._id)).some((row) => row.deletedAt === undefined)) return false;
+  const onDisk = Boolean(folder.bridgeFolder);
+  await trashNode(ctx, folder);
+  await folderTrashed(ctx, accountId, folder);
+  // One made on a computer waits in the Trash, so taking it off the disk can finish.
+  if (!onDisk) await purgeTrashedNodes(ctx, [(await ctx.db.get(folder._id))!]);
+  return true;
+}
+
+/** Undo of `folderOf`: everything goes back where it stood, and the folder goes unless something else is in it by now. */
+export const undoFolderOf = mutation({
+  args: {
+    folderId: v.id("orgNodes"),
+    previous: v.array(v.object({ nodeId: v.id("orgNodes"), parentId: v.union(v.id("orgNodes"), v.null()) })),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const folder = await requireOwnNode(ctx, args.folderId, actor.accountId);
+    if (folder.kind !== "folder") throw new Error("That is not a folder.");
+    for (const { nodeId, parentId } of args.previous.slice(0, 200)) {
+      const node = await ctx.db.get(nodeId);
+      // Moved or thrown away since: it stays where the person put it.
+      if (!node || node.accountId !== actor.accountId || node.deletedAt !== undefined || node.parentId !== folder._id) continue;
+      await moveOwnNodes(ctx, actor.accountId, { nodeIds: [nodeId], parentId });
+    }
+    return { removed: await removeEmptyFolder(ctx, actor.accountId, (await ctx.db.get(folder._id))!) };
   },
 });
 
@@ -1246,7 +1422,9 @@ export const ensureAccountRoots = mutation({
   },
 });
 
-/** How many works and threads each workspace holds, however deep they sit in its folders. */
+const NOT_ARTIFACTS = new Set(["thread", "link", "planner_task"]);
+
+/** How many artifacts of each kind, and threads, each workspace holds, however deep they sit in its folders. */
 export const workspaceTallies = query({
   args: { workspaceIds: v.array(v.string()) },
   handler: async (ctx, args) => {
@@ -1262,9 +1440,10 @@ export const workspaceTallies = query({
         const links = counts.get("link") ?? 0;
         // Tasks are counted on their own: a class with forty deadlines is not forty artifacts.
         const tasks = counts.get("planner_task") ?? 0;
-        return [id, { artifacts: Math.max(0, all - threads - links - tasks), tasks, threads }];
+        const kinds = Object.fromEntries([...counts].filter(([key, count]) => count > 0 && !NOT_ARTIFACTS.has(key)));
+        return [id, { artifacts: Math.max(0, all - threads - links - tasks), tasks, threads, kinds }];
       }),
-    ) as Record<string, { artifacts: number; tasks: number; threads: number }>;
+    ) as Record<string, { artifacts: number; tasks: number; threads: number; kinds: Record<string, number> }>;
   },
 });
 

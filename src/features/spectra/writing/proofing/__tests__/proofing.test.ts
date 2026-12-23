@@ -18,6 +18,16 @@ describe("detectLanguage", () => {
     expect(detectLanguage("Die Ergebnisse des Experiments zeigen, dass die Geschwindigkeit mit der Temperatur steigt.")).toBe("de");
   });
 
+  it("tells the close ones apart by the words only they use", () => {
+    expect(detectLanguage("La casa de mi abuela está cerca de la playa y me gusta ir en verano.")).toBe("es");
+    expect(detectLanguage("La célula es la unidad de los seres vivos.", "en")).toBe("es");
+    expect(detectLanguage("La maison de ma grand-mère est près de la plage et j'aime y aller en été.")).toBe("fr");
+    expect(detectLanguage("La casa di mia nonna è vicino alla spiaggia e mi piace andarci in estate.")).toBe("it");
+    expect(detectLanguage("A casa da minha avó fica perto da praia e eu gosto de ir lá no verão.")).toBe("pt");
+    expect(detectLanguage("La casa de la meva àvia és a prop de la platja però no hi vaig molt.")).toBe("ca");
+    expect(detectLanguage("Photosynthesis converts light energy into chemical energy stored in glucose.")).toBe("en");
+  });
+
   it("says nothing for a line too short to tell", () => {
     expect(detectLanguage("Photosynthesis")).toBeNull();
   });
@@ -89,6 +99,13 @@ describe("checkParagraph, on what students write", () => {
   takeDictionary("fr", readSpellingList("fr"));
   const flagged = (text: string, fallback: Parameters<typeof checkParagraph>[1] = "en") =>
     (checkParagraph(text, fallback)?.findings ?? []).map((finding) => `${finding.rule}:${text.slice(finding.from, finding.to)}`);
+
+  it("leaves units, labels and symbols alone, and reads a short English line as English", () => {
+    for (const text of ["rad", "rad/s", "m/s", "m/s²", "arc length", "m is the mass of the car.", "Car on flat road", "3. Worked example — car turning"]) expect(flagged(text)).toEqual([]);
+    expect(flagged("the car turns left at the road.")).toEqual(["sentence-capital:the"]);
+    expect(checkParagraph("Le chat est dans la maison", "en")?.language).toBe("fr");
+    expect(checkParagraph("El perro come en casa", "en")?.language).toBe("es");
+  });
 
   it("leaves correct school writing alone in all three languages", () => {
     expect(flagged("Shakespeare's Macbeth explores ambition. The membrane is folded into cristae, which increase the surface area. I haven't finished because the maths exam can't wait, and it won't be a long-term problem.")).toEqual([]);

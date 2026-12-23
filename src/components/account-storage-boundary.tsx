@@ -9,7 +9,7 @@ import {
 import { useAuth } from "@clerk/nextjs";
 import { useConvexAuth } from "convex/react";
 import { useAccountSession } from "@/features/spectra/data/shared-queries";
-import { bindAccountStorageScope, retireAccountStorageRequests } from "@/lib/account-storage";
+import { accountScopeOf, bindAccountStorageScope, keptAccountScope, retireAccountStorageRequests } from "@/lib/account-storage";
 
 const AccountStorageReady = createContext(true);
 export function useAccountStorageReady() {
@@ -27,11 +27,7 @@ export function AccountStorageBoundary({ children }: { children: ReactNode }) {
     : null;
   const scope =
     isLoaded && (!userId || (isAuthenticated && account !== undefined))
-      ? JSON.stringify([
-          process.env.NEXT_PUBLIC_CONVEX_URL,
-          userId ?? null,
-          account?.accountId ?? null,
-        ])
+      ? accountScopeOf(userId ?? null, account?.accountId ?? null)
       : null;
   const [prepared, setPrepared] = useState<{
     owner: string;
@@ -39,10 +35,15 @@ export function AccountStorageBoundary({ children }: { children: ReactNode }) {
   } | null>(null);
   useLayoutEffect(() => () => retireAccountStorageRequests(), [owner]);
   useLayoutEffect(() => {
-    if (scope === null || owner === null) return;
-    bindAccountStorageScope(scope);
-    setPrepared({ owner, scope });
-  }, [owner, scope]);
+    if (owner === null) return;
+    /* The same sign-in opened the same account here last time: its pages are
+       drawn at once, and the server's answer, half a second later, only
+       confirms it. Another answer clears what was kept and starts again. */
+    const known = scope ?? (userId ? keptAccountScope(userId) : null);
+    if (known === null) return;
+    bindAccountStorageScope(known);
+    setPrepared((now) => (now?.owner === owner && now.scope === known ? now : { owner, scope: known }));
+  }, [owner, scope, userId]);
   // Token refresh can temporarily suspend the backend identity query. Keep
   // the prepared shell only while Clerk and the deployment identify its owner.
   return (

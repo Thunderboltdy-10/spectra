@@ -9,6 +9,8 @@ import { compareOrderKeys } from "./order-key";
  */
 
 export type SortKey = "name" | "updated" | "type";
+/** The list's order: the sections Cards has, their own arrangement, or one column. */
+export type ListOrder = "sections" | "manual" | SortKey;
 export type SortDirection = "asc" | "desc";
 /** `"all"`, or one `orgNodes.typeKey` — the one vocabulary every view shares. */
 export type TypeFilter = "all" | string;
@@ -56,25 +58,6 @@ export function pickIntent(
 ): ClickIntent {
   const intent = clickIntent(event);
   return picking && intent === "replace" ? "toggle" : intent;
-}
-
-/**
- * A Shift pick in the rail runs in the order the rail shows its folders, from
- * the last one touched to this one. With nothing to run from, it adds just
- * this one.
- */
-export function pickRailRange(
-  selection: RowSelection,
-  order: readonly string[],
-  nodeId: string,
-): RowSelection {
-  const from = selection.anchorId ? order.indexOf(selection.anchorId) : -1;
-  const to = order.indexOf(nodeId);
-  if (from < 0 || to < 0) return selectRow(selection, [], nodeId, "toggle");
-  const [low, high] = from <= to ? [from, to] : [to, from];
-  const ids = new Set(selection.ids);
-  for (const id of order.slice(low, high + 1)) ids.add(id);
-  return { ids, anchorId: selection.anchorId, cursorId: nodeId };
 }
 
 export function opensOnPlainClick(
@@ -129,20 +112,6 @@ export function selectAll(rows: readonly TreeNode[]): RowSelection {
   };
 }
 
-/** Work/thread source ids in a row selection — what Group as tiles consumes. */
-export function selectedWorkSourceIds(
-  selection: RowSelection,
-  rows: readonly TreeNode[],
-): string[] {
-  return rows.flatMap((row) =>
-    selection.ids.has(row.nodeId) &&
-    row.sourceId &&
-    (row.kind === "work" || row.kind === "thread")
-      ? [row.sourceId]
-      : [],
-  );
-}
-
 /** The open studio is presentation state, not part of the organizer picker. */
 export function isOpenWorkNode(
   node: Pick<TreeNode, "kind" | "sourceId">,
@@ -183,6 +152,7 @@ export type KeyAction =
   | { type: "trash"; nodeIds: string[] }
   | { type: "selectAll" }
   | { type: "clear" }
+  | { type: "pick"; nodeId: string }
   | null;
 
 /**
@@ -255,6 +225,7 @@ export function resolveKey(
   if (key === "a" && (modifiers.metaKey || modifiers.ctrlKey))
     return { type: "selectAll" };
   if (key === "Escape") return { type: "clear" };
+  if (key === " ") return cursor ? { type: "pick", nodeId: cursor.nodeId } : null;
   return null;
 }
 
@@ -392,9 +363,9 @@ export function windowRange(
   };
 }
 
-/** Search retrieval is broad; this label compares the complete displayed title. */
-export function titleSearchMatch(title: string, query: string) {
-  const normalize = (value: string) =>
-    value.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-  return normalize(title) === normalize(query) ? "Exact title match" : "Partial match";
+/** Search retrieval is broad: a name without everything that was typed says so. One that has it needs no label. */
+export function titleSearchMatch(title: string, query: string): "Partial match" | undefined {
+  const words = (value: string) => value.normalize("NFKC").trim().toLowerCase().split(/\s+/);
+  const name = words(title).join(" ");
+  return words(query).every((word) => name.includes(word)) ? undefined : "Partial match";
 }

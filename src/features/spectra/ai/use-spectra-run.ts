@@ -32,6 +32,8 @@ import {
 } from "../collaboration/ai-ui-events";
 import { publishArtifactAiActivity } from "../collaboration/artifact-ai-activity";
 import { useSpectraPreferences } from "../settings/preference-store";
+import { useTray } from "../tray/tray-store";
+import { useOpenWork } from "../work-units/open-work";
 import { spectraBus } from "../events";
 import { getRunTabs, isActiveRunStatus, refreshRunTabs } from "../island/run-tabs";
 import { isRetryableRunStatus } from "./run-lifecycle";
@@ -1534,6 +1536,8 @@ export function useSpectraRun({
           );
           settleBegin(false);
         }, RUN_BEGIN_TIMEOUT_MS + (sent.length ? FILES_BEGIN_MS : 0));
+        const gathered = useTray.getState().items.slice(0, 12);
+        const work = useOpenWork.getState().front;
         void consume(
           {
             action: "run",
@@ -1560,6 +1564,8 @@ export function useSpectraRun({
             ...(open?.length ? { open } : {}),
             ...(selection?.text.trim() ? { selection } : {}),
             ...(options?.references?.length ? { references: options.references } : {}),
+            ...(gathered.length ? { tray: gathered.map((item) => ({ id: item.id, type: item.type ?? item.kind, title: item.title })) } : {}),
+            ...(work ? { work: { id: work.id, type: "work", title: work.title } } : {}),
             currentView,
             timeZone: userTimeZone(),
             attachments: sent,

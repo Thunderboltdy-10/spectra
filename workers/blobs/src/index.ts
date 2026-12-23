@@ -60,7 +60,9 @@ async function sha256Hex(bytes: ArrayBuffer) {
 /*
  * The spelling word lists (shared/spelling-files.ts): public, the same for
  * everyone, and never changed under a name. They are kept gzipped in R2 and
- * sent as they are, so a list is read from R2 once per browser and never again.
+ * unpacked here: Cloudflare's cache drops the note that a body is already
+ * packed, so packed ones went out twice packed. Cloudflare packs each answer
+ * for the browser on its way out.
  */
 type Waiter = { waitUntil(promise: Promise<unknown>): void };
 /** Cloudflare's cache in this data centre; absent where the Worker runs outside Cloudflare (tests). */
@@ -71,7 +73,7 @@ async function spelling(request: Request, env: Env, name: string, waiter?: Waite
      browser read the list from R2. Kept in the data centre's cache, a list is
      read from R2 about once per data centre instead. */
   const cache = request.method === "GET" && SPELLING_NAME.test(name) ? edgeCache() : undefined;
-  const cacheKey = cache ? new Request(new URL(request.url).origin + "/spelling/" + name, { method: "GET" }) : undefined;
+  const cacheKey = cache ? new Request(new URL(request.url).origin + "/spelling/" + name + "?plain", { method: "GET" }) : undefined;
   if (cache && cacheKey) {
     const kept = await cache.match(cacheKey);
     if (kept) return kept;
@@ -98,12 +100,8 @@ async function spellingFromStore(request: Request, env: Env, name: string): Prom
   headers.set("ETag", object.httpEtag);
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   const body = "body" in object ? (object as { body: ReadableStream }).body : null;
-  if (object.httpMetadata?.contentEncoding === "gzip") {
-    headers.set("Content-Encoding", "gzip");
-    // Sent as stored: Cloudflare must not compress it a second time.
-    return new Response(body, { status: 200, headers, encodeBody: "manual" } as ResponseInit);
-  }
-  return new Response(body, { status: 200, headers });
+  const plain = body && object.httpMetadata?.contentEncoding === "gzip" ? body.pipeThrough(new DecompressionStream("gzip") as unknown as ReadableWritablePair) : body;
+  return new Response(plain, { status: 200, headers });
 }
 
 export async function handle(request: Request, env: Env, now = Date.now(), waiter?: Waiter): Promise<Response> {

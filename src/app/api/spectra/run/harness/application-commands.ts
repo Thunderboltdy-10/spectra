@@ -6,6 +6,7 @@ import { normalizeCalendarCommand } from "@/features/spectra/calendar/domain/com
 import { FOLDER_ACTIONS, LOCAL_DEVICE_ACTIONS } from "@/features/spectra/devices/actions";
 import { normalizeAiPreferencePatch, preferenceLayerValuesSchema } from "@/features/spectra/settings/schema/preferences";
 import { normalizeCalendarTimeInput } from "../../../../../../shared/calendar-time";
+import { MAX_MOVES, MAX_PLACES, MAX_RENAMES } from "../../../../../../shared/proposals";
 import { AI_SYNC_PURPOSES, SCHOOL_SYNC_KINDS, SCHOOL_SYNC_MODES, type AiSyncPurpose } from "../../../../../../shared/school-sync";
 
 /*
@@ -42,6 +43,16 @@ const emailFields = {
   bodyHtml: z.string().max(200_000),
   attachments: z.array(z.object({ workId: z.string().min(1), title: z.string().max(200) })).max(20).optional(),
 };
+
+/** What an artifact is for in a work, and what an update can change (docs/product/WORK.md). */
+export const WORK_ROLES = ["draft", "evidence", "criteria", "practice", "material"] as const;
+const WORK_CHANGES = ["title", "goal", "message", "dueDay", "add", "remove", "next", "options", "decision"] as const;
+const workStep = z.object({
+  text: z.string().trim().min(1).max(240),
+  why: z.string().trim().min(1).max(160).optional(),
+  artifactId: z.string().max(200).optional(),
+  region: z.string().max(240).optional(),
+});
 
 /** The destinations navigate_spectra opens: generated from the App Map. */
 export const NAVIGATION_DESTINATIONS = FOLLOW_ROUTES;
@@ -127,6 +138,65 @@ const COMMANDS: Record<string, ApplicationCommand> = {
         if ((value.action === "move" || value.action === "link") && !value.destinationId) ctx.addIssue({ code: "custom", path: ["destinationId"], message: "A destination is required." });
       }),
     authority: "tree",
+  },
+  look_at_works: {
+    input: z
+      .object({ action: z.enum(["list", "read", "open"]), workId: z.string().trim().min(1).max(200).optional(), finished: z.boolean().optional() })
+      .refine((value) => value.action === "list" || value.workId, { message: "workId is required.", path: ["workId"] }),
+    authority: "navigation",
+  },
+  change_works: {
+    input: z
+      .object({
+        action: z.enum(["start", "update", "finish", "reopen", "delete"]),
+        workId: z.string().trim().min(1).max(200).optional(),
+        title: z.string().trim().min(1).max(120).optional(),
+        goal: z.string().trim().min(1).max(400).optional(),
+        message: z.string().trim().min(1).max(240).optional(),
+        dueDay: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal("none")]).optional(),
+        add: z.array(z.object({ artifactId: z.string().trim().min(1).max(200), role: z.enum(WORK_ROLES).optional() })).max(24).optional(),
+        remove: z.array(z.string().trim().min(1).max(200)).max(24).optional(),
+        next: workStep.optional(),
+        options: z.array(workStep).max(4).optional(),
+        decision: z.object({ text: z.string().trim().min(1).max(240), reason: z.string().trim().min(1).max(240).optional() }).optional(),
+      })
+      .superRefine((value, ctx) => {
+        const starts = value.action === "start";
+        if (starts && !value.title) ctx.addIssue({ code: "custom", path: ["title"], message: "title is required." });
+        if (starts && value.dueDay === "none") ctx.addIssue({ code: "custom", path: ["dueDay"], message: "Leave dueDay out." });
+        if (!starts && !value.workId) ctx.addIssue({ code: "custom", path: ["workId"], message: "workId is required." });
+        if (value.action === "update" && !WORK_CHANGES.some((field) => value[field] !== undefined)) ctx.addIssue({ code: "custom", message: "Say what changes." });
+      }),
+    authority: "content",
+  },
+  propose: {
+    input: z
+      .object({
+        action: z.enum(["offer", "accept", "decline"]),
+        proposalId: z.string().trim().min(1).max(200).optional(),
+        leaveOut: z.array(z.string().trim().min(1).max(200)).max(80).optional(),
+        why: z.string().trim().min(1).max(160).optional(),
+        make: z
+          .array(z.object({ key: z.string().trim().min(1).max(40).optional(), kind: z.enum(["workspace", "folder"]), name: z.string().trim().min(1).max(80), color: z.string().max(20).optional(), into: z.string().trim().min(1).max(260).optional() }))
+          .max(MAX_PLACES)
+          .optional(),
+        move: z.array(z.object({ ids: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_MOVES), into: z.string().trim().min(1).max(260).optional() })).max(20).optional(),
+        rename: z.array(z.object({ id: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(120) })).max(MAX_RENAMES).optional(),
+        work: z
+          .object({ title: z.string().trim().min(1).max(120), goal: z.string().trim().min(1).max(400).optional(), artifactIds: z.array(z.string().trim().min(1).max(200)).max(24).default([]), dueDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+          .optional(),
+      })
+      .superRefine((value, ctx) => {
+        if (value.action !== "offer" && !value.proposalId) ctx.addIssue({ code: "custom", path: ["proposalId"], message: "proposalId is required." });
+        if (value.action === "offer" && !value.make?.length && !value.move?.length && !value.rename?.length && !value.work) ctx.addIssue({ code: "custom", message: "Say what it would do: make, move, rename or work." });
+      }),
+    authority: "content",
+  },
+  use_tray: {
+    input: z
+      .object({ action: z.enum(["add", "remove", "clear", "open"]), ids: z.array(z.string().trim().min(1).max(200)).max(100).default([]) })
+      .refine((value) => value.action === "clear" || value.action === "open" || value.ids.length > 0, { message: "ids is required." }),
+    authority: "navigation",
   },
   delete_library_items: { input: z.object({ targetIds: z.array(z.string()).min(1).max(100) }), authority: "tree_delete" },
   restore_library_items: { input: z.object({ targetIds: z.array(z.string()).min(1).max(100) }), authority: "tree" },
@@ -344,6 +414,7 @@ const COMMANDS: Record<string, ApplicationCommand> = {
       notes: z.string().max(20_000).optional(),
       allDay: z.boolean().optional(),
       linkedArtifactIds: z.array(z.string()).max(24).optional(),
+      copiedFrom: z.object({ app: z.string().min(1).max(60), id: z.string().min(1).max(300) }).optional(),
       alsoAtLocal: z.array(z.object({ startLocal: z.string(), endLocal: z.string().optional() })).max(200).optional(),
     }),
   },

@@ -16,6 +16,7 @@ export {
   PERMISSION_CATEGORIES,
   type PermissionCategory,
 } from "@/features/spectra/settings/schema/ai-permissions";
+import type { PartAnswer, QuestionChoice, QuestionPart } from "../../../../../shared/questions";
 import type { PermissionCategory } from "@/features/spectra/settings/schema/ai-permissions";
 import type { RunSource } from "./sources";
 
@@ -61,7 +62,7 @@ export type ArtifactTouch = {
 
 /** A choice that is a thing in Spectra: a work of some type, a thread or a folder. It shows as that thing. */
 export type InputOptionItem = { type: string; id: string };
-export type InputOption = { key: string; label: string; description?: string; item?: InputOptionItem };
+export type InputOption = QuestionChoice;
 
 /** A durable pause: a question for the user or an approval. */
 export type PendingInput = {
@@ -71,6 +72,8 @@ export type PendingInput = {
   /** Plain words, no ids: "Delete *Old notes* permanently?" */
   question: string;
   options?: InputOption[];
+  /** What is asked and how, when it is more than rows to pick or a box to write in. */
+  parts?: QuestionPart[];
   /** A short free-text answer is accepted. */
   allowText?: boolean;
   category?: PermissionCategory;
@@ -81,10 +84,10 @@ export type PendingInput = {
 };
 
 /** A question or approval the user answered, where in the reply it was asked. */
-export type AnsweredInputRecord = { toolCallId: string; kind: PendingInput["kind"]; question: string; label: string; textAt: number };
+export type AnsweredInputRecord = { toolCallId: string; kind: PendingInput["kind"]; question: string; label: string; textAt: number; /** What was asked and said, so the answer can be changed. */ parts?: QuestionPart[]; said?: PartAnswer[] };
 
 export type InputAnswer =
-  | { kind: "question"; choiceKey?: string; choiceLabel?: string; text?: string }
+  | { kind: "question"; choiceKey?: string; choiceLabel?: string; text?: string; parts?: PartAnswer[] }
   | { kind: "approval"; allowed: boolean; alwaysAllow?: boolean };
 
 export type TodoItem = {

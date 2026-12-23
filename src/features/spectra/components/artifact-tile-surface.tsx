@@ -1,6 +1,7 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { ArtifactStudio } from "./artifact-studio-part";
+import { cn } from "@/lib/utils";
 import { HostLayer } from "@/components/ui/layer-context";
 import { GitCompareArrows as SideBySide, GripVertical, LayoutGrid, Maximize2, Plus, X } from "@/components/icons/glyph-icons";
 import {
@@ -14,16 +15,15 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
-import { StudioSplitPlaceholder } from "./artifact-studio-shell";
 import type { SpectraArtifact } from "../data/api";
 import type { ApplicationCommandDispatcher } from "../commands/application-dispatcher";
 import { getWorkDefinition } from "../work/registry";
 import { isArtifactTypeKey } from "../artifacts/registry";
-import { presentArtifact } from "../artifacts/presentation";
 import { spectraBus } from "../events";
 import {
   applySnapLayout,
   besideLayout,
+  insertWorkbenchTab,
   createAutomaticWorkbenchLayout,
   collectWorkbenchTabs,
   dockWorkbenchTab,
@@ -41,7 +41,7 @@ import {
   type WorkbenchNode,
 } from "../workbench";
 import { WorkbenchSplitTree } from "./workbench-split-tree";
-import { matchesAllWords, mergeMeaningMatches, useMeaningHits } from "../semantic/meaning-matches";
+import { ArtifactFinder, type FoundArtifact } from "../semantic/artifact-finder";
 
 type ArtifactTileSurfaceProps = {
   artifacts: SpectraArtifact[];
@@ -50,11 +50,15 @@ type ArtifactTileSurfaceProps = {
   busyArtifactId?: string | null;
   sourceLabel: string;
   isolated?: boolean;
+  /** False where the tiles stand under a bar of someone else's: a work's own tabs. */
+  bar?: boolean;
   actionSlot?: ReactNode;
+  /** The tiles moved, were resized or are different ones. */
+  onLayout?: () => void;
   continuedThreadId?: string | null;
   onCloseArtifact: (artifactId: string) => void;
   onCloseAll: () => void;
-  onAddArtifact?: (artifactId: string) => void;
+  onAddArtifact?: (artifactId: string, title?: string) => void;
   onFocusSet: () => void;
   onArchive?: (artifact: SpectraArtifact) => Promise<void> | void;
   onDirtyChange: (artifactId: string, dirty: boolean) => void;
@@ -62,11 +66,6 @@ type ArtifactTileSurfaceProps = {
   onOpenThread?: (thread: { id: string; title: string }) => void;
   executeApplicationCommand?: ApplicationCommandDispatcher;
 };
-
-const ArtifactStudio = dynamic(
-  () => import("./artifact-studio").then((module) => module.ArtifactStudio),
-  { loading: () => <StudioSplitPlaceholder /> },
-);
 
 /*
  * Works dropped from the Library beside the one open there: a snap asked for
@@ -86,9 +85,10 @@ function takeQueuedSnap(ids: string) {
     queuedSnap = null;
     return null;
   }
-  if ([queued.hostId, ...queued.workIds].sort().join(":") !== ids) return null;
+  const here = ids.split(":");
+  if (![queued.hostId, ...queued.workIds].every((id) => here.includes(id))) return null;
   queuedSnap = null;
-  return queued;
+  return { ...queued, whole: here.length === queued.workIds.length + 1 };
 }
 
 export function ArtifactTileSurface({
@@ -98,7 +98,9 @@ export function ArtifactTileSurface({
   busyArtifactId,
   sourceLabel,
   isolated = false,
+  bar = true,
   actionSlot,
+  onLayout,
   continuedThreadId,
   onCloseArtifact,
   onCloseAll,
@@ -176,7 +178,11 @@ export function ArtifactTileSurface({
       .sort()
       .join(":");
     const queued = takeQueuedSnap(nextIds);
-    const snapped = queued ? besideLayout(workbenchTabs, queued.hostId, queued.side, queued.workIds) : null;
+    // One joining works already laid out takes its place among them; the rest stay where they are.
+    const joined = queued && !queued.whole && layout && collectWorkbenchTabs(layout).some((tab) => tab.id === queued.hostId)
+      ? workbenchTabs.filter((tab) => queued.workIds.includes(tab.id)).reduce<WorkbenchNode>((tree, tab) => insertWorkbenchTab(tree, tab, queued.hostId, queued.side), layout)
+      : null;
+    const snapped = joined ?? (queued?.whole ? besideLayout(workbenchTabs, queued.hostId, queued.side, queued.workIds) : null);
     setLayout(
       snapped ??
         (session.openPanes &&
@@ -187,6 +193,8 @@ export function ArtifactTileSurface({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the works laid out are represented by tabSignature
   }, [tabSignature]);
+  const laidOut = useRef(onLayout);
+  useEffect(() => void (laidOut.current = onLayout));
   useEffect(() => {
     if (!layout) return;
     const session = readSharedWorkbenchSession(window.localStorage);
@@ -195,6 +203,7 @@ export function ArtifactTileSurface({
       openPanes: layout,
       activePaneId: firstWorkbenchPaneId(layout),
     });
+    laidOut.current?.();
   }, [layout]);
   useEffect(() => {
     const stage = stageRef.current;
@@ -411,11 +420,11 @@ export function ArtifactTileSurface({
     >
       {/* The set's own bar, on the same ground as the works: what this is on
           the left, what can be done with all of it on the right. */}
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-primary)] pl-4 pr-2">
+      <div hidden={!bar} className={cn("h-10 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-primary)] pl-4 pr-2", bar && "flex")}>
         <span className="flex min-w-0 flex-1 items-center gap-2 text-ui text-[var(--text-secondary)]">
           <SideBySide aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
           <span className="truncate">
-            {visibleArtifacts.length === 1 ? "1 work" : `${visibleArtifacts.length} works side by side`}
+            {visibleArtifacts.length === 1 ? "1 artifact" : `${visibleArtifacts.length} artifacts side by side`}
           </span>
         </span>
         {actionSlot}
@@ -433,9 +442,9 @@ export function ArtifactTileSurface({
             </button>
             {addOpen ? (
               <AddWorkPicker
-                artifacts={allArtifacts.filter((artifact) => !visibleArtifacts.some((visible) => visible._id === artifact._id))}
-                onPick={(artifactId) => {
-                  onAddArtifact(artifactId);
+                open={visibleArtifacts}
+                onPick={({ id, title }) => {
+                  onAddArtifact(id, title);
                   setAddOpen(false);
                 }}
                 onClose={() => setAddOpen(false)}
@@ -483,7 +492,9 @@ export function ArtifactTileSurface({
             renderTab={(tab) => {
               const artifact = visibleArtifacts.find(
                 (item) => item._id === tab.id,
-              )!;
+              );
+              // Closed a moment ago: the layout drops its place on the next pass.
+              if (!artifact) return null;
               return (
                 <div
                   data-tile-id={artifact._id}
@@ -713,18 +724,10 @@ function SnapLayouts({ title, layouts, onPick }: { title: string; layouts: SnapL
   );
 }
 
-/** The works that can join the set, found by name; Escape or a click away closes it. */
-function AddWorkPicker({
-  artifacts,
-  onPick,
-  onClose,
-}: {
-  artifacts: SpectraArtifact[];
-  onPick: (artifactId: string) => void;
-  onClose: () => void;
-}) {
-  const [query, setQuery] = useState("");
+/** What can join the set, found by name or by what it is about; Escape or a click away closes it. */
+function AddWorkPicker({ open, onPick, onClose }: { open: readonly SpectraArtifact[]; onPick: (artifact: FoundArtifact) => void; onClose: () => void }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const without = useMemo(() => new Set<string>(open.map((artifact) => artifact._id)), [open]);
   useEffect(() => {
     const away = (event: PointerEvent) => {
       if (!rootRef.current?.parentElement?.contains(event.target as Node)) onClose();
@@ -732,52 +735,15 @@ function AddWorkPicker({
     document.addEventListener("pointerdown", away);
     return () => document.removeEventListener("pointerdown", away);
   }, [onClose]);
-  const meaning = useMeaningHits(query, ["artifact"]);
-  const found = query.trim()
-    ? mergeMeaningMatches({
-        literal: artifacts.filter((artifact) => matchesAllWords(`${artifact.title} ${artifact.summary ?? ""}`, query)),
-        hits: meaning.hits,
-        known: artifacts,
-        idOf: (artifact) => artifact._id,
-      })
-    : artifacts;
   return (
     <div
       ref={rootRef}
       onKeyDown={(event) => {
         if (event.key === "Escape") onClose();
       }}
-      className="absolute right-0 top-[calc(100%+7px)] z-dropdown flex max-h-[340px] w-[280px] flex-col overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-hover"
+      className="absolute right-0 top-[calc(100%+7px)] z-dropdown w-[300px] overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-hover"
     >
-      <input
-        autoFocus
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && found[0]) onPick(found[0]._id);
-        }}
-        placeholder="Find an artifact to add"
-        aria-label="Find an artifact to add"
-        className="h-10 shrink-0 border-b border-[var(--border-subtle)] bg-transparent px-3 text-ui text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
-      />
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {found.map((artifact) => (
-          <button
-            key={artifact._id}
-            type="button"
-            onClick={() => onPick(artifact._id)}
-            className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left transition hover:bg-[var(--bg-hover)]"
-          >
-            <span className="min-w-0 flex-1 truncate text-ui text-[var(--text-primary)]">{artifact.title}</span>
-            <span className="text-micro text-[var(--text-tertiary)]">{presentArtifact(artifact).label}</span>
-          </button>
-        ))}
-        {found.length === 0 ? (
-          <p className="px-2.5 py-3 text-caption text-[var(--text-tertiary)]">
-            {artifacts.length ? "No artifact by that name." : "Every artifact is already here."}
-          </p>
-        ) : null}
-      </div>
+      <ArtifactFinder label="Find an artifact to add" without={without} onPick={onPick} />
     </div>
   );
 }

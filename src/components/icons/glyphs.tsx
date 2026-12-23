@@ -1153,6 +1153,24 @@ const checklist: Glyph = () => (
   </>
 );
 
+/** One road, more than one way on. */
+const ways: Glyph = () => (
+  <>
+    <path d="M3.25 10h3.5c3.5 0 3.5 4.75 7 4.75h2.5M14 12.25l2.6 2.5-2.6 2.5" strokeOpacity={0.75} />
+    <AccentLine d="M6.75 10c3.5 0 3.5-4.75 7-4.75h2.5M14 2.75l2.6 2.5-2.6 2.5" className="sg-nudge" />
+  </>
+);
+
+/** A work: a tray with its papers standing in it. */
+const work: Glyph = () => (
+  <>
+    <path d="M5.5 9V4.5a1 1 0 0 1 1-1h3.25" />
+    <AccentLine d="M8.75 9V6.25a1 1 0 0 1 1-1h3.75a1 1 0 0 1 1 1V9" className="sg-peek" />
+    <Sheet d="M2.75 9h14.5v5.75a1.75 1.75 0 0 1-1.75 1.75h-11a1.75 1.75 0 0 1-1.75-1.75z" />
+    <path d="M7.75 12h4.5" strokeOpacity={0.75} />
+  </>
+);
+
 /** A place: a dropped pin. */
 const location: Glyph = () => (
   <>
@@ -1317,6 +1335,7 @@ export const GLYPHS = {
   image,
   star,
   sidebar,
+  ways,
   sidePanel,
   mail,
   chevronLeft,
@@ -1357,6 +1376,7 @@ export const GLYPHS = {
   checklist,
   folderTree,
   compare,
+  work,
   location,
   target,
   pointer,
@@ -1423,7 +1443,7 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "Account", names: ["theme", "keyboard", "signOut", "analytics"] },
   {
     family: "Pages and lists",
-    names: ["arrowLeft", "arrowUp", "arrowDown", "upload", "undo", "reply", "grid", "list", "board", "layers", "zoomIn", "zoomOut", "archive", "bookmark", "checklist", "folderTree", "compare", "location", "target", "pointer", "hidden", "tool", "terminal", "flask", "memory", "signIn", "personRemove", "ticket", "inbox", "globe", "mic"],
+    names: ["arrowLeft", "arrowUp", "arrowDown", "upload", "undo", "reply", "grid", "list", "board", "layers", "zoomIn", "zoomOut", "archive", "bookmark", "checklist", "folderTree", "compare", "work", "location", "target", "ways", "pointer", "hidden", "tool", "terminal", "flask", "memory", "signIn", "personRemove", "ticket", "inbox", "globe", "mic"],
   },
   { family: "Systems and states", names: ["activity", "gauge", "health", "log", "database", "server", "storage", "network", "identity", "billing", "live", "pending", "blocked", "dot"] },
   { family: "School and subjects", names: ["cas", "grade", "notebook", "atom", "calculator", "sprout"] },

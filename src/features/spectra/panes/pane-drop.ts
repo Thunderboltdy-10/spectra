@@ -1,8 +1,12 @@
 "use client";
 
+import type { DragEvent } from "react";
 import { spectraBus } from "../events";
 import { threadHref } from "../chat/home-routes";
-import { seedForAddress as seedForMain, type PaneName, type PaneTab, type TabSeed } from "./pane-model";
+import { frontBeside, nextBeside, seedForAddress as seedForMain, tabsBeside, type PaneName, type PaneTab, type TabSeed } from "./pane-model";
+import { requestFullView } from "../components/full-view-origin";
+import { carryWorkBeside } from "../components/page-sides";
+import { fullInWork } from "../work-units/open-work";
 import { usePanes, type DropSpot, type PaneDrag } from "./pane-store";
 
 /*
@@ -12,6 +16,17 @@ import { usePanes, type DropSpot, type PaneDrag } from "./pane-store";
  */
 
 export const TAB_MIME = "application/x-spectra-tab";
+
+/** Makes something drawn outside the two rows (the Library's own tabs) draggable as a tab. */
+export const tabDrag = (seed: TabSeed) => ({
+  draggable: true,
+  onDragStart: (event: DragEvent) => {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(TAB_MIME, JSON.stringify({ id: seed.ref }));
+    usePanes.getState().setDrag({ seed });
+  },
+  onDragEnd: () => usePanes.getState().setDrag(null),
+});
 
 type Navigate = (href: string) => void;
 let navigate: Navigate = (href) => window.location.assign(href);
@@ -66,9 +81,8 @@ export function openBeside(seed: TabSeed, index?: number): boolean {
     return Boolean(taken);
   }
   if (seed.kind === "artifact") {
-    const taken = spectraBus.command("work.open", { workId: seed.ref, surface: "panel" });
-    if (taken) usePanes.getState().open("side", seed, index);
-    return Boolean(taken);
+    // Whoever draws the Side gives it its tab, on the page it is open on.
+    return Boolean(spectraBus.command("work.open", { workId: seed.ref, surface: "panel" }));
   }
   // A page that sits beside (an account, a computer) is drawn by the Side itself.
   if (seed.ref.startsWith("side:") && sideHostReady) {
@@ -79,25 +93,85 @@ export function openBeside(seed: TabSeed, index?: number): boolean {
 }
 
 /** Opens a seed as a Main tab and shows it. */
-export function openInMain(seed: TabSeed, index?: number) {
+export function openInMain({ page: _beside, ...seed }: TabSeed, index?: number) {
   // A page that sat beside becomes its own page in Main.
   const main = seed.ref.startsWith("side:") ? seedForMain(seed.href) : seed;
   usePanes.getState().open("main", main, index);
   navigate(main.href);
 }
 
+/** Brings a tab beside the page forward. */
+export function showBeside(tab: PaneTab) {
+  const panes = usePanes.getState();
+  panes.tuckSide(false);
+  panes.activate("side", tab.id);
+  if (tab.kind === "artifact") void spectraBus.command("work.open", { workId: tab.ref, surface: "panel" });
+}
+
+/** Takes a tab out of the Side and shows the one next to it, which it returns. */
+export function leaveSide(id: string): PaneTab | null {
+  const panes = usePanes.getState();
+  const here = tabsBeside(panes.side, panes.page);
+  const wasFront = panes.sideActive === id;
+  const next = wasFront ? nextBeside(here, id) : null;
+  panes.close("side", id);
+  if (!wasFront) return null;
+  if (next) showBeside(next);
+  else usePanes.getState().restSide();
+  return next;
+}
+
+/** The same for an artifact, by its id. */
+export function leaveBeside(workId: string): PaneTab | null {
+  const { side, page } = usePanes.getState();
+  const tab = tabsBeside(side, page).find((entry) => entry.kind === "artifact" && entry.ref === workId);
+  return tab ? leaveSide(tab.id) : null;
+}
+
+/** It has the main row's place now, so its tab beside goes. */
+export function forgetBeside(workId: string) {
+  const { side, page, close } = usePanes.getState();
+  const tab = side.find((entry) => entry.kind === "artifact" && entry.ref === workId && (entry.page ?? "") === (page ?? ""));
+  if (tab) close("side", tab.id);
+}
+
+/** Opens what a tab beside holds on its own, in the main row. */
+export function expandBeside(tab: PaneTab) {
+  if (tab.kind === "artifact") {
+    // One that came from a work goes into that work.
+    if (!fullInWork(tab.ref)) void spectraBus.command("work.open", { workId: tab.ref, surface: "full" });
+    usePanes.getState().close("side", tab.id);
+    return;
+  }
+  if (tab.kind === "thread") {
+    carryWorkBeside();
+    leaveSide(tab.id);
+    navigate(threadHref(tab.ref));
+    return;
+  }
+  land({ seed: tab, from: { pane: "side", id: tab.id } }, { pane: "main", index: usePanes.getState().main.length });
+}
+
 /** Closes a tab, bringing its neighbour forward (Main shows the neighbour's address). */
 export function closePaneTab(pane: PaneName, id: string) {
   const state = usePanes.getState();
-  const wasActive = (pane === "main" ? state.mainActive : state.sideActive) === id;
-  if (pane === "main" && state.main.length <= 1) {
+  if (pane === "side") {
+    const front = frontBeside(state, state.page);
+    // The artifact on screen saves itself first; its page takes the tab out after.
+    const onScreen = front?.id === id && front.kind === "artifact" && document.querySelector(`[data-pane="side"] .spectra-artifact-studio[data-artifact-id="${CSS.escape(front.ref)}"]`);
+    if (onScreen) return void spectraBus.command("work.requestClose", { workId: front.ref });
+    leaveSide(id);
+    return;
+  }
+  const wasActive = state.mainActive === id;
+  if (state.main.length <= 1) {
     // Main always has a tab: the last one closing leaves Home.
     state.close("main", id);
     navigate("/home");
     return;
   }
-  const front = state.close(pane, id);
-  if (pane === "main" && wasActive && front) navigate(front.href);
+  const front = state.close("main", id);
+  if (wasActive && front) navigate(front.href);
 }
 
 /** Lands a drag on a spot. A tab that moved panes leaves the one it came from. */
@@ -117,7 +191,14 @@ export function land(drag: PaneDrag, spot: DropSpot) {
       openInMain(seed);
       return;
     }
-  } else openInMain(seed, spot.index);
+  } else {
+    // The page in front may hold the main tabs itself (the Library); otherwise it opens there.
+    const taken = seed.kind === "artifact" && from && (fullInWork(seed.ref) || spectraBus.command("work.open", { workId: seed.ref, surface: "full" }));
+    if (!taken) {
+      if (seed.kind === "artifact") requestFullView(seed.ref);
+      openInMain(seed, spot.index);
+    }
+  }
   if (from) {
     if (from.pane === "main") {
       // Moving the tab in front to Side: Main shows its neighbour.

@@ -11,6 +11,7 @@
 @import "../styles/spectra-field.css";
 @import "../styles/spectra-icons.css";
 @import "../styles/spectra-island.css";
+@import "../styles/spectra-questions.css";
 @import "../styles/spectra-desk.css";
 @import "../styles/spectra-today.css";
 @import "../styles/spectra-work.css";
@@ -22,6 +23,10 @@
 @import "../styles/spectra-calendar.css";
 @import "../styles/spectra-mail.css";
 @import "../styles/spectra-panes.css";
+@import "../styles/spectra-places.css";
+@import "../styles/spectra-tray.css";
+@import "../styles/spectra-work-units.css";
+@import "../styles/spectra-proposals.css";
 @import "../styles/spectra-admin.css";
 @import "../styles/spectra-editors.css";
 @import "../styles/spectra-task.css";

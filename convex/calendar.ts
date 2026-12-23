@@ -8,6 +8,7 @@ import { createTaskWork, isTaskProjection, patchTaskWork, taskTimePatch, trashTa
 import { CALENDAR_DONE_CURSOR } from "../shared/calendar-pagination";
 import { lessonWiresBetween } from "./lessons";
 import { taskPlanName } from "../shared/planner-provider-refresh";
+import { copiedKey } from "./calendarShared";
 import {
   CALENDAR_RANGE_BUCKET_MS,
   CALENDAR_RANGE_BUCKET_LIMIT,
@@ -92,6 +93,7 @@ function itemWire(item: Doc<"calendarItems">) {
     taskItemId: item.taskItemId,
     officialDeadlineItemId: item.officialDeadlineItemId,
     linkedWorkIds: item.linkedArtifactIds,
+    ...(item.copiedFrom ? { copiedFrom: { app: item.copiedFrom.app, at: item.copiedFrom.at } } : {}),
     revision: item.revision,
   };
 }
@@ -858,6 +860,8 @@ export const createPersonalItem = mutation({
     plain: v.optional(v.boolean()),
     /** The workspace a new task belongs to. */
     workspaceId: v.optional(v.id("spectraWorkspaces")),
+    /** Copied from another app: the same `id` again updates the item instead of adding another. */
+    copiedFrom: v.optional(v.object({ app: v.string(), id: v.string() })),
   },
   handler: async (ctx, args) => {
     const actor = await actorOrThrow(ctx);
@@ -869,6 +873,33 @@ export const createPersonalItem = mutation({
       (args.endAt < args.startAt || (args.endAt === args.startAt && args.kind !== "task"))
     )
       throw new Error("CALENDAR_TIME_INVALID: End must be after start.");
+    if (args.copiedFrom && (!args.copiedFrom.id.trim() || args.alsoAt?.length))
+      throw new Error("CALENDAR_COPY_INVALID: A copied item needs its own id, and can't repeat.");
+    const sourceKey = args.copiedFrom ? copiedKey(args.copiedFrom.id) : undefined;
+    const copiedFrom = args.copiedFrom
+      ? { app: text(args.copiedFrom.app, 60) || "another app", at: Date.now(), title: text(args.title) || "Untitled item", ...(text(args.notes, 20_000) ? { notes: text(args.notes, 20_000) } : {}) }
+      : undefined;
+    const copied = sourceKey
+      ? await ctx.db.query("calendarItems").withIndex("by_source_key", (q) => q.eq("ownerAccountId", actor.accountId).eq("sourceKey", sourceKey)).first()
+      : null;
+    if (copied && copiedFrom) {
+      // Its time follows where it came from. Words the person has changed here since stay theirs.
+      await ctx.db.patch(copied._id, {
+        kind: args.kind,
+        ...(copied.title === copied.copiedFrom?.title ? { title: copiedFrom.title } : {}),
+        ...(args.notes !== undefined && copied.notes === copied.copiedFrom?.notes ? { notes: copiedFrom.notes } : {}),
+        startAt: args.startAt,
+        endAt: args.endAt,
+        allDay: args.allDay === true,
+        timezone: args.timezone,
+        timePrecision: args.startAt === undefined ? "unknown" : "exact",
+        ...(copied.status === "removed" || copied.status === "cancelled" ? { status: "active" as const } : {}),
+        copiedFrom: { ...copiedFrom, notes: args.notes === undefined ? copied.copiedFrom?.notes : copiedFrom.notes },
+        revision: copied.revision + 1,
+        updatedAt: Date.now(),
+      });
+      return itemWire((await ctx.db.get(copied._id))!);
+    }
     const idempotencyKey = args.idempotencyKey?.trim().slice(0, 240);
     if (args.idempotencyKey !== undefined && (!idempotencyKey || idempotencyKey.length < 8))
       throw new Error("CALENDAR_IDEMPOTENCY_KEY_INVALID: This Calendar request is invalid. Try again.");
@@ -915,6 +946,7 @@ export const createPersonalItem = mutation({
       createdAt: now,
       updatedAt: now,
       ...(args.plain ? { plain: true } : {}),
+      ...(copiedFrom ? { sourceKey, copiedFrom } : {}),
       ...(args.alsoAt?.length ? { seriesId: crypto.randomUUID() } : {}),
     });
     const first = (await ctx.db.get(itemId))!;

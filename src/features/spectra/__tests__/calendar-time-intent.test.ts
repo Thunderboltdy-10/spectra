@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { calendarLocalTimeToEpoch, normalizeCalendarTimeInput } from "../../../../shared/calendar-time";
 import { parseApplicationCommand } from "@/app/api/spectra/run/harness/application-commands";
-import { calendarSemanticAction } from "../calendar/domain/command";
+import { calendarSemanticAction, interpretCalendarMutationResult } from "../calendar/domain/command";
 
 describe("Calendar wall-time intent", () => {
   it("allows a task card to be scheduled by artifact id, leaving root resolution to Calendar", () => {
@@ -15,6 +15,19 @@ describe("Calendar wall-time intent", () => {
     ["2026-09-21T13:00", "UTC", "2026-09-21T13:00:00.000Z"],
   ])("preserves %s in %s", (local, zone, expected) => {
     expect(new Date(calendarLocalTimeToEpoch(local, zone)).toISOString()).toBe(expected);
+  });
+  it("takes a to-do due at a moment or with no date, and a move that keeps its length", () => {
+    const at = { startLocal: "2026-10-31T23:59", endLocal: "2026-10-31T23:59", timezone: "Europe/Madrid" };
+    const todo = (time: object) => {
+      const { args } = parseApplicationCommand("create_calendar_personal_event", { kind: "task", title: "Trig worksheet", timezone: "Europe/Madrid", ...time });
+      const action = calendarSemanticAction("create_calendar_personal_event", args);
+      const wire = { id: "todo", kind: "task", title: "Trig worksheet", startAt: args.startAt, endAt: args.endAt, allDay: true, timezone: "Europe/Madrid", timePrecision: "exact", status: "active", sourceLocked: false, linkedWorkIds: [], revision: 1 };
+      return interpretCalendarMutationResult(action, wire).postcondition;
+    };
+    expect(todo(at)).toMatchObject({ kind: "task", startAt: Date.parse("2026-10-31T22:59Z") });
+    expect(todo({})).toMatchObject({ kind: "task", startAt: undefined });
+    expect(() => calendarSemanticAction("create_calendar_personal_event", { title: "Dentist", startAt: 5, endAt: 5, timezone: "UTC" })).toThrow("RANGE_INVALID");
+    expect(calendarSemanticAction("move_calendar_block", { itemId: "block", startAt: 5, expectedRevision: 1 })).toEqual({ type: "calendar.move_work_block", itemId: "block", startAt: 5, expectedRevision: 1 });
   });
   it("rejects a skipped hour and asks which repeated hour is intended", () => {
     expect(() => calendarLocalTimeToEpoch("2026-03-29T02:30", "Europe/Madrid")).toThrow("NONEXISTENT");

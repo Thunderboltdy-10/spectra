@@ -7,10 +7,30 @@ import { ContainerRows } from "../devices/place-in-menu";
 import { nodeIdentity } from "./node-identity";
 import { useTreeSearch, type TreeNode } from "./tree-client";
 
-const CONTAINERS: TreeNode["kind"][] = ["workspace", "folder"];
+export const CONTAINERS: TreeNode["kind"][] = ["workspace", "folder"];
+
+/** Places found by name, each with where it is. */
+export function FoundPlaces({ nodes, here, onChoose }: { nodes: readonly TreeNode[]; here?: ReadonlySet<string>; onChoose: (node: TreeNode) => void }) {
+  return nodes.map((node) => {
+    const identity = nodeIdentity(node);
+    const Glyph = identity.icon;
+    return (
+      <div key={node.nodeId} className="place-in-row">
+        <button type="button" role="menuitem" className="place-in-choice" disabled={here?.has(node.nodeId)} onClick={() => onChoose(node)}>
+          <Glyph aria-hidden className="size-3.5 shrink-0" style={{ color: identity.color }} strokeWidth={1.9} />
+          <span className="min-w-0 flex-1 truncate">
+            {node.name}
+            {node.parentPath?.length ? <span className="ml-1.5 text-micro text-[var(--text-tertiary)]">{node.parentPath.join(" / ")}</span> : null}
+          </span>
+          {here?.has(node.nodeId) ? <span className="ml-auto shrink-0 text-micro text-[var(--text-tertiary)]">Here</span> : null}
+        </button>
+      </div>
+    );
+  });
+}
 
 /** Arrow keys walk the choices, Home and End jump to the ends: the picker reads as a menu. */
-function walkChoices(event: KeyboardEvent<HTMLElement>) {
+export function walkChoices(event: KeyboardEvent<HTMLElement>) {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
   const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='menuitem']:not(:disabled)"));
   if (!choices.length) return;
@@ -33,9 +53,12 @@ function walkChoices(event: KeyboardEvent<HTMLElement>) {
 export function MoveToPicker({
   at,
   nodes,
+  asks = ["Move", "to"],
   onClose,
   onPick,
 }: {
+  /** What happens there: "Move … to", "Also show … in". */
+  asks?: readonly [string, string];
   at: { x: number; y: number };
   nodes: TreeNode[];
   onClose: () => void;
@@ -48,7 +71,7 @@ export function MoveToPicker({
   const here = new Set(nodes.map((node) => node.parentId).filter((id): id is string => Boolean(id)));
   const onlyFolders = nodes.every((node) => node.kind === "folder");
   const atTop = nodes.every((node) => node.parentId === null);
-  const title = nodes.length === 1 ? `Move ${nodes[0]?.name} to` : `Move ${nodes.length} items to`;
+  const title = `${asks[0]} ${nodes.length === 1 ? nodes[0]?.name : `${nodes.length} items`} ${asks[1]}`;
   const choose = (node: TreeNode) => onPick({ nodeId: node.nodeId, name: node.name, workspaceId: node.workspace?.workspaceId ?? node.workspaceContextId });
   const matches = (found.results ?? []).filter((node) => !moving.has(node.nodeId) && !(node.parentPath ?? []).some((name) => nodes.some((moved) => moved.name === name && moved.isContainer)));
   return (
@@ -79,22 +102,7 @@ export function MoveToPicker({
         <div ref={listRef} role="menu" aria-label={title} className="place-in-list" onKeyDown={walkChoices}>
           {found.active ? (
             matches.length ? (
-              matches.map((node) => {
-                const identity = nodeIdentity(node);
-                const Glyph = identity.icon;
-                return (
-                  <div key={node.nodeId} className="place-in-row">
-                    <button type="button" role="menuitem" className="place-in-choice" disabled={here.has(node.nodeId)} onClick={() => choose(node)}>
-                      <Glyph aria-hidden className="size-3.5 shrink-0" style={{ color: identity.color }} strokeWidth={1.9} />
-                      <span className="min-w-0 flex-1 truncate">
-                        {node.name}
-                        {node.parentPath?.length ? <span className="ml-1.5 text-micro text-[var(--text-tertiary)]">{node.parentPath.join(" / ")}</span> : null}
-                      </span>
-                      {here.has(node.nodeId) ? <span className="ml-auto shrink-0 text-micro text-[var(--text-tertiary)]">Here</span> : null}
-                    </button>
-                  </div>
-                );
-              })
+              <FoundPlaces nodes={matches} here={here} onChoose={choose} />
             ) : (
               <p className="px-2 py-1.5 text-caption text-[var(--text-secondary)]">
                 {found.status === "LoadingFirstPage" ? "Looking" : `No place or folder named “${term.trim()}”.`}

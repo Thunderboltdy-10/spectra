@@ -9,88 +9,24 @@ import { SplitButton } from "@/components/ui/split-button";
 import { cn } from "@/lib/utils";
 import { InlineEmphasis } from "../components/inline-emphasis";
 import { readCommandAttachment } from "../components/command-attachments";
-import { QuestionAnswer as AnswerForm } from "../components/question-answer";
-import type { PendingQuestion, QuestionAnswer, QuestionOption } from "./questions";
-import { Folder } from "@/components/icons/glyph-icons";
-import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "../artifacts/types";
-import { presentWork } from "../artifacts/presentation";
+import { QuestionForm } from "../questions/question-form";
+import type { QuestionPart } from "../../../../shared/questions";
+import type { PendingQuestion, QuestionAnswer } from "./questions";
 
 /*
  * A question or approval from Spectra (ISLAND.md, "Questions and
- * approvals"): the question in plain words, up to four choices or a short
- * answer, and for approvals Allow (with "Always allow" in its menu) and
- * Don't allow. Typing answers a question, or declines an approval with what
- * to do instead.
+ * approvals"): the question in plain words with its answer form under it, and
+ * for approvals Allow (with "Always allow" in its menu) and Don't allow.
+ * Typing answers a question, or declines an approval with what to do instead.
  */
 
 const chip = buttonVariants({ variant: "secondary" });
 
-/** A choice is a pill: words alone, or a thing in Spectra with its type's mark on its tint. */
-const pill =
-  "inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 text-caption text-[var(--text-primary)] outline-none transition-colors duration-[var(--motion-fast)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] disabled:opacity-45 aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--bg-hover)]";
+/** What an approval takes besides its buttons: what to do instead. */
+const INSTEAD: QuestionPart[] = [{ id: "q1", kind: "text", prompt: "What to do instead" }];
 
-const WORK_TYPES = new Set<string>(ARTIFACT_TYPE_KEYS);
-
-function itemLook(type: string) {
-  if (type === "folder")
-    return { label: "Folder", icon: Folder, color: "var(--text-secondary)", soft: "var(--bg-secondary)" };
-  if (type === "thread") return presentWork("thread_reference");
-  return WORK_TYPES.has(type) ? presentWork(type as ArtifactTypeKey) : undefined;
-}
-
-function OptionPill({
-  option,
-  pressed,
-  busy,
-  disabled,
-  onClick,
-}: {
-  option: QuestionOption;
-  pressed?: boolean;
-  busy?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  const look = option.item ? itemLook(option.item.type) : undefined;
-  const Glyph = look?.icon;
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      aria-pressed={pressed}
-      aria-label={look ? `${look.label}: ${option.label}` : undefined}
-      title={option.description ?? (look ? `${look.label}: ${option.label}` : undefined)}
-      data-question-item={option.item?.type}
-      onClick={onClick}
-      className={cn(pill, Glyph && "pl-1", busy && "bg-[var(--bg-hover)]")}
-    >
-      {Glyph ? (
-        <span
-          aria-hidden
-          className="flex size-6 shrink-0 items-center justify-center"
-          style={{ color: look.color }}
-        >
-          <Glyph className="size-[18px]" />
-        </span>
-      ) : null}
-      <span className="min-w-0 truncate">
-        <InlineEmphasis text={option.label} />
-      </span>
-    </button>
-  );
-}
-
-/** A choice that is a thing in Spectra shows its type's mark. */
-function OptionGlyph({ option }: { option: QuestionOption }) {
-  const look = option.item ? itemLook(option.item.type) : undefined;
-  const Glyph = look?.icon;
-  if (!Glyph) return null;
-  return (
-    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center" style={{ color: look.color }}>
-      <Glyph className="size-[16px]" />
-    </span>
-  );
-}
+/** These answers are things in Spectra, and a message with files would lose which. */
+const PICKS_THINGS = new Set<QuestionPart["kind"]>(["artifacts", "place", "point"]);
 
 const footerLink =
   "rounded-control underline-offset-2 outline-none hover:text-[var(--text-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] disabled:opacity-45";
@@ -101,7 +37,7 @@ export function AnsweredCard({ question, label }: { question: string; label: str
     <div
       role="status"
       data-island-question-answered
-      className="box-border w-[min(440px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] rounded-surface border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3 shadow-[var(--shadow-lg)]"
+      className="box-border w-[min(440px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] spectra-question-paper rounded-surface border px-4 py-3 shadow-[var(--shadow-lg)]"
     >
       <p className="line-clamp-2 text-caption text-[var(--text-secondary)]">{question}</p>
       <p className="mt-1 flex items-center gap-1.5 text-ui font-medium text-[var(--text-primary)]">
@@ -129,12 +65,10 @@ export const QuestionCard = forwardRef<
   }
 >(function QuestionCard({ question, index, count, visible, onStep, onAnswer, onOpenThread, onLater, onActivity }, ref) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [batch, setBatch] = useState<Record<string, string>>({});
   const fileRef = useRef<HTMLInputElement>(null);
   const approval = question.kind === "approval";
 
   useEffect(() => {
-    setBatch({});
     setBusy(null);
   }, [question.key]);
 
@@ -155,19 +89,19 @@ export const QuestionCard = forwardRef<
       role="dialog"
       aria-label={approval ? "Spectra asks for your OK" : "Spectra asks a question"}
       data-island-question
+      data-wide={question.parts.some((part) => part.kind === "compare") || undefined}
       inert={!visible}
       aria-hidden={!visible}
       onPointerMove={onActivity}
       onKeyDown={onActivity}
       onFocus={onActivity}
       className={cn(
-        "box-border w-[min(440px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] rounded-surface border border-[var(--border-default)] bg-[var(--bg-elevated)] max-h-[calc(100dvh-160px)] overflow-y-auto px-4 pb-3 pt-3.5 shadow-[var(--shadow-lg)]",
+        "box-border w-[min(var(--question-width,440px),calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] spectra-question-paper rounded-surface border max-h-[calc(100dvh-160px)] overflow-y-auto px-4 pb-3 pt-3.5 shadow-[var(--shadow-lg)]",
         "transition-opacity duration-150",
         visible ? "opacity-100" : "pointer-events-none opacity-0",
       )}
     >
       <div className="flex items-start gap-2.5">
-        <span aria-hidden className="mt-[7px] size-2 shrink-0 rounded-full bg-[var(--warning)]" />
         <div className="min-w-0 flex-1">
           {/* Several questions at once: each says which thread asks it. */}
           {count > 1 && question.threadTitle ? (
@@ -189,27 +123,7 @@ export const QuestionCard = forwardRef<
         <IconButton icon="close" label="Answer later" size="compact" className="-mr-1.5 -mt-0.5 size-7 shrink-0" onClick={onLater} />
       </div>
 
-      {question.batch ? (
-        <div className="mt-3 space-y-3">
-          {question.batch.map((item) => (
-            <fieldset key={item.id}>
-              {question.batch!.length > 1 ? <legend className="mb-1.5 text-caption text-[var(--text-secondary)]">{item.prompt}</legend> : null}
-              <div className="flex flex-wrap gap-1.5">
-                {item.options.map((option) => (
-                  <OptionPill
-                    key={option.key}
-                    option={option}
-                    pressed={batch[item.id] === option.key}
-                    onClick={() => setBatch((current) => ({ ...current, [item.id]: option.key }))}
-                  />
-                ))}
-              </div>
-            </fieldset>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 empty:hidden">
         {approval ? (
           <>
             {question.alwaysAllow ? (
@@ -236,15 +150,6 @@ export const QuestionCard = forwardRef<
               Don&apos;t allow
             </button>
           </>
-        ) : question.batch ? (
-          <button
-            type="button"
-            disabled={Boolean(busy) || question.batch.some((item) => !batch[item.id])}
-            onClick={() => void send("batch", { kind: "batch", selections: batch })}
-            className={buttonVariants({ variant: "primary" })}
-          >
-            Continue
-          </button>
         ) : null}
         {question.file ? (
           <>
@@ -270,22 +175,20 @@ export const QuestionCard = forwardRef<
         ) : null}
       </div>
 
-      {!question.batch && (approval ? question.allowText : true) ? (
-        <AnswerForm
+      {approval && !question.allowText ? null : (
+        <QuestionForm
           className="mt-3"
           questionKey={question.key}
-          options={approval ? [] : question.options.map((option) => ({ key: option.key, label: option.label, description: option.description, glyph: <OptionGlyph option={option} /> }))}
+          parts={approval ? INSTEAD : question.parts}
           allowText={question.allowText}
-          allowFiles={!approval}
+          allowFiles={!approval && !question.parts.some((part) => PICKS_THINGS.has(part.kind))}
           busy={Boolean(busy)}
           placeholder={approval ? "Or say what to do instead" : undefined}
-          onSubmit={(answer) => {
-            if (approval) return void send("text", { kind: "deny", text: answer.kind === "text" ? answer.text : answer.label });
-            if (answer.kind === "choice") void send(answer.key, { kind: "choice", key: answer.key, label: answer.label, note: answer.note, attachments: answer.attachments });
-            else void send("text", { kind: "text", text: answer.text, attachments: answer.attachments });
-          }}
+          onSubmit={({ answers, attachments }) =>
+            void send("answer", approval ? { kind: "deny", text: answers[0]?.text } : { kind: "answers", answers, attachments })
+          }
         />
-      ) : null}
+      )}
 
       <div className="mt-2.5 flex items-center gap-3 text-micro text-[var(--text-tertiary)]">
         {onOpenThread ? (
@@ -293,7 +196,7 @@ export const QuestionCard = forwardRef<
             Open thread
           </button>
         ) : null}
-        {!approval && !question.batch ? (
+        {!approval ? (
           <button type="button" disabled={Boolean(busy)} onClick={() => void send("skip", { kind: "skip" })} className={cn(footerLink, "ml-auto")}>
             Skip, use your judgement
           </button>

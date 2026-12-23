@@ -804,6 +804,7 @@ export function buildSpectraSandboxDocument({
     post({ type: 'spectra:resize', height });
   };
   window.addEventListener('load', () => scheduleReport(), true);
+  window.addEventListener('resize', () => scheduleReport());
   const accessibleName = (element) => {
     const direct = element.getAttribute('aria-label') || element.getAttribute('title') || '';
     if (direct.trim()) return direct.trim();

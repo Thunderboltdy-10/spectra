@@ -48,13 +48,20 @@ export type AppAction = {
 /** A short Q and A for the help panel (08); `show` names actions "Show me" performs. */
 export type AppHelp = { question: string; answer: string; show?: readonly string[] };
 
-export type AppIntro = { picture: string; lines: readonly [string] | readonly [string, string]; show?: readonly string[] };
+/** `kinds` shows folder, workspace and work side by side. `key` is a new name for an intro worth showing again after it changed. */
+export type AppIntro = { picture: string; lines: readonly [string] | readonly [string, string]; show?: readonly string[]; kinds?: boolean; key?: string };
 
 /**
  * An open hint on a key button (08, "Hints"). `inline` hints are drawn by
  * their own control (the Add sheet's Sync and Copy), not by the hint layer.
  */
 export type AppHint = { command: string; text: string; inline?: boolean };
+
+/**
+ * A tip for something new on screen, wherever it is (08, "Tips"). It points at
+ * the first match of `at`, and comes back each day until it is closed or used.
+ */
+export type AppTip = { id: `tip.${string}`; at: string; text: string };
 
 /** `at` is the day it shipped (YYYY-MM-DD): the help panel's What's new keeps 14 days. */
 export type AppChange = { release: string; note: string; at?: string };
@@ -121,7 +128,7 @@ export type PageManifest = {
  * under the pointer. `group` starts a new block after a separator; `danger`
  * items are drawn in the danger tone.
  */
-export type ObjectMenuItem = { id: string; command: string; label: string; group?: number; danger?: boolean; shortcut?: string };
+export type ObjectMenuItem = { id: string; command: string; label: string; group?: number; danger?: boolean; shortcut?: string; /** Behind More: the first few are what is most likely wanted. */ more?: true };
 
 /** One menu per object type (01, "Object menus"); each item a declared command. */
 export type ObjectMenu = { type: string; title: string; items: readonly ObjectMenuItem[] };

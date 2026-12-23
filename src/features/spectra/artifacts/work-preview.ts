@@ -1,5 +1,6 @@
 import { previewText } from "../components/preview-text";
 import { normalizeWhiteboardContent, type WhiteboardEdge, type WhiteboardNode } from "../whiteboard/model";
+import { sheetCellEntries } from "../../../../shared/sheet-cells";
 import type { PresentedWorkType } from "./presentation";
 import { getArtifactTypeManifest } from "./registry";
 
@@ -201,13 +202,24 @@ function firstWords(value: unknown, depth = 0): string | undefined {
 /** The rows and columns a sheet's corner shows: enough to read as a table. */
 const GRID = { rows: 6, columns: 4 };
 
+/** Cells are saved row by row, so the corner is among the first of them. */
+const GRID_READ = 5_000;
+
+/** The few number formats a glance needs; the editor's full set would bring its whole model onto every page with a card. */
+function cellNumber(value: number, format: unknown) {
+  if (format === "date") return new Date(Math.round((value - 25_569) * 86_400_000)).toLocaleDateString(undefined, { timeZone: "UTC" });
+  if (format === "percent") return value.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 1 });
+  return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
 /** A sheet's top-left corner as it reads on screen, from the first sheet with anything in it. */
 function gridPreview(content: Json): WorkPreview | null {
   const sheets = list(content.sheets).map(record);
   const sheet = sheets.find((candidate) => candidate.id === content.activeSheetId && candidate.hidden !== true) ?? sheets.find((candidate) => candidate.hidden !== true);
-  return cornerPreview(record(sheet?.cells), (cell) => {
-    const value = record(cell).value;
-    return typeof value === "number" ? value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : typeof value === "boolean" ? String(value).toUpperCase() : text(value, 40);
+  // Saved cells come packed in chunks; ones still open in the editor don't.
+  return cornerPreview(Object.fromEntries(sheetCellEntries(sheet?.cells, GRID_READ)), (cell) => {
+    const { value, format } = record(cell);
+    return typeof value === "number" ? cellNumber(value, record(format).numberFormat) : typeof value === "boolean" ? String(value).toUpperCase() : text(value, 40);
   });
 }
 

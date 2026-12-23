@@ -1,19 +1,25 @@
-import { VIEW_SESSION_TOOL, type RoomSession, type ViewPayload, type ViewSession } from "../contract";
+import { VIEW_SESSION_TOOL, type LiveToken, type RoomSession, type ViewSession } from "../contract";
 import { app, PUBLIC_ORIGIN } from "./host";
 
 /*
  * The view's own short sign-in. The host carries a ticket that is useless
- * without the secret made here, and the session it buys lives in this module's
+ * without the secret made here, and what it buys lives in this module's
  * memory: never in storage, an address, or anything the assistant can read.
  */
 
-type Open = { artifactId: string; session: string; endsAt: number };
+export type Viewer = ViewSession["viewer"] & { grantId: string };
+type Open = { session: string; endsAt: number; token: string; tokenEndsAt: number; viewer: Viewer };
+
 let open: Open | null = null;
 let onEnded: (sentence: string) => void = () => undefined;
 
+const networkFetch = window.fetch.bind(window);
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const sentenceOf = (message: string) => message.replace(/^[A-Z][A-Z0-9_]+: /, "");
 
 export class ViewEnded extends Error {}
+/** A lost connection, which the app's own retries wait out. It must be a TypeError, as fetch's own is. */
+const unreachable = () => new TypeError("Spectra couldn't be reached.");
 
 async function post<T>(path: string, body: unknown, session?: string): Promise<T> {
   const response = await networkFetch(`${PUBLIC_ORIGIN}${path}`, {
@@ -24,56 +30,122 @@ async function post<T>(path: string, body: unknown, session?: string): Promise<T
   });
   const answer = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
   if (response.ok && answer) return answer;
-  const sentence = (answer?.error ?? "Spectra couldn't be reached.").replace(/^[A-Z][A-Z0-9_]+: /, "");
+  if (response.status === 429 || response.status >= 500) throw unreachable();
+  const sentence = sentenceOf(answer?.error ?? "Spectra couldn't open this.");
   throw response.status === 401 || response.status === 403 ? new ViewEnded(sentence) : new Error(sentence);
 }
 
-export async function openView(target: { artifactId?: string; workUnitId?: string }) {
+const tokenEnds = (token: string) => {
+  const claims = JSON.parse(atob(token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { exp: number };
+  return claims.exp * 1_000;
+};
+const kept = ({ token, session, expiresInMs }: LiveToken) => ({ token, session, tokenEndsAt: tokenEnds(token), endsAt: Date.now() + expiresInMs });
+
+async function signIn(): Promise<Viewer> {
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))));
-  const result = await app.callServerTool({ name: VIEW_SESSION_TOOL, arguments: { ...target, challenge } });
-  const said = result.structuredContent as { ticket?: string; payload?: ViewPayload } | undefined;
-  if (result.isError || !said?.ticket || said.payload?.view !== "document") {
+  const result = await app.callServerTool({ name: VIEW_SESSION_TOOL, arguments: { challenge } });
+  const ticket = (result.structuredContent as { ticket?: string } | undefined)?.ticket;
+  if (result.isError || !ticket) {
     const text = result.content?.find((part) => part.type === "text");
-    throw new ViewEnded(text?.type === "text" ? text.text : "That can't be opened any more.");
+    throw new ViewEnded(text?.type === "text" ? text.text : "Spectra isn't connected any more.");
   }
-  const view = await post<ViewSession>("/view/session", { ticket: said.ticket, secret });
-  open = { artifactId: said.payload.document.artifactId, session: view.session, endsAt: Date.now() + view.expiresInMs };
-  return { payload: said.payload, view };
+  const view = await post<ViewSession>("/view/session", { ticket, secret });
+  open = { ...kept(view), viewer: { ...view.viewer, grantId: view.grantId } };
+  return open.viewer;
 }
 
+let signing: Promise<Viewer> | null = null;
+/** Becomes the person, once however many parts ask. */
+export function openView() {
+  if (open && open.endsAt > Date.now() + 30_000) return Promise.resolve(open.viewer);
+  signing ??= signIn().finally(() => {
+    signing = null;
+  });
+  return signing;
+}
+
+export const viewer = () => open?.viewer ?? null;
 export const closeView = () => {
   open = null;
 };
 export const whenEnded = (tell: (sentence: string) => void) => {
   onEnded = tell;
 };
+/** The connection is over: forget the sign-in and say so. */
+export function endView(sentence: string) {
+  closeView();
+  onEnded(sentence);
+}
 
-/** The editor's request for its live room, answered with this view's session. */
-async function roomFor(body: string): Promise<Response> {
-  const input = JSON.parse(body) as { artifactId?: string };
-  if (!open || input.artifactId !== open.artifactId) return Response.json({ error: "COLLABORATION_SESSION_FORBIDDEN: This view is of another document." }, { status: 403 });
-  const current = open;
+/** Runs with a session that holds. One that lapsed while the computer slept is asked for again, once, and access is checked anew. */
+async function signedIn<T>(run: (session: string) => Promise<T>): Promise<T> {
   try {
-    // After a long sleep the session has lapsed: ask the host for a new ticket, which checks access again.
-    if (current.endsAt < Date.now() + 30_000) await openView({ artifactId: current.artifactId });
-    const room = await post<RoomSession>("/view/room", input, open?.session);
-    if (open) open = { ...open, session: room.session, endsAt: Date.now() + 15 * 60_000 };
-    return Response.json(room);
+    await openView();
+    try {
+      return await run(open!.session);
+    } catch (error) {
+      if (!(error instanceof ViewEnded)) throw error;
+      closeView();
+      await openView();
+      return await run(open!.session);
+    }
+  } catch (error) {
+    if (error instanceof ViewEnded) endView(error.message);
+    throw error;
+  }
+}
+
+let renewing: Promise<string | null> | null = null;
+/** Live data as the person. Null once the connection is over. */
+export function liveToken(fresh = false): Promise<string | null> {
+  if (!fresh && open && open.tokenEndsAt > Date.now() + 30_000) return Promise.resolve(open.token);
+  renewing ??= signedIn(async (session) => {
+    const next = await post<LiveToken>("/view/token", {}, session);
+    if (open) open = { ...open, ...kept(next) };
+    return next.token as string | null;
+  })
+    .catch((error: unknown) => {
+      if (error instanceof ViewEnded) return null;
+      throw error;
+    })
+    .finally(() => {
+      renewing = null;
+    });
+  return renewing;
+}
+
+const refusal = (code: string, message: string, status = 403) => Response.json({ ok: false, error: { code, message, status } }, { status });
+
+/** The editor's request for its live room. */
+async function roomFor(body: string): Promise<Response> {
+  try {
+    return Response.json(await signedIn((session) => post<RoomSession>("/view/room", JSON.parse(body), session)));
   } catch (error) {
     if (!(error instanceof ViewEnded)) throw error;
-    closeView();
-    onEnded(error.message);
     return Response.json({ error: `COLLABORATION_SESSION_FORBIDDEN: ${error.message}` }, { status: 403 });
   }
 }
 
-const networkFetch = window.fetch.bind(window);
+/** One of Spectra's own requests, through the gateway as the person. */
+export async function askSpectra(path: string, request: Request): Promise<Response> {
+  const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer();
+  const send = async (session: string) => {
+    const headers = new Headers(request.headers);
+    headers.set("authorization", `Bearer ${session}`);
+    const answer = await networkFetch(`${PUBLIC_ORIGIN}/view/api${path}`, { method: request.method, headers, body, credentials: "omit", signal: request.signal });
+    if (answer.status === 401 || answer.status === 403) {
+      const said = (await answer.clone().json().catch(() => null)) as { error?: unknown } | null;
+      if (typeof said?.error === "string" && /^ASSISTANT_(?:VIEW|GRANT)_/.test(said.error)) throw new ViewEnded(sentenceOf(said.error));
+    }
+    return answer;
+  };
+  try {
+    return await signedIn(send);
+  } catch (error) {
+    if (error instanceof ViewEnded) return refusal("ASSISTANT_VIEW_ENDED", error.message);
+    throw error;
+  }
+}
 
-/** Spectra's own addresses don't exist in here: the room is answered above, the rest says so at once. */
-window.fetch = (input, init) => {
-  const address = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  if (!address.startsWith("/")) return networkFetch(input, init);
-  if (address === "/api/spectra/collaboration/token" && typeof init?.body === "string") return roomFor(init.body);
-  return Promise.resolve(Response.json({ ok: false, error: { code: "NOT_IN_THIS_VIEW", message: "Open this in Spectra to do that.", status: 403 } }, { status: 403 }));
-};
+export { networkFetch, refusal, roomFor };

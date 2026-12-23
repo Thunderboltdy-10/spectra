@@ -18,6 +18,7 @@ vi.mock("./io", async (importOriginal) => {
     calls.push({ name, args });
     if (name === "identity:me") return { accountId: "account-1" };
     if (name === "spectraThreads:readMessage") return { ok: true, role: "assistant", content: "The deadline moved to Friday.", nextOffset: null };
+    if (name === "orgTree:search" && answer.named) return { results: answer.named };
     return answer;
   };
   return {
@@ -66,9 +67,19 @@ describe("search on the semantic layer", () => {
       expect.objectContaining({ id: "local-1", onComputer: true }),
       expect.objectContaining({ id: "art-1", onComputer: true, location: "Slide 3: Krebs cycle", regionId: "slide-3" }),
     ]);
-    expect(calls.map(call => call.name)).toEqual(["semantic:search", "identity:me"]);
+    expect(calls.map(call => call.name).sort()).toEqual(["identity:me", "orgTree:search", "semantic:search"]);
     expect(deviceStoreCall).toHaveBeenCalledExactlyOnceWith("account-1", "search", { query: "photosynthesis", limit: 10 }, 2500);
     expect(JSON.stringify(answer)).toBe(original);
+  });
+
+  it("finds a synced file nobody has opened by its name", async () => {
+    answer = { mode: "hybrid", results: [], named: [
+      { nodeId: "node-1", kind: "work", sourceId: "file-1", name: "River sites.xlsx", typeKey: "resource", source: { nativeFormat: "xlsx" } },
+      { nodeId: "node-2", kind: "work", sourceId: "file-2", name: "Building sites", typeKey: "document" },
+    ] };
+    const { hits } = await backend().search({ query: "river site spreadsheet", limit: 12 });
+    expect(hits[0]).toMatchObject({ kind: "artifact", id: "file-1", title: "River sites.xlsx", subtype: "sheets" });
+    expect(hits.some((hit) => hit.id === "file-2")).toBe(false);
   });
 
   it("preserves existing computer storage metadata in title and recent listings", async () => {
@@ -81,7 +92,7 @@ describe("search on the semantic layer", () => {
     expect(named[1]).not.toHaveProperty("onComputer");
     answer = [{ _id: "file-1", title: "Photosynthesis.docx", storageHome: "device" }] as unknown as Record<string, unknown>;
     expect((await backend().listLibrary({ limit: 12 }))[0]).toMatchObject({ artifactId: "file-1", onComputer: true });
-    expect(calls.map(call => call.name)).toEqual(["orgTree:search", "spectraArtifacts:list"]);
+    expect(calls.map(call => call.name)).toEqual(["orgTree:search", "spectraArtifacts:list", "orgTree:pathsForWorks"]);
   });
 
   it("names unopened files by what they are, and a thing shown in two places once", async () => {
@@ -101,7 +112,7 @@ describe("search on the semantic layer", () => {
     ] as unknown as Record<string, unknown>;
     const documents = await backend().listLibrary({ type: "document", limit: 12 });
     expect(documents.some((item) => item.artifactId === "file-1" && item.type === "document")).toBe(true);
-    expect(calls.map((call) => call.args.blueprintKey).sort()).toEqual(["document", "resource"]);
+    expect(calls.filter((call) => call.name === "spectraArtifacts:list").map((call) => call.args.blueprintKey).sort()).toEqual(["document", "resource"]);
   });
 
   it("asks semantic.search for every kind with what is open as a hint", async () => {

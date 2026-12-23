@@ -31,6 +31,12 @@ describe("live exchange from harness events", () => {
     expect(state.answers).toMatchObject([{ toolCallId: "t1", kind: "approval", question: "Share Revision plan with Ana?", label: "Allowed" }]);
   });
 
+  it("says what was asked where the question was no longer open", () => {
+    const asked = { kind: "question" as const, question: "Which class?", parts: [{ id: "q1", kind: "text" as const, prompt: "Which class?" }] };
+    const state = applyHarnessEvent(empty, { type: "input_answered", runId, toolCallId: "t1", label: "10A", asked });
+    expect(state.answers).toMatchObject([{ question: "Which class?", label: "10A", parts: asked.parts }]);
+  });
+
   it("keeps one card per artifact, and a creation stays a creation", () => {
     let list = mergeTouch([], { id: "w", type: "document", title: "Essay", action: "created" });
     list = mergeTouch(list, { id: "w", type: "document", title: "Essay v2", action: "edited", change: "Shortened the intro" });

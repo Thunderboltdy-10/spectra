@@ -7,12 +7,16 @@ vi.mock("@/lib/device-restore-server", () => ({ deviceUndoPlan: io.device, resto
 import { revertRun } from "./revert-run";
 
 const before = { title: "Quiz", content: { questions: [{ id: "q3", prompt: "Original", answer: 4 }] }, tags: ["waves"] };
+let planned: (plan: { restored: Array<{ artifactId: string; snapshot: object }>; blocked: object[] }) => void;
+let state: object;
 beforeEach(() => {
   vi.resetAllMocks();
-  io.query.mockResolvedValue({ run: { status: "completed", executionId: "exec-1" }, cards: [{ _id: "card-1", actions: [{ key: "open", targetId: "quiz" }, { key: "revert" }] }], operations: [] });
+  let plan = { restored: [{ artifactId: "quiz", snapshot: before as object }], blocked: [] as object[] };
+  planned = (next) => { plan = next; };
+  state = { run: { status: "completed", executionId: "exec-1" }, cards: [{ _id: "card-1", actions: [{ key: "open", targetId: "quiz" }, { key: "revert" }] }], operations: [] };
+  io.query.mockImplementation(async (name: string) => name === "changeGroups:revertPlanForRun" ? plan : state);
   io.device.mockResolvedValue({ restore: [], keep: [], notes: [] });
   io.mutate.mockImplementation(async (name: string) => {
-    if (name === "changeGroups:revertPlanForRun") return { restored: [{ artifactId: "quiz", snapshot: before }], blocked: [] };
     if (name === "spectraRunUndo:reverseWrites") return { counts: {}, left: [], kept: [], trashedWorks: [] };
   });
 });
@@ -27,15 +31,22 @@ describe("the shared run reversal", () => {
     expect(io.mutate).toHaveBeenCalledWith("spectraRuns:patchResultCard", expect.objectContaining({ actions: [{ key: "open", targetId: "quiz" }, { key: "undone", label: "Undone" }] }));
   });
 
+  it("doesn't say it put something back when there is no copy of it", async () => {
+    planned({ restored: [{ artifactId: "quiz", snapshot: { title: "Quiz", tags: [], spectraSnapshotOmitted: true } }], blocked: [] });
+    const response = await revertRun("actor", "run-1", "exec-1");
+    expect(response.status).toBe(409);
+    expect(io.apply).not.toHaveBeenCalled();
+  });
+
   it("preserves a later human edit instead of approximating an inverse", async () => {
-    io.mutate.mockImplementation(async (name: string) => name === "changeGroups:revertPlanForRun" ? { restored: [], blocked: [{ artifactId: "quiz", reason: "Edited later" }] } : { counts: {}, left: [], kept: [], trashedWorks: [] });
+    planned({ restored: [], blocked: [{ artifactId: "quiz", reason: "Edited later" }] });
     const response = await revertRun("actor", "run-1", "exec-1");
     expect(response.status).toBe(409);
     expect(io.apply).not.toHaveBeenCalled();
   });
 
   it("does not restore content into a newly created artifact that reversal trashed", async () => {
-    io.mutate.mockImplementation(async (name: string) => name === "changeGroups:revertPlanForRun" ? { restored: [{ artifactId: "quiz", snapshot: before }], blocked: [] } : { counts: { works: 1 }, left: [], kept: [], trashedWorks: ["quiz"] });
+    io.mutate.mockImplementation(async () => ({ counts: { works: 1 }, left: [], kept: [], trashedWorks: ["quiz"] }));
     expect((await revertRun("actor", "run-1", "exec-1")).status).toBe(200);
     expect(io.apply).not.toHaveBeenCalled();
   });
@@ -49,7 +60,7 @@ describe("the shared run reversal", () => {
 
   it("discovers affected native artifacts beyond the result card's display limit", async () => {
     const affected = Array.from({ length: 30 }, (_,i) => ({ type: "artifact", id: `work-${i}` }));
-    io.query.mockResolvedValue({ run: { status: "completed", executionId: "exec-1" }, cards: [], operations: [{ type: "artifact.update", status: "executed", affected }] });
+    state = { run: { status: "completed", executionId: "exec-1" }, cards: [], operations: [{ type: "artifact.update", status: "executed", affected }] };
     await revertRun("actor", "run-1", "exec-1");
     expect(io.device.mock.calls[0]![0]).toEqual(expect.arrayContaining(affected.map(item => item.id)));
   });

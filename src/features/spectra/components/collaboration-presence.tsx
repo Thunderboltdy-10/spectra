@@ -22,6 +22,7 @@ import {
   presenceColor as actorPresenceColor,
   stateIsVisible,
 } from "../collaboration/interaction-model";
+import { visiblePage } from "../collaboration/visible-page";
 import type { ArtifactCommentRegion } from "./artifact-comments-panel";
 
 function aiActorIdForPerson(person: CollaborationPresence): string | null {
@@ -39,17 +40,21 @@ function collapseCollaborators(
     const key =
       person.actorKind === "ai"
         ? `ai:${aiActorIdForPerson(person) ?? person.clientId}`
-        : `human:${person.clientId}`;
+        : // One person, however many tabs, windows or chats they are here from.
+          `human:${person.accountId ?? person.clientId}`;
     const previous = rows.get(key);
     if (!previous) {
       rows.set(key, person);
       continue;
     }
-    const previousAt = previous.interactionState?.at ?? 0;
-    const nextAt = person.interactionState?.at ?? 0;
-    if (nextAt >= previousAt) rows.set(key, person);
+    if (lastActed(person) >= lastActed(previous)) rows.set(key, person);
   }
   return [...rows.values()];
+}
+
+/** When someone last did something here, from whichever protocol said so. */
+function lastActed(person: CollaborationPresence) {
+  return Math.max(person.interactionState?.at ?? 0, person.cursor?.updatedAt ?? 0);
 }
 
 function initials(name?: string) {
@@ -376,8 +381,8 @@ export function CollaborationCursorLayer({
             const rects = clientRectsForSelectionRange(studio, range);
             if (rects[0]) {
               next[person.clientId] = {
-                left: Math.max(4, rects[0].left - layerRect.left),
-                top: Math.max(4, rects[0].top - layerRect.top),
+                left: rects[0].left - layerRect.left,
+                top: rects[0].top - layerRect.top,
               };
             }
           }
@@ -481,6 +486,16 @@ export function CollaborationCursorLayer({
               ),
             };
           }
+        }
+        // The layer covers the whole studio, header included: what has scrolled
+        // out of the page, or under something pinned to it, is not drawn.
+        const page = visiblePage(studio);
+        for (const [clientId, at] of Object.entries(next))
+          if (!page.shows(layerRect.left + at.left, layerRect.top + at.top)) delete next[clientId];
+        for (const [clientId, rects] of Object.entries(nextSelections)) {
+          const shown = rects.filter((rect) => page.shows(layerRect.left + rect.left, layerRect.top + rect.top + rect.height / 2));
+          if (shown.length) nextSelections[clientId] = shown;
+          else delete nextSelections[clientId];
         }
         setPositions((previous) =>
           positionsEqual(previous, next) ? previous : next,

@@ -46,6 +46,8 @@ export type CalendarItem = {
   taskItemId?: string;
   officialDeadlineItemId?: string;
   linkedWorkIds: string[];
+  /** Copied here from another app, through ChatGPT or Claude. */
+  copiedFrom?: { app: string; at: number };
   revision: number;
   /** A lesson's place in the cycle: its cycle day and period. */
   cycleDay?: number;
@@ -207,6 +209,7 @@ export function calendarItemFromWire(value: unknown): CalendarItem {
           (candidate): candidate is string => typeof candidate === "string",
         )
       : [],
+    ...(row.copiedFrom && typeof row.copiedFrom === "object" ? { copiedFrom: row.copiedFrom as CalendarItem["copiedFrom"] } : {}),
     revision: Number.isFinite(row.revision) ? Number(row.revision) : 0,
     ...(Number.isInteger(row.cycleDay) ? { cycleDay: Number(row.cycleDay) } : {}),
     ...(typeof row.periodKey === "string" ? { periodKey: row.periodKey } : {}),

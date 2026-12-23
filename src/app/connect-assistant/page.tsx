@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { AuthShell } from "@/components/auth/auth-shell";
-import { ConnectAssistant } from "@/features/spectra/assistants/connect-assistant";
+import { ConnectAssistant, StartAgain } from "@/features/spectra/assistants/connect-assistant";
 import { readConnectRequest } from "@/features/spectra/assistants/oauth";
 
 export const metadata: Metadata = { title: "Connect an assistant · Spectra", robots: { index: false }, referrer: "no-referrer" };
@@ -13,12 +13,9 @@ export default async function ConnectAssistantPage({ searchParams }: { searchPar
   return (
     <AuthShell home="student">
       {asked && typeof request === "string" ? (
-        <ConnectAssistant request={request} assistant={asked.assistantName} asksToEdit={asked.scopes.includes("work.write")} />
+        <ConnectAssistant request={request} assistant={asked.assistantName} asksToEdit={asked.scopes.includes("work.write")} endsAt={asked.exp * 1_000} />
       ) : (
-        <div>
-          <h1 className="auth-title">Start again from the chat</h1>
-          <p className="auth-lede">This page has expired. Go back to ChatGPT or Claude and press Connect again.</p>
-        </div>
+        <StartAgain />
       )}
     </AuthShell>
   );

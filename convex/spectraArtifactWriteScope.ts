@@ -276,9 +276,11 @@ async function assertAdmissionEvidence(ctx: MutationCtx, admission: Awaited<Retu
   const destructive = scope.kind === "full_content_delete" ||
     ((beforeDigest !== scope.baseContentDigest || requestedDigest !== scope.resultContentDigest) &&
       evidence.fullContentDeletion);
-  if (evidence.removesPages && scope.kind !== "full_content_delete" && !scope.approvalCategories?.includes("remove_pages"))
+  // A creation only ever replaces the blank it started from (checked above), so its placeholder page isn't one the person loses.
+  const removesPages = evidence.removesPages && scope.kind !== "create";
+  if (removesPages && scope.kind !== "full_content_delete" && !scope.approvalCategories?.includes("remove_pages"))
     throw new Error("AI_ARTIFACT_PAGE_APPROVAL_SCOPE_REQUIRED");
-  if (destructive || evidence.removesPages || operation.requiresConfirmation) {
+  if (destructive || removesPages || operation.requiresConfirmation) {
     const sourceMatches = scope.kind === "create"
       ? scope.creationSourceIdentity === admission.creationIdentity
       : await artifactEffectSourceMatches(ctx, scope, run, sourceIdentity);

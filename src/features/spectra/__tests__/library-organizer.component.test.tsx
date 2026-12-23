@@ -18,7 +18,9 @@ vi.mock("sonner", () => ({ toast }));
 vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useQuery: () => undefined,
+  usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: () => {}, isLoading: false }),
   useMutation: () => tree.mutation,
+  useAction: () => vi.fn(),
   useConvex: () => ({
     query: vi.fn(async () => null),
     mutation: tree.mutation,
@@ -44,7 +46,7 @@ const tree = vi.hoisted(() => ({
   trash: [] as TreeNode[],
   actions: {
     createFolder: vi.fn(),
-    rename: vi.fn(),
+    rename: vi.fn(async () => ({})),
     move: vi.fn(),
     trash: vi.fn(async () => ({})),
     restore: vi.fn(async () => ({})),
@@ -69,10 +71,13 @@ vi.mock("../organization/tree-client", async (importOriginal) => {
   return {
     ...actual,
     useTreeActions: () => tree.useRealActions ? actual.useTreeActions() : tree.actions,
-    useTreeChildren: (parentId: string | null, options: object) => {
+    useTreeChildren: (parentId: string | null, options: { withoutType?: unknown }) => {
+      // The sidebar reads the artifacts of its open branches; these tests are about the list.
+      if (Array.isArray(options.withoutType)) return page([]);
       tree.children(parentId, options);
       return page(tree.folder);
     },
+    useShelfFolders: () => page([]),
     useTreeContainers: () => page([]),
     useTreeSearch: () => ({ ...page(tree.search), status: tree.searchStatus }),
     useTreeQuickView: () => page([]),
@@ -82,6 +87,7 @@ vi.mock("../organization/tree-client", async (importOriginal) => {
 });
 
 import { LibraryOrganizer } from "../organization/library-organizer";
+import { LibrarySideFrame } from "../organization/library-side";
 
 function node(nodeId: string, name: string, extra: Partial<TreeNode> = {}): TreeNode {
   return {
@@ -103,7 +109,9 @@ function node(nodeId: string, name: string, extra: Partial<TreeNode> = {}): Tree
 
 function renderOrganizer(props: { onNewWorkspace?: (parentId: string | null) => void } = {}) {
   return render(
-    <LibraryOrganizer onOpenWork={vi.fn()} onOpenThread={vi.fn()} {...props} />,
+    <LibrarySideFrame elsewhere={null}>
+      <LibraryOrganizer onOpenWork={vi.fn()} onOpenThread={vi.fn()} {...props} />
+    </LibrarySideFrame>,
   );
 }
 
@@ -255,7 +263,7 @@ describe("LibraryOrganizer", () => {
     expect(onOpenWork).toHaveBeenCalledWith("work-s1");
   });
 
-  it("distinguishes exact titles without changing the provider's result order", () => {
+  it("labels only names without every word typed, in the provider's order", () => {
     tree.search = [node("s1", "Photosynthesis notes"), node("s2", "PHOTOSYNTHESIS   lecture draft")];
     renderOrganizer();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search Library" }), {
@@ -264,10 +272,9 @@ describe("LibraryOrganizer", () => {
     const rows = screen.getAllByRole("row");
     expect(rows.map((row) => row.getAttribute("data-spectra-object"))).toEqual(["artifact:s1", "artifact:s2"]);
     expect(rows[0]!.textContent).toContain("Partial match");
-    expect(rows[1]!.textContent).toContain("Exact title match");
+    expect(rows[1]!.textContent).not.toContain("match");
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.queryByText("Partial match")).toBeNull();
-    expect(screen.queryByText("Exact title match")).toBeNull();
     expect(screen.queryByText(/Enter in search opens/)).toBeNull();
   });
 

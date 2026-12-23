@@ -1,5 +1,6 @@
 "use client";
 
+import { SKIP_QUESTION } from "../../../../shared/questions";
 import { AnimatePresence, motion } from "framer-motion";
 import { CircleHelp, Loader2, MessageSquarePlus, SquareArrowOutUpRight, RotateCcw, ShieldCheck, Square, AlertCircle, CheckCircle2, ChevronDown, FileText, X, PauseCircle, Undo2, Unplug, Crosshair } from "@/components/icons/glyph-icons";
 import {
@@ -645,7 +646,7 @@ export function LiveDock({
       const accepted = await onInput(
         tab.threadId,
         response === "Skipped"
-          ? "Skip that question and continue with reasonable defaults."
+          ? SKIP_QUESTION
           : response,
         attachments,
         model.inputRequest &&

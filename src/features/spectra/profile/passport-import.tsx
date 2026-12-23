@@ -448,15 +448,28 @@ function History({ brought }: { brought: Brought[] }) {
   );
 }
 
-export function PassportImport({ setup = false }: { setup?: boolean }) {
-  const read = useQuery(api.spectraMemory.passports, useAuthedArgs({}, "account")) as { passports: Brought[]; apps: string[] | null } | null | undefined;
+const useRead = () => useQuery(api.spectraMemory.passports, useAuthedArgs({}, "account")) as { passports: Brought[]; apps: string[] | null } | null | undefined;
+
+/** Whether what an AI knew has come over yet. */
+export function useBrought() {
+  const read = useRead();
+  return (app: PassportApp) => {
+    // "Another AI" is whichever one its answer said it was.
+    const from = (item: Brought) => (app === "Other" ? item.app !== "ChatGPT" && item.app !== "Claude" : item.app === app);
+    const states = (read?.passports ?? []).filter((item) => from(item) && item.kind !== "project" && item.state !== "stopped").map((item) => item.state);
+    return states.includes("reading") ? ("reading" as const) : states.length ? ("done" as const) : null;
+  };
+}
+
+export function PassportImport({ setup = false, only }: { setup?: boolean; /** One AI, already picked: nothing asks which. */ only?: PassportApp }) {
+  const read = useRead();
   const saveApps = useMutation(api.spectraMemory.setAiApps);
   const [flow, setFlow] = useFlow();
   const [changingApps, setChangingApps] = useState(false);
   const [exporting, setExporting] = useState(false);
   const brought = useMemo(() => read?.passports ?? [], [read]);
   const apps = read?.apps ?? null;
-  const using = (apps ?? []).filter((app): app is PassportApp => APPS.some((entry) => entry.value === app));
+  const using = only ? [only] : (apps ?? []).filter((app): app is PassportApp => APPS.some((entry) => entry.value === app));
   const knewAll = (app: string) => brought.some((item) => item.app === app && item.kind !== "project" && item.state !== "stopped");
   const current = (flow.app && using.includes(flow.app) && !flow.finished.includes(flow.app) ? flow.app : undefined) ?? using.find((app) => !flow.finished.includes(app));
   const projects = current ? brought.filter((item) => item.app === current && item.kind === "project") : [];
@@ -471,6 +484,11 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
   const finishApp = (app: PassportApp) => setFlow((state) => ({ ...state, finished: [...new Set([...state.finished, app])], answer: "" }));
   const reopenApp = (app: PassportApp) => setFlow((state) => ({ ...state, app, finished: state.finished.filter((item) => item !== app) }));
 
+  /** Brought without being asked which AIs they use: this is one of them. */
+  const remember = (app: PassportApp) => {
+    if (only && !apps?.includes(app)) void saveApps({ apps: [...(apps ?? []).filter((name) => name !== NONE), app] }).catch(() => undefined);
+  };
+
   const bringPrompt = async (app: PassportApp, kind: "everything" | "project", body: string) => {
     const from = passportApp(body, app);
     const title = kind === "project" ? passportTitle(body) : undefined;
@@ -481,7 +499,10 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
       message: passportMessage(kind, from, { ...(title ? { title } : {}) }),
       file: { name: kind === "project" ? `${title ?? "Project"} from ${from}.txt` : `Passport from ${from}.txt`, text: body },
     });
-    if (sent) setFlow((state) => ({ ...state, app, answer: "" }));
+    if (sent) {
+      setFlow((state) => ({ ...state, app, answer: "" }));
+      remember(app);
+    }
     return sent;
   };
 
@@ -497,7 +518,7 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
       )}
       <div className="passport-import">
         {/* Which AI they use. */}
-        {apps === null || changingApps ? (
+        {only ? null : apps === null || changingApps ? (
           <WhichApps initial={apps ?? [...new Set(brought.map((item) => item.app))]} onChosen={(next) => void chooseApps(next)} />
         ) : (
           <Done
@@ -512,7 +533,7 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
         )}
 
         {/* What each one knew, and its projects. */}
-        {!changingApps && apps !== null
+        {!changingApps && (only || apps !== null)
           ? using.map((app) => {
               if (app !== current) {
                 if (!flow.finished.includes(app)) return null;
@@ -534,17 +555,23 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
               if (!knewAll(app))
                 return (
                   <div key={app} className="passport-stage passport-stage--in">
-                    <div className="passport-stage-head">
-                      <div className="passport-step-text">
-                        <strong>Bring what {appName(app)} knows</strong>
-                        <span>Who you are, how you like to be helped and what you’re in the middle of, in one answer.</span>
+                    {/* The row it sits in has already said it. */}
+                    {only ? null : (
+                      <div className="passport-stage-head">
+                        <div className="passport-step-text">
+                          <strong>Bring what {appName(app)} knows</strong>
+                          <span>Who you are, how you like to be helped and what you’re in the middle of, in one answer.</span>
+                        </div>
+                        <Button size="sm" variant="ghost" onClick={() => finishApp(app)}>
+                          Skip {app === "Other" ? "it" : app}
+                        </Button>
                       </div>
-                      <Button size="sm" variant="ghost" onClick={() => finishApp(app)}>
-                        Skip {app === "Other" ? "it" : app}
-                      </Button>
-                    </div>
+                    )}
                     {exporting && EXPORT_GUIDES.some((guide) => guide.app === app) ? (
-                      <ExportWay app={app} onSent={() => setExporting(false)} />
+                      <ExportWay app={app} onSent={() => {
+                          setExporting(false);
+                          remember(app);
+                        }} />
                     ) : (
                       <PromptSteps key={`${app}-everything`} app={app} kind="everything" answer={answer} onAnswer={setAnswer} onBring={(body) => bringPrompt(app, "everything", body)} />
                     )}
@@ -581,7 +608,7 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
             })
           : null}
 
-        {!changingApps && apps !== null && using.length && !current ? (
+        {!only && !changingApps && apps !== null && using.length && !current ? (
           <p className="passport-hint passport-hint--block">
             All set. Spectra keeps learning as you work, and you can bring more whenever you like.
           </p>

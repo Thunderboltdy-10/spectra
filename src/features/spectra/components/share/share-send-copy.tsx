@@ -26,7 +26,9 @@ import { ROLE, useMemberSearch } from "./share-invite";
 type Place = { workspaceId: Id<"spectraWorkspaces">; title: string; color?: string; people: number; leader: boolean };
 const MESSAGE_LIMIT = 500;
 
-export function ShareSendCopy({ artifactId, beforeShare }: { artifactId: string; beforeShare?: () => Promise<void> }) {
+/** One artifact, or several to the same people at once. */
+export function ShareSendCopy({ artifactIds, beforeShare }: { artifactIds: readonly string[]; beforeShare?: () => Promise<void> }) {
+  const only = artifactIds.length === 1 ? artifactIds[0]! : null;
   const [query, setQuery] = useState("");
   const [people, setPeople] = useState<SpectraSchoolMember[]>([]);
   const [places, setPlaces] = useState<Place[]>([]);
@@ -38,7 +40,7 @@ export function ShareSendCopy({ artifactId, beforeShare }: { artifactId: string;
   const input = useRef<HTMLInputElement>(null);
   const { members, searching } = useMemberSearch(query);
   const targets = useQuery(api.sentCopies.targets, useAuthedArgs({})) as Place[] | undefined;
-  const sent = useQuery(api.sentCopies.sentOf, useAuthedArgs({ artifactId: artifactId as Id<"spectraArtifacts"> }));
+  const sent = useQuery(api.sentCopies.sentOf, useAuthedArgs(only ? { artifactId: only as Id<"spectraArtifacts"> } : "skip"));
   const send = useMutation(api.sentCopies.send);
 
   const chosen = new Set(people.map((person) => person.accountId));
@@ -75,12 +77,16 @@ export function ShareSendCopy({ artifactId, beforeShare }: { artifactId: string;
     setSending(true);
     try {
       await beforeShare?.();
-      await send({
-        artifactId: artifactId as Id<"spectraArtifacts">,
-        people: people.map((person) => person.accountId as Id<"accounts">),
-        workspaceIds: places.map((place) => place.workspaceId),
-        ...(message.trim() ? { message: message.trim() } : {}),
-      });
+      const failed: unknown[] = [];
+      for (const artifactId of artifactIds)
+        await send({
+          artifactId: artifactId as Id<"spectraArtifacts">,
+          people: people.map((person) => person.accountId as Id<"accounts">),
+          workspaceIds: places.map((place) => place.workspaceId),
+          ...(message.trim() ? { message: message.trim() } : {}),
+        }).catch((error: unknown) => void failed.push(error));
+      if (failed.length === artifactIds.length) throw failed[0];
+      if (failed.length) toast.warning(`${artifactIds.length - failed.length} sent. ${failed.length} not sent: ${errorWords(failed[0])}`);
       setJustSent(label.replace(/^Send/, "Sent"));
       window.setTimeout(() => setJustSent(null), 1600);
       setPeople([]);
@@ -217,7 +223,7 @@ export function ShareSendCopy({ artifactId, beforeShare }: { artifactId: string;
           {justSent ?? label}
         </Button>
       </div>
-      <p className="share-quiet send-copy-note">They get it as it is now. Your later changes stay yours until you send the new version.</p>
+      <p className="share-quiet send-copy-note">{only ? "They get it as it is now. Your later changes stay yours until you send the new version." : "They get them as they are now. Your later changes stay yours."}</p>
 
       <SentList sent={sent} />
     </section>

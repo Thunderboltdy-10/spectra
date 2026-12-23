@@ -25,6 +25,8 @@ export const COMMAND_AREAS = [
   "conversation",
   "work",
   "library",
+  "tray",
+  "works",
   "comments",
   "settings",
   "permissions",
@@ -317,8 +319,44 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     description: "Create a folder, rename, move or add a shortcut to items in the library.",
     keywords: ["folder", "rename", "move", "tidy", "sort", "shortcut"],
     ui: ["app.library.organize"],
-    server: ["orgTree:createFolder", "orgTree:rename", "orgTree:move", "orgTree:createReference", "orgTree:placeWork", "orgTree:removeFromWorkspace"],
+    server: ["orgTree:createFolder", "orgTree:rename", "orgTree:move", "orgTree:folderOf", "orgTree:undoFolderOf", "orgTree:createReference", "orgTree:placeWork", "orgTree:removeFromWorkspace"],
     reach: tool("organize_library", { appCommand: "organize_library", example: { action: "create_folder", name: "Biology" } }),
+  },
+  {
+    id: "tray.manage",
+    area: "tray",
+    title: "Gather things in the tray",
+    description: "Pick several artifacts, folders or threads into the tray, take them out, or open artifacts side by side.",
+    keywords: ["pick", "select", "gather", "collect", "side by side", "compare", "tiles"],
+    server: ["orgTree:trayItems"],
+    reach: tool("tray", { appCommand: "use_tray", example: { action: "add", ids: ["wx1"] } }),
+  },
+  {
+    id: "works.open",
+    area: "works",
+    title: "Continue a work",
+    description: "See what is in progress, and open a work as it was left.",
+    keywords: ["continue", "in progress", "pick up", "resume", "where was i"],
+    server: ["workUnits:saveArrangement"],
+    reach: tool("works", { appCommand: "look_at_works", example: { action: "list" } }),
+  },
+  {
+    id: "works.manage",
+    area: "works",
+    title: "Start or change a work",
+    description: "Start a work from a goal or from artifacts, add what belongs, set its next step and due day, mark it completed or remove it.",
+    keywords: ["work", "project", "goal", "keep as work", "next step", "finish", "complete", "group for a task"],
+    server: ["workUnits:start", "workUnits:update", "workUnits:remove", "workUnits:restore", "workUnits:putBack"],
+    reach: tool("works", { appCommand: "change_works", example: { action: "start", title: "Economics IA", goal: "A finished commentary on the sugar tax" } }),
+  },
+  {
+    id: "library.propose",
+    area: "library",
+    title: "Propose something to make or tidy",
+    description: "Draw a workspace, folder, work or a tidier Library before it exists, for the user to accept or decline.",
+    keywords: ["suggest", "propose", "idea", "tidy", "reorganize", "accept", "decline"],
+    server: ["proposals:offer", "proposals:answer"],
+    reach: tool("propose", { appCommand: "propose", example: { why: "They are all Biology.", make: [{ key: "bio", kind: "workspace", name: "Biology" }], move: [{ ids: ["n1"], into: "bio" }] } }),
   },
   {
     id: "library.trash",
@@ -1279,7 +1317,11 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
     "A delete held from a synced source is settled by its owner in the Library's notice; the AI restores from Trash through the library commands.",
   "assistantGrants:*":
     "Lets ChatGPT or Claude in and keeps track of what they asked for (docs/MCP.md, a local trial). Only the person connects or disconnects an assistant.",
-  "workUnits:*": "The Work trial's made-up units, which only the outside assistants' update_work changes (docs/product/WORK.md).",
+  "workUnits:create": "Made-up works for testing the outside assistants (docs/product/WORK.md).",
+  "workUnits:removeFixtures": "Takes the made-up works away again.",
+  "proposals:undo": "Undo of the person's answer to a proposal; the AI's own acceptance is undone with its run.",
+  "proposals:setUp": "How ChatGPT or Claude draws what it already knows the first time (docs/product/PROPOSALS.md); Spectra's own AI makes the same things with their own commands.",
+  "proposals:look": "Home looks once a day for artifacts that belong together; it asks no model and only offers a card.",
   "sourceMounts:*": "Bookkeeping for a cloud folder the Add sheet's Sync brought in; what it does is that Sync command's.",
   "cloudConnections:opened": "Opening a linked work checks its Notion page or Google file once; it changes nothing by itself.",
   "cloudGateway:*": "The app server's signed door for connector syncs; nothing a person or the AI calls.",
@@ -1290,6 +1332,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "mail:keepDigest": "Keeps what inbox sorting found, after the person switched sorting on.",
   "activity:beat": "An open page saying it is in use, for the platform's counts of who uses Spectra.",
   "telemetry:readToken": "Signs the ten-minute token a usage or Costs page reads the telemetry service with; it changes nothing.",
+  "workspaceMotifs:forName": "Draws the cover while someone types a new workspace's name; it changes nothing.",
   "semantic:rankTexts":
     "Ranks Settings rows by meaning for the Settings search field; reads no tables. The AI changes settings through its own commands.",
   "spectraArtifactLinks:establish":
@@ -1324,6 +1367,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "spectraHarness:takeSteers": "The run loop collects messages the user sent while it worked.",
   "spectraHarness:discardCheckpoint": "The run loop drops a resume checkpoint it no longer needs.",
   "spectraRunUndo:bringBackCalendarItem": "Undo puts back calendar events the run removed.",
+  "spectraRunUndo:putBackCopiedItem": "Undo puts a copied calendar item back to how it was before the run copied over it.",
   "spectraRunUndo:recordReversal": "Records a completed conversational Undo for the current run after checking the prior run's reversal.",
   "spectraRunUndo:restoreSettingsLayer": "Undo puts back settings the run changed.",
   "spectraMemory:clear": "Settings clears the AI's notes on the user's own request.",
@@ -1455,7 +1499,6 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "spectraWorkspaces:resumePending": "Spectra's own run machinery.",
   "spectraWorkspaces:stageAiPatch": "Spectra's own run machinery.",
   "spectraWorkspaces:settleForRun": "Spectra's own run machinery.",
-  "workStacks:*": "How the shelf shows artifacts laid on one another; it never moves an artifact, so there is nothing for Spectra to do.",
 };
 
 const BY_ID = new Map(COMMAND_CATALOG.map((command) => [command.id, command]));
@@ -1497,6 +1540,8 @@ const fixedMatches = (fixed: Record<string, unknown> | undefined, args: Record<s
  * the four areas (settings, memory, agents), whose changes are always allowed.
  */
 export function permissionAreaForTool(tool: string, args: Record<string, unknown>): PermissionArea | undefined {
+  // A command run by its id asks as the area it belongs to.
+  if (tool === "run_command") return AREA_OF[(args.command as CatalogCommand | undefined)?.area as keyof typeof AREA_OF];
   const entries = COMMAND_CATALOG.filter((entry) => entry.reach.kind === "tool" && entry.reach.tool === tool);
   const match = entries.find((entry) => entry.reach.kind === "tool" && entry.reach.fixed && fixedMatches(entry.reach.fixed, args))
     ?? entries.find((entry) => entry.reach.kind === "tool" && !entry.reach.fixed);

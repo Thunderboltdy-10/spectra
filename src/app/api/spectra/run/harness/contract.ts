@@ -1,3 +1,4 @@
+import type { PartAnswer } from "../../../../../../shared/questions";
 import type { SpectraPlan } from "@/features/spectra/operations/schema";
 
 export type Surface = "chat" | "workspace" | "artifacts" | "artifact";
@@ -26,11 +27,15 @@ export type RunPointers = {
   open?: RunPointer[];
   selection?: { text: string; in?: RunPointer };
   references?: RunPointer[];
+  /** What the person has gathered in the tray. */
+  tray?: RunPointer[];
+  /** The work they have open. */
+  work?: RunPointer;
 };
 
 export type HarnessAnswerInput =
   | { kind: "approval"; allowed: boolean; alwaysAllow?: boolean }
-  | { kind: "question"; choiceKey?: string; text?: string };
+  | { kind: "question"; choiceKey?: string; text?: string; parts?: PartAnswer[] };
 
 export type Body = {
   action?:
@@ -73,6 +78,10 @@ export type Body = {
   selection?: { text: string; in?: RunPointer };
   /** Items the user referenced with @ in this message. */
   references?: RunPointer[];
+  /** What the person has gathered in the tray. */
+  tray?: RunPointer[];
+  /** The work they have open. */
+  work?: RunPointer;
   submissionKey?: string;
   /** Runtimes this computer said it can't reach as the person sent. */
   unreachable?: unknown;

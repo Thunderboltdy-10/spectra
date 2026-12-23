@@ -5,6 +5,7 @@ import { SignedInContinue } from "@/components/signed-in-continue";
 import { DesktopSignInChoice } from "@/features/spectra/desktop/desktop-sign-in";
 import { SignInConnectionState } from "@/components/account-connection-state";
 import { authHrefForRedirect } from "@/lib/invitation-session";
+import { fromAssistant } from "@/lib/from-assistant";
 import {
   invitationLanding,
   invitationRoleLabel,
@@ -38,7 +39,9 @@ function SignUpCard({
         <p className="auth-lede">
           {invitation
             ? `You were invited as a ${invitationRoleLabel(invitation.role)}. Create your account with ${invitation.email} and you'll join straight after.`
-            : "Spectra is by invitation. Sign up with the email your school invited, and you'll join your school straight after."}
+            : fromAssistant(redirectUrl)
+              ? "Spectra keeps your documents, slides, calendar and school tasks in one place, beside your chat. It is by invitation: sign up with the email your school invited, and you'll come back to connect it."
+              : "Spectra is by invitation. Sign up with the email your school invited, and you'll join your school straight after."}
         </p>
       </div>
       <div className="auth-note">

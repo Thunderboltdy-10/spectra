@@ -16,6 +16,14 @@ const WORD = /[\p{L}][\p{L}\p{M}'’-]*[\p{L}\p{M}]|[\p{L}]/gu;
 const SKIP = /https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+|[#@]\w+|\b\w+\.(?:pdf|docx?|xlsx?|pptx?|png|jpe?g|txt|csv|py|js|ts|html?)\b|\b[\p{L}]*\d[\p{L}\d]*\b/giu;
 const SENTENCE_START = /(^|[.!?…:]\s+["“'‘(«¿¡]*|\n["“'‘(«¿¡]*)$/;
 
+/** How much of a text a language's list knows, from 0 to 1. */
+function shareKnown(text: string, language: ProofLanguage) {
+  const words = text.match(WORD) ?? [];
+  return words.length ? words.filter((word) => knowsWord(language, word.replace(/['’-]+$/, ""))).length / words.length : 0;
+}
+/** Fewer words than this and one that two languages share can point to the wrong one. */
+const SHORT_LINE = 8;
+
 const cache = new Map<string, CheckedParagraph>();
 
 /** The words of a paragraph its language's list doesn't know, or `null` while that list is still arriving. */
@@ -28,8 +36,13 @@ export function checkParagraph(text: string, fallback: ProofLanguage, excluded: 
   // Too few common words to tell (a heading, a title, a short note): the writer's language, when its list knows most of them.
   if (detected === null && CHECKED_LANGUAGES.includes(fallback)) {
     if (!dictionaryReady(fallback)) return null;
-    const words = text.match(WORD) ?? [];
-    if (words.length && words.filter((word) => knowsWord(fallback, word.replace(/['’-]+$/, ""))).length / words.length >= 0.6) detected = fallback;
+    if (shareKnown(text, fallback) >= 0.6) detected = fallback;
+  }
+  // "Car on flat road" has two small French words and is English: in a short line, the list that knows more of it decides.
+  else if (detected && detected !== fallback && CHECKED_LANGUAGES.includes(fallback) && text.trim().split(/\s+/).length < SHORT_LINE) {
+    if (!dictionaryReady(fallback) || (CHECKED_LANGUAGES.includes(detected) && !dictionaryReady(detected))) return null;
+    const known = shareKnown(text, fallback);
+    if (known >= 0.6 && known > (CHECKED_LANGUAGES.includes(detected) ? shareKnown(text, detected) : 0.8)) detected = fallback;
   }
   const language = detected;
   const spelling = language !== null && CHECKED_LANGUAGES.includes(language);

@@ -24,8 +24,16 @@ describe("Object menus", () => {
     expect(onlyDanger).toHaveLength(1);
     expect(onlyDanger[0]![0]!.item.id).toBe("delete-forever");
     const all = menuBlocks("artifact", (item) => item.label);
-    expect(all.length).toBeGreaterThan(2);
+    expect(all.length).toBeGreaterThan(1);
     expect(all.at(-1)!.every(({ item }) => item.danger)).toBe(true);
+  });
+
+  it("opens with a handful of likely actions; the rest wait behind More", () => {
+    for (const type of ["artifact", "folder", "synced-folder"] as const) {
+      const items = objectMenu(type)!.items.filter((item) => !item.danger);
+      expect(items.filter((item) => !item.more).length, type).toBeLessThanOrEqual(6);
+      expect(items.some((item) => item.more), type).toBe(true);
+    }
   });
 
   it("a synced folder offers its Sync settings; a plain folder doesn't", () => {

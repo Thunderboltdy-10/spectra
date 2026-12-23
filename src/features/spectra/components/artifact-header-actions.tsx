@@ -28,7 +28,7 @@ export type HeaderCommand = {
 /** What the work's name keeps before a header command gives way. */
 export const HEADER_IDENTITY_MIN = 168;
 /** A long name never asks for more than this. */
-const HEADER_IDENTITY_MAX = 320;
+const HEADER_IDENTITY_MAX = 420;
 const COMMAND_WIDTH = 36;
 const GAP = 4;
 
@@ -56,6 +56,22 @@ function measureCanvas() {
   if (typeof document === "undefined") return null;
   canvas ??= document.createElement("canvas");
   return canvas;
+}
+
+/** Marks a name the room cuts short, so only that one fades out. A ref for the title's field. */
+export function markCutTitle(title: HTMLTextAreaElement | null) {
+  if (!title || typeof ResizeObserver === "undefined") return;
+  const mark = () => title.toggleAttribute("data-cut", title.scrollWidth > title.clientWidth + 1);
+  const observer = new ResizeObserver(mark);
+  observer.observe(title);
+  if (title.parentElement) observer.observe(title.parentElement);
+  title.addEventListener("input", mark);
+  title.addEventListener("blur", mark);
+  return () => {
+    observer.disconnect();
+    title.removeEventListener("input", mark);
+    title.removeEventListener("blur", mark);
+  };
 }
 
 /** Which header commands step into More at this width. Pure, for tests. */

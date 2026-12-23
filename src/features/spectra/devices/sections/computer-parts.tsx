@@ -8,6 +8,7 @@ import { BridgeInstallSteps, IntelMacLink } from "../bridge-install-steps";
 import { useHub } from "../hub-context";
 import type { QueueItem } from "../hub-model";
 import type { NeedsYouItem } from "../../sync/needs-you";
+import { useLayoutProfile } from "../../shell/layout-profile";
 
 /*
  * Not set up: the band is a bridge being built, and under it the three steps
@@ -15,6 +16,7 @@ import type { NeedsYouItem } from "../../sync/needs-you";
  */
 export function SetUp({ permission, bridgeMissing }: { permission: string; bridgeMissing: boolean }) {
   const hub = useHub();
+  const { ownWindow } = useLayoutProfile();
   const { local, platform, downloadUrl, desktop, isAuthenticated, connecting } = hub;
   const removedHere = bridgeRemovedHere();
   const running = local.reachability === "running" || local.discovery.kind === "running";
@@ -26,6 +28,18 @@ export function SetUp({ permission, bridgeMissing }: { permission: string; bridg
     return (
       <div className="hub-setup">
         <p className="hub-setup-lede">Sign in to connect this computer.</p>
+      </div>
+    );
+  // A window inside another app can't reach this computer, so it is connected from Spectra's own.
+  if (!ownWindow)
+    return (
+      <div className="hub-setup" data-step="elsewhere">
+        <p className="hub-setup-lede">Files on your computers open here as they do in Spectra. To connect another computer, open Spectra in your browser on it.</p>
+        <Button asChild variant="ghost" size="sm">
+          <a href="/connections/computers" target="_blank" rel="noopener">
+            Open Spectra in your browser
+          </a>
+        </Button>
       </div>
     );
   if (connecting) return null;

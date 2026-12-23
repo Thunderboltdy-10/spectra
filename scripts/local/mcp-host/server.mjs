@@ -128,7 +128,9 @@ createServer((request, response) => {
       "cache-control": "no-store",
       "content-security-policy": [
         "default-src 'none'",
-        `script-src 'self' 'unsafe-inline' ${list(resourceDomains)}`,
+        `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' ${list(resourceDomains)}`,
+        // As ChatGPT has it: a worker starts from the page's own blob, and its opening imports count as workers too.
+        "worker-src blob:",
         `style-src 'self' 'unsafe-inline' ${list(resourceDomains)}`,
         `img-src 'self' data: blob: ${list(resourceDomains)}`,
         `font-src 'self' data: ${list(resourceDomains)}`,

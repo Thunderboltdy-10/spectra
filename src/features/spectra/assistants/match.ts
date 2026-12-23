@@ -17,7 +17,7 @@ export function words(text: string) {
   return [...new Set(found.filter((word) => word.length > 1 && !STOP.has(word)).map(stem))];
 }
 
-const stem = (word: string) => (word.length > 4 ? word.replace(/(ies)$/, "y").replace(/(ing|ed|es|s)$/, "") : word.replace(/s$/, ""));
+const stem = (word: string) => (word.length > 4 ? word.replace(/(ies)$/, "y").replace(/(ing|ed|(?<=s|x|z|ch|sh)es|(?<!s)s)$/, "") : word.replace(/s$/, ""));
 
 /** Short forms people use for the longer word on the page. */
 const matches = (asked: string, present: string) =>
@@ -27,6 +27,33 @@ const hits = (asked: readonly string[], text: string) => {
   const present = words(text);
   return asked.filter((word) => present.some((other) => matches(word, other)));
 };
+
+/** Kinds of thing, not part of anyone's name for one. */
+const KINDS = new Set(words("artifact document doc file sheet spreadsheet workbook presentation slides deck powerpoint excel word pdf"));
+
+/** Whether a title is what these words ask for by name: "river sites spreadsheet" and "River sites.xlsx". */
+export function namedBy(query: string, title: string) {
+  const asked = words(query).filter((word) => !KINDS.has(word));
+  const found = hits(asked, title).length;
+  return found > 0 && (found === asked.length || found >= 2);
+}
+
+/** What a piece of schoolwork is called whatever it is about, so sharing one of these words says little. */
+const GENERIC = new Set([...KINDS, ...words("assignment coursework draft essay homework ia ib lab notes paper project report task")]);
+
+const particular = (asked: readonly string[]) => asked.filter((word) => !GENERIC.has(word));
+
+/** The one title these words name: it has every word that says what it is about, and fits better than any other. */
+export function clearlyNamed<T extends { title: string }>(query: string, items: readonly T[]): T | undefined {
+  const asked = words(query);
+  const about = particular(asked);
+  if (!about.length) return undefined;
+  const [best, second] = items
+    .filter(({ title }) => hits(about, title).length === about.length)
+    .map((item) => ({ item, score: hits(asked, item.title).length }))
+    .sort((left, right) => right.score - left.score);
+  return best && best.score !== second?.score ? best.item : undefined;
+}
 
 export type Candidate = {
   id: string;
@@ -58,7 +85,11 @@ export function matchWork(query: string, candidates: readonly Candidate[]): Matc
     const active = candidates.filter((candidate) => candidate.active);
     return active.length === 1 ? { state: "one", id: active[0]!.id } : active.length ? { state: "several", ids: active.map(({ id }) => id) } : { state: "none" };
   }
+  const about = particular(asked);
+  const everything = ({ title, about: said, documents }: Candidate) => [title, said, ...documents.flatMap(({ regions }) => regions.map(({ text }) => text))].join(" ");
   const scored = candidates
+    // "Report" alone doesn't make a geography report the chemistry one.
+    .filter((candidate) => !about.length || hits(about, everything(candidate)).length)
     .map((candidate) => {
       const place = placeFor(asked, candidate);
       const score = 3 * hits(asked, candidate.title).length + 2 * hits(asked, candidate.about).length + (place?.score ?? 0) * 1.5;
@@ -68,7 +99,7 @@ export function matchWork(query: string, candidates: readonly Candidate[]): Matc
     .sort((left, right) => right.score - left.score || Number(right.candidate.active) - Number(left.candidate.active));
   const [best, second] = scored;
   if (!best) return { state: "none" };
-  const covered = new Set(hits(asked, [best.candidate.title, best.candidate.about, ...best.candidate.documents.flatMap(({ regions }) => regions.map(({ text }) => text))].join(" ")));
+  const covered = new Set(hits(asked, everything(best.candidate)));
   // One stray word in common is not a match worth opening.
   if (covered.size * 2 < asked.length) return { state: "several", ids: scored.slice(0, 4).map(({ candidate }) => candidate.id) };
   if (second && second.score > best.score * 0.7) return { state: "several", ids: scored.filter(({ score }) => score > best.score * 0.7).slice(0, 4).map(({ candidate }) => candidate.id) };

@@ -1,4 +1,6 @@
+import type { ProposalRead } from "../../../../../../convex/proposals";
 import type { MemoryHead } from "../../../../../../shared/memory-files";
+import { proposedRef } from "../../../../../../shared/proposals";
 import type { RunSource } from "@/features/spectra/ai/harness/sources";
 import { DEFAULT_PERMISSION_PREFS, readPermissionPrefs, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
 import type { EnvironmentInput, EnvironmentPlace, EnvironmentPointer, EnvironmentRecentWork } from "@/features/spectra/ai/harness/prompt";
@@ -71,6 +73,8 @@ export function normalizePointers(value: unknown): RunPointers {
   const source = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
   const open = pointers(source.open);
   const references = pointers(source.references);
+  const tray = pointers(source.tray);
+  const work = pointer(source.work);
   const selectionRow = source.selection && typeof source.selection === "object" ? (source.selection as Record<string, unknown>) : null;
   const selectionText = text(selectionRow?.text).trim();
   const selectionIn = pointer(selectionRow?.in);
@@ -79,6 +83,8 @@ export function normalizePointers(value: unknown): RunPointers {
     ...(currentView ? { currentView } : {}),
     ...(open.length ? { open } : {}),
     ...(references.length ? { references } : {}),
+    ...(tray.length ? { tray } : {}),
+    ...(work ? { work } : {}),
     ...(selectionText
       ? {
           selection: {
@@ -482,6 +488,16 @@ async function readRecentWorks(actorClerkId: string): Promise<EnvironmentRecentW
   });
 }
 
+/** What Spectra has proposed and they haven't answered, so it can be accepted in words or built on. */
+async function readProposals(actorClerkId: string): Promise<NonNullable<EnvironmentInput["proposals"]>> {
+  const waiting = await query<unknown & object, ProposalRead[] | null>("proposals:pending", { actorClerkId }).catch(() => null);
+  return (Array.isArray(waiting) ? waiting : []).map((each) => ({
+    id: each.proposalId,
+    title: each.title.slice(0, 120),
+    places: each.places.flatMap((place) => (place.isNew && place.key ? [{ name: place.name.slice(0, 80), into: proposedRef(each.proposalId, place.key) }] : [])),
+  }));
+}
+
 /** Who the user is: their name, role and school, the classes they take, and the language they chose. */
 function userLine(me: { name?: string; role?: string; school?: string | null; locale?: string | null }, places: EnvironmentPlace[]) {
   const subjects = places.filter((place) => place.isClass).map((place) => place.title).slice(0, 12);
@@ -505,7 +521,7 @@ function userLine(me: { name?: string; role?: string; school?: string | null; lo
 export async function buildEnvironment(request: EnvironmentRequest): Promise<Omit<EnvironmentInput, "permissions" | "timeZone">> {
   const now = request.now ?? Date.now();
   const pointed = [...(request.open ?? []), ...(request.references ?? [])];
-  const [me, memory, bridge, places, described, recent] = await Promise.all([
+  const [me, memory, bridge, places, described, recent, proposals] = await Promise.all([
     query<unknown & object, { name?: string; role?: string; school?: string | null; locale?: string | null; operator?: boolean } | null>("identity:profile", {
       actorClerkId: request.actorClerkId,
     }).catch(() => null),
@@ -514,6 +530,7 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
     readPlaces(request.actorClerkId, request.workspaceId),
     describePointers(request.actorClerkId, pointed),
     readRecentWorks(request.actorClerkId),
+    readProposals(request.actorClerkId),
   ]);
   const describedById = new Map(described.map((item) => [item.id, item]));
   const withDescription = (items: EnvironmentPointer[] | undefined) =>
@@ -535,8 +552,11 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
     ...(request.open?.length ? { open: withDescription(request.open) } : {}),
     ...(request.selection ? { selection: request.selection } : {}),
     ...(request.references?.length ? { references: withDescription(request.references) } : {}),
+    ...(request.tray?.length ? { tray: request.tray } : {}),
+    ...(request.work ? { work: request.work } : {}),
     ...(bridge ? { bridge } : {}),
     ...(recent.length ? { recent } : {}),
+    ...(proposals.length ? { proposals } : {}),
     ...(places.places.length ? { places: places.places } : {}),
     ...(places.here ? { here: places.here } : {}),
     ...(memory.about || memory.preferences || memory.topics.length ? { memory } : {}),

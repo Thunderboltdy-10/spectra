@@ -19,6 +19,7 @@ import {
 import type { AdministrationIdentity } from "@/features/spectra/administration/api";
 import { spectraBus } from "@/features/spectra/events";
 import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
+import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { useSpectraPreferences } from "@/features/spectra/settings/preference-store";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,11 +49,18 @@ function MenuGlyph({ name }: { name?: IconName }) {
 export function AccountMenu({
   identity,
   collapsed,
+  onOpenElsewhere,
+  seenBy,
 }: {
   /** Undefined while it is still being read. */
   identity: AdministrationIdentity | null | undefined;
   collapsed: boolean;
+  /** The page in the person's own browser, where this window is inside another app. */
+  onOpenElsewhere?: (path: string) => void;
+  /** The assistant beside this window, which is told what is open in it. */
+  seenBy?: string;
 }) {
+  const { ownWindow } = useLayoutProfile();
   const router = useSpectraRouter();
   const { signOut } = useClerk();
   const { setTheme } = useTheme();
@@ -156,16 +164,28 @@ export function AccountMenu({
           <DropdownMenuItem className="pl-[34px]" onSelect={() => window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT))}>
             Keyboard shortcuts
           </DropdownMenuItem>
-          <DropdownMenuItem className="pl-[34px]" onSelect={() => spectraBus.emit("help.open", {})}>
-            <span className="flex-1">About this page</span>
-            <kbd className="font-sans text-micro text-[var(--text-tertiary)]">?</kbd>
-          </DropdownMenuItem>
+          {ownWindow ? (
+            <DropdownMenuItem className="pl-[34px]" onSelect={() => spectraBus.emit("help.open", {})}>
+              <span className="flex-1">About this page</span>
+              <kbd className="font-sans text-micro text-[var(--text-tertiary)]">?</kbd>
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuDisclosure>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => void signOut({ redirectUrl: "/" })}>
-          <MenuGlyph name="signOut" />
-          Sign out
-        </DropdownMenuItem>
+        {onOpenElsewhere ? (
+          <DropdownMenuItem onSelect={() => onOpenElsewhere(`${window.location.pathname}${window.location.search}`)}>
+            <MenuGlyph name="external" />
+            Open in your browser
+          </DropdownMenuItem>
+        ) : null}
+        {/* Inside another app the sign-in is the connection's, ended where it was made. */}
+        {ownWindow ? (
+          <DropdownMenuItem onSelect={() => void signOut({ redirectUrl: "/" })}>
+            <MenuGlyph name="signOut" />
+            Sign out
+          </DropdownMenuItem>
+        ) : null}
+        {seenBy ? <DropdownMenuLabel className="font-normal normal-case leading-4 tracking-normal text-[var(--text-tertiary)]">{seenBy} can see which page or artifact is in front here.</DropdownMenuLabel> : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

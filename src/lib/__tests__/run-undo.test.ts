@@ -16,6 +16,8 @@ describe("undoing a whole AI run", () => {
     expect(commandCanBeReversed("create_calendar_personal_event")).toBe(true);
     expect(commandCanBeReversed("change_spectra_settings")).toBe(true);
     expect(commandCanBeReversed("show_work")).toBe(false);
+    expect(commandCanBeReversed("propose", { action: "accept" })).toBe(true);
+    expect(commandCanBeReversed("propose", { action: "offer" })).toBe(false);
     expect(commandHasNothingToUndo("show_work")).toBe(true);
     expect(commandCanBeReversed(undefined)).toBe(false);
   });

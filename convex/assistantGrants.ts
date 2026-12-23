@@ -19,7 +19,10 @@ import { SPECTRA_RUN_LEASE_DURATION_MS } from "../src/features/spectra/ai/run-le
  * answers a repeat of the same request without writing twice.
  */
 
-const GRANT_MS = 30 * 24 * 60 * 60_000;
+/** A connection ends when the person ends it, or after this long without being used. */
+const GRANT_MS = 90 * 24 * 60 * 60_000;
+/** Room for a whole question with its choices, which is shown again from here. */
+const MOST_RECEIPT = 100_000;
 const RECEIPT_MS = 7 * 24 * 60 * 60_000;
 /** A refresh whose answer was lost may be tried again with the token before it. */
 const REFRESH_GRACE_MS = 60_000;
@@ -49,6 +52,10 @@ export const create = mutation({
       .query("assistantGrants")
       .withIndex("by_owner_created", (q) => q.eq("ownerAccountId", actor.accountId))
       .take(50);
+    // Connecting again isn't a first time.
+    const known = old.filter((grant) => grant.assistantName === args.assistantName.slice(0, 40));
+    const setUpAt = known.find((grant) => grant.setUpAt)?.setUpAt;
+    const setUpAsks = Math.max(0, ...known.map((grant) => grant.setUpAsks ?? 0));
     for (const grant of old) if (grant.revokedAt || grant.expiresAt <= now) await ctx.db.delete(grant._id);
     return await ctx.db.insert("assistantGrants", {
       ownerAccountId: actor.accountId,
@@ -58,6 +65,8 @@ export const create = mutation({
       scopes: args.scopes.slice(0, 8),
       codeId: args.codeId,
       refreshGeneration: 0,
+      ...(setUpAt ? { setUpAt } : {}),
+      ...(setUpAsks ? { setUpAsks } : {}),
       expiresAt: now + GRANT_MS,
       createdAt: now,
     });
@@ -85,7 +94,7 @@ export const refresh = mutation({
     const { grant } = await liveGrant(ctx, args.grantId);
     const now = Date.now();
     if (args.generation === grant.refreshGeneration) {
-      await ctx.db.patch(grant._id, { refreshGeneration: grant.refreshGeneration + 1, refreshedAt: now });
+      await ctx.db.patch(grant._id, { refreshGeneration: grant.refreshGeneration + 1, refreshedAt: now, expiresAt: now + GRANT_MS });
       return { ok: true as const, generation: grant.refreshGeneration + 1, scopes: grant.scopes };
     }
     if (args.generation === grant.refreshGeneration - 1 && now - (grant.refreshedAt ?? 0) < REFRESH_GRACE_MS)
@@ -96,14 +105,55 @@ export const refresh = mutation({
   },
 });
 
+/** Offered on this many visits and not taken up, it is left to the person to ask. */
+const SETUP_ASKS = 2;
+const VISIT_MS = 30 * 60_000;
+
+/**
+ * Whether setting up from what the assistant knows is still to be offered: "due"
+ * while it may offer, "open" once only the person can ask for it.
+ */
+function setUpDue({ setUpAt, setUpAsks = 0, setUpAskedAt = 0, scopes }: Doc<"assistantGrants">): "due" | "open" | "over" {
+  if (setUpAt || !scopes.includes("work.write")) return "over";
+  return setUpAsks < SETUP_ASKS || Date.now() - setUpAskedAt < VISIT_MS ? "due" : "open";
+}
+
+/** The assistant was told it may offer. One visit counts once, however many tools it calls. */
+export const remindedToSetUp = mutation({
+  args: { grantId: v.id("assistantGrants") },
+  handler: async (ctx, { grantId }) => {
+    const { grant } = await liveGrant(ctx, grantId);
+    const now = Date.now();
+    if (grant.setUpAt || now - (grant.setUpAskedAt ?? 0) < VISIT_MS) return null;
+    await ctx.db.patch(grantId, { setUpAsks: (grant.setUpAsks ?? 0) + 1, setUpAskedAt: now });
+    return null;
+  },
+});
+
+/** The person put it away on Home. Asking the assistant for it still works. */
+export const skipSetUp = mutation({
+  args: { grantId: v.id("assistantGrants") },
+  handler: async (ctx, { grantId }) => {
+    const { grant } = await liveGrant(ctx, grantId);
+    if (!grant.setUpAt) await ctx.db.patch(grantId, { setUpAt: Date.now() });
+    return null;
+  },
+});
+
 export const current = query({
   args: { grantId: v.id("assistantGrants") },
   handler: async (ctx, { grantId }) => {
     const { actor, grant } = await liveGrant(ctx, grantId);
+    const schedule = await ctx.db
+      .query("briefSchedules")
+      .withIndex("by_account", (q) => q.eq("accountId", actor.accountId))
+      .unique();
     return {
+      ...(schedule ? { timeZone: schedule.timeZone } : {}),
       grantId: grant._id,
       accountId: actor.accountId,
       displayName: actor.name,
+      setUp: setUpDue(grant),
       assistantName: grant.assistantName,
       scopes: grant.scopes,
     };
@@ -120,7 +170,7 @@ export const list = query({
       .order("desc")
       .take(50);
     return grants
-      .filter((grant) => !grant.revokedAt && grant.codeUsedAt)
+      .filter((grant) => !grant.revokedAt && grant.codeUsedAt && grant.expiresAt > Date.now())
       .map((grant) => ({
         grantId: grant._id,
         assistantName: grant.assistantName,
@@ -161,14 +211,19 @@ export const spendTicket = mutation({
 export const beginEdit = mutation({
   args: {
     grantId: v.id("assistantGrants"),
-    artifactId: v.id("spectraArtifacts"),
+    /** The one artifact it edits. Without it the step checks what it touches itself. */
+    artifactId: v.optional(v.id("spectraArtifacts")),
     key: v.string(),
     digest: v.string(),
     instruction: v.string(),
+    /** It only asks the person something, so an assistant that may not change anything can too. */
+    asks: v.optional(v.boolean()),
+    /** How long the same request again counts as a repeat. Always, when left out. */
+    repeatMs: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const { actor, grant } = await liveGrant(ctx, args.grantId, "work.write");
-    await requireArtifactAuthority(ctx, args.artifactId, "modify");
+    const { actor, grant } = await liveGrant(ctx, args.grantId, args.asks ? undefined : "work.write");
+    if (args.artifactId) await requireArtifactAuthority(ctx, args.artifactId, "modify");
     const now = Date.now();
     const before = await ctx.db
       .query("assistantEdits")
@@ -177,9 +232,12 @@ export const beginEdit = mutation({
     if (before) {
       if (before.digest !== args.digest)
         throw new Error("ASSISTANT_KEY_REUSED: That request key was already used for a different edit.");
-      if (before.state === "saved") return { state: "saved" as const, receipt: before.receipt };
+      const repeat = args.repeatMs === undefined || (now - (before.settledAt ?? before.createdAt) < args.repeatMs && !(await changedSince(ctx, before)));
+      if (before.state === "saved" && repeat) return { state: "saved" as const, receipt: before.receipt };
+      const run = before.state === "running" || before.state === "waiting" ? await ctx.db.get(before.runId) : null;
+      if (run && before.state === "waiting" && ["awaiting_confirmation", "awaiting_resolution", "queued", "running"].includes(run.status))
+        return { state: "waiting" as const, runId: run._id, executionId: run.executionId ?? "", receipt: before.receipt };
       if (before.state === "running") {
-        const run = await ctx.db.get(before.runId);
         const live = run?.status === "running" && (run.leaseExpiresAt ?? 0) > now;
         if (live) return { state: "running" as const };
         // Its server stopped before it could answer. What the save itself left behind says what happened.
@@ -187,8 +245,12 @@ export const beginEdit = mutation({
         if (landed === null) return { state: "uncertain" as const };
         if (run) await endRun(ctx, run, landed, now);
         if (landed) {
-          const artifact = await ctx.db.get(before.artifactId);
-          const receipt = JSON.stringify({ change: "Changed a passage", title: artifact?.title ?? "", regions: [], at: before.createdAt });
+          const artifact = before.artifactId ? await ctx.db.get(before.artifactId) : null;
+          const receipt = JSON.stringify(
+            before.artifactId
+              ? { change: "Changed a passage", title: artifact?.title ?? "", regions: [], at: before.createdAt }
+              : { text: "This was done the first time it was asked. Read what it changed before you say more about it.", at: before.createdAt },
+          );
           await ctx.db.patch(before._id, { state: "saved", receipt, settledAt: now });
           return { state: "saved" as const, receipt };
         }
@@ -207,8 +269,8 @@ export const beginEdit = mutation({
     const runId = await ctx.db.insert("spectraAiRuns", {
       ownerAccountId: actor.accountId,
       schoolId: actor.schoolId,
-      sourceSurface: "artifact",
-      artifactId: args.artifactId,
+      sourceSurface: args.artifactId ? "artifact" : "chat",
+      ...(args.artifactId ? { artifactId: args.artifactId } : {}),
       status: "running",
       phase: "updating",
       userPrompt: args.instruction.slice(0, 2_000),
@@ -226,7 +288,7 @@ export const beginEdit = mutation({
       grantId: grant._id,
       key: args.key,
       digest: args.digest,
-      artifactId: args.artifactId,
+      ...(args.artifactId ? { artifactId: args.artifactId } : {}),
       runId,
       state: "running",
       createdAt: now,
@@ -235,21 +297,30 @@ export const beginEdit = mutation({
   },
 });
 
+/** Something else was changed after it, an undo perhaps, so the same words again mean it is wanted again. */
+async function changedSince(ctx: MutationCtx, edit: Doc<"assistantEdits">) {
+  const later = await ctx.db
+    .query("assistantEdits")
+    .withIndex("by_owner_created", (q) => q.eq("ownerAccountId", edit.ownerAccountId).gt("createdAt", edit.settledAt ?? edit.createdAt))
+    .take(20);
+  return later.some((other) => other.state === "saved" && other.grantId === edit.grantId);
+}
+
 /** Whether a run's edit reached the document. Null when only the person's computer knows. */
 async function editLanded(ctx: MutationCtx, run: Doc<"spectraAiRuns">): Promise<boolean | null> {
   const operations = await ctx.db.query("spectraOperations").withIndex("by_run", (q) => q.eq("runId", run._id)).take(20);
-  if (operations.some((operation) => artifactWriteReceipt(operation.output))) return true;
+  if (operations.some((operation) => operation.status === "executed" || artifactWriteReceipt(operation.output))) return true;
   const artifact = run.artifactId ? await ctx.db.get(run.artifactId) : null;
   return artifact?.storageHome === "device" && operations.length ? null : false;
 }
 
 /** After this nothing more can be saved by the run: a save is only let in while it is running. */
-async function endRun(ctx: MutationCtx, run: Doc<"spectraAiRuns">, saved: boolean, now: number) {
+async function endRun(ctx: MutationCtx, run: Doc<"spectraAiRuns">, saved: boolean, now: number, answered = false) {
   if (run.status !== "running") return;
   await ctx.db.patch(run._id, {
     status: saved ? "completed" : "failed",
     phase: saved ? "completed" : "failed",
-    outcome: saved ? "canonical_saved" : "failed",
+    outcome: saved ? (answered ? "answer_only" : "canonical_saved") : "failed",
     leaseExpiresAt: undefined,
     completedAt: now,
     updatedAt: now,
@@ -258,22 +329,50 @@ async function endRun(ctx: MutationCtx, run: Doc<"spectraAiRuns">, saved: boolea
 
 /** Records how an edit ended, and answers whether it is in the document, whatever the caller believed. */
 export const settleEdit = mutation({
-  args: { editId: v.id("assistantEdits"), executionId: v.string(), saved: v.boolean(), receipt: v.string() },
+  args: {
+    editId: v.id("assistantEdits"),
+    executionId: v.string(),
+    saved: v.boolean(),
+    receipt: v.string(),
+    /** It stopped to ask the person; their answer takes it up again. */
+    waiting: v.optional(v.boolean()),
+    /** It ended with something said and nothing changed. */
+    answered: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const edit = await ctx.db.get(args.editId);
     if (!edit || edit.ownerAccountId !== actor.accountId) throw new Error("ASSISTANT_EDIT_NOT_FOUND");
-    if (edit.state !== "running") return { landed: edit.state === "saved" };
+    if (edit.state !== "running" && edit.state !== "waiting") return { landed: edit.state === "saved" };
     const run = await ctx.db.get(edit.runId);
     if (!run || run.executionId !== args.executionId) throw new Error("This run attempt is no longer active.");
     const now = Date.now();
+    if (args.waiting) {
+      await ctx.db.patch(edit._id, { state: "waiting", receipt: args.receipt.slice(0, MOST_RECEIPT) });
+      return { landed: false };
+    }
     if (!args.saved) {
       const landed = await editLanded(ctx, run);
       // It is in after all: the caller still has to say what it wrote.
       if (landed !== false) return { landed };
     }
-    await ctx.db.patch(edit._id, { state: args.saved ? "saved" : "failed", receipt: args.receipt.slice(0, 8_000), settledAt: now });
-    await endRun(ctx, run, args.saved, now);
+    await ctx.db.patch(edit._id, { state: args.saved ? "saved" : "failed", receipt: args.receipt.slice(0, MOST_RECEIPT), settledAt: now });
+    await endRun(ctx, run, args.saved, now, args.answered);
     return { landed: args.saved };
+  },
+});
+
+/** What an assistant's waiting run was asked to do, for the person's answer to take up. Null for any other run. */
+export const requestOf = query({
+  args: { runId: v.id("spectraAiRuns") },
+  handler: async (ctx, { runId }) => {
+    const actor = await requireSpectraActor(ctx);
+    const edit = await ctx.db
+      .query("assistantEdits")
+      .withIndex("by_run", (q) => q.eq("runId", runId))
+      .first();
+    if (!edit || edit.ownerAccountId !== actor.accountId) return null;
+    const grant = await ctx.db.get(edit.grantId);
+    return { editId: edit._id, state: edit.state, receipt: edit.receipt, assistantName: grant?.assistantName ?? "Assistant" };
   },
 });

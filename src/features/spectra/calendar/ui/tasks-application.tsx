@@ -13,7 +13,7 @@ import { api } from "../../../../../convex/_generated/api";
 import { readQuickTask } from "../../../../../shared/task-text";
 import { useQuery } from "../../data/use-kept-query";
 import { useAuthedArgs } from "../../data/use-authed-args";
-import { requestSpectra } from "../../data/request";
+import { calendarPost } from "../data/calendar-post";
 import { life } from "../../life/life";
 import { STATUS_COLOURS } from "../../life/prism";
 import { useDeadlineClasses } from "../../school/use-deadline-classes";
@@ -60,17 +60,6 @@ const LEAVE_MS = 900;
 const ARRIVE_MS = 1_400;
 /** Older tasks render a page at a time: a long backlog stays quick to open. */
 const OLD_PAGE = 200;
-
-async function calendarPost(body: Record<string, unknown>) {
-  const response = await requestSpectra("/api/spectra/calendar", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload?.error?.message ?? "That didn't save. Try again.");
-  return payload.data as Record<string, unknown> | undefined;
-}
 
 export function TasksApplication() {
   const own = useQuery(api.calendar.taskList, useAuthedArgs({}, "account"));

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TreeNode } from "./tree-client";
 import { canDrop } from "./tree-model";
+import { folderSpring } from "./folder-spring";
+import { useTray } from "../tray/tray-store";
 import { nearestSnapSide, type SnapSide } from "../workbench/layout/split-tree";
 
 /**
@@ -41,7 +43,11 @@ export type DropTarget =
       parentId?: undefined;
       hostId: string;
       side: SnapSide;
-    };
+    }
+  /** Over the tray: what is dragged is gathered there and stays where it lives. */
+  | { type: "tray"; parentId?: undefined }
+  /** Over a work's card: the dragged artifacts join it and stay where they live. */
+  | { type: "work"; parentId?: undefined; unitId: string; title: string };
 
 export type DragState = {
   nodeIds: string[];
@@ -72,6 +78,8 @@ export type DragContext = {
   onRejected: (reason: string) => void;
   /** Works dropped on the work open beside the Library (`data-snap-host`), to open side by side with it. */
   onBeside?: (nodeIds: string[], hostId: string, side: SnapSide) => void;
+  onTray: (nodeIds: string[]) => void;
+  onWork: (nodeIds: string[], unit: { id: string; title: string }) => void;
 };
 
 const START_THRESHOLD = 5;
@@ -104,6 +112,8 @@ export function useOrganizerDrag(context: DragContext) {
     previewHostRef.current = host;
   }, []);
   const scrollRef = useRef<{ frame: number; speed: number } | null>(null);
+  const springRef = useRef<ReturnType<typeof folderSpring> | null>(null);
+  const markTray = useCallback((over: boolean) => document.querySelector("[data-tray-drop]")?.toggleAttribute("data-gather-over", over), []);
 
   const ancestorIdsOf = useCallback((nodeId: string) => {
     const { nodesById } = contextRef.current;
@@ -124,6 +134,9 @@ export function useOrganizerDrag(context: DragContext) {
         .map((id) => nodesById.get(id))
         .filter((node): node is TreeNode => Boolean(node));
       const under = document.elementFromPoint(x, y);
+      if (under?.closest("[data-tray-drop]")) return { target: { type: "tray" }, reason: null };
+      const unit = under?.closest<HTMLElement>("[data-work-unit-drop]");
+      if (unit) return { target: { type: "work", unitId: unit.dataset.workUnitDrop!, title: unit.dataset.workUnitName ?? "" }, reason: null };
       /* The work open beside the Library takes works dropped on it as a
          desktop takes a window: on the side the pointer is nearest. */
       const host = contextRef.current.onBeside ? under?.closest<HTMLElement>("[data-snap-host]") : null;
@@ -284,12 +297,22 @@ export function useOrganizerDrag(context: DragContext) {
           reason: null,
         };
         dragRef.current = next;
+        springRef.current = folderSpring();
+        useTray.setState({ dragging: true });
         setDrag(next);
       }
       if (!dragRef.current) return;
       event.preventDefault();
       const { target, reason } = resolveTarget(event.clientX, event.clientY);
       showBeside(target);
+      markTray(target?.type === "tray");
+      markWork(target?.type === "work" ? target.unitId : null);
+      // Resting on a folder that can take these opens it.
+      springRef.current?.rest(
+        target?.type === "into" && target.highlightNodeId
+          ? (document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-drop-node]") ?? null)
+          : null,
+      );
       updateAutoscroll(event.clientY);
       setDrag((current) =>
         current
@@ -305,19 +328,36 @@ export function useOrganizerDrag(context: DragContext) {
       );
     }
 
-    function finish() {
+    function letGo() {
       stopAutoscroll();
       showBeside(null);
+      markTray(false);
+      markWork(null);
+      springRef.current?.stop();
+      springRef.current = null;
+      if (dragRef.current) useTray.setState({ dragging: false });
+    }
+
+    function finish() {
+      letGo();
       const state = dragRef.current;
       pendingRef.current = null;
       dragRef.current = null;
       setDrag(null);
       if (!state) return;
       suppressClickRef.current = true;
-      const { onMove, onReference, onRejected, onBeside } = contextRef.current;
+      const { onMove, onReference, onRejected, onBeside, onTray, onWork } = contextRef.current;
       if (!state.target) {
         if (state.reason && state.reason !== "Already here.")
           onRejected(state.reason);
+        return;
+      }
+      if (state.target.type === "tray") {
+        onTray(state.nodeIds);
+        return;
+      }
+      if (state.target.type === "work") {
+        onWork(state.nodeIds, { id: state.target.unitId, title: state.target.title });
         return;
       }
       if (state.target.type === "beside") {
@@ -338,8 +378,7 @@ export function useOrganizerDrag(context: DragContext) {
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape" && dragRef.current) {
-        stopAutoscroll();
-        showBeside(null);
+        letGo();
         pendingRef.current = null;
         dragRef.current = null;
         setDrag(null);
@@ -366,9 +405,15 @@ export function useOrganizerDrag(context: DragContext) {
       window.removeEventListener("pointercancel", finish);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
-      stopAutoscroll();
+      letGo();
     };
-  }, [resolveTarget, showBeside, stopAutoscroll, updateAutoscroll]);
+  }, [markTray, resolveTarget, showBeside, stopAutoscroll, updateAutoscroll]);
 
   return { drag, beginDrag, cancelPending, consumeSuppressedClick };
+}
+
+/** Lights up the work's card under the pointer, and only that one. */
+function markWork(unitId: string | null) {
+  for (const card of document.querySelectorAll<HTMLElement>("[data-work-unit-drop]"))
+    card.toggleAttribute("data-gather-over", card.dataset.workUnitDrop === unitId);
 }

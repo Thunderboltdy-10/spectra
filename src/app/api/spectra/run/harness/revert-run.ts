@@ -29,7 +29,8 @@ export async function revertRun(actorClerkId: string, runId: string, expectedExe
       blocked: Array<{ artifactId: string; reason: string }>;
     };
     try {
-      plan = await mutate<{ runId: string }, typeof plan>("changeGroups:revertPlanForRun", { runId });
+      // A query, because only those have long content filled back in from where it is kept.
+      plan = await query<{ runId: string }, typeof plan>("changeGroups:revertPlanForRun", { runId });
     } catch (error) {
       return new Response(publicError(error), { status: errorStatus(error) });
     }
@@ -60,6 +61,10 @@ export async function revertRun(actorClerkId: string, runId: string, expectedExe
     const failed: string[] = [];
     for (const item of plan.restored) {
       const snapshot = item.snapshot ?? {};
+      if (snapshot.content === undefined) {
+        failed.push("Spectra has no earlier copy of what is in it, so it wasn't put back.");
+        continue;
+      }
       try {
         await applyAiArtifactMutation({
           artifactId: item.artifactId,

@@ -88,7 +88,7 @@ describe("treeFailureMessage LIBRARY_* humanization", () => {
     // Recent, Favorites and Shared are ways of looking: new work still starts at
     // the top, but folders, workspaces and imports appear only inside a place.
     expect(organizer).toContain("onNewFolder={inFolder ? createFolderHere : undefined}");
-    expect(organizer).toContain("onNew={() => createWorkHere(\"document\")}");
+    expect(organizer).toContain("createWorkHere(\"document\")");
     // When New is unavailable the reason is visible, not hover-only.
     expect(chrome).toContain("disabledTitle");
     expect(chrome).toContain('role="status"');

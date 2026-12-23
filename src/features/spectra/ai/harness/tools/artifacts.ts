@@ -94,7 +94,7 @@ export function createArtifactTool(session: HarnessSession): HarnessTool<CreateA
         title: { type: "string", description: "A short, specific title." },
         content: { type: "object", description: "The content in the type's authoring format.", additionalProperties: true },
         summary: { type: "string", description: "One sentence describing the artifact, for the library." },
-        placeId: { type: "string", description: "A workspace placeId from the environment, to file the work with that class or project. Omit to file it with this conversation." },
+        placeId: { type: "string", description: "The workspace or folder to put it in: a workspace placeId from the environment, or a folder's id from list_library or create_folder. Omit to file it with this conversation." },
       },
       required: ["type", "title", "content"],
       additionalProperties: false,
@@ -133,23 +133,34 @@ export function createArtifactTool(session: HarnessSession): HarnessTool<CreateA
       } catch (error) {
         return { ok: false, content: `create_artifact: ${errorText(error)}` };
       }
+      const workspace = session.places?.some((place) => place.id === args.placeId) ? args.placeId : undefined;
       const created = await session.backend.createArtifact(
         {
           type: args.type,
           title: args.title,
           content: authored.content,
           summary: args.summary ?? `${typeName(args.type).replace(/^\w/, (letter) => letter.toUpperCase())}: ${args.title}`,
-          // Only an offered workspace can be filed into; anything else stays where the run is.
-          workspaceId: (session.places?.some((place) => place.id === args.placeId) ? args.placeId : undefined) ?? session.workspaceId,
+          workspaceId: workspace ?? session.workspaceId,
           toolCallId: ctx.toolCallId,
         },
         ctx.signal,
       );
       rememberTitle(session, created.id, created.title, args.type);
       session.created.set(createdKey, created.id);
+      // A folder, or a workspace made a moment ago: it is made first and moved there, and a move that fails is said.
+      const moved =
+        args.placeId && !workspace
+          ? await session.backend
+              .runCommand(
+                { command: "organize_library", args: { action: "move", targetIds: [created.id], destinationId: args.placeId }, toolCallId: `${ctx.toolCallId}:place`, approved: false },
+                ctx.signal,
+              )
+              .catch((error: unknown) => ({ ok: false, content: errorText(error) }))
+          : null;
+      const place = !moved ? "" : moved.ok ? " It is in the place you named." : ` It was NOT put in the place you named (${moved.content}) and is in the Library: move it with organize_library, or say where it is.`;
       return {
         ok: true,
-        content: `Created the ${typeName(args.type)} *${created.title}* (id ${created.id}).\n${authored.readback}${problemsNote(authored)}${await buildNote(session, args.type, authored.content)}${args.type === "document" ? lengthNote(authored.content, session.prompt) : ""}`,
+        content: `Created the ${typeName(args.type)} *${created.title}* (id ${created.id}).${place}\n${authored.readback}${problemsNote(authored)}${await buildNote(session, args.type, authored.content)}${args.type === "document" ? lengthNote(authored.content, session.prompt) : ""}`,
         artifacts: [{ id: created.id, type: args.type, title: created.title, action: "created", change: authored.summary }],
         doneLabel: `Created *${created.title}*`,
         change: changeCount(args.type, null, authored.content),

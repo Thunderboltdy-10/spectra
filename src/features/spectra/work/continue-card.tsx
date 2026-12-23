@@ -5,15 +5,18 @@ import type { WorkCard } from "../assistants/contract";
 
 const DAY = 24 * 60 * 60 * 1_000;
 
-/** "Due Friday 9 January", and whether that is within a week. */
+/** "Due Friday 9 January", the same in a tight place, and whether that is within a week. */
 export function dueWords(dueDay: string, now = new Date()) {
   const due = new Date(`${dueDay}T00:00:00`);
   if (Number.isNaN(due.getTime())) return null;
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const days = Math.round((due.getTime() - today.getTime()) / DAY);
-  if (days < 0) return { words: `Was due ${due.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, soon: true };
-  if (days < 2) return { words: days ? "Due tomorrow" : "Due today", soon: true };
-  return { words: `Due ${due.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}`, soon: days < 7 };
+  if (days < 0) return { words: `Was due ${due.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}`, short: "Overdue", days, soon: true };
+  if (days < 2) return { words: days ? "Due tomorrow" : "Due today", short: days ? "Due tomorrow" : "Due today", days, soon: true };
+  return {
+    short: `Due ${due.toLocaleDateString("en-GB", days < 7 ? { weekday: "long" } : { day: "numeric", month: "short" })}`,
+    days,
+    words: `Due ${due.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}`, soon: days < 7 };
 }
 
 /**

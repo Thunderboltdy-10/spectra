@@ -38,12 +38,11 @@ describe("first run rules", () => {
     expect(firstMessage({ school: true, leader: true, files: false, calendar: false, className: "10B" })).toBe("Make a quiz for 10B from my notes");
   });
 
-  it("shows one hint at a time and gives up after three visits", () => {
+  it("shows one hint at a time, until it is used or closed", () => {
     const hints = [{ command: "a" }, { command: "b", inline: true }, { command: "c" }];
-    expect(hintDue(hints, [], {})?.command).toBe("a");
-    expect(hintDue(hints, ["a"], {})?.command).toBe("c");
-    expect(hintDue(hints, [], { a: 3 })?.command).toBe("c");
-    expect(hintDue(hints, ["a", "c"], {})).toBeNull();
+    expect(hintDue(hints, [])?.command).toBe("a");
+    expect(hintDue(hints, ["a"])?.command).toBe("c");
+    expect(hintDue(hints, ["a", "c"])).toBeNull();
   });
 
   it("counts active on day 7 and day 28, never for older accounts", () => {

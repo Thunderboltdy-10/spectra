@@ -106,6 +106,9 @@ function readCode(title: string): { subject: string; level: string | null } | nu
   return best ? { subject: best.subject, level: best.level } : null;
 }
 
+/** The subject a class code names ("2527PhysHL1" is Physics); null when it is not a code. */
+export const subjectOfCode = (title: string) => readCode(title)?.subject ?? null;
+
 function initialsOf(name: string) {
   // The words that carry the name: "Theory of Knowledge" is TK, "English A" is En.
   const words = name.split(/\s+/).filter((word) => /^[A-Za-z]/.test(word) && word.length > 2);

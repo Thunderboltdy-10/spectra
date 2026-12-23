@@ -25,7 +25,7 @@ export function isImageHref(href: string) {
 function nameOf(url: string, fallback?: string | null) {
   if (fallback?.trim()) return fallback.trim();
   try {
-    const last = new URL(url, location.href).pathname.split("/").filter(Boolean).pop();
+    const last = new URL(url, window.location.href).pathname.split("/").filter(Boolean).pop();
     return last ? decodeURIComponent(last) : "Picture";
   } catch {
     return "Picture";

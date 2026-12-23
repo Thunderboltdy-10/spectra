@@ -21,7 +21,7 @@ export type AuthHomeKind = "student" | "teacher" | "joining";
 
 type Move = { title: string; why: string; type: PresentedWorkType; action: string; done: string };
 type Item = { title: string; meta: string; ink: string; time?: string };
-type Story = { /** Nobody in particular until a name is typed: never somebody made up. */ who: string | null; recapLabel?: string; threads: string[]; start: number; recap: string; moves: Move[]; week: Item[][] };
+type Story = { /** Nobody in particular until a name is typed: never somebody made up. */ who: string | null; threads: string[]; start: number; moves: Move[]; week: Item[][] };
 
 const MINUTE = 60_000;
 const INK = { history: "#b4532a", biology: "#2f8a5b", spanish: "#7a4bc2", english: "#2d6cc0", maths: "#c2417a" };
@@ -31,7 +31,6 @@ const STORIES: Record<AuthHomeKind, Story> = {
     who: null,
     threads: ["Respiration quiz review", "Wels speech, value", "Spanish oral practice"],
     start: 7 * 60 + 20,
-    recap: "You finished the yeast lab results and Spectra made you a quiz and cards for the Biology test.",
     moves: [
       { title: "Do the cell respiration quiz", why: "Your notes are thinnest on the electron transport chain.", type: "quiz", action: "Open", done: "Opened" },
       { title: "Read the two sources", why: "The first step of the History source analysis.", type: "planner_task", action: "Open task", done: "Opened" },
@@ -49,7 +48,6 @@ const STORIES: Record<AuthHomeKind, Story> = {
     who: null,
     threads: ["IA criteria, source evaluation", "Tuesday lesson plan", "History HL feedback"],
     start: 14 * 60 + 40,
-    recap: "Eighteen of twenty-two History IA drafts are in. Three students asked about evaluating the Wels speech.",
     moves: [
       { title: "Read the IA drafts", why: "Spectra marked the four that cite no sources yet.", type: "document", action: "Open", done: "Opened" },
       { title: "Release the source agent", why: "It knows your criteria and the class's two sources.", type: "planner_task", action: "Open task", done: "Opened" },
@@ -65,10 +63,8 @@ const STORIES: Record<AuthHomeKind, Story> = {
   },
   joining: {
     who: "You",
-    recapLabel: "Welcome",
     threads: [],
     start: 8 * 60 + 5,
-    recap: "Your classes are coming in from your school, with their tasks and deadlines.",
     moves: [
       { title: "Meet your classes", why: "Each one has its own place for notes, files and tasks.", type: "planner_task", action: "Open", done: "Opened" },
       { title: "Put Spectra for desktop on your laptop", why: "The folders you choose stay synced with Spectra.", type: "document", action: "Open", done: "Opened" },
@@ -168,11 +164,6 @@ export function AuthHome({ kind }: { kind: AuthHomeKind }) {
               </div>
               <div className="morning-body">
                 <div>
-                  <p className="morning-label">{story.recapLabel ?? "Yesterday"}</p>
-                  <p className="morning-recap">{story.recap}</p>
-                </div>
-                <div>
-                  <p className="morning-label">For today</p>
                   <ul className="morning-moves">
                     {story.moves.map((move, index) => {
                       const meta = workTypeMeta[move.type];
@@ -180,18 +171,18 @@ export function AuthHome({ kind }: { kind: AuthHomeKind }) {
                       return (
                         <li
                           key={move.title}
-                          className="morning-move"
+                          className="suggestion-row"
                           data-done={isDone || undefined}
                           style={{ "--move-ink": meta.color, "--move-tint": meta.soft } as CSSProperties}
                         >
-                          <span className="morning-move-tile">
+                          <span className="suggestion-row-tile">
                             <Icon name={isDone ? "check" : meta.glyph} size={15} />
                           </span>
                           <div className="min-w-0">
-                            <p className="morning-move-title">{move.title}</p>
-                            <p className="morning-move-why">{move.why}</p>
+                            <p className="suggestion-row-title">{move.title}</p>
+                            <p className="suggestion-row-why">{move.why}</p>
                           </div>
-                          <span className="morning-move-action">{isDone ? move.done : move.action}</span>
+                          <span className="suggestion-row-action">{isDone ? move.done : move.action}</span>
                         </li>
                       );
                     })}
@@ -199,22 +190,22 @@ export function AuthHome({ kind }: { kind: AuthHomeKind }) {
                 </div>
               </div>
             </section>
-            <section className="auth-home-week">
+            <section className="auth-home-week today-week-section" data-beside>
               <div className="today-section-head">
                 <h3>This week</h3>
               </div>
-              <ol className="today-week">
+              <ol className="today-week" style={{ "--lead": 0.82 } as CSSProperties}>
                 {Array.from({ length: 7 }, (_, index) => story.week[index] ?? []).map((items, index) => {
                   const date = new Date(todayAt(0) + index * 24 * 60 * MINUTE);
                   const name = new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(date);
                   const shown = index < arrived ? items : [];
                   const waiting = kind === "joining" && index < 5 && !shown.length;
                   return (
-                    <li key={index} className="today-day" data-today={index === 0 || undefined}>
+                    <li key={index} className="today-day" data-lead={index === 0 || undefined}>
                       <p className="today-day-head">
                         <span className="today-day-date">{date.getDate()}</span>
                         <span className="today-day-name">
-                          {index === 0 ? "Today" : name}
+                          {index === 0 ? "Today" : new Intl.DateTimeFormat("en-GB", { weekday: "short" }).format(date)}
                           {index === 0 ? <span className="block font-normal text-[var(--text-tertiary)]">{name}</span> : null}
                         </span>
                       </p>

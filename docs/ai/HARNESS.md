@@ -280,6 +280,9 @@ from what each call does.
 | `calendar` | By call | Change the user's calendar. |
 | `mail` | By call | Write an email for the user. |
 | `organize_library` | By call | Organize the library: create_folder {name, destinationId?}, create_workspace {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and workspaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. |
+| `tray` | By call | The tray: what the user is gathering before deciding what to do with it. |
+| `works` | By call | Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. |
+| `propose` | By call | Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. |
 | `restore_from_trash` | By call | Bring library items back from the Trash to where they were, with any desktop files they had. |
 | `save_version` | By call | Save a named version of an artifact: a checkpoint the user can return to from its history. |
 | `show_work` | By call | Place an artifact live in your reply, where the user can use it without leaving the conversation: flashcards they turn, a quiz they answer, slides they step through, a sheet or document they read. |
@@ -307,7 +310,8 @@ Notes the table can't carry:
   each editor's own command vocabulary (below).
 - `find_commands` and `run_command` cover the shared command registry: settings, navigation, panels, calendar,
   reminders, the desktop app, connections, sharing and ManageBac.
-- `ask_user` pauses the run durably and appears in the island. `show_widget` renders a sandboxed, themed visual inline
+- `ask_user` pauses the run durably and appears in the island and the thread. It has twelve kinds of question
+  (`shared/questions.ts`), or a short form of up to four; answers carry the ids of what was picked. `show_widget` renders a sandboxed, themed visual inline
   that the user can save as an artifact. `update_todos` is an optional visible checklist for long tasks.
 
 ### Commands only `run_command` reaches
@@ -488,7 +492,7 @@ progress view.
   - The card says what changed ("Added 3 slides").
 - **Actions and bars.** Copy and retry appear on hover. There are no empty bars, footers, status strips or repeated
   summaries under a reply.
-- **Questions.** An answered question or approval collapses to one line.
+- **Questions.** An answered question or approval collapses to one line, with **Change** while it is the last word.
 - **Citations.** A reply cites what it relies on as `[[cite:SOURCE:WHERE|Label]]`.
   - SOURCE is a work's id (from `read_artifact` or `search`) or a web result's source id (`web_search`: a hash of its
     address, stable across a paused run).

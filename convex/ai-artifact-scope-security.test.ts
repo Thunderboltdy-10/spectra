@@ -555,6 +555,19 @@ describe("artifact preparation and archive approval boundary", () => {
     await expect(check(body("Unrecorded change"))).rejects.toThrow("RESULT_SCOPE_MISMATCH");
   });
 
+  it("prepares a passage edit whose words are kept on the person's computer, and looks for the passage when they are here", async () => {
+    const f = await fixture("artifact.update");
+    const paragraph = (text: string) => ({ type: "paragraph", attrs: { blockId: "elsewhere" }, content: [{ type: "text", text }] });
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.artifactId, { storageHome: "device", storageStoreId: "store-home", content: { blocks: [] } });
+      await ctx.db.patch(f.ids.operationId, { input: { artifactId: f.ids.artifactId, blueprintKey: "document", content: null,
+        passageEdit: { block: "elsewhere", was: paragraph("Before"), how: "replace", blocks: [paragraph("After")] } } });
+    });
+    expect(await f.actor.action(prepare, f.attempt)).toEqual({ approvalReasons: [] });
+    await f.t.run(ctx => ctx.db.patch(f.ids.artifactId, { storageHome: undefined, storageStoreId: undefined }));
+    await expect(f.actor.action(prepare, f.attempt)).rejects.toThrow("AI_ARTIFACT_PASSAGE_CHANGED");
+  });
+
   it("requires new approval when a previously partial patch becomes a complete wipe after concurrent editing", async () => {
     const initial = { blocks: [{ id: "a", type: "paragraph", text: "A" }, { id: "b", type: "paragraph", text: "B" }] };
     const f = await fixture("artifact.update", initial);

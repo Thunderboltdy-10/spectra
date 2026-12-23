@@ -11,6 +11,8 @@ import { PROVIDER_NAME, type Ability, type CloudProvider } from "../connectors/c
 import { bringFrom, openConnectSheet } from "./connect-sheet-store";
 import { accountNode, computerNode, connectionHref, schoolNode, abilityWord, type AccountOverview, type ComputerSource, type LineState, type SchoolCard } from "./model";
 import { GlyphTile } from "./parts";
+import { RuntimeLogo } from "../ai/runtime-logo";
+import { AssistantSettings, HOSTS, useAssistantAddress, useAssistantGrants } from "./assistant-connection";
 
 /*
  * Connections › "Your connections" (03): every computer, account and the
@@ -63,6 +65,8 @@ export function YourConnections({
     if (asked) setOpen(asked);
   }, [asked]);
   const missing = PROVIDERS.filter((provider) => !accounts.some((account) => account.provider === provider));
+  const address = useAssistantAddress();
+  const grantsOf = useAssistantGrants();
   let index = 0;
   return (
     <section className="cx-list-section" aria-labelledby="cx-list-title" data-spectra-section="your-connections">
@@ -116,6 +120,44 @@ export function YourConnections({
             onToggle={() => setOpen((current) => (current === "school" ? null : "school"))}
           />
         ) : null}
+        {address
+          ? HOSTS.map((host) => {
+              const grants = grantsOf(host.name);
+              const shown = open === host.name;
+              const toggle = () => setOpen((current) => (current === host.name ? null : host.name));
+              return (
+                <li key={host.name} className="cx-list-item" data-open={shown || undefined} data-line={grants.length ? "synced" : "unused"} style={{ "--cx-i": index++ } as CSSProperties}>
+                  <div className="cx-list-row cx-list-head">
+                    <button type="button" className="cx-list-toggle" aria-expanded={shown} aria-controls={`cx-row-${host.name}`} onClick={toggle}>
+                      <span className="cx-tile" style={{ "--cx-size": "36px" } as CSSProperties} aria-hidden>
+                        <RuntimeLogo provider={host.logo} size={24} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="cx-list-name">{host.name}</span>
+                        <span className="cx-list-detail">Opens Spectra beside your chats, and works in it for you</span>
+                      </span>
+                    </button>
+                    <Acts
+                      act={
+                        grants.length || shown ? null : (
+                          <Button variant="secondary" size="sm" onClick={toggle}>
+                            Connect
+                          </Button>
+                        )
+                      }
+                    />
+                    <State line={grants.length ? "synced" : "unused"} word={grants.length ? "Connected" : "Not connected"} />
+                    <Icon name="chevronDown" size={16} className="cx-list-chevron" aria-hidden />
+                  </div>
+                  {shown ? (
+                    <div id={`cx-row-${host.name}`}>
+                      <AssistantSettings host={host} address={address} grants={grants} />
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })
+          : null}
         {missing.map((provider) => (
           <Row
             key={provider}

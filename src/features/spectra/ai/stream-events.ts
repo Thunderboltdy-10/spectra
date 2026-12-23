@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { QUESTION_KINDS } from "../../../../shared/questions";
 import { runItemRecordSchema } from "@/features/spectra/actions/protocol/run-item";
 import { SPECTRA_PROTOCOL_VERSIONS } from "@/features/spectra/migrations/protocol";
 
@@ -61,6 +62,40 @@ export const harnessInputOptionSchema = z
     description: z.string().optional(),
     /** The option is a thing in Spectra, shown as that thing. */
     item: z.object({ type: z.string(), id: z.string() }).strict().optional(),
+    /** One version of several, in Markdown. */
+    body: z.string().optional(),
+  })
+  .strict();
+
+/** One part of a question (shared/questions.ts), as the run sent it. */
+export const questionPartSchema = z
+  .object({
+    id: z.string(),
+    kind: z.enum(QUESTION_KINDS),
+    prompt: z.string(),
+    options: z.array(harnessInputOptionSchema).optional(),
+    several: z.boolean().optional(),
+    about: z.string().optional(),
+    time: z.boolean().optional(),
+    minutes: z.number().optional(),
+    min: z.number().optional(),
+    max: z.number().optional(),
+    step: z.number().optional(),
+    unit: z.string().optional(),
+    start: z.number().optional(),
+  })
+  .strict();
+
+/** What was said to one part of it. */
+const partAnswerSchema = z
+  .object({
+    id: z.string(),
+    keys: z.array(z.string()).optional(),
+    items: z.array(z.object({ type: z.string(), id: z.string(), title: z.string(), region: z.string().optional(), words: z.string().optional() }).strict()).optional(),
+    text: z.string().optional(),
+    day: z.string().optional(),
+    time: z.string().optional(),
+    amount: z.number().optional(),
   })
   .strict();
 
@@ -72,6 +107,7 @@ export const harnessInputSchema = z
     executionId: z.string(),
     question: z.string(),
     options: z.array(harnessInputOptionSchema).optional(),
+    parts: z.array(questionPartSchema).optional(),
     allowText: z.boolean().optional(),
     /** "Always allow sharing", when the user can store this choice. */
     alwaysAllowLabel: z.string().optional(),
@@ -315,6 +351,9 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
       toolCallId: z.string(),
       /** One line: "Allowed", "Not allowed", or the chosen answer. */
       label: z.string(),
+      /** What was asked, for a view that never held the question open. */
+      asked: harnessInputSchema.pick({ kind: true, question: true, parts: true }).optional(),
+      said: z.array(partAnswerSchema).optional(),
     })
     .strict(),
   z

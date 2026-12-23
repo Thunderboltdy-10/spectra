@@ -131,6 +131,15 @@ export function rememberPagePlace() {
   }
 }
 
+/** An artifact closed from another page is not open on the Library's either. */
+export function forgetOpenWork(workId: string) {
+  const { page, kept } = read();
+  const next = Object.fromEntries(
+    Object.entries(kept).map(([key, held]) => [key, { ...held, objects: held.objects.filter((row) => !(row.type === "artifact" && row.id === workId)) }]),
+  );
+  write({ page, kept: next });
+}
+
 /** Where a page was left in this sitting. */
 export function pagePlace(page: string) {
   return places()[page] ?? null;

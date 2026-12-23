@@ -316,7 +316,7 @@
   transform: scale(0.97);
 }
 .version-pair-choices button[aria-checked="true"] {
-  background: var(--bg-primary);
+  background: var(--bg-current);
   color: var(--text-primary);
   box-shadow: 0 0 0 1px var(--border-default);
 }

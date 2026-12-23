@@ -25,6 +25,9 @@ vi.mock("@/features/spectra/compute/files/attachment-preprocessor", () => {
   };
 });
 
+// These runs were asked for in Spectra, so there is no ChatGPT or Claude step to finish.
+vi.mock("@/features/spectra/assistants/actions", () => ({ finishStep: async () => null }));
+
 vi.mock("./harness/attachments", () => ({
   persistRunAttachments: async (runId: string, executionId: string, input: unknown[] | undefined, prepared: unknown[], options: unknown) => {
     calls.push({ name: "persistRunAttachments", args: { runId, executionId, count: prepared.length, options } });

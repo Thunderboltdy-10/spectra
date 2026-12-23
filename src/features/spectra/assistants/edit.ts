@@ -1,7 +1,7 @@
 import "server-only";
 import { convexMutation } from "@/lib/convex-server";
 import { ConvexHarnessBackend } from "@/app/api/spectra/run/harness/convex-backend";
-import { documentRegions, editRegion, type Region, type RegionEdit, type RegionEditResult } from "./regions";
+import { documentRegions, editRegion, placePicture, showsPicture, type Picture, type Region, type RegionEdit, type RegionEditResult } from "./regions";
 import { PASSAGE_CHANGED } from "@/features/spectra/operations/passage-edit";
 import { sha256 } from "./tokens";
 
@@ -28,24 +28,43 @@ export type EditOutcome =
   | { state: "missing" | "not_text" | "read_only" | "in_progress" | "uncertain" | "busy" }
   | { state: "refused"; reason: string };
 
-export async function editDocument(input: {
-  grantId: string;
-  clerkId: string;
-  assistantName: string;
-  artifactId: string;
-  edit: RegionEdit;
-  signal: AbortSignal;
-}): Promise<EditOutcome> {
-  const { artifactId, edit, signal } = input;
-  const digest = sha256(JSON.stringify([artifactId, edit.region, edit.base, edit.how, edit.text]));
+type Asked = { grantId: string; clerkId: string; assistantName: string; artifactId: string; signal: AbortSignal };
+
+/** One change to a document: what makes it the same request, how it is written, and when a saved one was put back since. */
+type Change = {
+  asks: readonly unknown[];
+  instruction: string;
+  saved: string;
+  putBack: (content: unknown) => boolean;
+  write: (content: unknown) => RegionEditResult;
+};
+
+export function editDocument({ edit, ...asked }: Asked & { edit: RegionEdit }): Promise<EditOutcome> {
+  const replaces = edit.how === "replace";
+  return changeDocument(asked, {
+    asks: [edit.region, edit.base, edit.how, edit.text],
+    instruction: `${replaces ? "Rewrite" : "Add after"} a passage from ${asked.assistantName}`,
+    saved: replaces ? "Rewrote a passage" : "Added a passage",
+    putBack: (content) => replaces && documentRegions(content).find(({ region }) => region === edit.region)?.base === edit.base,
+    write: (content) => editRegion(content, edit),
+  });
+}
+
+export function addPicture({ picture, region, caption, ...asked }: Asked & { picture: Picture; region?: string; caption?: string }): Promise<EditOutcome> {
+  return changeDocument(asked, {
+    asks: ["picture", picture.assetId, region, caption],
+    instruction: `Add a picture from ${asked.assistantName}`,
+    saved: "Added a picture",
+    putBack: (content) => !showsPicture(content, picture.assetId),
+    write: (content) => placePicture(content, picture, { region, caption }),
+  });
+}
+
+async function changeDocument(input: Asked, change: Change): Promise<EditOutcome> {
+  const { artifactId, signal } = input;
+  const digest = sha256(JSON.stringify([artifactId, ...change.asks]));
   const begin = (key: string) =>
-    convexMutation<object, Began>("assistantGrants:beginEdit", {
-      grantId: input.grantId,
-      artifactId,
-      key,
-      digest,
-      instruction: `${edit.how === "replace" ? "Rewrite" : "Add after"} a passage from ${input.assistantName}`,
-    });
+    convexMutation<object, Began>("assistantGrants:beginEdit", { grantId: input.grantId, artifactId, key, digest, instruction: change.instruction });
   const backendFor = (runId: string, executionId: string) =>
     new ConvexHarnessBackend({
       actorClerkId: input.clerkId,
@@ -57,12 +76,11 @@ export async function editDocument(input: {
     });
 
   let began = await begin(digest);
-  if (began.state === "saved" && edit.how === "replace") {
-    // Saved before, yet the block reads as it did before that: someone put it back, so this is a new request.
+  if (began.state === "saved") {
+    // Saved before, yet it isn't there any more: someone put it back, so this is a new request.
     const now = await backendFor("", "").getArtifact(artifactId, signal);
     const receipt = JSON.parse(began.receipt ?? "null") as EditReceipt | null;
-    if (now && receipt && documentRegions(now.content).find(({ region }) => region === edit.region)?.base === edit.base)
-      began = await begin(`${digest}:${receipt.at}`);
+    if (now && receipt && change.putBack(now.content)) began = await begin(`${digest}:${receipt.at}`);
   }
   if (began.state === "saved") return { state: "saved", replayed: true, receipt: JSON.parse(began.receipt ?? "{}") as EditReceipt };
   if (began.state !== "new") return { state: began.state === "running" ? "in_progress" : "uncertain" };
@@ -80,7 +98,7 @@ export async function editDocument(input: {
   const saved = async (title: string, next: RegionEditResult & { ok: true }): Promise<EditOutcome> => {
     const after = await backend.getArtifact(artifactId, signal).catch(() => null);
     const receipt: EditReceipt = {
-      change: edit.how === "replace" ? "Rewrote a passage" : "Added a passage",
+      change: change.saved,
       title,
       regions: documentRegions(after?.content ?? next.content).filter(({ region }) => next.regions.includes(region)).slice(0, 6).map((region) => ({ ...region, text: region.text.slice(0, 900) })),
       at: Date.now(),
@@ -93,7 +111,7 @@ export async function editDocument(input: {
     const current = await backend.getArtifact(artifactId, signal);
     if (!current || current.type !== "document") return await stop({ state: "missing" }, "That document can't be opened.");
     if (!current.canEdit) return await stop({ state: "read_only" }, "That document is read-only for this person.");
-    const next = editRegion(current.content, edit);
+    const next = change.write(current.content);
     if (!next.ok) return await stop(refusedBy(next), `The passage was ${next.reason}.`);
     sent = { title: current.title, next };
     // Only the passage is sent. It is put into the document as it is when the save goes in.
@@ -117,7 +135,7 @@ export async function editDocument(input: {
     }
     if (why.includes(PASSAGE_CHANGED)) {
       const now = await backendFor("", "").getArtifact(artifactId, signal);
-      const found = now ? editRegion(now.content, edit) : null;
+      const found = now ? change.write(now.content) : null;
       return found && !found.ok ? refusedBy(found) : { state: "busy" };
     }
     // Others kept writing, and each try met a newer document.

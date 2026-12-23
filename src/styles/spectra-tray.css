@@ -1,0 +1,259 @@
+/* --------------------------------------------------------------------------
+   The tray (tray/tray.tsx): what was picked, from anywhere, over the island.
+   Centred like the island, on the page or on the screen. It rises with the
+   first pick; each pick after it is felt in its count.
+   -------------------------------------------------------------------------- */
+
+.tray-dock {
+  position: fixed;
+  right: calc(var(--spectra-side-width, 0px) + 8px);
+  bottom: calc(var(--spectra-composer-safe-area, 0px) + 8px);
+  left: calc(var(--spectra-rail-width, 0px) + var(--spectra-lead-width, 0px));
+  z-index: var(--z-composer-dock);
+  display: flex;
+  justify-content: center;
+  padding-inline: 12px;
+  pointer-events: none;
+  transition: bottom var(--motion-base) var(--ease-standard);
+}
+.tray-dock[data-centre="screen"] {
+  right: 0;
+  left: 0;
+}
+/* Something is being carried: the strip of places takes the row over the island, the tray the one above. */
+.tray-dock[data-dragging] {
+  bottom: calc(var(--spectra-composer-safe-area, 0px) + 76px);
+}
+
+.tray {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+  pointer-events: auto;
+  transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard), scale var(--motion-base) var(--ease-spring);
+}
+.tray-dock[data-dragging] .tray {
+  border-style: dashed;
+  border-color: color-mix(in oklab, var(--brand-primary) 55%, var(--border-default));
+}
+.tray[data-over],
+.tray[data-gather-over] {
+  border-style: solid;
+  border-color: var(--brand-primary);
+  background: color-mix(in oklab, var(--brand-primary) 10%, var(--bg-elevated));
+  scale: 1.05;
+}
+.tray-invite {
+  padding: 5px 16px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+
+.tray-count,
+.tray-button,
+.tray-close {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.tray-count {
+  gap: 9px;
+  padding: 0 12px 0 10px;
+  color: var(--text-secondary);
+}
+.tray-button {
+  gap: 6px;
+  padding: 0 10px;
+  font-weight: 550;
+}
+.tray-close {
+  width: 30px;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+.tray :is(button):hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tray-button[aria-disabled],
+.tray-button:disabled {
+  color: var(--text-tertiary);
+  opacity: 0.6;
+}
+.tray :is(button):focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+.tray-glyphs {
+  display: inline-flex;
+  gap: 3px;
+}
+.tray-glyphs > span {
+  display: inline-flex;
+}
+.tray-number {
+  display: inline-block;
+  min-width: 1ch;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  animation: selection-bar-pop 260ms var(--ease-spring);
+}
+.tray-rule {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  margin: 0 4px;
+  background: var(--border-subtle);
+}
+
+.tray-list.tray-list {
+  width: min(380px, calc(100vw - 24px));
+  padding: 6px;
+}
+.tray-list > ul {
+  max-height: min(320px, 46dvh);
+  overflow-y: auto;
+}
+.tray-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 4px 6px 8px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-ui);
+}
+.tray-row:hover {
+  background: var(--bg-hover);
+}
+.tray-row-place {
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tray-row > button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+}
+.tray-row > button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tray-add {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 9px;
+  margin-top: 4px;
+  padding: 8px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 550;
+}
+.tray-add:hover {
+  color: var(--text-primary);
+}
+
+/* A box drawn over empty shelf or list picks what it touches. */
+.pick-box {
+  position: fixed;
+  z-index: var(--z-toast);
+  border: 1px solid var(--brand-primary);
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--brand-primary) 12%, transparent);
+  pointer-events: none;
+}
+[data-in-box] {
+  outline: 2px solid color-mix(in oklab, var(--brand-primary) 60%, transparent);
+  outline-offset: 1px;
+}
+
+/* Found from the search or a link: shown once where it is. */
+[data-found] {
+  border-radius: var(--radius-lg, 12px);
+  animation: found-here 1.6s var(--ease-standard) both;
+}
+@keyframes found-here {
+  0%,
+  55% {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 5px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 9px;
+  }
+}
+
+/* How many go together, on what follows the hand. */
+[data-carrying]::after {
+  content: attr(data-carrying);
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 2;
+  min-width: 22px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+  font-size: var(--text-caption);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* The page of a folder that opened under the hand takes what is let go on it. */
+[data-shelf-here][data-gather-over] {
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--brand-primary) 45%, transparent);
+}
+
+/* A folder about to open under something being carried. */
+[data-spring]:not(.folder-card),
+.folder-card[data-spring] .folder-card-front {
+  animation: folder-spring 620ms var(--ease-standard) both;
+}
+@keyframes folder-spring {
+  to {
+    background-color: color-mix(in oklab, var(--brand-primary) 18%, transparent);
+  }
+}
+
+@media (max-width: 900px) {
+  .tray-button {
+    padding: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray,
+  .tray-dock {
+    transition: none;
+  }
+  .tray-number,
+  [data-found],
+  [data-spring],
+  .folder-card[data-spring] .folder-card-front {
+    animation: none;
+  }
+}

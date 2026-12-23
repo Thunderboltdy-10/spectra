@@ -1,41 +1,49 @@
 "use client";
 
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { toast } from "@/components/ui/toast";
+import { addToTray, trayHolds, trayItemOf, useTray } from "../tray/tray-store";
+import { folderSpring } from "./folder-spring";
+import { useFolderOf } from "./new-folder";
+import { useShelfSelection } from "./shelf-selection";
 import { treeFailureMessage, useTreeActions } from "./tree-client";
+import { useWorkUnitActions } from "../work-units/use-work-units";
 import { undoMove } from "./workspace-transfer";
 
 /*
- * Laying one card on another (LIBRARY.md, "Stacks"). The card itself follows
- * the hand, the card under it lifts to say it will take it, and letting go
- * there gathers the two. Let go on a workspace's tile, it moves into that
- * workspace. A work dragged out of a stack and let go on the open shelf
- * leaves the stack. Pointer events, like the rest of the organiser's
+ * Dragging cards on a shelf (LIBRARY.md, "Folders"). The card itself follows
+ * the hand. Let go on another card, the two go into a new folder; let go on a
+ * workspace, a folder or a step of the path, it moves there; let go anywhere
+ * else, nothing happens, unless a folder opened under the hand on the way:
+ * then its own page takes it. A picked card brings everything picked along,
+ * and the tray takes what is let go on it. Pointer events, like the rest of the organiser's
  * dragging (organizer-drag.ts), so every frame is ordinary DOM.
  */
 
 const START_THRESHOLD = 6;
 
-export type GatherDrop = {
-  nodeId: string;
-  /** The card it was let go on; null for the open shelf. */
-  ontoNodeId: string | null;
-  /** The workspace tile it was let go on, to move it there. */
-  intoPlaceId?: string;
-  /** It was dragged out of a stack. */
-  fromStack: boolean;
-};
+/** Picks something up. `placesOnly`: a folder or a loose row only goes into places, never onto a card. */
+export type ShelfGather = (event: React.PointerEvent<HTMLElement>, nodeId: string, placesOnly?: boolean) => void;
 
-export function useShelfGather(onDrop: (drop: GatherDrop) => void, enabled: boolean) {
-  const onDropRef = useRef(onDrop);
-  onDropRef.current = onDrop;
+export function useShelfGather(): ShelfGather {
+  const shelf = useShelfSelection();
+  const moveInto = useShelfMoveInto();
+  const folderOf = useFolderOf();
+  const { add: join } = useWorkUnitActions();
+  const drop = useRef({ moveInto, folderOf, join });
+  useEffect(() => {
+    drop.current = { moveInto, folderOf, join };
+  });
 
-  /** `placesOnly`: a thing that does not stack (a folder, a loose row) only goes into workspaces. */
-  return function beginGather(event: React.PointerEvent<HTMLElement>, nodeId: string, fromStack: boolean, placesOnly = false) {
-    if (!enabled || event.button !== 0 || event.pointerType === "touch") return;
-    if ((event.target as HTMLElement).closest("[data-stack-menu]")) return;
+  return function beginGather(event, nodeId, placesOnly = false) {
+    if (event.button !== 0 || event.pointerType === "touch") return;
+    if ((event.target as HTMLElement).closest("input")) return;
     const item = event.currentTarget.closest<HTMLElement>("[data-shelf-item],[data-shelf-drag]") ?? event.currentTarget;
-    const targets = placesOnly ? "[data-shelf-place]" : "[data-shelf-item],[data-shelf-place]";
+    const node = shelf?.known.get(nodeId);
+    const held = useTray.getState().items;
+    const carried = node && trayHolds(held)(node) ? [...new Set([nodeId, ...held.flatMap((item) => (item.nodeId ? [item.nodeId] : []))])] : [nodeId];
+    const targets = placesOnly || (carried.length > 1 && held.some((item) => item.kind !== "artifact")) ? "[data-tray-drop],[data-work-unit-drop],[data-shelf-place]" : "[data-tray-drop],[data-work-unit-drop],[data-shelf-item],[data-shelf-place]";
+    const spring = folderSpring();
     const start = { x: event.clientX, y: event.clientY };
     let dragging = false;
     let over: HTMLElement | null = null;
@@ -47,7 +55,8 @@ export function useShelfGather(onDrop: (drop: GatherDrop) => void, enabled: bool
       if (!dragging) {
         if (Math.hypot(dx, dy) < START_THRESHOLD) return;
         dragging = true;
-        ghost = liftGhost(item, start);
+        ghost = liftGhost(item, start, carried.length);
+        useTray.setState({ dragging: true });
         item.dataset.gatherSource = "true";
         document.documentElement.dataset.shelfGathering = "true";
       }
@@ -55,7 +64,10 @@ export function useShelfGather(onDrop: (drop: GatherDrop) => void, enabled: bool
       const under = document
         .elementsFromPoint(moved.clientX, moved.clientY)
         .map((element) => element.closest<HTMLElement>(targets))
-        .find((element) => element && element !== item && !item.contains(element)) ?? null;
+        .find((element) => element && element !== item && !item.contains(element) && !element.contains(item)) ??
+        (spring.opened() ? document.elementFromPoint(moved.clientX, moved.clientY)?.closest<HTMLElement>("[data-shelf-here]") : null) ??
+        null;
+      spring.rest(under?.dataset.shelfPlace && !carried.includes(under.dataset.shelfPlace) ? under : null);
       if (under !== over) {
         over?.removeAttribute("data-gather-over");
         under?.setAttribute("data-gather-over", "true");
@@ -69,6 +81,8 @@ export function useShelfGather(onDrop: (drop: GatherDrop) => void, enabled: bool
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", escape, true);
       over?.removeAttribute("data-gather-over");
+      spring.stop();
+      if (dragging) useTray.setState({ dragging: false });
       ghost?.remove();
       ghost = null;
       delete item.dataset.gatherSource;
@@ -82,10 +96,25 @@ export function useShelfGather(onDrop: (drop: GatherDrop) => void, enabled: bool
       window.addEventListener("click", swallow, { capture: true, once: true });
       window.setTimeout(() => window.removeEventListener("click", swallow, true), 0);
       if (cancelled) return;
-      const intoPlaceId = over?.dataset.shelfPlace;
-      if (intoPlaceId) return onDropRef.current({ nodeId, ontoNodeId: null, intoPlaceId, fromStack });
-      const ontoNodeId = over?.dataset.shelfItem ?? null;
-      if (ontoNodeId || fromStack) onDropRef.current({ nodeId, ontoNodeId, fromStack });
+      if (over?.hasAttribute("data-tray-drop")) {
+        if (node) addToTray([trayItemOf(node)]);
+        return;
+      }
+      const unitId = over?.dataset.workUnitDrop;
+      if (unitId) {
+        const nodes = [node, ...(carried.length > 1 ? held : [])];
+        const works = nodes.flatMap((each) => {
+          const item = each && ("key" in each ? each : trayItemOf(each));
+          return item?.kind === "artifact" ? [{ id: item.id, title: item.title, ...(item.type ? { type: item.type } : {}) }] : [];
+        });
+        void drop.current.join({ id: unitId, title: over?.dataset.workUnitName ?? "" }, [...new Map(works.map((work) => [work.id, work])).values()]);
+        return;
+      }
+      const placeId = over?.dataset.shelfPlace ?? over?.dataset.shelfHere;
+      const ontoId = over?.dataset.shelfItem;
+      if (placeId) drop.current.moveInto(carried, placeId);
+      // The card dropped on comes first: the folder is made where it lives.
+      else if (ontoId) void drop.current.folderOf([...new Set([ontoId, ...carried])]);
     };
     const up = () => finish(false);
     const cancel = () => finish(true);
@@ -108,13 +137,14 @@ export function useShelfGather(onDrop: (drop: GatherDrop) => void, enabled: bool
  * scrolling edge never clips it. It sits in a twin of the card's list, so
  * the card keeps its look; the card itself stays put, faded.
  */
-function liftGhost(item: HTMLElement, hand: { x: number; y: number }) {
+function liftGhost(item: HTMLElement, hand: { x: number; y: number }, count: number) {
   const box = item.getBoundingClientRect();
   const parent = item.parentElement;
   const holder = document.createElement(parent?.tagName === "UL" || parent?.tagName === "OL" ? parent.tagName : "div");
   if (parent) holder.className = parent.className;
   holder.setAttribute("aria-hidden", "true");
   holder.dataset.shelfGhost = "";
+  if (count > 1) holder.dataset.carrying = String(count);
   Object.assign(holder.style, {
     position: "fixed",
     left: `${box.left}px`,
@@ -147,17 +177,18 @@ function liftGhost(item: HTMLElement, hand: { x: number; y: number }) {
 }
 
 /**
- * Files a card or folder dragged on a shelf into the workspace, folder or
- * breadcrumb it was let go on. `nameOf` names the place for the toast.
+ * Files what was dragged on a shelf into the workspace, folder or breadcrumb
+ * it was let go on.
  */
-export function useShelfMoveInto(nameOf: (placeId: string) => string | undefined = () => undefined) {
+function useShelfMoveInto() {
   const actions = useTreeActions();
-  return (nodeId: string, placeId: string) => {
-    if (nodeId === placeId) return;
-    const name = nameOf(placeId) ?? document.querySelector<HTMLElement>(`[data-shelf-place="${CSS.escape(placeId)}"]`)?.dataset.shelfName;
+  return (carried: readonly string[], placeId: string) => {
+    const nodeIds = carried.filter((id) => id !== placeId);
+    if (!nodeIds.length) return;
+    const name = document.querySelector<HTMLElement>(`[data-shelf-place="${CSS.escape(placeId)}"],[data-shelf-here="${CSS.escape(placeId)}"]`)?.dataset.shelfName;
     actions
-      .move([nodeId], placeId)
-      .then((result) => toast.success(name ? `Moved to ${name}.` : "Moved.", { action: undoMove(actions, result.previous) }))
+      .move(nodeIds, placeId === "root" ? null : placeId)
+      .then((result) => toast.success(`Moved${nodeIds.length > 1 ? ` ${nodeIds.length} items` : ""}${name ? ` to ${name}` : ""}.`, { action: undoMove(actions, result.previous) }))
       .catch((error) => toast.error(treeFailureMessage(error, "That move did not go through.")));
   };
 }

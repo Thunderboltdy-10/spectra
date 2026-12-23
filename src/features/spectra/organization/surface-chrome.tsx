@@ -2,7 +2,7 @@
 
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { SearchField } from "@/components/ui/search-field";
-import { Loader2, Plus, SlidersHorizontal, X, ArrowDownUp, Upload, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
+import { Loader2, Plus, SlidersHorizontal, X, ArrowDownUp, Upload, MoreHorizontal, CheckSquare, LayoutGrid } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -19,8 +19,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { createDefaultArtifactPayload } from "../components/artifact-blueprint-sheet";
 import { workTypeFilters } from "./node-identity";
-import { hiddenAsDefault, hiddenTypesLabel, TASK_TYPE } from "./hidden-types";
-import type { SortDirection, SortKey } from "./tree-model";
+import { hiddenAsDefault, hiddenTypesLabel } from "./hidden-types";
+import type { ReactNode } from "react";
+import type { CardSize } from "./library-view";
+import type { ListOrder, SortDirection } from "./tree-model";
 
 /**
  * The chrome every view of the tree shares (CANON D41).
@@ -35,6 +37,8 @@ import type { SortDirection, SortKey } from "./tree-model";
  * Everything here takes props and holds no state. A per-view difference is a
  * prop; it is never a fork.
  */
+
+const CARD_SIZES: Record<CardSize, string> = { small: "Small", medium: "Medium", large: "Large" };
 
 /** Every control in the toolbar is this button. One height, one radius. */
 export const controlClass =
@@ -192,8 +196,7 @@ function ShownTypes({ hidden, onChange }: { hidden: readonly string[]; onChange:
 
 /** Said beside the place while something is out of sight, with the way back. */
 export function SurfaceHiddenTypes({ hidden, onClear }: { hidden: readonly string[]; onClear: () => void }) {
-  // Tasks on their own are said by their own button.
-  if (!hidden.length || (hidden.length === 1 && hidden[0] === TASK_TYPE)) return null;
+  if (!hidden.length || hiddenAsDefault(hidden)) return null;
   return (
     <button type="button" className={cn(controlClass, "shrink-0 text-[var(--text-secondary)]")} title="Show everything again" aria-label={`${hiddenTypesLabel(hidden)}. Show everything again`} onClick={onClear}>
       <SlidersHorizontal className="size-3.5" />
@@ -203,87 +206,22 @@ export function SurfaceHiddenTypes({ hidden, onClear }: { hidden: readonly strin
   );
 }
 
-const SORT_LABELS: Record<"manual" | SortKey, string> = {
-  manual: "Arrangement",
+const SORT_LABELS: Record<ListOrder, string> = {
+  sections: "Sections",
+  manual: "Your arrangement",
   name: "Name",
   updated: "Recent activity",
   type: "Type",
 };
 
 /**
- * Row order.
+ * Bring things in (docs/workspace/01-map.md, New and Add): New makes, Add
+ * brings in. It opens the Add sheet; its arrow lifts on hover.
  */
-export function SurfaceSortMenu({
-  sortKey,
-  direction,
-  onKeyChange,
-  onDirectionChange,
-  settling,
-}: {
-  sortKey: "manual" | SortKey;
-  direction: SortDirection;
-  onKeyChange: (next: "manual" | SortKey) => void;
-  onDirectionChange: (next: SortDirection) => void;
-  settling: boolean;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        className={cn(controlClass, sortKey !== "manual" && controlActiveClass)}
-        aria-label="Sort"
-        title={`Order: ${SORT_LABELS[sortKey]}`}
-      >
-        {settling ? (
-          <Loader2 className="size-3.5 animate-spin" />
-        ) : (
-          <ArrowDownUp className="size-3.5" />
-        )}
-        <span className="surface-bar-label">{SORT_LABELS[sortKey]}</span>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[220px]">
-        <DropdownMenuRadioGroup
-          value={sortKey}
-          onValueChange={(value) => onKeyChange(value as "manual" | SortKey)}
-        >
-          <DropdownMenuRadioItem value="manual">
-            Arrangement
-            <span className="ml-auto pr-4 text-micro text-[var(--text-tertiary)]">
-              drag
-            </span>
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="name">Name</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="updated">
-            Recent activity
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="type">Type</DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-        {sortKey !== "manual" ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={(event) => {
-                event.preventDefault();
-                onDirectionChange(direction === "asc" ? "desc" : "asc");
-              }}
-            >
-              <ArrowDownUp className="size-3.5 text-[var(--text-tertiary)]" />
-              {direction === "asc" ? "Ascending" : "Descending"}
-            </DropdownMenuItem>
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 export type BlueprintChoiceKey = Parameters<
   typeof createDefaultArtifactPayload
 >[0];
 
-/**
- * Bring things in (docs/workspace/01-map.md, New and Add): New makes, Add
- * brings in. It opens the Add sheet; its arrow lifts on hover.
- */
 export function SurfaceAddButton({ disabled, importing, onAdd }: { disabled?: boolean; importing?: boolean; onAdd: () => void }) {
   return (
     <button
@@ -366,59 +304,19 @@ export function SurfaceSelectToggle({ selecting, onToggle }: { selecting: boolea
 }
 
 /**
- * Tasks in and out of sight in one press: a class keeps dozens of them beside
- * its notes, so they need no trip through the menu's types.
- */
-/**
- * What the list holds besides work: tasks and threads, both out of sight
- * until the reader ticks them (LIBRARY.md, "Views"). The button says what is
- * showing, so a list with tasks in it never looks like it lost them.
- */
-export function SurfaceShowMenu({
-  hidden,
-  onChange,
-  threadsShown,
-  onThreadsChange,
-}: {
-  hidden: readonly string[];
-  onChange: (next: readonly string[]) => void;
-  threadsShown: boolean;
-  onThreadsChange: (next: boolean) => void;
-}) {
-  const tasksShown = !hidden.includes(TASK_TYPE);
-  const extra = [tasksShown && "tasks", threadsShown && "threads"].filter(Boolean) as string[];
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={extra.length ? `Showing ${extra.join(" and ")}` : "Show tasks or threads"} className={cn(controlClass, extra.length && controlActiveClass)}>
-          {extra.length ? <CalendarCheck2 aria-hidden /> : <EyeOff aria-hidden />}
-          <span className="surface-bar-label">{extra.length ? `With ${extra.join(" and ")}` : "Show"}</span>
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuCheckboxItem
-          checked={tasksShown}
-          onSelect={(event) => event.preventDefault()}
-          onCheckedChange={(checked) => onChange(checked ? hidden.filter((type) => type !== TASK_TYPE) : [...hidden, TASK_TYPE])}
-        >
-          Show tasks
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem checked={threadsShown} onSelect={(event) => event.preventDefault()} onCheckedChange={(checked) => onThreadsChange(checked === true)}>
-          Show threads
-        </DropdownMenuCheckboxItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/**
  * Everything the bar does that is not finding, making or picking something:
  * how the shelf is shown, what it holds, its order. One menu, so the bar
  * stays the place you are, a search, and New (LIBRARY.md, "Views").
  */
 export function SurfaceMoreMenu({
-  view,
-  onViewChange,
+  place,
+  cardSize,
+  onCardSizeChange,
+  threadsShown,
+  onThreadsChange,
+  from,
+  onPick,
+  ordered = true,
   hidden,
   onHiddenChange,
   sortKey,
@@ -428,20 +326,31 @@ export function SurfaceMoreMenu({
   onEmptyTrash,
   onSelectAll,
 }: {
-  view?: "shelf" | "list";
-  onViewChange?: (next: "shelf" | "list") => void;
+  /** What the open place itself offers, first. */
+  place?: ReactNode;
+  /** How large the cards are; absent in the list. */
+  cardSize?: CardSize;
+  onCardSizeChange?: (next: CardSize) => void;
+  threadsShown: boolean;
+  onThreadsChange: (next: boolean) => void;
+  /** The sources the Library can be narrowed to, when any is connected. */
+  from?: ReactNode;
+  /** Starts picking several things. */
+  onPick?: () => void;
+  /** Whether an order can be chosen: the list's columns, not the cards. */
+  ordered?: boolean;
   hidden: readonly string[];
   onHiddenChange: (next: readonly string[]) => void;
-  sortKey: "manual" | SortKey;
+  sortKey: ListOrder;
   direction: SortDirection;
-  onSortKeyChange: (next: "manual" | SortKey) => void;
+  onSortKeyChange: (next: ListOrder) => void;
   onDirectionChange: (next: SortDirection) => void;
   onEmptyTrash?: () => void;
   /** Chooses everything in view, the way Ctrl+A does. */
   onSelectAll?: () => void;
 }) {
   // Tasks start out of sight; only a choice the reader made shows the dot.
-  const narrowed = (hidden.length > 0 && !hiddenAsDefault(hidden)) || sortKey !== "manual";
+  const narrowed = (hidden.length > 0 && !hiddenAsDefault(hidden)) || (ordered && sortKey !== "sections");
   return (
     <DropdownMenu>
       {/* A filter or an order in force shows as a dot on the menu, never as a pressed button. */}
@@ -454,6 +363,13 @@ export function SurfaceMoreMenu({
         {narrowed ? <span aria-hidden className="absolute right-1 top-1.5 size-1.5 rounded-full bg-[var(--brand-primary)]" /> : null}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[230px]">
+        {place}
+        {onPick ? (
+          <DropdownMenuItem onSelect={onPick} data-library-select>
+            <CheckSquare className="size-3.5 text-[var(--text-tertiary)]" />
+            Pick several
+          </DropdownMenuItem>
+        ) : null}
         {onSelectAll ? (
           <>
             <DropdownMenuItem onSelect={onSelectAll}>
@@ -464,14 +380,23 @@ export function SurfaceMoreMenu({
             <DropdownMenuSeparator />
           </>
         ) : null}
-        {view && onViewChange ? (
-          <>
-            <DropdownMenuRadioGroup value={view} onValueChange={(next) => onViewChange(next as "shelf" | "list")}>
-              <DropdownMenuRadioItem value="shelf">Overview</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="list">List</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-          </>
+        {cardSize && onCardSizeChange ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <LayoutGrid className="size-3.5 text-[var(--text-tertiary)]" />
+              Card size
+              <span className="ml-auto pr-1 text-micro text-[var(--text-tertiary)]">{CARD_SIZES[cardSize]}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-[160px]">
+              <DropdownMenuRadioGroup value={cardSize} onValueChange={(next) => onCardSizeChange(next as CardSize)}>
+                {(Object.keys(CARD_SIZES) as CardSize[]).map((size) => (
+                  <DropdownMenuRadioItem key={size} value={size} onSelect={(event) => event.preventDefault()}>
+                    {CARD_SIZES[size]}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
         ) : null}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
@@ -481,8 +406,22 @@ export function SurfaceMoreMenu({
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-[230px]">
             <ShownTypes hidden={hidden} onChange={onHiddenChange} />
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem checked={threadsShown} onSelect={(event) => event.preventDefault()} onCheckedChange={(checked) => onThreadsChange(checked === true)}>
+              Threads
+            </DropdownMenuCheckboxItem>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        {from ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <Upload className="size-3.5 text-[var(--text-tertiary)]" />
+              From
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-60">{from}</DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
+        {ordered ? (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             <ArrowDownUp className="size-3.5 text-[var(--text-tertiary)]" />
@@ -490,13 +429,14 @@ export function SurfaceMoreMenu({
             <span className="ml-auto pr-1 text-micro text-[var(--text-tertiary)]">{SORT_LABELS[sortKey]}</span>
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-[210px]">
-            <DropdownMenuRadioGroup value={sortKey} onValueChange={(next) => onSortKeyChange(next as "manual" | SortKey)}>
+            <DropdownMenuRadioGroup value={sortKey} onValueChange={(next) => onSortKeyChange(next as ListOrder)}>
+              <DropdownMenuRadioItem value="sections">In sections</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="manual">Your arrangement</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="name">Name</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="updated">Recent activity</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="type">Type</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
-            {sortKey !== "manual" ? (
+            {sortKey !== "manual" && sortKey !== "sections" ? (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -511,6 +451,7 @@ export function SurfaceMoreMenu({
             ) : null}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        ) : null}
         {onEmptyTrash ? <DropdownMenuSeparator /> : null}
         {onEmptyTrash ? (
           <DropdownMenuItem onSelect={onEmptyTrash} className="text-[var(--danger)]">

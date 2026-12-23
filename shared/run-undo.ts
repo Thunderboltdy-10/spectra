@@ -21,12 +21,16 @@ const REVERSIBLE_COMMANDS = new Set([
   "complete_calendar_block",
   "remove_calendar_event",
   "change_sharing",
+  "change_works",
+  "propose",
 ]);
 
 /** Writes that change nothing the user owns, so they neither arm Undo nor need a way back. */
-const NOTHING_TO_UNDO = new Set(["show_work", "save_version", "trigger_managebac_sync", "navigate_spectra", "read_devices", "read_computer_names"]);
+const NOTHING_TO_UNDO = new Set(["show_work", "save_version", "trigger_managebac_sync", "navigate_spectra", "use_tray", "look_at_works", "read_devices", "read_computer_names"]);
 
-export function commandCanBeReversed(command: unknown) {
+export function commandCanBeReversed(command: unknown, args?: unknown) {
+  // A proposal changes nothing until it is accepted.
+  if (command === "propose" && (args as { action?: unknown } | undefined)?.action === "offer") return false;
   return typeof command === "string" && REVERSIBLE_COMMANDS.has(command);
 }
 

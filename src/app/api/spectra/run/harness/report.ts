@@ -177,7 +177,7 @@ export async function saveAssistantMessage(params: {
   /** What the run read, in short, for the thread's next message. */
   readDigest?: string;
   /** What the run asked and what it was told, where in the reply. */
-  answers?: Array<{ toolCallId: string; kind: string; question: string; label: string; textAt: number }>;
+  answers?: Array<{ toolCallId: string; kind: string; question: string; label: string; textAt: number; parts?: unknown; said?: unknown }>;
   /** What could come next, shown as buttons under the reply. */
   nextSteps?: string[];
 }) {

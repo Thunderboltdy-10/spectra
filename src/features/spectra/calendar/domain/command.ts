@@ -99,7 +99,11 @@ export function calendarSemanticAction(
   toolId: CanonicalCalendarTool,
   args: Record<string, unknown>,
 ): CalendarSemanticAction {
-  if (toolId !== "resize_calendar_block" && finiteNumber(args, "endAt") <= finiteNumber(args, "startAt"))
+  // A to-do is due at a moment, or has no date. An event may have only a start, and a moved one keeps its length.
+  const task = toolId === "create_calendar_personal_event" && args.kind === "task";
+  const startAt = args.startAt === undefined && (task || toolId === "resize_calendar_block") ? undefined : finiteNumber(args, "startAt");
+  const endAt = args.endAt === undefined && (toolId === "create_calendar_personal_event" || toolId === "move_calendar_block") ? undefined : finiteNumber(args, "endAt");
+  if (startAt !== undefined && endAt !== undefined && toolId !== "resize_calendar_block" && (task ? endAt < startAt : endAt <= startAt))
     throw new Error("CALENDAR_RANGE_INVALID: End must be after start.");
   if (toolId === "schedule_calendar_task" || toolId === "create_calendar_personal_event") {
     if (typeof args.timezone !== "string" || !args.timezone.trim())
@@ -147,9 +151,10 @@ export function calendarSemanticAction(
       : undefined;
     return {
       type: "calendar.create_personal_event",
+      ...(task ? { kind: "task" as const } : {}),
       title,
-      startAt: finiteNumber(args, "startAt"),
-      endAt: finiteNumber(args, "endAt"),
+      ...(startAt !== undefined ? { startAt } : {}),
+      ...(endAt !== undefined ? { endAt } : {}),
       timezone: String(args.timezone),
       ...(typeof args.notes === "string" && args.notes.trim()
         ? { notes: args.notes.trim().slice(0, 20_000) }
@@ -165,7 +170,7 @@ export function calendarSemanticAction(
       type: "calendar.move_work_block",
       itemId,
       startAt: finiteNumber(args, "startAt"),
-      endAt: finiteNumber(args, "endAt"),
+      ...(endAt !== undefined ? { endAt } : {}),
       expectedRevision: finiteNumber(args, "expectedRevision"),
     };
   return {
@@ -193,7 +198,7 @@ export function calendarMutationPayload(
     };
   if (action.type === "calendar.create_personal_event")
     return {
-      kind: "personal_event" as const,
+      kind: action.kind ?? ("personal_event" as const),
       title: action.title,
       notes: action.notes,
       startAt: action.startAt,

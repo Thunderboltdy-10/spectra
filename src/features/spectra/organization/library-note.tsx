@@ -204,17 +204,19 @@ export function PlaceRow({
 }) {
   const pick = picking && pickable(node) ? picking : null;
   const identity = nodeIdentity(node);
+  const shelfPick = useShelfSelect(node);
   return (
     <button
       type="button"
       {...nodeObjectAttrs(node)}
+      {...shelfPick.attrs}
       data-drop-node={isPlaceNode(node) ? (node.target?.nodeId ?? node.nodeId) : undefined}
       data-drop-kind={isPlaceNode(node) ? "container" : undefined}
       data-life-launch
       data-picking={pick ? true : undefined}
-      data-picked={pick?.has(node) || undefined}
-      aria-pressed={pick ? pick.has(node) : undefined}
-      onClick={() => (pick ? pick.toggle(node) : onOpen(node))}
+      data-picked={shelfPick.selected || undefined}
+      aria-pressed={pick ? pick.has(node) : shelfPick.selected || undefined}
+      onClick={(event) => shelfPick.click(event) || (pick ? pick.toggle(node) : onOpen(node))}
       onContextMenu={(event) => onMenu(event, node)}
       className="library-loose-item"
       style={{ "--loose-ink": identity.color } as CSSProperties}

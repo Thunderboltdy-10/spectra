@@ -6,6 +6,8 @@ import { uploadArtifactAsset } from "../data/api";
 import { artifactBlobSha256 } from "../components/artifact-studio-file-utils";
 import { requestSpectra } from "../data/request";
 
+export { classifyLibraryImport, isOfficeNativeImportFile } from "./import-kinds";
+
 function imagePixelDimensions(
   bytes: Uint8Array,
   mediaType: "image/png" | "image/jpeg",
@@ -153,74 +155,6 @@ export const LIBRARY_IMPORT_ACCEPT = [
   ".bin",
 ].join(",");
 
-/** Native Spectra work types that Import projects into editable studios. */
-const WORK_EXTENSIONS: Record<string, ArtifactTypeKey> = {
-  ppt: "presentation",
-  pptx: "presentation",
-  xls: "sheets",
-  xlsx: "sheets",
-  csv: "sheets",
-  tsv: "sheets",
-  /* Legacy OLE .doc is not OOXML. Classifying it as document work would
-     route through the Word lens / hollow default payload and claim a Word
-     projection. Keep .doc in LIBRARY_IMPORT_ACCEPT as a resource citizen
-     (bytes preserved) instead — same honesty as PDF. */
-  docx: "document",
-  txt: "document",
-  md: "document",
-  markdown: "document",
-  html: "code",
-  htm: "code",
-  js: "code",
-  jsx: "code",
-  ts: "code",
-  tsx: "code",
-  py: "code",
-  css: "code",
-  json: "code",
-};
-
-/**
- * Ordinary files (PDFs, images, unknown types) are Library resource citizens
- * (CANON D29) — not hollow Document JSON. Office/text/code stay as work.
- */
-export function classifyLibraryImport(file: File): {
-  kind: "portable" | "work" | "resource";
-  blueprintKey?: ArtifactTypeKey;
-  nativeFormat: string;
-} {
-  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-  const nativeFormat =
-    extension && /^[a-z0-9][a-z0-9._-]{0,31}$/.test(extension)
-      ? extension
-      : file.type.startsWith("image/")
-        ? file.type.slice("image/".length) || "img"
-        : file.type === "application/pdf"
-          ? "pdf"
-          : "bin";
-  if (extension === "spectra-pkg") {
-    return { kind: "portable", nativeFormat: "spectra-pkg" };
-  }
-  const blueprintKey = WORK_EXTENSIONS[extension];
-  if (blueprintKey) {
-    return { kind: "work", blueprintKey, nativeFormat };
-  }
-  return { kind: "resource", nativeFormat };
-}
-
-/** OOXML natives that Import routes through the Spectra office lens. */
-const OFFICE_NATIVE_EXTENSIONS = new Set(["docx", "xlsx", "pptx"]);
-
-/**
- * True only for .docx / .xlsx / .pptx (case-insensitive). Legacy OLE (.doc /
- * .xls / .ppt), plain text, and markdown share document/sheets/presentation
- * blueprints but must not POST to the office import lens.
- */
-export function isOfficeNativeImportFile(file: File): boolean {
-  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-  return OFFICE_NATIVE_EXTENSIONS.has(extension);
-}
-
 export function documentContentFromImportedHtml(html: string) {
   const matches = [
     ...html.matchAll(/<(h[1-3]|p)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi),
@@ -345,6 +279,8 @@ export async function projectLibraryImportContent(
     const { importPresentationFile } = await import("../presentation/io");
     return (await importPresentationFile(file)).content;
   }
+  if (/\.(?:csv|tsv)$/.test(name)) return (await import("./text-import")).sheetFromDelimited(file.name, await file.text());
+  if (blueprintKey === "code") return (await import("./text-import")).codeFromFile(file.name, await file.text());
   if (blueprintKey !== "document") return undefined;
   if (name.endsWith(".docx")) {
     const mammoth = await import("mammoth/mammoth.browser");
@@ -363,8 +299,10 @@ export async function projectLibraryImportContent(
   }
   if (name.endsWith(".txt"))
     return documentContentFromImportedPlainText(await file.text(), { lines: true });
-  if (name.endsWith(".md") || name.endsWith(".markdown"))
-    return documentContentFromImportedPlainText(await file.text());
+  if (name.endsWith(".md") || name.endsWith(".markdown")) {
+    const text = await file.text();
+    return (await import("./text-import")).documentFromMarkdownFile(text) ?? documentContentFromImportedPlainText(text);
+  }
   return undefined;
 }
 

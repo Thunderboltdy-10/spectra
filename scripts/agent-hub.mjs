@@ -250,14 +250,23 @@ export function installAgentHub(httpServer, { serverKey, bridgeKey, browserOrigi
     const role = url.pathname.slice(AGENT_HUB_PREFIX.length);
     const origin = request.headers.origin;
     if (role === "browser") {
-      // Only Spectra's own pages, with a ticket made for a browser.
-      if (!origin || !origins.has(origin)) return refuse(socket, "403 Forbidden");
+      const claims = readAgentHubTicket(offeredTicket(request), serverKey, now());
+      // Only Spectra's own pages, with a ticket made for a browser. Inside ChatGPT or Claude
+      // the page has an address of theirs, so there the ticket itself says so.
+      const inAssistant = claims?.use === "browser" && claims.view === true;
+      if (!inAssistant && (!origin || !origins.has(origin))) return refuse(socket, "403 Forbidden");
       const provider = url.searchParams.get("provider");
       const store = url.searchParams.get("store");
       if (!["rooms", "store"].includes(provider) || !store || !STORE_ID.test(store)) return refuse(socket, "400 Bad Request");
-      const claims = readAgentHubTicket(offeredTicket(request), serverKey, now());
       if (!claims || claims.use !== "browser") return refuse(socket, "401 Unauthorized");
-      return accept(request, socket, head, (ws) => onBrowser(ws, claims.sub, provider, store));
+      return accept(request, socket, head, (ws) => {
+        if (inAssistant) {
+          // The next ticket is only given while the connection holds, so ending it closes this too.
+          const over = setTimeout(() => ws.close(1012, "Ask again"), claims.exp - now());
+          ws.on("close", () => clearTimeout(over));
+        }
+        onBrowser(ws, claims.sub, provider, store);
+      });
     }
     // Browsers always send an Origin. Only the Bridge and the server belong past here.
     if (origin) return refuse(socket, "403 Forbidden");

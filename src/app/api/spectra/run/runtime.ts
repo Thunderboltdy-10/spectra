@@ -34,6 +34,7 @@ import type {
 } from "./harness/contract";
 import { normalizePointers, normalizeUnreachable } from "./harness/environment";
 import { mutate, query } from "./harness/io";
+import { finishStep } from "@/features/spectra/assistants/actions";
 import { latestCard, publicError, streamCard } from "./harness/report";
 import { handleUiObserverRequest, uiObserverSchema } from "./harness/ui-observer-request";
 
@@ -311,6 +312,9 @@ async function answerAndResume(input: {
     return new Response(publicError(error), { status: 409 });
   }
   if (answered.alreadyAnswered) return new Response("This was already answered in another view.", { status: 409 });
+  // A step ChatGPT or Claude asked for has no thread and no reply to go on with: it is finished here, and its result goes back to their chat.
+  const step = await finishStep({ clerkId: actorClerkId, runId, executionId, timeZone: input.timeZone }).catch((error: unknown) => new Response(publicError(error), { status: 409 }));
+  if (step) return step instanceof Response ? step : Response.json(step);
   // The answer re-queued the run, so the message and its files can join it.
   const [, detail] = await Promise.all([
     input.message

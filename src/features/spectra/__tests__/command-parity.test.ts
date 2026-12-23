@@ -95,9 +95,11 @@ describe("command parity", () => {
 
   it("names only Convex functions that exist", () => {
     const writes = new Set(publicConvexWrites());
+    // A command that only looks things up names what it reads.
+    const queries = new Set(["orgTree:trayItems", "changeGroups:revertPlanForRun"].filter((name) => new RegExp(`export const ${name.split(":")[1]} = query\\b`).test(readFileSync(join(CONVEX_DIR, `${name.split(":")[0]}.ts`), "utf8"))));
     const modules = new Set([...writes].map((name) => name.split(":")[0]));
     const named = [...COMMAND_CATALOG.flatMap((entry) => entry.server ?? []), ...Object.keys(SERVER_PLUMBING)];
-    const missing = named.filter((name) => (name.endsWith(":*") ? !modules.has(name.slice(0, -2)) : !writes.has(name)));
+    const missing = named.filter((name) => (name.endsWith(":*") ? !modules.has(name.slice(0, -2)) : !writes.has(name) && !queries.has(name)));
     expect(missing).toEqual([]);
   });
 

@@ -303,7 +303,7 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
   outline: none;
@@ -1605,7 +1605,7 @@ button.mail-row-pick:hover .mail-row-tick,
   gap: 6px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-secondary);
   outline: none;
 }

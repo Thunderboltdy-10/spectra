@@ -1,7 +1,10 @@
 "use client";
 
+import { SKIP_QUESTION } from "../../../../shared/questions";
 import { noteHomeThread } from "../components/page-sides";
-import dynamic from "next/dynamic";
+import { ArtifactStudio, prepareStudio } from "../components/artifact-studio-part";
+import { leaveBeside } from "../panes/pane-drop";
+import { usePanes } from "../panes/pane-store";
 import { requestFullView } from "../components/full-view-origin";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -20,6 +23,9 @@ import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
 import { PageHeader } from "@/components/ui/page-header";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import { carriedSplitWorkId } from "../components/carried-work";
+import { BesideRail } from "../panes/beside-rail";
+import { SideToggle, SideTabRow } from "../panes/side-tab-row";
+import { useWorkBeside } from "../panes/use-work-beside";
 import { useSpectraRun } from "../ai/use-spectra-run";
 import { useSpectraContext } from "../hooks/use-spectra-context";
 import { spectraBus } from "../events";
@@ -31,7 +37,6 @@ import { useProvideIslandEngine } from "../island/engine";
 import { CrossfadeText } from "../motion";
 import { GlobalSearch } from "../components/context-controls";
 import {
-  StudioSplitPlaceholder,
   useArtifactStudioState,
 } from "../components/artifact-studio-shell";
 import {
@@ -69,18 +74,11 @@ import { HomeDay } from "../today/home-day";
 import { HomeEditButton } from "../today/home-edit";
 import { ThreadRenameField } from "../chat/thread-rename-field";
 import { useThreadActions } from "../chat/use-thread-actions";
-import { useThreadColumn } from "../chat/use-thread-column";
+import { takeAskedThreads, useThreadColumn } from "../chat/use-thread-column";
 import { HOME_PATH, threadHref } from "../chat/home-routes";
 import { workspaceHref } from "./shell-location";
+import { whenSettled } from "../shell/ready-part";
 import { settingsHref } from "../app-map";
-
-const ArtifactStudio = dynamic(
-  () =>
-    import("../components/artifact-studio").then(
-      (module) => module.ArtifactStudio,
-    ),
-  { loading: () => <StudioSplitPlaceholder /> },
-);
 
 const CHAT_BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "runs" }, { toMenu: "delete" }, { toMenu: "rename" }, { toMenu: "pin" }, { toMenu: "runs" }];
 
@@ -90,6 +88,9 @@ const CHAT_BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "runs" }, { toMenu:
  * each ask that found nothing new up to 10 s; 15 s up to 60 s while the run
  * only waits on the person.
  */
+/** The tabs of what is open beside, on top of its panel. */
+const SECOND_ROW = { row: <SideTabRow /> };
+
 export function chatPollDelay({ working, streamedHere, quiet }: { working: boolean; streamedHere: boolean; quiet: number }) {
   const [base, max] = !working ? [15_000, 60_000] : streamedHere ? [5_000, 10_000] : [750, 10_000];
   return Math.min(max, base * 2 ** Math.min(quiet, 8));
@@ -119,6 +120,7 @@ function replaceHomeAddress(href: string) {
 }
 
 export function ChatShell() {
+  useEffect(() => whenSettled(() => void prepareStudio()), []);
   const router = useRouter();
   const searchParams = useSearchParams();
   const { preferences, replace: replacePreferences } = useSpectraPreferences();
@@ -492,15 +494,16 @@ export function ChatShell() {
     [openArtifact, preferences, replacePreferences, router],
   );
 
-  /** Works under the one open, each opened from inside the one before it. */
-  const coveredRef = useRef<string[]>([]);
+  /** The tab next to it comes forward; with none, the panel closes. */
   const closeBeside = () => {
-    const back = coveredRef.current.pop();
-    if (back) openArtifact(back);
-    // Closed from its full view, it is beside the thread again.
-    else if (studio.mode === "tab" && studio.activeArtifact) studio.openSplit(studio.activeArtifact);
-    else studio.closeStudio();
+    const work = studio.activeArtifact;
+    if (work && leaveBeside(work._id)?.kind === "artifact") return;
+    studio.closeStudio();
   };
+  const besideWork = studio.mode === "split" ? studio.activeArtifact : null;
+  useWorkBeside("home", besideWork, studio.closeStudio);
+  const sideTucked = usePanes((state) => state.sideTucked);
+
 
   const focusedArtifact = studio.activeArtifact;
   useEffect(() => {
@@ -541,10 +544,8 @@ export function ChatShell() {
   });
 
   useEffect(() => {
-    const removeWork = spectraBus.handle("work.open", ({ workId, region, surface, from }) => {
+    const removeWork = spectraBus.handle("work.open", ({ workId, region, surface }) => {
       expectLanding(workId, region);
-      const shown = studio.activeArtifactId;
-      coveredRef.current = from && shown && shown !== workId && surface !== "full" ? [...coveredRef.current, shown] : [];
       if (surface === "full") {
         requestFullView(workId);
         router.push(`/library/${encodeURIComponent(workId)}`);
@@ -583,7 +584,7 @@ export function ChatShell() {
       removeConversation();
       removeStop();
     };
-  }, [openArtifact, router, runEngine, selectThread, studio.activeArtifactId]);
+  }, [openArtifact, router, runEngine, selectThread]);
 
   useEffect(() => {
     if (requestedThreadId && !detail) return;
@@ -665,7 +666,7 @@ export function ChatShell() {
     ),
   );
 
-  const studioBeside = studio.isOpen && studio.mode !== "tab";
+  const studioBeside = Boolean(besideWork) && !sideTucked;
   useEffect(() => {
     if (!studioBeside) return;
     const root = document.documentElement;
@@ -683,14 +684,15 @@ export function ChatShell() {
   const atHome = leadState === "shown";
   const showColumn = column.setOpen;
   // "Search threads" from anywhere lands in this page's own column.
-  useEffect(
-    () =>
-      spectraBus.on("threads.open", ({ query }) => {
-        showColumn(true);
-        window.requestAnimationFrame(() => threadsRef.current?.focusSearch(query));
-      }),
-    [showColumn],
-  );
+  useEffect(() => {
+    const show = ({ query }: { query?: string }) => {
+      showColumn(true);
+      window.requestAnimationFrame(() => threadsRef.current?.focusSearch(query));
+    };
+    const asked = takeAskedThreads();
+    if (asked) show(asked);
+    return spectraBus.on("threads.open", show);
+  }, [showColumn]);
 
   function toggleRuns() {
     if (studio.activeArtifact && studio.dirtyIds.has(studio.activeArtifact._id)) {
@@ -857,7 +859,7 @@ export function ChatShell() {
               }
               void runEngine.run(
                 choice.title === "Skipped"
-                  ? "Skip that question and continue with reasonable defaults."
+                  ? SKIP_QUESTION
                   : choice.description
                     ? `${choice.title}: ${choice.description}`
                     : choice.title,
@@ -911,7 +913,9 @@ export function ChatShell() {
         />
       </section>
 
-      {studio.isOpen && studio.activeArtifact ? (
+      <SideToggle />
+      {studio.isOpen && studio.activeArtifact && !sideTucked ? (
+        <BesideRail value={SECOND_ROW}>
         <ArtifactStudio
           mode={studio.mode === "tab" ? "tab" : "split"}
           artifact={studio.activeArtifact}
@@ -922,12 +926,13 @@ export function ChatShell() {
           sourceLabel="Chat"
           onPanelWidthChange={setStudioPanelWidth}
           onClose={closeBeside}
-          onExpand={studio.openTab}
+          onExpand={(artifact) => void spectraBus.command("work.open", { workId: artifact._id, surface: "full" })}
           onActivateTab={studio.activateTab}
           onCloseTab={studio.closeTab}
           onDirtyChange={studio.setDirty}
           executeApplicationCommand={applicationCommandDispatcher}
         />
+        </BesideRail>
       ) : null}
       {runsOpen ? <ChatRunsPanel onClose={closeRuns} /> : null}
     </div>

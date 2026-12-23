@@ -196,7 +196,9 @@ export function positionForPresenceAnchor(
       cursor.anchor.charOffset,
       cursor.anchor.lineIndex,
     );
-    if (caretRect && isVisibleInLayer(caretRect)) {
+    // Scrolled away: nothing is drawn, rather than a caret held at the edge.
+    if (caretRect && !isVisibleInLayer(caretRect)) return null;
+    if (caretRect) {
       return {
         left: Math.max(
           4,
@@ -243,6 +245,8 @@ export function positionForPresenceAnchor(
 
   const offsetX = cursor.anchor.offsetX ?? cursor.anchor.offset ?? 0.12;
   const offsetY = cursor.anchor.offsetY ?? 0.28;
+  const top = targetRect.top + targetRect.height * offsetY;
+  if (top < layerRect.top || top > layerRect.bottom) return null;
   return {
     left: Math.max(
       8,

@@ -35,9 +35,15 @@ import { decomposeArtifactContent } from "@/features/spectra/collaboration/artif
 import { describeSheetsCellRegion, isArtifactTypeKey } from "@/features/spectra/artifacts/registry";
 import { assertCreateContentNotHollow } from "@/features/spectra/operations/hollow-content";
 import type { ModelOperation } from "@/features/spectra/operations/schema";
+import { sameWorkspace } from "../../../../../../shared/same-workspace";
 import { encodeArtifactContentForStorage } from "../../../../../../shared/sheet-cells";
 import { normalizeAiPreferencePatch } from "@/features/spectra/settings/schema/preferences";
+import type { TreeNode } from "@/features/spectra/organization/tree-client";
+import { trayItemOf, trayKey } from "@/features/spectra/tray/tray-items";
 import { smartCompletionValue, type UiObservationFence } from "@/features/spectra/actions/protocol/semantic-action";
+import type { WorkUnitRead } from "../../../../../../convex/workUnits";
+import { answeredResult, proposedResult, type ProposalAnswered, type ProposalOfferAnswer } from "./proposals";
+import { WORK_NOTES, workLine, workRecord } from "./works";
 import { waitForSettingsAction } from "./ui-observation";
 import { describeDevicesForAi, type CloudOverview } from "@/features/spectra/devices/devices-model";
 import { aiRefreshRequest } from "../../../../../../shared/school-sync";
@@ -47,6 +53,14 @@ export function rows(value: unknown): Array<Record<string, unknown>> {
     ? value.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry))
     : [];
 }
+
+type TrayFound = { id: string; node?: TreeNode; artifact?: { id: string; title: string; type: string } };
+
+const trayItemsOf = (found: readonly TrayFound[]) =>
+  found.flatMap(({ node, artifact }) => {
+    const item = node ? trayItemOf(node) : artifact ? { key: trayKey("artifact", artifact.id), kind: "artifact" as const, id: artifact.id, title: artifact.title, type: artifact.type } : null;
+    return item ? [item] : [];
+  });
 
 async function executeLegacyCalendarCommand(
   actorClerkId: string,
@@ -216,6 +230,45 @@ export async function executeApplicationCommand(
         payload: { action: "sync_path", actionId: `${executionId}:${operationId ?? "bring_in"}`, path, note: "Asking on your computer" },
       }),
     );
+  }
+  if (command === "look_at_works") {
+    if (parsed.action === "list") {
+      const units = await query<{ status: string }, WorkUnitRead[]>("workUnits:list", { status: parsed.finished ? "completed" : "active" });
+      return { works: units.map(workLine) };
+    }
+    const unit = await query<{ workUnitId: string }, WorkUnitRead>("workUnits:get", { workUnitId: String(parsed.workId) });
+    if (parsed.action === "open") {
+      onUiEvent?.({ key: "work_opened", payload: { workUnitId: unit.workUnitId, title: unit.title, changeId: `${executionId}:${operationId ?? "open"}` } });
+      return { ok: true, status: "requested", title: unit.title, message: "Opening it as it was left, where the user has Spectra open." };
+    }
+    return workRecord(unit);
+  }
+  if (command === "change_works") {
+    const result = await applyMutation<object, Record<string, unknown>>("workUnits:update", parsed);
+    const unit = (parsed.action === "start" ? result : result.unit) as WorkUnitRead | undefined;
+    onUiEvent?.({ key: "work_changed", payload: { workUnitId: String(unit?.workUnitId ?? parsed.workId), action: String(parsed.action), ...(unit ? { title: unit.title } : {}), note: WORK_NOTES[String(parsed.action)] ?? "Changed a work" } });
+    return unit ? { ok: true, ...workRecord(unit) } : { ok: true, title: result.title, message: "Removed. The artifacts in it stay where they are." };
+  }
+  if (command === "propose") {
+    if (parsed.action === "offer") return proposedResult(await applyMutation<object, ProposalOfferAnswer>("proposals:offer", parsed));
+    const answered = await applyMutation<object, ProposalAnswered>("proposals:answer", parsed);
+    onUiEvent?.({ key: "proposal_answered", payload: { proposalId: answered.proposalId, action: String(parsed.action), title: answered.title, note: parsed.action === "accept" ? `Accepted ${answered.title}` : `Declined ${answered.title}` } });
+    return answeredResult(answered);
+  }
+  if (command === "use_tray") {
+    const ids = parsed.ids as string[];
+    // Named by the server, as the person can open them; the page open there puts them in its tray.
+    const items = ids.length ? trayItemsOf(await query<{ ids: string[] }, TrayFound[]>("orgTree:trayItems", { ids })) : [];
+    if (ids.length && !items.length) throw new Error("None of those are in the user's Library or shared with them.");
+    onUiEvent?.({ key: "tray_changed", payload: { action: parsed.action, items, changeId: `${executionId}:${operationId ?? parsed.action}` } });
+    const left = ids.length - items.length;
+    return {
+      ok: true,
+      status: "requested",
+      items: items.map((item) => item.title),
+      ...(left > 0 ? { leftOut: `${left} could not be found.` } : {}),
+      message: parsed.action === "open" ? "Opening them side by side where the user has Spectra open." : "The tray shows it over the island. What happens with it is the user's choice.",
+    };
   }
   if (command === "control_device" || command === "pair_device") {
     // These run on the user's computer, through the Spectra page open there
@@ -1239,21 +1292,28 @@ export async function executeOperation(
       artifactId: pending.artifactId,
       executionId: context.executionId,
     });
-    const preparation = await act<
-      { runId: string; executionId: string; operationId: string },
-      { approvalReasons: string[] }
-    >("spectraArtifactWrites:preparePlan", { runId, executionId: context.executionId, operationId });
-    if (preparation.approvalReasons.length)
-      throw new Error("The newly allocated artifact needs confirmation before it can be saved.");
-    const mutationResult = await applyAiArtifactMutation({
-      artifactId: pending.artifactId,
-      runId,
-      operationId,
-      executionId: context.executionId,
-      replacePendingCreate: true,
-      signal: context.signal,
-      prompt: context.prompt,
-      resolveDesired: () => ({ title: input.title, summary, content: input.content, tags: input.tags }),
+    const write = async () => {
+      const preparation = await act<
+        { runId: string; executionId: string; operationId: string },
+        { approvalReasons: string[] }
+      >("spectraArtifactWrites:preparePlan", { runId, executionId: context.executionId, operationId });
+      if (preparation.approvalReasons.length)
+        throw new Error("The newly allocated artifact needs confirmation before it can be saved.");
+      return applyAiArtifactMutation({
+        artifactId: pending.artifactId,
+        runId,
+        operationId,
+        executionId: context.executionId,
+        replacePendingCreate: true,
+        signal: context.signal,
+        prompt: context.prompt,
+        resolveDesired: () => ({ title: input.title, summary, content: input.content, tags: input.tags }),
+      });
+    };
+    const mutationResult = await write().catch(async (error: unknown) => {
+      // Nothing was written, so its blank goes too: trying again would leave a row of them in the Library.
+      await mutate("spectraArtifacts:discardPendingForRun", { actorClerkId, runId, executionId: context.executionId, artifactId: pending.artifactId }).catch(() => null);
+      throw error;
     });
     await markArtifactEffect(actorClerkId, runId, pending.artifactId, context, "create", mutationResult.changedRegionIds ?? [], ["/"]);
     // The work is saved from here on: the Yjs acknowledgement just arrives before
@@ -1466,25 +1526,4 @@ function whiteboardChangedNodePaths(before: unknown, after: unknown): string[] |
   const paths = now.flatMap((node) =>
     typeof node.id === "string" && earlier.get(node.id) !== JSON.stringify(node) ? [`/nodes/${node.id}`] : []);
   return paths.length && paths.length <= 64 ? paths : undefined;
-}
-
-function workspaceKey(title: string) {
-  return title.toLowerCase().normalize("NFKD").replace(/(?<=\p{Script=Latin})\p{M}+/gu, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-}
-
-/** The workspace a new one would repeat: the same name, or a class whose name holds it ("Biology" and "IB Biology HL"). */
-export function sameWorkspace<T extends { id: string; title: string; isClass?: boolean }>(places: T[], name: string): T | undefined {
-  const key = workspaceKey(name);
-  if (!key) return undefined;
-  const exact = places.filter((place) => workspaceKey(place.title) === key);
-  // Two already share the name: a third would only add to it. The class wins, else the first listed.
-  if (exact.length) return exact.find((place) => place.isClass) ?? exact[0];
-  if (key.length < 4) return undefined;
-  const padded = (text: string) => ` ${workspaceKey(text)} `;
-  const classes = places.filter((place) => {
-    if (!place.isClass) return false;
-    const title = padded(place.title);
-    return title.includes(` ${key} `) || padded(name).includes(title);
-  });
-  return classes.length === 1 ? classes[0] : undefined;
 }

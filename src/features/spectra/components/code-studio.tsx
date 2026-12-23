@@ -61,6 +61,7 @@ import {
 import { createPortal } from "react-dom";
 import { readSpectraSandboxTheme } from "../embed/theme-tokens";
 import { accessibilityTips } from "./code/accessibility-tips";
+import { codeColors } from "./code/code-colors";
 import { CodeTray, type CodeProblem, type ConsoleEntry, type TrayPanel } from "./code/code-tray";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -1190,6 +1191,8 @@ export function CodeStudio({
         );
       } else if (event.type === "stdout" || event.type === "stderr") {
         appendConsole(event.type === "stderr" ? "error" : "log", event.text);
+        // What a Python program prints is what it makes, so a run they asked for shows it.
+        if (runAskedRef.current) setPanel("console");
       } else if (event.type === "render") {
         setPreviewFiles([
           {
@@ -3048,6 +3051,7 @@ export function CodeStudio({
                         extensions={[
                           languageExtension(activeFile),
                           editorTheme,
+                          codeColors,
                           keyboardExtension,
                           diagnosticsExtension,
                           presenceExtension,

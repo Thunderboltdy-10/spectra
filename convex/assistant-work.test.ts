@@ -147,6 +147,78 @@ describe("an assistant's permission", () => {
   });
 });
 
+describe("a step an assistant asks for", () => {
+  const ask = (as: Awaited<ReturnType<typeof setup>>["ana"], grantId: Id<"assistantGrants">, key: string, more: { asks?: boolean } = {}) =>
+    as.mutation(api.assistantGrants.beginEdit, { grantId, key, digest: key, instruction: "Moving it", repeatMs: 180_000, ...more });
+
+  it("waits for the person and shows the same question again, to them alone", async () => {
+    const { t, ana, ben } = await setup();
+    const grantId = await grantFor(ana);
+    const began = await ask(ana, grantId, "share");
+    if (began.state !== "new") throw new Error("not new");
+    await t.run((ctx) => ctx.db.patch(began.runId, { status: "awaiting_confirmation" }));
+    await ana.mutation(api.assistantGrants.settleEdit, { editId: began.editId, executionId: began.executionId, saved: false, waiting: true, receipt: "the question" });
+    expect(await ask(ana, grantId, "share")).toEqual({ state: "waiting", runId: began.runId, executionId: began.executionId, receipt: "the question" });
+    expect(await ana.query(api.assistantGrants.requestOf, { runId: began.runId })).toMatchObject({ state: "waiting", assistantName: "ChatGPT" });
+    expect(await ben.query(api.assistantGrants.requestOf, { runId: began.runId })).toBeNull();
+
+    await t.run((ctx) => ctx.db.patch(began.runId, { status: "running" }));
+    await ana.mutation(api.assistantGrants.settleEdit, { editId: began.editId, executionId: began.executionId, saved: true, receipt: "done" });
+    expect(await ana.query(api.assistantGrants.requestOf, { runId: began.runId })).toMatchObject({ state: "saved" });
+    expect(await t.run((ctx) => ctx.db.get(began.runId))).toMatchObject({ status: "completed" });
+  });
+
+  it("isn't done twice when its answer was lost, but is when it's wanted again", async () => {
+    const { t, ana } = await setup();
+    const grantId = await grantFor(ana);
+    const done = async (key: string) => {
+      const began = await ask(ana, grantId, key);
+      if (began.state === "new") await ana.mutation(api.assistantGrants.settleEdit, { editId: began.editId, executionId: began.executionId, saved: true, receipt: key });
+      return began.state;
+    };
+    expect([await done("move"), await done("move")]).toEqual(["new", "saved"]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // Undone in between, so the same words are a new wish.
+    expect([await done("undo"), await done("move")]).toEqual(["new", "new"]);
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("assistantEdits").collect()) await ctx.db.patch(row._id, { settledAt: Date.now() - 200_000 });
+    });
+    expect(await done("move")).toBe("new");
+  });
+
+  it("undoes one step after another, each once", async () => {
+    const { ana } = await setup();
+    const grantId = await grantFor(ana);
+    const step = async (key: string, during?: (began: { runId: Id<"spectraAiRuns">; executionId: string }) => Promise<void>) => {
+      const began = await ask(ana, grantId, key);
+      if (began.state !== "new") throw new Error(began.state);
+      await new Promise((resolve) => setTimeout(resolve, 3));
+      await during?.(began);
+      await ana.mutation(api.assistantGrants.settleEdit, { editId: began.editId, executionId: began.executionId, saved: true, receipt: key });
+      return began.runId;
+    };
+    const [first, second] = [await step("first"), await step("second")];
+    const undone: Array<string | null> = [];
+    const undo = (key: string) =>
+      step(key, async ({ runId, executionId }) => {
+        const previous = await ana.query(api.spectraRuns.previousForUndo, { runId, executionId });
+        undone.push(previous?.runId ?? null);
+        if (previous) await ana.mutation(api.spectraRunUndo.recordReversal, { runId, executionId, previousRunId: previous.runId, previousExecutionId: previous.executionId });
+      });
+    await undo("undo 1");
+    await undo("undo 2");
+    await undo("undo 3");
+    expect(undone).toEqual([second, first, null]);
+  });
+
+  it("may ask a question without permission to change anything", async () => {
+    const { ana } = await setup();
+    const grantId = await grantFor(ana, ["work.read"]);
+    await expect(ask(ana, grantId, "move")).rejects.toThrow("ASSISTANT_SCOPE_MISSING");
+    expect(await ask(ana, grantId, "which", { asks: true })).toMatchObject({ state: "new" });
+  });
+});
+
 describe("a work unit", () => {
   it("is its owner's alone and leaves out documents they can no longer open", async () => {
     const { t, ids, ana, ben } = await setup();

@@ -3,23 +3,22 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
+import { spectraBus } from "../events";
 import { SideAccount } from "../connections/side-account";
-import type { PaneTab } from "./pane-model";
+import { frontBeside, tabsBeside, type PaneTab } from "./pane-model";
 import { usePanes } from "./pane-store";
-import { TAB_MIME, closePaneTab, dropIndexAt, land } from "./pane-drop";
+import { TAB_MIME, closePaneTab, dropIndexAt, expandBeside, land, showBeside } from "./pane-drop";
 import { PaneTabChip, useRunningThreads } from "./main-tab-row";
-import { carryWorkBeside } from "../components/page-sides";
-import { threadHref } from "../chat/home-routes";
-import { useSpectraRouter } from "../hooks/use-spectra-router";
+import { useLayoutProfile } from "../shell/layout-profile";
+import { tileHosts } from "./tile-drop";
 
 /*
- * Side's row of tabs (01): the threads open beside, shown only while a thread
- * is in front. An artifact or a page beside brings its own header instead.
- * It is the same row as the Library's: each tab carries its own "open as a
- * page" and close; the button at the row's end puts the whole Side away
- * (its tabs kept) and the page's top corner brings it back. Closing the last
- * thread closes the panel. A drag over the Side opens a gap in this row; a
- * drop anywhere on the Side's open middle lands at the end.
+ * The second row of tabs (01): everything open beside the page, whatever it
+ * is, one in front. It reads quieter than the main row, so the two are never
+ * mistaken for each other. Each tab carries full screen (it moves to the main
+ * row, as dragging it there does) and close; the button in the page's top
+ * corner puts the whole Side away (its tabs kept) and brings it back. Closing the last tab closes the panel. A drag over the Side opens a
+ * gap in this row; a drop on the Side's open middle lands at the end.
  */
 
 function useSideDrop(rowRef: React.RefObject<HTMLDivElement | null>) {
@@ -44,9 +43,8 @@ function useSideDrop(rowRef: React.RefObject<HTMLDivElement | null>) {
   return { onDragOver, onDrop, onDragLeave };
 }
 
-export function SideTabRow({ showing: shown }: { showing?: boolean } = {}) {
-  const { side, sideActive, drag, over } = usePanes();
-  const router = useSpectraRouter();
+export function SideTabRow() {
+  const { side, sideActive, page, drag, over } = usePanes();
   const rowRef = useRef<HTMLDivElement>(null);
   const running = useRunningThreads();
   const drop = useSideDrop(rowRef);
@@ -69,56 +67,60 @@ export function SideTabRow({ showing: shown }: { showing?: boolean } = {}) {
   });
 
   const gap = over?.pane === "side" ? over.index : null;
-  const threads = side.filter((tab) => tab.kind === "thread");
-  const showing = shown ?? side.find((tab) => tab.id === sideActive)?.kind === "thread";
-  const frontThread = threads.some((tab) => tab.id === sideActive) ? sideActive : threads.at(-1)?.id;
+  const front = frontBeside({ side, sideActive }, page);
   return (
-    <div className="pane-row pane-row--side" hidden={!showing} data-dropping={drag ? "" : undefined} data-over={gap !== null || undefined}>
-      <div ref={rowRef} className="pane-row-tabs" data-pane-row role="tablist" aria-label="Threads beside the page">
-        {threads.map((tab) => (
+    <div className="pane-row pane-row--side" data-dropping={drag ? "" : undefined} data-over={gap !== null || undefined}>
+      <div ref={rowRef} className="pane-row-tabs" data-pane-row role="tablist" aria-label="Open beside the page">
+        {tabsBeside(side, page).map((tab) => (
           <PaneTabChip
             key={tab.id}
             pane="side"
             tab={tab}
-            active={tab.id === frontThread}
+            active={tab.id === front?.id}
             working={tab.kind === "thread" && running.has(tab.ref)}
             style={{ order: side.indexOf(tab) * 2 }}
-            onActivate={() => usePanes.getState().activate("side", tab.id)}
+            onActivate={() => tab.id !== front?.id && showBeside(tab)}
             onClose={() => closePaneTab("side", tab.id)}
-            onExpand={() => {
-              carryWorkBeside();
-              closePaneTab("side", tab.id);
-              router.push(threadHref(tab.ref));
-            }}
+            onExpand={() => expandBeside(tab)}
           />
         ))}
         {gap !== null ? <span aria-hidden className="pane-gap" style={{ order: gap * 2 - 1 }} /> : null}
       </div>
-      <IconButton icon="sidePanel" label="Put the threads away" size="compact" tooltipSide="bottom" className="pane-side-tuck" onClick={() => usePanes.getState().tuckSide(true)} />
     </div>
   );
 }
 
-/** A page that sits beside: an account from Connections, for now. It has a header of its own. */
+/** Shows and puts away what is open beside, from the page's top corner whatever the page and however the Side is drawn. */
+export function SideToggle() {
+  const { side, sideActive, sideTucked, page } = usePanes();
+  const tabs = tabsBeside(side, page);
+  const front = frontBeside({ side, sideActive }, page);
+  if (!tabs.length) return null;
+  const open = Boolean(front) && !sideTucked;
+  return (
+    <IconButton
+      icon="sidePanel"
+      label={open ? "Hide what is open beside" : "Show what is open beside"}
+      size="compact"
+      tooltipSide="bottom"
+      aria-expanded={open}
+      className="pane-side-toggle"
+      onClick={() => {
+        if (open) return usePanes.getState().tuckSide(true);
+        const tab = front ?? tabs.at(-1)!;
+        showBeside(tab);
+        // The island comes up to reply to a thread, without changing how it rests.
+        if (tab.kind === "thread") spectraBus.emit("island.compose", { thread: { threadId: tab.ref, title: tab.title } });
+      }}
+    />
+  );
+}
+
+/** A page that sits beside: an account from Connections, for now. */
 export function SidePagePanel({ tab, width }: { tab: PaneTab; width: number; onWidthChange: (width: number) => void }) {
   const [, kind, id] = tab.ref.split(":");
   return (
     <section className="pane-side-page" style={{ width: Math.max(380, Math.min(width, 560)) } as CSSProperties} aria-label={tab.title}>
-      <header className="pane-side-page-head">
-        <Icon name={tab.glyph} size={14} />
-        <span className="pane-side-page-title">{tab.title}</span>
-        <IconButton
-          icon="openFull"
-          label="Open full size"
-          size="compact"
-          tooltipSide="bottom"
-          onClick={() => {
-            const { kind: what, ref, href, title, glyph } = tab;
-            land({ seed: { kind: what, ref, href, title, glyph }, from: { pane: "side", id: tab.id } }, { pane: "main", index: usePanes.getState().main.length });
-          }}
-        />
-        <IconButton icon="close" label="Close" size="compact" tooltipSide="bottom" onClick={() => closePaneTab("side", tab.id)} />
-      </header>
       <div className="pane-side-page-body">{kind === "account" && id ? <SideAccount connectionId={id} onClose={() => closePaneTab("side", tab.id)} /> : null}</div>
     </section>
   );
@@ -128,16 +130,18 @@ export function SidePagePanel({ tab, width }: { tab: PaneTab; width: number; onW
  * While something is dragged and no Side is open, the right edge offers one:
  * a soft column that says where the drop goes.
  */
+/** Where this page has no Side, or the artifact on screen takes the drag itself (TileDropLayer), there is no zone. */
 export function SideDropZone() {
+  const hasSide = useLayoutProfile().rail === "side";
   const drag = usePanes((state) => state.drag);
   const over = usePanes((state) => state.over);
   const [sideOpen, setSideOpen] = useState(true);
   useEffect(() => {
-    if (drag) setSideOpen(Boolean(document.querySelector("[data-pane='side']")));
+    if (drag) setSideOpen(Boolean(document.querySelector("[data-pane='side']")) || (drag.seed.kind === "artifact" && tileHosts(drag.seed.ref).length > 0));
   }, [drag]);
   const rowRef = useRef<HTMLDivElement>(null);
   const drop = useSideDrop(rowRef);
-  if (!drag || sideOpen) return null;
+  if (!hasSide || !drag || sideOpen) return null;
   return (
     <div
       className="pane-side-zone"

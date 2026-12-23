@@ -1,7 +1,6 @@
 "use client";
 
 import { buttonVariants } from "@/components/ui/button";
-import { AnimatePresence, motion } from "framer-motion";
 import { BookOpen, Files, Search } from "@/components/icons/glyph-icons";
 import { useEffect, useRef, useState } from "react";
 import { IconButton } from "@/components/ui/icon-button";
@@ -71,78 +70,6 @@ export function showContinuationConflict({
       </div>
     ),
     { duration: 12_000 },
-  );
-}
-
-/**
- * What can be done with the work picked in Select, all of it at once: ask
- * Spectra about it, or lay it out side by side. It rises over the island
- * with the first pick and goes with the last; Done ends picking.
- */
-export function SelectionActionBar({
-  count,
-  onClear,
-  onExit,
-  onTile,
-  onAsk,
-  onShare,
-}: {
-  count: number;
-  onClear: () => void;
-  onExit: () => void;
-  onTile?: () => void;
-  onAsk?: () => void;
-  /** Show the picked works to the people of the workspaces they are in, or make them private again. */
-  onShare?: (shared: boolean) => void;
-}) {
-  return (
-    <AnimatePresence>
-      {count > 0 ? (
-        <motion.div
-          role="toolbar"
-          aria-label="Picked artifact"
-          initial={{ opacity: 0, y: 14, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 10, scale: 0.97 }}
-          transition={{ type: "spring", stiffness: 520, damping: 34 }}
-          className="pick-bar"
-        >
-          <span className="pick-bar-count">
-            <span key={count} className="pick-bar-number">
-              {count}
-            </span>
-            picked
-          </span>
-          {onAsk ? (
-            <button type="button" onClick={onAsk} className="pick-bar-action pick-bar-primary">
-              Ask Spectra
-            </button>
-          ) : null}
-          {onTile ? (
-            <button type="button" onClick={onTile} className="pick-bar-action">
-              Side by side
-            </button>
-          ) : null}
-          {onShare ? (
-            <>
-              <button type="button" onClick={() => onShare(true)} className="pick-bar-action" title="Show these to the people of the workspace they are in">
-                Share
-              </button>
-              <button type="button" onClick={() => onShare(false)} className="pick-bar-action" title="Only you see these">
-                Private
-              </button>
-            </>
-          ) : null}
-          <button type="button" onClick={onClear} className="pick-bar-action">
-            Clear
-          </button>
-          <span aria-hidden className="pick-bar-rule" />
-          <button type="button" onClick={onExit} className="pick-bar-action">
-            Done
-          </button>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>
   );
 }
 

@@ -3,6 +3,7 @@
 import { RAIL_ADD, RAIL_TAB_BODY, RAIL_TAB_CLOSE, railTabClass } from "./rail-tabs";
 import { EDITOR_SKELETON_TYPES, EditorSkeleton, type EditorSkeletonType } from "./editor-skeleton";
 import { creationPending, usePendingCreation } from "../life/use-life";
+import { useBesideRail } from "../panes/beside-rail";
 import { useStudioPanelHost } from "@/components/ui/island-marks";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import { BookOpen, ChevronLeft, ChevronRight, Plus, X } from "@/components/icons/glyph-icons";
@@ -35,6 +36,7 @@ import {
 } from "../work/registry";
 import { projectLegacyWorkSession } from "../work/session/session-controller";
 import { spectraBus } from "../events";
+import { artifactSeed, tabDrag } from "../panes/pane-drop";
 import { presentArtifact } from "../artifacts/presentation";
 import { PANEL_MAX_WIDTH, resolveSplitOverlay } from "./split-presentation";
 
@@ -442,6 +444,7 @@ export function StudioSplitShell({
 }) {
   const [inPlace] = useState(() => still ?? creationPending());
   const resizingRef = useRef(false);
+  const rail = useBesideRail();
   const panelRef = useRef<HTMLElement | null>(null);
   useStudioPanelHost(panelRef);
   /* When the host cannot honor the library reserve and this work's own floor
@@ -743,6 +746,8 @@ export function StudioSplitShell({
     <aside
       ref={panelRef}
       data-studio-panel
+      data-pane={rail?.row ? "side" : undefined}
+      data-pane-drop={rail?.row ? "side" : undefined}
       data-split-overlay={overlay ? "" : undefined}
       data-in-place={inPlace ? "" : undefined}
       className={
@@ -789,7 +794,10 @@ export function StudioSplitShell({
         />
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <HostLayer layer={overlay ? "panel" : undefined}>{children}</HostLayer>
+        <HostLayer layer={overlay ? "panel" : undefined}>
+          {rail?.row}
+          {children}
+        </HostLayer>
       </div>
     </aside>
   );
@@ -866,7 +874,7 @@ export function StudioTabRail({
   onGoForward,
   persistent = false,
 }: {
-  hubTabs: Array<{ id: string; label: string; workSet?: unknown }>;
+  hubTabs: Array<{ id: string; label: string; workSet?: unknown; unit?: string }>;
   activeHubTabId: string | null;
   artifacts: SpectraArtifact[];
   tabs: StudioTab[];
@@ -955,7 +963,7 @@ export function StudioTabRail({
                 onClick={() => onActivateHub(hubTab.id)}
               >
                 {hubTab.workSet ? (
-                  <Icon name="compare" size={14} className="shrink-0 text-[var(--text-secondary)]" />
+                  <Icon name={hubTab.unit ? "work" : "compare"} size={14} className="shrink-0 text-[var(--text-secondary)]" />
                 ) : (
                   <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
                 )}
@@ -983,7 +991,7 @@ export function StudioTabRail({
           const Icon = meta.icon;
           const active = activeArtifactId === artifact._id;
           return (
-            <div key={tab.artifactId} className={tabClass(active)}>
+            <div key={tab.artifactId} className={tabClass(active)} {...tabDrag(artifactSeed(artifact._id, artifact.title))}>
               <button
                 type="button"
                 className={tabBodyClass}

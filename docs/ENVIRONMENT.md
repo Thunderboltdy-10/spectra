@@ -62,6 +62,7 @@ preserved during consolidation.
 | `SPECTRA_FALLBACK_PROVIDERS` | Comma-separated providers that serve the recovery model; blank uses the primary provider. The list is a strict provider allowlist, so it must be compatible with the recovery model. |
 | `SPECTRA_ALLOW_PROVIDER_FALLBACKS` | `true` enables the recovery route; `false` disables it. |
 | `SPECTRA_JUDGE_MODEL_ID` | Optional independent evaluation model; blank grades with the primary model and reports self-evaluation. |
+| `SPECTRA_MCP_ENABLED`, `SPECTRA_MCP_ADDRESS` | `1` turns on Spectra in ChatGPT and Claude, outside production only; the address is the public `/mcp` URL Connections and Setup show. |
 | `SPECTRA_DAILY_MODEL_ID` | Optional daily-brief model ID; blank uses the primary model. |
 | `SPECTRA_SEARCH_MODEL_ID` | Optional web-search model ID; blank uses the primary model. |
 | `SPECTRA_MODEL_CONTEXT_TOKENS` | Optional numeric context-window override, greater than `8000`; blank queries model metadata and falls back to `128000` tokens. |

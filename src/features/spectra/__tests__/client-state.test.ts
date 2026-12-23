@@ -21,7 +21,6 @@ beforeEach(() => {
   storage.clear();
   contextStore.setState({
     continuation: null,
-    selectionDraft: [],
     visible: [],
     activeWorkspace: null,
     globalScope: true,
@@ -35,15 +34,12 @@ beforeEach(() => {
 });
 
 describe("canonical Spectra client state", () => {
-  it("keeps one continuation target and clears a temporary selection", () => {
+  it("keeps one continuation target", () => {
     const state = contextStore.getState();
     state.setContinuation({ id: "thread-a", title: "First" });
     state.setContinuation({ id: "thread-b", title: "Second" });
-    state.toggleSelection({ type: "artifact", id: "selected-b", label: "Selected", source: "selected" });
-    state.clearSelection();
 
     expect(contextStore.getState().continuation?.id).toBe("thread-b");
-    expect(contextStore.getState().selectionDraft).toEqual([]);
   });
 
   it("opens thread and run panels without stealing the active artifact surface", () => {
@@ -55,9 +51,8 @@ describe("canonical Spectra client state", () => {
     expect(contextStore.getState().activeOpenObjectKey).toBe("artifact:doc-a");
   });
 
-  it("prunes inaccessible open objects, orphaned tiles and selections", () => {
+  it("prunes inaccessible open objects and orphaned tiles", () => {
     contextStore.setState({
-      selectionDraft: [{ type: "artifact", id: "gone", label: "Gone artifact", source: "selected" }],
       openObjects: [
         { type: "artifact", id: "gone", label: "Gone artifact", presentation: "tile" },
         { type: "artifact", id: "kept", label: "Old title", presentation: "split" },
@@ -76,7 +71,6 @@ describe("canonical Spectra client state", () => {
     expect(next.tileArtifactIds).toEqual([]);
     expect(next.tileSizes).toEqual({});
     expect(next.tilesIsolated).toBe(false);
-    expect(next.selectionDraft).toEqual([]);
   });
 
   it("does not discard an open artifact when a bounded overview omits it", () => {

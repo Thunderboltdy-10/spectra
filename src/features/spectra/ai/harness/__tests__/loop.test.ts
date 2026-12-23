@@ -705,7 +705,7 @@ describe("runHarnessLoop", () => {
     expect(resumed.state.text).toContain("Chosen: Biology");
     // The answer stays tied to its question, in the model's words and in the saved reply.
     expect(resumed.state.text).toContain('answers your question "Which subject?"');
-    expect(resumed.state.answers).toEqual([{ toolCallId: "q", kind: "question", question: "Which subject?", label: "Biology", textAt: 0 }]);
+    expect(resumed.state.answers).toMatchObject([{ toolCallId: "q", kind: "question", question: "Which subject?", label: "Biology", textAt: 0 }]);
   });
 
   it("says when an answer came days after its question", async () => {

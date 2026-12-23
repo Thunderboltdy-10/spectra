@@ -201,6 +201,9 @@ layer. Writing to an outside calendar follows the person's AI permissions (07). 
 to other people always shows an approval card that names them. Spectra's reminders cover Spectra and School items;
 outside calendars keep their own reminders, so nothing is reminded twice.
 
+Inside ChatGPT or Claude, the assistant can copy chosen events from another calendar connected there. A copy says which
+app it came from and when. Copying the same event again updates it rather than adding a second one.
+
 ## Edge cases
 
 - **Time zones.** Events keep their own time zone and are shown in the person's. All-day events never shift a day.

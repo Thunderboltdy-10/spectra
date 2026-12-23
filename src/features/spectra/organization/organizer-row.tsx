@@ -48,7 +48,6 @@ export const OrganizerRow = memo(function OrganizerRow({
   renaming,
   dropRing,
   insertion,
-  inContext,
   showLocation,
   now,
   callbacks,
@@ -68,7 +67,6 @@ export const OrganizerRow = memo(function OrganizerRow({
   renaming: boolean;
   dropRing: boolean;
   insertion: "top" | "bottom" | null;
-  inContext: boolean;
   showLocation: boolean;
   now: number;
   callbacks: RowCallbacks;
@@ -77,7 +75,7 @@ export const OrganizerRow = memo(function OrganizerRow({
   syncCue?: SyncCue;
   /** A folder that stays in step with a source: its tile carries two small arrows. */
   synced?: boolean;
-  searchMatch?: "Exact title match" | "Partial match";
+  searchMatch?: "Partial match";
   /** Where it syncs from, muted beside the state. */
   syncSource?: SyncSource;
   /** A class's ink (School), which a class workspace wears instead of its own colour. */
@@ -169,7 +167,8 @@ export const OrganizerRow = memo(function OrganizerRow({
       onKeyDown={(event) => {
         if (renaming) return;
         if (event.target !== event.currentTarget) return;
-        if (event.key !== "Enter" && event.key !== " ") return;
+        // Space picks the row (tree-model.ts, resolveKey).
+        if (event.key !== "Enter") return;
         event.preventDefault();
         event.stopPropagation();
         callbacks.onOpen(node);
@@ -234,7 +233,7 @@ export const OrganizerRow = memo(function OrganizerRow({
               reference
             </span>
           ) : null}
-          {node.isContainer && node.kind !== "workspace" ? (
+          {node.isContainer && (node.kind !== "workspace" || node.childCount) ? (
             <span className="ml-2 text-caption text-[var(--text-tertiary)] tabular-nums">
               {node.childCount ?? 0} {node.childCount === 1 ? "item" : "items"}
             </span>
@@ -270,20 +269,14 @@ export const OrganizerRow = memo(function OrganizerRow({
         </StatusBadge>
       ) : null}
 
-      {inContext ? (
-        <span className="shrink-0 rounded-chip bg-[color-mix(in_oklab,var(--accent-mint)_14%,var(--bg-elevated))] px-1.5 py-px text-micro font-medium text-[var(--accent-mint)]">
-          Context
-        </span>
-      ) : null}
-
       {showLocation ? (
-        <span className="hidden w-[190px] shrink-0 truncate text-caption text-[var(--text-tertiary)] @3xl/rows:block">
-          {node.parentPath?.length ? node.parentPath.join(" / ") : "Library home"}
+        <span className="hidden w-[190px] shrink-0 truncate text-caption text-[var(--text-tertiary)] @5xl/rows:block">
+          {node.parentPath?.join(" / ")}
         </span>
       ) : null}
 
       {sources ? (
-        <span className="hidden w-[150px] shrink-0 @2xl/rows:block">
+        <span className="hidden w-[150px] shrink-0 @3xl/rows:block">
           <FromCell node={node} sources={sources} />
         </span>
       ) : null}
@@ -350,12 +343,15 @@ export const OrganizerRow = memo(function OrganizerRow({
 });
 
 /** Rename in place: the row keeps its position, only the name becomes editable. */
-function RenameField({
+export function RenameField({
   initial,
+  className,
   onCommit,
   onCancel,
 }: {
   initial: string;
+  /** The look of the name it stands in for; a row's, unless given. */
+  className?: string;
   onCommit: (name: string) => void;
   onCancel: () => void;
 }) {
@@ -379,7 +375,7 @@ function RenameField({
     <input
       ref={ref}
       value={value}
-      aria-label="Name"
+      aria-label="Name" spellCheck={false}
       onChange={(event) => setValue(event.target.value)}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
@@ -399,7 +395,7 @@ function RenameField({
         settledRef.current = true;
         onCommit(value.trim());
       }}
-      className="min-w-0 flex-1 rounded-chip border border-[var(--brand-primary)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-ui text-[var(--text-primary)] outline-none"
+      className={className ?? "min-w-0 flex-1 rounded-chip border border-[var(--brand-primary)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-ui text-[var(--text-primary)] outline-none"}
     />
   );
 }

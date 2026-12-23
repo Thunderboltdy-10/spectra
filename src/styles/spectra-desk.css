@@ -26,16 +26,7 @@
   font-size: clamp(30px, 2.3vw, 38px);
   letter-spacing: -0.012em;
   font-variation-settings: "opsz" 48;
-  /* The top title's line box, so a place's name stands where the page's
-     does and the toolbar under it never moves as the reader goes in. */
-  line-height: calc(clamp(40px, 3.4vw, 54px) * 1.1);
-}
-
-/* A place's header holds its height whether or not it has a line under its
-   name, so the bar beneath stands still as the reader moves between places:
-   the padding, the title's line box, and one greeting line. */
-.spectra-workspace-header {
-  min-height: calc(24px + clamp(40px, 3.4vw, 54px) * 1.1 + 8px + 17px * 1.6 + 16px + 1px);
+  line-height: 1.2;
 }
 
 /* The band above a page's title, the same on every page (spectra-tokens.css, "Page title"). */
@@ -208,6 +199,11 @@
   color: var(--text-secondary);
   -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
   mask-image: linear-gradient(to bottom, #000 72%, transparent);
+}
+/* A slide is its own paper: faded, it would look dirty rather than cut off. */
+.work-card-preview:has(> .work-preview-slides) {
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .work-card-foot {
@@ -960,93 +956,6 @@ button.work-slip:focus-visible .work-slip-open {
   }
 }
 
-/* What can be done with the picked work: a paper strip over the island, one primary action. */
-/* Picking (Select): what can be done with the picked work, above the island.
-   Same pill as the Library's selection bar; the count pops on each pick. */
-.pick-bar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 5px 6px 5px 14px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-lg);
-}
-
-.pick-bar-count {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  padding-right: 8px;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
-
-.pick-bar-number {
-  display: inline-block;
-  min-width: 1ch;
-  color: var(--text-primary);
-  font-size: var(--text-ui);
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  animation: selection-bar-pop 260ms var(--ease-spring);
-}
-
-.pick-bar-action {
-  display: inline-flex;
-  height: 30px;
-  align-items: center;
-  border-radius: var(--radius-pill);
-  padding: 0 12px;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  font-weight: 550;
-  white-space: nowrap;
-  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
-}
-
-.pick-bar-action:hover,
-.pick-bar-action:focus-visible {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.pick-bar-action:active {
-  transform: scale(0.96);
-}
-
-.pick-bar-action:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: 1px;
-}
-
-.pick-bar-primary,
-.pick-bar-primary:hover,
-.pick-bar-primary:focus-visible {
-  background: var(--brand-primary);
-  color: var(--text-inverse);
-}
-
-.pick-bar-primary:hover {
-  background: color-mix(in oklab, var(--brand-primary) 88%, var(--text-primary));
-}
-
-.pick-bar-rule {
-  width: 1px;
-  height: 18px;
-  margin-inline: 4px;
-  background: var(--border-subtle);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pick-bar-number {
-    animation: none;
-  }
-}
-
 /* Works laid side by side, snapped as on a desktop: a handle at the top of each tile drags it to an edge (that half)
    or onto another's middle (they trade places), and opens the snap layouts. */
 .tile-handle {
@@ -1185,6 +1094,12 @@ button.work-slip:focus-visible .work-slip-open {
 /* While a tile is dragged, what is inside the tiles lets the drag through, so the snap reads the tile itself. */
 [data-tiles-dragging] .tile-slot > :not(.tile-handle) {
   pointer-events: none;
+}
+
+/* Takes a tab dragged over the works on screen (panes/tile-drop.tsx). */
+.tile-drop-sheet {
+  position: fixed;
+  z-index: calc(var(--z-chrome, 20) + 1);
 }
 
 /* Where the dragged tile will land. */

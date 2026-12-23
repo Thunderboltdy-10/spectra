@@ -3,6 +3,7 @@ import { FOLLOW_ROUTES } from "../../../collaboration/follow-routes";
 import { patchTouchesAiPermissions } from "../../../settings/schema/ai-permissions";
 import { normalizeAiPreferencePatch, preferenceLayerValuesSchema } from "../../../settings/schema/preferences";
 import { applicationCommandCategory } from "../../../../../../shared/ai-application-approval";
+import { MAX_MOVES, MAX_PLACES, MAX_RENAMES } from "../../../../../../shared/proposals";
 import { AI_SYNC_PURPOSES, SCHOOL_SYNC_KINDS, SCHOOL_SYNC_MODES } from "../../../../../../shared/school-sync";
 import { calendarLocalTimeToEpoch } from "../../../../../../shared/calendar-time";
 import { refusePastCalendarStart } from "../../../calendar/domain/past-start";
@@ -76,6 +77,85 @@ function shareQuestion(work: string, args: ShareArgs) {
   }
 }
 
+const TRAY_ACTIONS = ["add", "remove", "clear", "open"] as const;
+const TRAY_LABELS: Record<(typeof TRAY_ACTIONS)[number], [(count: number) => string, (count: number) => string]> = {
+  add: [(count) => `Putting ${plural(count, "item")} in your tray`, (count) => `Put ${plural(count, "item")} in your tray`],
+  remove: [(count) => `Taking ${plural(count, "item")} out of your tray`, (count) => `Took ${plural(count, "item")} out of your tray`],
+  clear: [() => "Clearing your tray", () => "Cleared your tray"],
+  open: [() => "Opening them side by side", () => "Opened them side by side"],
+};
+
+type TrayArgs = { action: (typeof TRAY_ACTIONS)[number]; ids: string[] };
+const trayLabel = ({ action, ids }: TrayArgs, done: 0 | 1) => (TRAY_LABELS[action] ?? TRAY_LABELS.add)[done](ids?.length ?? 0);
+
+const WORK_ACTIONS = ["list", "read", "open", "start", "update", "finish", "reopen", "delete"] as const;
+const WORK_ROLES = ["draft", "evidence", "criteria", "practice", "material"] as const;
+type WorkStep = { text: string; why?: string; artifactId?: string; region?: string };
+const WORK_STEP = {
+  type: "object",
+  properties: { text: { type: "string" }, why: { type: "string" }, artifactId: { type: "string" }, region: { type: "string" } },
+  required: ["text"],
+  additionalProperties: false,
+};
+const workStep = (raw: Record<string, unknown>): WorkStep => ({
+  text: requireString(raw, "text", 240),
+  ...optionalOf(raw, "why", 160),
+  ...optionalOf(raw, "artifactId", 200),
+  ...optionalOf(raw, "region", 240),
+});
+type WorksArgs = {
+  action: (typeof WORK_ACTIONS)[number];
+  workId?: string;
+  title?: string;
+  goal?: string;
+  message?: string;
+  dueDay?: string;
+  add?: Array<{ artifactId: string; role?: (typeof WORK_ROLES)[number] }>;
+  remove?: string[];
+  next?: WorkStep;
+  /** Other steps they could take instead, the likeliest first. */
+  options?: WorkStep[];
+  decision?: { text: string; reason?: string };
+  finished?: boolean;
+};
+const WORK_LOOKS = new Set<WorksArgs["action"]>(["list", "read", "open"]);
+const WORK_LABELS: Record<WorksArgs["action"], (title: string) => [string, string]> = {
+  list: () => ["Looking at your works", "Looked at your works"],
+  read: () => ["Reading a work", "Read a work"],
+  open: () => ["Opening a work", "Opened a work"],
+  start: (title) => [`Starting ${title}`, `Started ${title}`],
+  update: () => ["Updating a work", "Updated a work"],
+  finish: () => ["Marking a work completed", "Marked a work completed"],
+  reopen: () => ["Reopening a work", "Reopened a work"],
+  delete: () => ["Removing a work", "Removed a work"],
+};
+const workWords = ({ action, title }: WorksArgs, done: 0 | 1) => (WORK_LABELS[action] ?? WORK_LABELS.update)(title ? `*${title}*` : "a work")[done];
+
+type ProposeArgs = {
+  action: "offer" | "accept" | "decline";
+  proposalId?: string;
+  leaveOut?: string[];
+  why?: string;
+  make?: Array<{ key?: string; kind: "workspace" | "folder"; name: string; color?: string; into?: string }>;
+  move?: Array<{ ids: string[]; into?: string }>;
+  rename?: Array<{ id: string; name: string }>;
+  work?: { title: string; goal?: string; artifactIds: string[]; dueDay?: string };
+};
+
+/** What a proposal is about, in a few words. */
+function proposalWords({ make, work, move, rename }: ProposeArgs) {
+  const named = make?.[0]?.name ?? work?.title;
+  if (named) return `*${named}*`;
+  const count = (move ?? []).reduce((total, each) => total + (each.ids?.length ?? 0), 0);
+  return count ? `a place for ${plural(count, "item")}` : `${plural(rename?.length ?? 0, "new name")}`;
+}
+const PROPOSE_LABELS: Record<ProposeArgs["action"], (args: ProposeArgs) => [string, string]> = {
+  offer: (args) => [`Drawing up ${proposalWords(args)}`, `Proposed ${proposalWords(args)}`],
+  accept: () => ["Accepting the proposal", "Accepted the proposal"],
+  decline: () => ["Declining the proposal", "Declined the proposal"],
+};
+const proposeLabel = (args: ProposeArgs, done: 0 | 1) => (PROPOSE_LABELS[args.action] ?? PROPOSE_LABELS.offer)(args)[done];
+
 type CommandTool<A> = {
   name: string;
   description: string;
@@ -137,6 +217,14 @@ function stringList(raw: Record<string, unknown>, key: string, max = 100) {
   return value.map((entry: string) => entry.trim());
 }
 
+const objects = (value: unknown, max: number) =>
+  (Array.isArray(value) ? value : []).filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry)).slice(0, max);
+
+function optionalOf<K extends string>(raw: Record<string, unknown>, key: K, max: number) {
+  const value = optionalString(raw, key, max)?.trim();
+  return (value ? { [key]: value } : {}) as Partial<Record<K, string>>;
+}
+
 /** "appearance theme: dark; ai research depth: deep" */
 export function describePatch(patch: Record<string, unknown>, prefix = ""): string[] {
   return Object.entries(patch).flatMap(([key, value]) => {
@@ -182,6 +270,15 @@ function shiftLocal(local: string, days: number) {
   return time ? `${moved}T${time}` : moved;
 }
 
+/** Where something was copied from, so the same thing copied again is the same item. */
+function copiedFromOf(raw: Record<string, unknown>) {
+  if (raw.from === undefined || raw.from === null) return {};
+  if (typeof raw.from !== "object") throw new ToolInputError("from must be {app, id}.");
+  if (raw.repeat) throw new ToolInputError("Something that repeats can't take from. Look in read_calendar first so it isn't added twice, then add it without from.");
+  const from = raw.from as Record<string, unknown>;
+  return { copiedFrom: { app: requireString(from, "app", 60), id: requireString(from, "id", 300) } };
+}
+
 /** The later dates of a repeating event, as {alsoAtLocal}; the first date is the event itself. */
 function repeatOf(raw: Record<string, unknown>) {
   const repeat = raw.repeat as { everyWeeks?: unknown; until?: unknown; except?: unknown } | undefined;
@@ -215,6 +312,12 @@ function localTime(raw: Record<string, unknown>, key: string, required: boolean)
   }
   if (!LOCAL_TIME.test(value)) throw new ToolInputError(`${key} must be YYYY-MM-DDTHH:mm (or YYYY-MM-DD for all day), in the user's time zone.`);
   return value.length === 10 ? `${value}T00:00` : value;
+}
+
+/** Midnight with no end is how a day without a time gets written: due that day, never as it begins. */
+function onlyADay(raw: Record<string, unknown>) {
+  const start = optionalString(raw, "start", 40);
+  return Boolean(start) && !raw.end && /^[\d-]{10}(T00:00)?$/.test(start!);
 }
 
 const CALENDAR_TOOL_FOR: Record<string, string> = {
@@ -482,7 +585,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     }),
     commandTool(session, {
       name: "calendar",
-      description: `Change the user's calendar. Everything on it that the user adds is one kind of thing, a task, which opens beside the conversation: action add_event {title, start, end?, allDay?, notes?} makes one. action add_task {title, start?, allDay?, notes?} puts a plain to-do on the Tasks list instead, with start as when it's due (leave it out for no date); use it when the user says "remind me to", "I need to" or "add a task". Give only a day (start YYYY-MM-DD, allDay true) when there is no set time: it sits at the top of that day. Give start alone for a deadline at a time ("hand in by 15:00"). Give start and end for something that fills those hours (an appointment, a match, a study session). notes is its description; a list in it breaks the task into parts. A task already open or found with search is changed with update_artifact, not added again. A lesson or anything else that repeats takes repeat {everyWeeks, until (YYYY-MM-DD), except? (dates it does not happen)} on one add_event, instead of one call per date: a timetable lives here, not in a document. In a two-week cycle give each lesson everyWeeks 2 and start it in its own week, and say which week in notes. action schedule_task: a work block for a planner task {taskId (the task's artifact id), start, end}. When the user names a task, find it first and use it; make a new task only if none matches. action move_block {itemId, start, end?, expectedRevision} and resize_block {itemId, end, expectedRevision} for work blocks from read_calendar. complete_block {itemId, expectedRevision} marks a work block done; remove_event {itemId, andFollowing?} takes a personal event or work block off the calendar; andFollowing also takes every later event of its repeating lesson. To change one date of a repeating lesson, remove that event and add its replacement. Times are YYYY-MM-DDTHH:mm in the user's time zone (${timeZone}). A start that has already passed is refused; set alreadyHappened only when the user is logging something that already happened. Official school deadlines cannot be moved.`,
+      description: `Change the user's calendar. Everything on it that the user adds is one kind of thing, a task, which opens beside the conversation: action add_event {title, start, end?, allDay?, notes?} makes one. action add_task {title, start?, allDay?, notes?} puts a plain to-do on the Tasks list instead, with start as when it's due (leave it out for no date); use it when the user says "remind me to", "I need to" or "add a task". Give only a day (start YYYY-MM-DD, allDay true) when there is no set time: it sits at the top of that day. Give start alone for a deadline at a time ("hand in by 15:00"). Give start and end for something that fills those hours (an appointment, a match, a study session). notes is its description; a list in it breaks the task into parts. A task already open or found with search is changed with update_artifact, not added again. A lesson or anything else that repeats takes repeat {everyWeeks, until (YYYY-MM-DD), except? (dates it does not happen)} on one add_event, instead of one call per date: a timetable lives here, not in a document. In a two-week cycle give each lesson everyWeeks 2 and start it in its own week, and say which week in notes. action schedule_task: a work block for a planner task {taskId (the task's artifact id), start, end}. When the user names a task, find it first and use it; make a new task only if none matches. action move_block {itemId, start, end?, expectedRevision} and resize_block {itemId, end, expectedRevision} for work blocks from read_calendar. Something copied from another app's calendar or email takes from {app: "Google Calendar", id: that item's own id there} on add_event or add_task: it is marked with where it came from, and the same id later updates it instead of adding another. complete_block {itemId, expectedRevision} marks a work block done; remove_event {itemId, andFollowing?} takes a personal event or work block off the calendar; andFollowing also takes every later event of its repeating lesson. To change one date of a repeating lesson, remove that event and add its replacement. Times are YYYY-MM-DDTHH:mm in the user's time zone (${timeZone}). A start that has already passed is refused; set alreadyHappened only when the user is logging something that already happened. Official school deadlines cannot be moved.`,
       parameters: {
         type: "object",
         properties: {
@@ -500,6 +603,12 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
               except: { type: "array", items: { type: "string" } },
             },
             required: ["everyWeeks", "until"],
+            additionalProperties: false,
+          },
+          from: {
+            type: "object",
+            properties: { app: { type: "string" }, id: { type: "string" } },
+            required: ["app", "id"],
             additionalProperties: false,
           },
           andFollowing: { type: "boolean" },
@@ -534,14 +643,15 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
             title: requireString(raw, "title", 500),
             start: localTime(raw, "start", true),
             end: localTime(raw, "end", false),
-            allDay: raw.allDay === true,
+            allDay: raw.allDay === true || onlyADay(raw),
             notes: optionalString(raw, "notes"),
             ...repeatOf(raw),
+            ...copiedFromOf(raw),
             ...logged,
           };
         if (action === "add_task") {
           const start = localTime(raw, "start", false);
-          return { action, title: requireString(raw, "title", 500), ...(start ? { start } : {}), allDay: raw.allDay === true || (typeof raw.start === "string" && raw.start.length === 10), notes: optionalString(raw, "notes") };
+          return { action, title: requireString(raw, "title", 500), ...(start ? { start } : {}), allDay: raw.allDay === true || onlyADay(raw), notes: optionalString(raw, "notes"), ...copiedFromOf(raw) };
         }
         if (action === "schedule_task")
           return { action, taskId: requireString(raw, "taskId", 200), start: localTime(raw, "start", true), end: localTime(raw, "end", true), ...logged };
@@ -562,6 +672,8 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           return {
             command: "create_calendar_personal_event",
             args: {
+              // Only a start is a deadline at that time, as the calendar's own "Due" writes it.
+              ...(!args.end && !args.allDay && !args.alsoAtLocal ? { kind: "task", endLocal: args.start } : {}),
               title: args.title,
               startLocal: args.start,
               ...(args.end ? { endLocal: args.end } : args.allDay ? { endAt: calendarLocalTimeToEpoch(String(args.start), timeZone) + 86_400_000 } : {}),
@@ -569,6 +681,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
               ...(args.allDay ? { allDay: true } : {}),
               ...(args.notes ? { notes: args.notes } : {}),
               ...(args.alsoAtLocal ? { alsoAtLocal: args.alsoAtLocal } : {}),
+              ...(args.copiedFrom ? { copiedFrom: args.copiedFrom } : {}),
               ...logged,
             },
           };
@@ -578,10 +691,12 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
             args: {
               kind: "task",
               title: args.title,
-              ...(args.start ? { startLocal: args.start } : {}),
+              // Due at a moment, or by the end of its day: the same shape the Tasks page writes.
+              ...(args.start ? (({ due }) => ({ startLocal: due, endLocal: due }))({ due: args.allDay ? `${String(args.start).slice(0, 10)}T23:59` : args.start }) : {}),
               timezone: timeZone,
               ...(args.start && args.allDay ? { allDay: true } : {}),
               ...(args.notes ? { notes: args.notes } : {}),
+              ...(args.copiedFrom ? { copiedFrom: args.copiedFrom } : {}),
             },
           };
         if (action === "schedule_task")
@@ -700,6 +815,149 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         args.action === "pin" || args.action === "unpin"
           ? { command: "pin_library_item", args: { targetId: (args.targetIds as string[])[0], pinned: args.action === "pin" } }
           : { command: "organize_library", args },
+    }),
+    commandTool(session, {
+      name: "tray",
+      description:
+        "The tray: what the user is gathering before deciding what to do with it. It sits over the island on every page, with Open side by side, Move, Share and more. add {ids} when they ask you to gather, pick or collect things (\"get me everything about cells\"): find them with search first, add them all in one call, and leave what happens next to them. remove {ids}, clear. open {ids} opens artifacts side by side at once, for \"put these next to each other\"; without ids it opens the artifacts already in the tray. Ids are artifact, folder or library item ids. What the tray holds now is in your context.",
+      parameters: {
+        type: "object",
+        properties: { action: { type: "string", enum: [...TRAY_ACTIONS] }, ids: { type: "array", items: { type: "string" } } },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      effect: "read",
+      label: (args: TrayArgs) => trayLabel(args, 0),
+      doneLabel: (args: TrayArgs) => trayLabel(args, 1),
+      parse: (raw) => {
+        const action = oneOf(raw, "action", TRAY_ACTIONS);
+        const ids = action === "clear" || (action === "open" && raw.ids === undefined) ? [] : stringList(raw, "ids");
+        return { action, ids };
+      },
+      command: (args) => ({ command: "use_tray", args }),
+    }),
+    commandTool(session, {
+      name: "works",
+      description:
+        "Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. A work links artifacts and never moves, copies or shares them; a folder is where something lives, a work is what it is for. list (active ones, or finished: true), read {workId}, open {workId} brings it back as they left it. start {title, goal?, add?, dueDay?, message?} makes one: only when they ask for it. When a conversation has clearly become one piece of work with two or more artifacts and no work holds them, show it with propose instead. update {workId, ...} changes only the fields given: title, goal, message (one line on its card: where it stands), dueDay (YYYY-MM-DD, or none), add, remove (artifact ids), next {text, why?, artifactId?, region?} (the next step: what Continue does), options (up to 4 other steps worth taking instead, each like next, best first; only real alternatives), decision {text, reason?} (something they settled). When you have changed what is in an open work, update its next step, options and message in the same reply, in their words and without inventing progress: message is one sentence of at most 90 characters on the last thing done, next is one short step. finish, reopen, delete {workId} (its artifacts stay). Find artifacts with search first and add them all in one call; roles are draft, evidence, criteria, practice, material.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: [...WORK_ACTIONS] },
+          workId: { type: "string" },
+          title: { type: "string" },
+          goal: { type: "string", description: "What finished looks like." },
+          message: { type: "string" },
+          dueDay: { type: "string", description: "YYYY-MM-DD" },
+          add: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { artifactId: { type: "string" }, role: { type: "string", enum: [...WORK_ROLES] } },
+              required: ["artifactId"],
+              additionalProperties: false,
+            },
+          },
+          remove: { type: "array", items: { type: "string" } },
+          next: WORK_STEP,
+          options: { type: "array", maxItems: 4, items: WORK_STEP },
+          decision: { type: "object", properties: { text: { type: "string" }, reason: { type: "string" } }, required: ["text"], additionalProperties: false },
+          finished: { type: "boolean" },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      effect: (args: WorksArgs) => (WORK_LOOKS.has(args.action) ? "read" : "write"),
+      label: (args: WorksArgs) => workWords(args, 0),
+      doneLabel: (args: WorksArgs) => workWords(args, 1),
+      parse: (raw): WorksArgs => {
+        const action = oneOf(raw, "action", WORK_ACTIONS);
+        const starts = action === "start";
+        const text = (key: "title" | "goal" | "message", max: number) => {
+          const value = optionalString(raw, key, max)?.trim();
+          return value ? { [key]: value } : {};
+        };
+        if (starts && !optionalString(raw, "title", 120)?.trim()) throw new ToolInputError("title is required.");
+        const dueDay = optionalString(raw, "dueDay", 10)?.trim();
+        if (dueDay && dueDay !== "none" && !/^\d{4}-\d{2}-\d{2}$/.test(dueDay)) throw new ToolInputError("dueDay is a day such as 2027-01-15.");
+        const add = objects(raw.add, 24).flatMap((link) => {
+          const artifactId = optionalString(link, "artifactId", 200)?.trim();
+          return artifactId ? [{ artifactId, ...(link.role === undefined ? {} : { role: oneOf(link, "role", WORK_ROLES) }) }] : [];
+        });
+        const [next] = objects([raw.next], 1);
+        const [decision] = objects([raw.decision], 1);
+        const args: WorksArgs = {
+          action,
+          ...(action === "list" || starts ? {} : { workId: requireString(raw, "workId", 200) }),
+          ...(WORK_LOOKS.has(action) ? {} : { ...text("title", 120), ...text("goal", 400), ...text("message", 240) }),
+          ...(dueDay && !(starts && dueDay === "none") ? { dueDay } : {}),
+          ...(add.length ? { add } : {}),
+          ...(Array.isArray(raw.remove) && raw.remove.length ? { remove: stringList(raw, "remove", 24) } : {}),
+          ...(next ? { next: workStep(next) } : {}),
+          ...(Array.isArray(raw.options) ? { options: objects(raw.options, 4).map(workStep) } : {}),
+          ...(decision ? { decision: { text: requireString(decision, "text", 240), ...optionalOf(decision, "reason", 240) } } : {}),
+          ...(action === "list" && raw.finished === true ? { finished: true } : {}),
+        };
+        if (action === "update" && Object.keys(args).length < 3) throw new ToolInputError("Say what changes: title, goal, message, dueDay, add, remove, next, options or decision.");
+        return args;
+      },
+      command: (args) => (WORK_LOOKS.has(args.action) ? { command: "look_at_works", args } : { command: "change_works", args }),
+    }),
+    commandTool(session, {
+      name: "propose",
+      description:
+        "Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. This is how you suggest: show it, never as a table, a list of new names or a folder tree in words. Use it when they ask what you would do with their Library or how to tidy it, starting with the part you are surest of, and when you notice something worth it that they didn't ask for: loose artifacts that belong together, a subject with no workspace, a folder that has become a jumble, a conversation that has become one piece of work with two or more artifacts. When they tell you to do it, do it with the other tools; never use this to ask permission. One per reply is usually enough, and never for a quick question. offer (the default) {why: one short sentence, in their words} with any of: make [{key, kind: workspace or folder, name, color?, into?}], move [{ids, into}], rename [{id, name}], work {title, goal?, artifactIds, dueDay?}. into is a key made earlier in the same call, a folder or workspace id, or the into value an earlier proposal gave you, so one can build on another; leave it out for the top of the Library. ids are library item, artifact, folder or thread ids: find them with search or list_library first. accept or decline {proposalId, leaveOut?: ids or keys} only when they answer one in words.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["offer", "accept", "decline"] },
+          why: { type: "string", description: "Why it would help, in one short sentence." },
+          make: {
+            type: "array",
+            maxItems: MAX_PLACES,
+            items: {
+              type: "object",
+              properties: { key: { type: "string", description: "A short name for it within this call, for into." }, kind: { type: "string", enum: ["workspace", "folder"] }, name: { type: "string" }, color: { type: "string", enum: ["violet", "blue", "green", "orange", "red", "yellow"] }, into: { type: "string" } },
+              required: ["kind", "name"],
+              additionalProperties: false,
+            },
+          },
+          move: { type: "array", items: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, into: { type: "string" } }, required: ["ids"], additionalProperties: false } },
+          rename: { type: "array", maxItems: MAX_RENAMES, items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id", "name"], additionalProperties: false } },
+          work: {
+            type: "object",
+            properties: { title: { type: "string" }, goal: { type: "string", description: "What finished looks like." }, artifactIds: { type: "array", items: { type: "string" } }, dueDay: { type: "string", description: "YYYY-MM-DD" } },
+            required: ["title", "artifactIds"],
+            additionalProperties: false,
+          },
+          proposalId: { type: "string" },
+          leaveOut: { type: "array", items: { type: "string" } },
+        },
+        additionalProperties: false,
+      },
+      effect: (args: ProposeArgs) => (args.action === "offer" ? "read" : "write"),
+      label: (args: ProposeArgs) => proposeLabel(args, 0),
+      doneLabel: (args: ProposeArgs) => proposeLabel(args, 1),
+      parse: (raw): ProposeArgs => {
+        const action = raw.action === undefined ? "offer" : oneOf(raw, "action", ["offer", "accept", "decline"] as const);
+        if (action !== "offer") return { action, proposalId: requireString(raw, "proposalId", 200), ...(action === "accept" && Array.isArray(raw.leaveOut) && raw.leaveOut.length ? { leaveOut: stringList(raw, "leaveOut", 80) } : {}) };
+        const make = objects(raw.make, MAX_PLACES).map((place) => ({ kind: oneOf(place, "kind", ["workspace", "folder"] as const), name: requireString(place, "name", 80), ...optionalOf(place, "key", 40), ...optionalOf(place, "color", 20), ...optionalOf(place, "into", 260) }));
+        const move = objects(raw.move, 20).map((each) => ({ ids: stringList(each, "ids", MAX_MOVES), ...optionalOf(each, "into", 260) }));
+        const rename = objects(raw.rename, MAX_RENAMES).map((each) => ({ id: requireString(each, "id", 200), name: requireString(each, "name", 120) }));
+        const [work] = objects([raw.work], 1);
+        const dueDay = work ? optionalString(work, "dueDay", 10)?.trim() : undefined;
+        if (dueDay && !/^\d{4}-\d{2}-\d{2}$/.test(dueDay)) throw new ToolInputError("dueDay is a day such as 2027-01-15.");
+        if (!make.length && !move.length && !rename.length && !work) throw new ToolInputError("Say what it would do: make, move, rename or work.");
+        return {
+          action,
+          ...optionalOf(raw, "why", 160),
+          ...(make.length ? { make } : {}),
+          ...(move.length ? { move } : {}),
+          ...(rename.length ? { rename } : {}),
+          ...(work ? { work: { title: requireString(work, "title", 120), ...optionalOf(work, "goal", 400), artifactIds: Array.isArray(work.artifactIds) && work.artifactIds.length ? stringList(work, "artifactIds", 24) : [], ...(dueDay ? { dueDay } : {}) } } : {}),
+        };
+      },
+      command: (args) => ({ command: "propose", args }),
     }),
     commandTool(session, {
       name: "restore_from_trash",

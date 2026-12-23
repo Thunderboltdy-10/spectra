@@ -1,7 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { convexMutation } from "@/lib/convex-server";
-import { asOwner } from "@/lib/scheduled-callback";
+import { asConnected } from "@/lib/scheduled-callback";
 import { openToken, sealToken, sha256 } from "./tokens";
 
 /*
@@ -52,7 +52,7 @@ export type GrantToken = { grantId: string; clerkId: string };
 type Refresh = GrantToken & { clientHash: string; generation: number };
 
 const ACCESS_SECONDS = 60 * 60;
-const REFRESH_SECONDS = 30 * 24 * 60 * 60;
+const REFRESH_SECONDS = 90 * 24 * 60 * 60;
 /** The connect page runs on the app's own address, so its request is sealed for a fixed audience. */
 const REQUEST_AUDIENCE = "connect";
 
@@ -124,7 +124,8 @@ export async function authorizeRequest(origin: string, params: URLSearchParams) 
   );
 }
 
-export const readConnectRequest = (request: unknown) => openToken<ConnectRequest>("request", REQUEST_AUDIENCE, request);
+/** `exp` is when it stops counting, in seconds. */
+export const readConnectRequest = (request: unknown) => openToken<ConnectRequest & { exp: number }>("request", REQUEST_AUDIENCE, request);
 
 function callback(request: ConnectRequest, answer: Record<string, string>) {
   const url = new URL(request.redirectUri);
@@ -170,7 +171,7 @@ export async function exchangeToken(origin: string, form: URLSearchParams) {
   const clientHash = sha256(form.get("client_id") ?? "");
   type Answer = { ok: false } | { ok: true; generation: number; scopes: string[] };
   const ask = async (clerkId: string, name: string, args: object) => {
-    const answer = await asOwner(clerkId, () => convexMutation<object, Answer>(name, args)).catch((error: unknown) => {
+    const answer = await asConnected(clerkId, () => convexMutation<object, Answer>(name, args)).catch((error: unknown) => {
       if (String(error).includes("ASSISTANT_GRANT_ENDED")) throw refused();
       throw error;
     });

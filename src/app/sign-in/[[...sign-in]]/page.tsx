@@ -5,6 +5,7 @@ import { SignedInContinue } from "@/components/signed-in-continue";
 import { DesktopSignInChoice } from "@/features/spectra/desktop/desktop-sign-in";
 import { SignInConnectionState } from "@/components/account-connection-state";
 import { authHrefForRedirect } from "@/lib/invitation-session";
+import { fromAssistant } from "@/lib/from-assistant";
 import {
   invitationLanding,
   invitationRoleLabel,
@@ -24,6 +25,7 @@ function SignInCard({
   invitation: InvitationLanding | null;
 }) {
   const invitationFlow = redirectUrl?.includes("/join?token=") ?? false;
+  const assistant = fromAssistant(redirectUrl);
 
   return (
     <AuthShell home="student">
@@ -33,12 +35,14 @@ function SignInCard({
       </nav>
       <div>
         <h1 className="auth-title">
-          {invitation ? `Join ${invitation.schoolName}` : "Welcome back"}
+          {invitation ? `Join ${invitation.schoolName}` : assistant ? "Your schoolwork, beside your chat" : "Welcome back"}
         </h1>
         <p className="auth-lede">
           {invitation
             ? `You were invited as a ${invitationRoleLabel(invitation.role)}. Sign in with ${invitation.email} to join, or create your account if you're new.`
-            : "Pick up where you left off: your artifacts, your chats and your school, in one place."}
+            : assistant
+              ? "Spectra keeps your documents, slides, calendar and school tasks in one place, and ChatGPT and Claude can open it and work in it with you. Sign in to connect it, or sign up if you're new."
+              : "Pick up where you left off: your artifacts, your chats and your school, in one place."}
         </p>
       </div>
       {invitationFlow && !invitation ? (

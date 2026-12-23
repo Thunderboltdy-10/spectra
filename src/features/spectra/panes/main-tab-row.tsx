@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -10,9 +10,10 @@ import { getSpectraArtifact, getSpectraThread, keptSpectraThreads } from "../dat
 import { presentArtifact } from "../artifacts/presentation";
 import { threadName } from "../threads/threads-model";
 import { isActiveRunStatus, useRunTabs } from "../island/run-tabs";
-import { cycle, seedForAddress, type PaneName, type PaneTab } from "./pane-model";
+import { cycle, frontBeside, seedForAddress, type PaneName, type PaneTab } from "./pane-model";
+import { LibrarySideToggle } from "../organization/library-side-store";
 import { usePanes } from "./pane-store";
-import { TAB_MIME, closePaneTab, dropIndexAt, land, openBeside, setPaneNavigator } from "./pane-drop";
+import { TAB_MIME, closePaneTab, dropIndexAt, land, openBeside, setPaneNavigator, showBeside } from "./pane-drop";
 
 /*
  * The row along the top of the page (01, "Panes and tabs"). Only the Library
@@ -51,33 +52,47 @@ export function MainTabRow() {
   const dragging = Boolean(drag);
   const gap = over?.pane === "main" ? over.index : null;
 
-  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (!usePanes.getState().drag && !event.dataTransfer.types.includes(TAB_MIME)) return;
+  // The Library draws its own tabs in this row from elsewhere in the app, so the row listens to the page itself.
+  const row = useRef<HTMLDivElement>(null);
+  const indexAt = (x: number) => (rowRef.current ? dropIndexAt(rowRef.current, x) : usePanes.getState().main.length);
+  const onOver = useEffectEvent((event: DragEvent) => {
+    if (!usePanes.getState().drag && !event.dataTransfer?.types.includes(TAB_MIME)) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    if (rowRef.current) usePanes.getState().setOver({ pane: "main", index: dropIndexAt(rowRef.current, event.clientX) });
-  };
-  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    usePanes.getState().setOver({ pane: "main", index: indexAt(event.clientX) });
+  });
+  const onDrop = useEffectEvent((event: DragEvent) => {
     const state = usePanes.getState();
     if (!state.drag) return;
     event.preventDefault();
-    const index = rowRef.current ? dropIndexAt(rowRef.current, event.clientX) : state.main.length;
-    land(state.drag, { pane: "main", index });
+    land(state.drag, { pane: "main", index: indexAt(event.clientX) });
     state.setDrag(null);
-  };
+  });
+  useEffect(() => {
+    const element = row.current;
+    if (!element) return;
+    const over = (event: DragEvent) => onOver(event);
+    const drop = (event: DragEvent) => onDrop(event);
+    element.addEventListener("dragover", over);
+    element.addEventListener("drop", drop);
+    return () => {
+      element.removeEventListener("dragover", over);
+      element.removeEventListener("drop", drop);
+    };
+  }, []);
 
   return (
     <div
+      ref={row}
       className="pane-row pane-row--main"
       data-pane-drop="main"
       data-dropping={dragging || undefined}
       data-over={gap !== null || undefined}
-      onDragOver={onDragOver}
       onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) usePanes.getState().setOver(null);
       }}
-      onDrop={onDrop}
     >
+      <LibrarySideToggle className="pane-library-side" />
       <div ref={rowRef} className="pane-row-tabs" data-pane-row>
         {/* The Library's and a workspace's own tabs (StudioTabRail) render here. */}
         <div id="spectra-shell-tab-slot" data-main-row="" className="pane-slot" hidden={!tabbed} />
@@ -98,6 +113,7 @@ export function PaneTabChip({
   onActivate,
   onClose,
   onExpand,
+  only,
 }: {
   pane: PaneName;
   tab: PaneTab;
@@ -107,8 +123,10 @@ export function PaneTabChip({
   style?: CSSProperties;
   onActivate: () => void;
   onClose: () => void;
-  /** Opens what the tab holds as a page of its own (the Side's thread tabs). */
+  /** Opens what the tab holds on its own, in the main row (the Side's tabs). */
   onExpand?: () => void;
+  /** The one tab there is: nothing would be left behind it, so it has no cross. */
+  only?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -150,13 +168,15 @@ export function PaneTabChip({
         <span className="pane-tab-title">{tab.title}</span>
       </button>
       {onExpand ? (
-        <button type="button" aria-label={`Open ${tab.title} as a page`} title="Open as a page" className="pane-tab-close pane-tab-expand" onClick={onExpand}>
+        <button type="button" aria-label={`Open ${tab.title} full screen`} title="Full screen" className="pane-tab-close pane-tab-expand" onClick={onExpand}>
           <Icon name="openFull" size={12} />
         </button>
       ) : null}
-      <button type="button" aria-label={`Close ${tab.title}`} title="Close" className="pane-tab-close" onClick={onClose}>
-        <Icon name="close" size={12} />
-      </button>
+      {only ? null : (
+        <button type="button" aria-label={`Close ${tab.title}`} title="Close" className="pane-tab-close" onClick={onClose}>
+          <Icon name="close" size={12} />
+        </button>
+      )}
     </div>
   );
 }
@@ -171,6 +191,9 @@ export function useRunningThreads() {
 function useTitles(tabs: readonly PaneTab[]) {
   const asked = useRef(new Set<string>());
   useEffect(() => {
+    // A tab that closed is named again if it comes back.
+    const here = new Set(tabs.map((tab) => `${tab.kind}:${tab.ref}`));
+    for (const key of asked.current) if (!here.has(key)) asked.current.delete(key);
     for (const tab of tabs) {
       const key = `${tab.kind}:${tab.ref}`;
       if (tab.kind === "page" || asked.current.has(key)) continue;
@@ -204,24 +227,25 @@ function usePaneKeys() {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       const state = usePanes.getState();
-      // Only the Side shows a row of tabs (its threads); the top row is the Library's own.
-      const sideThreads = state.focus === "side" && state.side.some((tab) => tab.kind === "thread");
-      if (sideThreads && event.key === "Tab") {
-        const next = cycle(state, "side", event.shiftKey ? -1 : 1);
+      // The Side's row answers here; the top row is the Library's own.
+      const front = frontBeside(state, state.page);
+      const beside = state.focus === "side" && !state.sideTucked && front;
+      if (beside && event.key === "Tab") {
+        const next = cycle(state, "side", event.shiftKey ? -1 : 1, state.page);
         if (!next) return;
         event.preventDefault();
-        state.activate("side", next.id);
+        showBeside(next);
         return;
       }
-      if (sideThreads && (event.key === "w" || event.key === "W") && !event.shiftKey && !event.altKey && state.sideActive) {
+      if (beside && (event.key === "w" || event.key === "W") && !event.shiftKey && !event.altKey) {
         event.preventDefault();
-        closePaneTab("side", state.sideActive);
+        closePaneTab("side", front.id);
         return;
       }
       if (event.altKey && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
         const to: PaneName = event.key === "ArrowRight" ? "side" : "main";
         const from: PaneName = to === "side" ? "main" : "side";
-        const id = from === "main" ? state.mainActive : state.sideActive;
+        const id = from === "main" ? state.mainActive : front?.id;
         const tab = state[from].find((entry) => entry.id === id);
         if (!tab) return;
         event.preventDefault();

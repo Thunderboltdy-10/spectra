@@ -17,6 +17,18 @@ export function formatTime(value: number, timezone: string) {
   return formatterFor(timeFormatters, timezone, { hour: "numeric", minute: "2-digit" }).format(value);
 }
 
+/** The time beside the hours column, which already says which half of the day it is. */
+export function formatClock(value: number, timezone: string) {
+  return formatTime(value, timezone).replace(/\s*[AP]\.?M\.?$/i, "");
+}
+
+const twelveHours = () => new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
+
+/** An hour of the grid, written like the times on it: 7 AM or 07:00. */
+export function hourLabel(hour: number, twelve = twelveHours()) {
+  return twelve ? `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}` : `${String(hour).padStart(2, "0")}:00`;
+}
+
 export function formatDay(value: number, timezone: string) {
   return formatterFor(dayFormatters, timezone, { weekday: "short", day: "numeric", month: "short" }).format(value);
 }

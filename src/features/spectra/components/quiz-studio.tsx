@@ -461,6 +461,7 @@ export function QuizStudio({
   aiChangedPaths = [],
   readOnly = false,
   synchronizationReady = true,
+  madeByAi = false,
 }: {
   artifactId: string;
   mode: "split" | "tab";
@@ -469,6 +470,8 @@ export function QuizStudio({
   aiChangedPaths?: string[];
   readOnly?: boolean;
   synchronizationReady?: boolean;
+  /** The AI wrote it for them to take: a student lands on answering it, not on its answers. */
+  madeByAi?: boolean;
 }) {
   const [questions, setQuestions] = useState(() => quizQuestions(content));
   /** What this quiz's questions already use, offered when filing another. */
@@ -486,7 +489,9 @@ export function QuizStudio({
   );
   const [view, setView] = useState<
     "builder" | "settings" | "preview" | "responses" | "summary"
-  >(readOnly || record(content).published === true ? "preview" : "builder");
+  >(readOnly || madeByAi || record(content).published === true ? "preview" : "builder");
+  /** Ready to be answered: nothing is started or saved until the first answer. */
+  const [toTake, setToTake] = useState(madeByAi);
   const [quizSettings, setQuizSettings] = useState<QuizSettings>(() =>
     quizSettingsFromContent(content),
   );
@@ -498,7 +503,12 @@ export function QuizStudio({
   useEffect(() => {
     let live = true;
     void readIdentity()
-      .then((identity) => live && setStudentWords((identity?.membership?.role ?? "student") === "student"))
+      .then((identity) => {
+        if (!live) return;
+        const student = (identity?.membership?.role ?? "student") === "student";
+        setStudentWords(student);
+        if (!student) setToTake((ready) => (ready ? false : ready));
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -584,6 +594,8 @@ export function QuizStudio({
       if (match) {
         const question = questions[Number(match[1])];
         if (question) setActiveQuestionId(question.id);
+        // The AI is still writing it, or changed something: that must not show the answers.
+        if (toTake) return;
         if (
           /\/(?:difficulty|points|timeLimitSeconds|bloomLevel|standards|section|poolId|poolDrawCount|media)(?:\/|$)/.test(
             detail.path,
@@ -596,7 +608,7 @@ export function QuizStudio({
       if (detail.path.startsWith("/settings")) setView("settings");
     };
     return spectraBus.handle("work.reveal", reveal);
-  }, [artifactId, questions]);
+  }, [artifactId, questions, toTake]);
   // Opened at a question or the instructions (a search hit, a citation):
   // the builder shows it. A learner's attempt is never moved.
   const landOnQuestion = useCallback(
@@ -657,10 +669,10 @@ export function QuizStudio({
     // Authoring surfaces exist only for someone the capability model lets edit.
     if (!canEditQuiz && (view === "builder" || view === "settings"))
       setView("preview");
-    if (quizWasReadOnly.current && canEditQuiz && !practiceAttempt && !published)
+    if (quizWasReadOnly.current && canEditQuiz && !practiceAttempt && !published && !toTake)
       setView("builder");
     quizWasReadOnly.current = !canEditQuiz;
-  }, [canEditQuiz, practiceAttempt, published, view]);
+  }, [canEditQuiz, practiceAttempt, published, toTake, view]);
 
   useEffect(() => {
     const openPreview = ({ workId }: { workId: string }) => {
@@ -1116,6 +1128,7 @@ export function QuizStudio({
     if (!practiseWhenReady) return;
     if (publishIssues.length) {
       setPractiseWhenReady(false);
+      earlyAnswers.current = null;
       return;
     }
     if (!published || !synchronizationReady) return;
@@ -1124,6 +1137,30 @@ export function QuizStudio({
     // openQuizMode reads the current attempts itself; this only waits for the save.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [practiseWhenReady, publishIssues.length, published, synchronizationReady]);
+  const takingUp = useRef(false);
+  useEffect(() => {
+    // Back at a quiz they were given: where they were in it, or how it went.
+    if (!toTake || takingUp.current || practiceLoading || !studentWords) return;
+    takingUp.current = true;
+    if (view !== "preview" || practiceAttempt) return;
+    const [last] = practiceAttempts;
+    const open = practiceAttempts.find((attempt) => attempt.status === "in_progress");
+    if (open) hydratePracticeAttempt(open);
+    else if (last) setView("responses");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when their attempts are known.
+  }, [toTake, practiceLoading, studentWords]);
+  /** What they answered before the attempt those answers started was there. */
+  const earlyAnswers = useRef<Record<string, string> | null>(null);
+  const latestAnswers = useRef(answers);
+  latestAnswers.current = answers;
+  const attemptUnderWay = practiceAttempt?.status === "in_progress" ? practiceAttempt.attemptId : undefined;
+  useEffect(() => {
+    const early = earlyAnswers.current;
+    if (!attemptUnderWay || !early) return;
+    earlyAnswers.current = null;
+    for (const [questionId, value] of Object.entries(early)) void synchronizePracticeAnswer(questionId, value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for the attempt that just started.
+  }, [attemptUnderWay]);
   const practiceExperience = practiceAttempt?.experience;
   const practiceAnswersRevealed = practiceAttempt?.answersRevealed !== false;
   const resumableAttempt = practiceAttempts.find(
@@ -1165,6 +1202,7 @@ export function QuizStudio({
 
   function openQuizMode(next: QuizMode) {
     if (next === "build") {
+      setToTake(false);
       setView("builder");
       return;
     }
@@ -1208,7 +1246,7 @@ export function QuizStudio({
     setInspectAttempt(false);
     setPracticeFeedback({});
     setPracticeError(undefined);
-    setView(canEditQuiz ? "builder" : "responses");
+    setView(canEditQuiz && !toTake ? "builder" : "responses");
   }
 
   function goDisplayedQuestion(delta: -1 | 1) {
@@ -1287,12 +1325,14 @@ export function QuizStudio({
         }
       };
       const started = await startWhenPublished(0);
+      if (earlyAnswers.current) earlyAnswers.current = latestAnswers.current;
       hydratePracticeAttempt(started);
       setPracticeAttempts((current) => [
         started,
         ...current.filter((item) => item.attemptId !== started.attemptId),
       ]);
     } catch (error) {
+      earlyAnswers.current = null;
       setView("preview");
       setPracticeError(
         quizPracticeErrorMessage(
@@ -1347,6 +1387,12 @@ export function QuizStudio({
 
   async function synchronizePracticeAnswer(questionId: string, value: string) {
     setAnswers((current) => ({ ...current, [questionId]: value }));
+    if (!practiceAttempt && toTake && studentWords && (canEditQuiz || published) && !submitted && value && value !== "[]" && !earlyAnswers.current) {
+      earlyAnswers.current = { ...answers, [questionId]: value };
+      if (published) openQuizMode("attempt");
+      else practiseOwnQuiz();
+      return;
+    }
     if (!practiceAttempt || practiceAttempt.status !== "in_progress") return;
     setPracticeSyncing((current) => [...new Set([...current, questionId])]);
     let writing: ReturnType<typeof saveSpectraQuizPracticeResponse> | undefined;
@@ -1981,7 +2027,9 @@ export function QuizStudio({
                         ? practiceAttempt.status === "submitted"
                           ? "Your result"
                           : "Your attempt"
-                        : "Quiz preview"}
+                        : toTake && studentWords
+                          ? "Practise"
+                          : "Quiz preview"}
                     </h3>
                     {practiceAttempt?.status === "in_progress" ? (
                       <span className="rounded-chip border border-[color-mix(in_oklab,var(--accent-cyan)_34%,var(--border-default))] px-2 py-0.5 text-micro font-semibold text-[var(--accent-cyan)]">
@@ -1996,7 +2044,9 @@ export function QuizStudio({
                           ? "Submitted when the clock ran out. Everything you had answered was kept."
                           : "Only you can see this result."
                         : "Answers save as you write them. Reconnect before submitting if that is interrupted."
-                      : "Preview stays local. Attempt creates a private attempt pinned to this quiz version; preview does not, and does not spend one of yours."}
+                      : toTake && studentWords
+                        ? "Your answers are saved as you go, and only you see them."
+                        : "Preview stays local. Attempt creates a private attempt pinned to this quiz version; preview does not, and does not spend one of yours."}
                   </p>
                   <p className="mt-1 text-micro text-[var(--text-tertiary)]">
                     {describeQuizExperience(

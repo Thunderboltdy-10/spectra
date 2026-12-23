@@ -63,19 +63,13 @@ export function FromCell({ node, sources }: { node: TreeNode; sources: ReadonlyM
     );
   }
   const own = node.from ? "Disconnected" : ownOrigin(node);
-  return <span className="truncate text-caption text-[var(--text-tertiary)]">{own}</span>;
+  return <span className="block truncate text-caption text-[var(--text-tertiary)]">{own}</span>;
 }
 
-/** The From chip: anywhere, Spectra itself, or one connection. */
-export function SurfaceFromFilter({
-  value,
-  onChange,
-  sources,
-}: {
-  value: FromFilter;
-  onChange: (next: FromFilter) => void;
-  sources: readonly ConnectedSource[];
-}) {
+type FromChoice = { value: FromFilter; onChange: (next: FromFilter) => void; sources: readonly ConnectedSource[] };
+
+/** The From chip in the bar, there while the Library is narrowed to one source. */
+export function SurfaceFromFilter({ value, onChange, sources }: FromChoice) {
   const picked = sources.find((source) => source.key === value);
   const label = value === FROM_SPECTRA ? "Spectra" : picked?.name ?? "anywhere";
   const narrowed = value !== FROM_ANYWHERE;
@@ -95,23 +89,30 @@ export function SurfaceFromFilter({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-          <DropdownMenuRadioItem value={FROM_ANYWHERE}>Anywhere</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value={FROM_SPECTRA}>Made or uploaded in Spectra</DropdownMenuRadioItem>
-          {sources.length ? <DropdownMenuSeparator /> : null}
-          {sources.map((source) => (
-            <DropdownMenuRadioItem key={source.key} value={source.key}>
-              <span className="flex min-w-0 items-center gap-2">
-                <span aria-hidden className="connected-tile connected-tile--small" style={{ "--tile-tint": sourceTint(source) } as React.CSSProperties}>
-                  <Icon name={source.glyph} size={11} />
-                </span>
-                <span className="truncate">{source.name}</span>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        <FromChoices value={value} onChange={onChange} sources={sources} />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Anywhere, Spectra itself, or one connection: the choices of the From chip and of View options. */
+export function FromChoices({ value, onChange, sources }: FromChoice) {
+  return (
+    <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+      <DropdownMenuRadioItem value={FROM_ANYWHERE}>Anywhere</DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value={FROM_SPECTRA}>Made or uploaded in Spectra</DropdownMenuRadioItem>
+      {sources.length ? <DropdownMenuSeparator /> : null}
+      {sources.map((source) => (
+        <DropdownMenuRadioItem key={source.key} value={source.key}>
+          <span className="flex min-w-0 items-center gap-2">
+            <span aria-hidden className="connected-tile connected-tile--small" style={{ "--tile-tint": sourceTint(source) } as React.CSSProperties}>
+              <Icon name={source.glyph} size={11} />
+            </span>
+            <span className="truncate">{source.name}</span>
+          </span>
+        </DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
   );
 }
 

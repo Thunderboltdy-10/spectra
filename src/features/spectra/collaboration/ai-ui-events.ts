@@ -10,6 +10,9 @@ import { runAiDeviceAction } from "../devices/device-actions";
 import { devicePairing } from "../devices/pairing";
 import { postSpectra } from "../data/api";
 import { toast } from "@/components/ui/toast";
+import { askForTiles } from "../panes/library-sets";
+import { continueWork } from "../work-units/open-work";
+import { addToTray, clearTray, removeFromTray, type TrayItem } from "../tray/tray-store";
 
 export type SpectraAiUiEvent = {
   key: string;
@@ -104,6 +107,22 @@ function noteSurface(event: SpectraAiUiEvent, update: Parameters<typeof noteAiSu
   window.setTimeout(() => performOnPage({ ...update, command, note: update.note ?? "Spectra changed this" }), 350);
 }
 
+/** Spectra gathering things for the person: into the same tray, or side by side at once. */
+function changeTray(action: string | undefined, items: TrayItem[]) {
+  if (action === "add") addToTray(items);
+  if (action === "remove") removeFromTray(items.map((item) => item.key));
+  if (action === "clear") clearTray();
+  if (action !== "open") return;
+  if (!items.length) {
+    spectraBus.command("tray.act", { action: "tile" });
+    return;
+  }
+  const works = items.flatMap((item) => (item.kind === "artifact" ? [{ id: item.id, title: item.title, ...(item.type ? { type: item.type } : {}) }] : []));
+  if (!works.length) return;
+  askForTiles(works);
+  if (!/^\/(library|workspace)(\/|$)/.test(window.location.pathname)) spectraBus.command("navigation.show", { route: "library", intent: "explicit" });
+}
+
 function rememberEvent(event: SpectraAiUiEvent): void {
   if (event.key === "public_link_created") {
     const operationId = event.payload?.operationId;
@@ -121,6 +140,28 @@ function rememberEvent(event: SpectraAiUiEvent): void {
           ? event.payload.note
           : "Updating the Library",
     });
+    return;
+  }
+  if (event.key === "tray_changed") {
+    const { action, items, changeId } = (event.payload ?? {}) as { action?: string; items?: TrayItem[]; changeId?: string };
+    // A replayed event changes nothing again: the person may have cleared the tray since.
+    if (!changeId || !claimPublicLinkNotice(`tray:${changeId}`)) return;
+    changeTray(action, Array.isArray(items) ? items : []);
+    return;
+  }
+  if (event.key === "work_opened" || event.key === "work_changed") {
+    const { workUnitId, title, changeId, action } = (event.payload ?? {}) as { workUnitId?: string; title?: string; changeId?: string; action?: string };
+    if (!workUnitId) return;
+    // Opened where they are; one it started for them is offered, never put in front of what they are reading.
+    if (event.key === "work_opened") {
+      if (changeId && claimPublicLinkNotice(`work:${changeId}`)) continueWork(workUnitId);
+    } else if (action === "start" && claimPublicLinkNotice(`work-started:${workUnitId}`))
+      toast.success(title ? `Started ${title}.` : "Started a work.", { action: { label: "Open", onClick: () => continueWork(workUnitId, "overview") } });
+    return;
+  }
+  if (event.key === "proposal_answered") {
+    const { note } = (event.payload ?? {}) as { note?: string };
+    noteSurface(event, { ...(event.runId ? { actorId: event.runId } : {}), route: "library", note: note ?? "Updating the Library" });
     return;
   }
   if (event.key === "settings_changed") {

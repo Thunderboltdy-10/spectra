@@ -1,8 +1,10 @@
 # Spectra inside ChatGPT and Claude
 
-**Execution guide · 21 December 2026, extended 22 December.** The first test in both hosts is done and reviewed.
-Build next from [what the full build adds](#what-the-full-build-adds), in [its order](#order-of-the-full-build).
-Where that section and an older paragraph disagree, that section wins. See also
+**Execution guide · 21 December 2026, extended 22 and 23 December.** The full build is done and tested in ChatGPT.
+[What the full build adds](#what-the-full-build-adds) says what it is,
+[what testing taught](#what-testing-taught) what to keep in mind, and
+[updates and submission](#updates-and-submission) what happens after a change.
+Where those sections and an older paragraph disagree, they win. See also
 [decisions recorded after review](#decisions-recorded-after-review) and the [work proposal](product/WORK.md).
 
 > Open the work you already have, in the assistant you already use. Make a change together. Come back from
@@ -29,7 +31,9 @@ a change of person, assistant and device. The second is that someone can find it
 
 | If you are deciding… | Read |
 |---|---|
-| What to build now | [What the full build adds](#what-the-full-build-adds) and [its order](#order-of-the-full-build) |
+| What was built, and its rules | [What the full build adds](#what-the-full-build-adds) |
+| Why something works the way it does in a host | [What testing taught](#what-testing-taught) |
+| Whether a change needs a new review | [Updates and submission](#updates-and-submission) |
 | How the first test was run | [The experiment](#phase-0--prove-one-live-document) and [the collaboration path](#live-editing-and-presence) |
 | What the user will see | [Entry and navigation](#entry-and-navigation), [inline objects](#inline-objects-and-the-working-panel), [search](#search-and-the-active-selection) |
 | How a vague request reaches the editor | [Direct opening](#opening-the-work-directly-beside-chat) and [discovery tests](#measuring-discovery) |
@@ -64,7 +68,10 @@ Spectra while sitting naturally inside each host. "Documented" and "experiment" 
   and dark. Leave the view's background transparent and read the style values and fonts the host sends
   ([Claude](https://claude.com/docs/connectors/building/mcp-apps/transparent-theming),
   [ChatGPT](https://learn.chatgpt.com/apps-sdk/changelog)). Log what each host really sends before choosing
-  fallbacks. No table of colours per host.
+  fallbacks. One exception: Claude's values name only its raised and sunk tones, never its page, so `host.ts` holds
+  Claude's page colour (`#ffffff`, `#191919`).
+- **One background everywhere in a host,** the host's own, in light and dark: rail, side and content alike. What is
+  active or hovered in the rail wears the tone the content usually has, so it still shows.
 - **From Spectra, unchanged:** accents, cards, icons, cursors, motion, layouts and document typography.
 - Lay content out clear of ChatGPT's floating composer, using the area it reports as covered.
 - The connection is called **Spectra**, never "Spectra Work". Work is one way of using it. If ChatGPT still
@@ -83,21 +90,25 @@ Spectra while sitting naturally inside each host. "Documented" and "experiment" 
   embeds with sample data. Keep it that way. Its branding and content change separately, later.
 - Phones are out of scope here.
 
-### Our own rail, with tiling
+### The same rail and tabs
 
-- Neither host lets an app add tabs to its rail or list itself in Claude's empty tab. So the view has its own rail,
-  always on top, with open tabs and a way to add one.
+- Inside a host the view wears Spectra's own side rail and Library tabs, arranged for the space. There is no second
+  rail made for chats: it was built, looked foreign and went.
 - Dragging a tab onto the content tiles it beside what is open, using the existing
-  [split layout](../src/features/spectra/workbench/layout/split-tree.ts). Library tabs in Spectra work the same way.
-- Set the host tab's own title and icon from what is open, where supported.
+  [split layout](../src/features/spectra/workbench/layout/split-tree.ts), as in Spectra.
+- The island stays out, because the host's composer is the place to write. A button that would write into the island
+  hands its words to the chat instead ([`pass-on.ts`](../src/features/spectra/assistants/pass-on.ts)): a whole
+  request is said as the person, an unfinished one is given to the assistant quietly with a line saying to ask in
+  the chat. Buttons that only make sense with an island (**New thread**, **Use in chat**) aren't drawn.
+- Threads can be read there. Opening one tells the assistant which it is.
 
 ### Inline views
 
 - An assistant can show an inline view as often as it helps, including a small snippet of one passage, slide or
   table. Pressing it opens the panel at that exact place.
-- While the panel is open, inline copies collapse to one line, older ones included, and can be expanded again.
-  Claude documents [how copies find each other](https://claude.com/docs/connectors/building/mcp-apps/instance-supersession).
-  The same method in ChatGPT is an experiment.
+- A card never opens the panel by itself, and stays drawn when the panel is open: proposals, questions, passages and
+  results of an answer are part of the conversation. Only a copy of the page that is already open beside it folds.
+- The Home card shows the first three works that can be opened, soonest due first, and the rest behind **Show more**.
 
 ### Questions people answer in place
 
@@ -106,7 +117,7 @@ search for the artifacts to include, right there in the chat.
 
 | Kind | Used for |
 |---|---|
-| Accept or decline | A suggestion, such as a new work |
+| Accept or decline | A [proposal](product/PROPOSALS.md): a workspace, folders, a tidy-up or a work, drawn as it would be |
 | Pick one, pick several | Radios and tick boxes, each option with a description or a real preview |
 | Dropdown | One of a long list |
 | Option plus own words | Any of the above, with a text field when none fits, or a note on the choice |
@@ -133,6 +144,8 @@ search for the artifacts to include, right there in the chat.
 
 - Offer Spectra's own tools and [command list](../src/features/spectra/commands/) through one shared catalog, so a
   new command reaches every assistant without separate work.
+- Adding to a document (`add_to_document`) is separate from changing its words (`edit_document`), because hosts ask
+  about the second and let the first through.
 - Common operations are direct tools. The rest go through three general ones: **look**, **change**, and **risky**
   (delete, send, share). Each accepts only commands of its own class from the catalog, checked on the server. This
   replaces the earlier rule against any general command tool. Arbitrary API requests, a device shell and
@@ -148,9 +161,11 @@ search for the artifacts to include, right there in the chat.
 
 ### What the assistant can see
 
+- When to use Spectra: anything the person would keep, hand in, study from or come back to, and any question their
+  own things answer. A quick fact or an explanation stays in the chat.
 - Send the open artifact and selection as context meant only for the assistant, so ChatGPT's composer shows no
   "Context" chip ([documented](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#background-context)).
-  Show quietly inside Spectra what it can see.
+  The menu under Spectra's mark says quietly that the assistant can see what is in front.
 - Test that the assistant knows which artifact is open, and tells apart a request about it from one that isn't.
 
 ### Whose school data
@@ -161,8 +176,8 @@ the same account. A test fails if any tool offered to a host gains such an input
 
 ### Files, images and other connected apps
 
-- **ChatGPT:** find Spectra files from its composer, bring in files from its library, and place its generated
-  images in artifacts. The image step is an experiment.
+- **ChatGPT:** find Spectra files from its composer, bring files in where they belong (`add_file` with a place), and
+  place its pictures in artifacts (`add_picture`). Both work.
 - **Claude:** file and image transfer [needs a directory listing](https://claude.com/docs/connectors/building/files).
   Until then, accept text and markup the assistant passes on, or a file the person uploads.
 - **Calendar, email and others connected in the host:** when asked, the assistant copies specific items into
@@ -172,15 +187,22 @@ the same account. A test fails if any tool offered to a host gains such an input
 
 - One complete skill covers every ability, the host's own strengths worth combining with Spectra, and when to
   suggest connecting something. It suggests, never insists. It replaces the short draft further down.
+- **First setup.** After its first answers the assistant offers, in one line, to add what it knows about their
+  schoolwork. Nothing it remembers leaves the chat before a yes. Then `set_up` draws one card with the subjects, work
+  under way, dates and facts to remember, added in one press and undone the same way. It is offered on two visits at
+  most, and Home beside the chat has the same offer until it is hidden ([08](workspace/08-first-run.md)).
 - Specific facts the person wants kept are saved to Spectra's memory, with its usual review. Never whole chats or
   summaries of them, which both hosts restrict.
 
 ### Connections and setup
 
-- ChatGPT and Claude appear in Connections and as the first setup step, each with a working button, a few short
-  steps and a skip. The steps cover connecting, pinning and the permission setting.
+- ChatGPT and Claude appear in Connections and on the first setup screen after Welcome, each with a working button, a
+  few short steps and a skip. That screen holds all three ways to use both: Spectra inside them, what they know
+  brought over, and their plan used in Spectra ([08](workspace/08-first-run.md#screen-2-the-ai-you-use)). The steps cover connecting, pinning and the permission setting.
 - No automatic pinning was found in either host. Everything must work without it.
-- A connection lasts. Nobody has to stay signed in to Spectra in the browser.
+- A connection lasts 90 days from its last use. Nobody has to stay signed in to Spectra in the browser.
+- An expired connection link says so and offers a fresh one. It never looks connected when it isn't. A connection
+  ended in Spectra shows "Spectra closed here" in the open view.
 - **The other way round:** someone who finds Spectra in either host sees a short description and a link to
   spectra.ink. Opening it without an account shows a brief introduction and sign-up, never an error.
 
@@ -193,21 +215,69 @@ the same account. A test fails if any tool offered to a host gains such an input
 | Moving ChatGPT's floating composer | Our content stays clear of it |
 | One-press install | Needs a listing. Until then the person pastes an address |
 
-### Order of the full build
+### What testing taught
 
-1. **Fix at the source.** Carets and pointers that sit slightly wrong or over headers. One picture per person
-   rather than per open view. Language detection and flashing red marks. Slow edits when two assistants want one
-   passage. Spectra's own assistant saving one passage instead of the whole document. Tests that fail when run
-   together. The 23 design-token problems.
-2. **The frame.** Layout profiles, host colours and font, name, rail, tiling and faster loading.
-3. **The tray, works and questions,** with real Home and Library. See
-   [the work proposal](product/WORK.md#added-after-the-first-test).
-4. **All tools and pages,** inline snippets, Calendar, Tasks, School and Connections.
-5. **Files, images, the skill, Connections and setup.**
-6. **Main test pass.** ChatGPT, with calendar, tasks, ManageBac and the Bridge. Claude last, with Pablo.
+Learned in the real ChatGPT on 22 and 23 December 2026.
 
-Test each piece lightly as it is built and keep the long tests for the end. Nothing is committed, deployed or
-submitted to a directory until Pablo says so.
+- **The app description decides whether Spectra is used.** ChatGPT reads it before it looks at any tool, and on a
+  follow-up message may not look again. A description that listed "essays, notes, quizzes" lost revision sheets
+  whenever ChatGPT asked a question first. One that says what happens fixed it. Use this in the listing:
+
+  > Where your schoolwork is written and kept. Ask for a revision sheet, study guide, essay, lab report, notes,
+  > slides, flashcards or a quiz, and once it's clear what you need it is made here as a real document beside the
+  > chat, to edit, print and study from later. Also your calendar, tasks and classes.
+
+- **Say what a tool does, not how the assistant must behave.** ChatGPT checks descriptions and results for hidden
+  steering. The first `set_up`, which asked for memory without a visible offer, was flagged, and rightly redesigned.
+- **ChatGPT has its own flashcards, Library and slide pictures** and takes a bare request for them. Naming a
+  subject or folder of theirs brings it to Spectra.
+- **A view is kept by its address.** In development the address carries the build, so press *Refresh tools* after a
+  rebuild. In production it is fixed (`ui://spectra/work.html`, `ui://spectra/card.html`).
+- **Workers in ChatGPT.** A module worker can't open with an import from another address. One that starts from text
+  and imports while running can. Python and file previews depend on this.
+- **Files arrive from ChatGPT's own storage** (`oaisdmntpr…blob.core.windows.net`), which is allowed by name.
+  OpenAI doesn't document the hosts, so an unknown one is refused and written to the log.
+- **A quiz opens on Practise,** so the answers aren't on screen before the question.
+- **Loading.** The view is compressed, its code and first data are asked for ahead, and one session is shared by
+  views in the same chat. Production needs the same: brotli on the view's files, `/_spectra/realtime` and
+  `/_spectra/agent-hub/browser` passed through to their services.
+- **Test without naming Spectra.** People won't. A test that mentions or picks the connector proves little.
+
+- **Opening it by hand in Claude.** Pin Spectra from Claude's Artifacts page and it stays in the sidebar, always
+  opening a new chat. Claude's own side panel lists only Claude's kinds. Inside a chat, type `/open-spectra`, a small
+  skill of ours, and it opens beside that chat. The sidebar entry works for custom and Verified connectors, not for
+  Community listings.
+- **Icons.** ChatGPT's sidebar keeps no colour, so it gets a line drawing of the prism. Claude shows the coloured one.
+- **Room.** Beside a chat the rail and the Library's side both start closed.
+- **A question is answered in words.** "What's due first?" uses `get_work_context` and opens nothing.
+
+### Updates and submission
+
+Private use, through developer mode in ChatGPT or a custom connector in Claude, needs no review. Only a public
+listing does.
+
+| Change, once listed in ChatGPT | What it needs |
+|---|---|
+| How Spectra looks or works inside the view | Nothing. The same view address serves the new version, within an hour |
+| Tools, their descriptions, inputs or labels | Automatic checks after a rescan. No new submission |
+| The listing's own text, pictures or skill | A new draft and review |
+| The server's address or sign-in | A staged update |
+
+Sources: [submission](https://developers.openai.com/plugins/deploy/submission) and
+[app review](https://developers.openai.com/plugins/deploy/app-review). Keep every published view address working.
+Claude [asks for no resubmission](https://claude.com/docs/connectors/building/submission) when tools change.
+
+**Settle before a public listing:**
+
+- `look`, `change` and `risky` run many commands each. OpenAI asks for one tool per operation, and Claude refuses
+  tools that mix reads and writes. Ours keep the classes apart, which may be enough for Claude but likely not for
+  OpenAI. The common operations already have their own tools, so the general ones can be left out of the listing.
+- `edit_document` and `edit_artifact` replace words and aren't marked destructive, because every edit can be undone.
+  OpenAI's guidelines count overwriting as destructive. Marking them means more prompts.
+- The wording that says when to use Spectra is broad on purpose. OpenAI restricts broad triggering.
+- Needed too: a verified identity matching the name, a public HTTPS server, the domain challenge at
+  `/.well-known/openai-apps-challenge`, privacy, support and terms pages, a square icon, test cases, a demo video
+  and a reviewer account without two-step sign-in.
 
 ## The experience to prove
 
@@ -246,7 +316,7 @@ simulator and a public install are three different kinds of evidence.
 | Can a user open it beside an existing conversation? | A `thread` entry opens a content tab manually, with a separate instance per thread | An inline app can expand beside chat on eligible web and desktop clients | Render a useful panel from empty arguments, even without any earlier tool call |
 | Can the assistant bring up work? | A model call can return a view and prefer expanded presentation. Placement belongs to ChatGPT | A model call can request the side panel through resource `preferredDisplayMode`. The host can keep the card inline | Request the editor for an identified working target even without the word “open”. Keep an expand action and link |
 | Can it change an open view? | Server operations update the shared state. Use supported UI messages and context APIs | Same, plus tools registered by a live view on eligible clients | A save works even if no view is open. Focus is a separate, optional effect |
-| Can we put our tabs in their rail? | Host-owned content tab and label where supported. No general control of the rail | Host controls placement, replacement and any native tabs | Our own rail inside the view, with [tabs that tile](#our-own-rail-with-tiling) |
+| Can we put our tabs in their rail? | Host-owned content tab and label where supported. No general control of the rail | Host controls placement, replacement and any native tabs | Spectra's own rail inside the view, with [tabs that tile](#the-same-rail-and-tabs) |
 | Can we see drafts in the host composer? | A configured mention search receives its query. No general draft feed | No general draft feed documented | Search while typing in Spectra, use explicit host selection and authorized tool inputs elsewhere |
 | Can we replace their native artifact system? | No general capture or override. File handlers are currently desktop-specific | No general capture or override. Connector file transfers have separate eligibility | Create a Spectra artifact directly, or explicitly import a selected result |
 | Can we supply the AI's cursor? | Inside Spectra's rendered surface | Inside Spectra's rendered surface | Use the same collaboration events in every open Spectra editor. No control of host chrome |
@@ -673,33 +743,8 @@ A skill can improve discovery but cannot guarantee the last three or run on ever
    supported. Validate packaging, model support, scans and organizational settings independently. Claude's
    connector skills currently require an eligible paid plan, unified experience and supported model.
    Most Auto-selected chats can't load them. Keep all essential workflows usable without skills.
-4. Ship the first skill only after testing tool-only discovery. Keep the following as a draft for that phase,
-   outside the current Spectra skill bundle until implementation.
-
-**Proposed skill · Work with Spectra**
-
-> **Description** — Find, open, resume or change work in Spectra when the user asks about their own
-> assignments, timetable, school materials or saved projects, or wants to start or continue a deliverable.
-> Follow references by description too, such as “fix the diagram where buyers pay more.”
-> General explanations and unrelated writing need no workspace lookup.
->
-> **Artifact destination** — When working in Spectra, create new persistent work as a Spectra artifact
-> by default and edit the existing Spectra object in place. Keep it with the selected assignment or
-> project. Respect an explicit choice of another destination or a request for a chat-only answer.
-> If saving is unavailable, explain what remains unsaved and offer a way to keep the work.
->
-> **Resume** — Use `resume_work` with the reference or a short task-specific query. Open a clear target
-> directly. For factual questions use `get_work_context` or search. Ask briefly when ambiguity matters.
-> Read the current region before an edit and check the returned revision. Reread if it changed.
->
-> **Organize** — Within an authorized save, reuse a matching outcome or suggest one for a distinct goal.
-> The person need not name it. Choose a useful title and group deliverables and sources by purpose.
-> Respect manual organization. Keep every file in place. Never silently move, share or reopen work.
->
-> **Before replying** — Check verified changes. If a relevant decision, next step or organizational
-> change within the task is still missing, use the appropriate checked write. Reference covered receipts
-> in `update_work`. Skip redundant writes. Never export chat history or a conversation summary.
-> Report what was saved, any pending sync and anything that still needs approval.
+4. The skill is written: [`skill.ts`](../src/features/spectra/assistants/skill.ts), served to Claude at
+   `skill://work-with-spectra/SKILL.md`, with `open-spectra` beside it. Edit them there only. Packaging the same text with the ChatGPT plugin is still to do.
 
 This is the default in the Spectra workflow, with no extra preference switch. It applies once the
 user has chosen Spectra or the host has selected the skill for a relevant task. Do not make a blanket
@@ -742,10 +787,10 @@ work to Spectra. A connection from Claude delegates a subset of a person's autho
 
 | Boundary | Owns | Must stay outside |
 |---|---|---|
-| Shared workspace operations | Object resolution, live permission checks, reads, changes, receipts, version checks and recovery | Host-specific UI metadata, unrestricted generic command execution |
+| Shared workspace operations | Object resolution, live permission checks, reads, changes, receipts, version checks and recovery | Host-specific UI metadata, commands outside the shared catalog |
 | Host-facing projection | Minimal result for the task, permitted relationships and safe links, freshness, unavailable states | Raw Convex rows, chat transcripts, provider credentials |
 | Remote MCP endpoint | Streamable HTTP over HTTPS, OAuth discovery, tool descriptors and versioned UI resources | Alternative copies of artifacts, per-host indexes, general proxy routes |
-| Shared embedded React components | Layouts, navigation, semantic results, controls, editor, selection and presence | Product-wide router assumptions, implicit first-party cookies, iframe of the complete app |
+| Shared embedded React components | Layouts, navigation, semantic results, controls, editor, selection and presence | Assumptions about the page address, implicit first-party cookies, an iframe of spectra.ink |
 | ChatGPT and Claude adapters | Capabilities, entry metadata, display requests, theming, in-view tools, files, context and packaging | Separate business rules and storage |
 
 Use one logical service, with a stable development URL per environment and a stable production URL later.
@@ -782,29 +827,31 @@ Use view-only transport where supported for display data. Being hidden from the 
 host metadata confidential. Authorize every fetch and keep secrets out of tool results, URLs, props
 and logs. A card or cached selection is never evidence of current access.
 
-### Proposed external operations
+### The tools a host is given
 
-Expose only the rows needed by the current phase. Names are provisional. Register a separate, described
-and annotated operation for each effect. Validate input and output schemas. Maintain one allowlisted
-catalog with tests for permissions, side effects, UI and fallback text.
+One list, built from Spectra's own. [`mcp.ts`](../src/features/spectra/assistants/mcp.ts) holds the tools that open
+something or belong to a chat. [`tools.ts`](../src/features/spectra/assistants/tools.ts) passes on tools Spectra's
+own assistant uses, with the same handlers and checks.
 
-| Operation | Effect and source |
+| Tools | What they do |
 |---|---|
-| `open_spectra` | Read-only shell, accepts `{}`. Load permitted agenda and recent work on demand |
-| `search_workspace`, `get_related` | Bounded authorized matches and anchors. Share ranking with Library and the mention adapter |
-| `get_agenda`, `get_assignment` | Scoped, dated facts. Use a pure read. [`assignments.open`](../convex/assignments.ts) may create a private copy or start a quiz |
-| `resume_work` | Read-only. Accept a reference or short query. Resolve and show one current target, a choice, or a useful no-match result. No status change or automatic conversation write |
-| `get_work_context` | Read the authorized working record by ID, including current revision, reasons, links, requirements, next step and evidence. No editor required |
-| `create_work`, `update_work` | Distinct writes for a new outcome and a bounded edit to an existing one. See [field ownership](product/WORK.md#the-record-agents-maintain). Check version and return actual changes |
-| `link_work_item`, `unlink_work_item`, `arrange_work_items` | Manage membership, role, grouping, anchor and order within one unit. Preserve other units, manual choices, physical location and access. Moving, promoting, sharing and forgetting have separate review paths |
-| `get_brief_inputs`, `save_daily_brief` | Later scheduling experiment. Read permitted day facts and action IDs. Accept one validated result from the chosen writer |
-| `read_artifact` | Current or pinned content in the appropriate bounded authoring format. Can include a requested section, slide or range |
-| `open_artifact` | Render the requested artifact and anchor. Never allocate a copy as a hidden side effect |
-| `start_assignment`, `create_document` | Separate additive writes. A declared create-and-organize option can link the new document to a resolved or new private unit. Report both outcomes and offer the editor. Replays cannot duplicate either object |
-| `edit_document` | Checked region-scoped operations through the existing AI path. Return a compact readback and receipt |
-| `create_task`, `update_task`, `schedule_study_time` | Real [planner operations](../convex/calendar.ts). [`update_todos`](../src/features/spectra/ai/harness/tools/interaction.ts) only updates a harness session |
-| `save_project_note` | Explicit private note, using the existing memory or draft path and provenance |
-| `undo_change` | Recheck a specific caller-owned receipt, target, later edits and reversibility. Never “undo latest” across hosts |
+| `open_spectra`, `open_artifact`, `resume_work` | Open a page, one artifact at a place, up to four side by side, or a work where it was left |
+| `show_passage` | Show one passage, slide, card or range of cells in the chat. Pressing it opens the artifact there |
+| `search`, `list_library`, `read_artifact`, `get_work_context`, `read_calendar`, `read_school_data`, `read_mail`, `read_memory` | Read, bounded, as the person |
+| `load_skill`, `create_artifact`, `edit_artifact`, `add_to_document`, `edit_document`, `update_work` | Make and change. Each can be undone. `edit_document` checks the passage is still what was read |
+| `undo_previous_run` | Take back what this assistant last did. It says so when something can't be taken back |
+| `set_up` | After a yes, draw what the assistant knows about their schoolwork on one card to add |
+| `add_file`, `add_picture` | Bring a file from the chat into the Library, in the folder it belongs in, or place a picture in an artifact. ChatGPT only: Claude passes files to listed connectors only, so it is never offered them |
+| `find_to_mention` | Finds Spectra artifacts from ChatGPT's composer. Offered to the app, not the model |
+| `ask_user`, `show_question` | Ask with a real control, or show again what is waiting |
+| `propose` | Draw a workspace, folders, moves, new names or a work before it exists, with Accept and Decline ([PROPOSALS.md](product/PROPOSALS.md)). On its own initiative, or when asked what it would do; told to do it, it does it |
+| `look`, `change`, `risky` | Everything else in the [command catalog](../src/features/spectra/commands/ai-reach.ts), by class. The server refuses a command from another class and names the right one |
+
+Calendar items copied from another connected app carry `from` (the app and its own id). The card says "Copied from" with
+the day, and copying the same item again updates it. Undo puts back what was there.
+
+A change Spectra would ask about in its own chat waits for the person here too. A card appears in the chat and only
+their press answers it.
 
 For later types, add specific operations where their effects differ. Keep rendering separate from
 committing a change. Page, filter, switch tab and manual UI controls may use `visibility: ["app"]`
@@ -958,9 +1005,10 @@ Show what will be editable before overwriting an existing native work.
 
 For a computer-backed work, resolve the named store and current [device path](../src/lib/device-store.ts).
 Use the paired [agent hub](../scripts/agent-hub.mjs) and the existing device room or a scoped server
-operation. Keep server or device tickets off the host UI. Never depend on a remote model reaching a
+operation. The view gets a short-lived ticket for one work and never the computer's own keys. Never depend on a remote model reaching a
 student's localhost. A laptop being asleep, an unpaired computer and a cloud sync failure are different
-states. Show which computer is needed. Never create an undisclosed cloud copy, silently retarget to another
+states. Show which computer is needed: a work the view can't reach says
+which computer it is on and what to do. Never create an undisclosed cloud copy, silently retarget to another
 device or claim a change reached Word before the native acknowledgement.
 
 Verify Word, Excel and PowerPoint separately, including preserved formatting, charts, formulas, comments
@@ -1091,7 +1139,7 @@ real tunnel origins and callbacks. An MCP tunnel alone cannot establish that the
 ### Initial test and stop point
 
 **Done and reviewed on 22 December 2026.** Kept as the record of what was asked. Its stop rule no longer
-applies. Continue with [the full build](#order-of-the-full-build).
+applies. [The full build](#what-the-full-build-adds) followed it.
 
 **Prove the host experience before building all of Work.** This section took precedence over the
 longer roadmaps in both guides for the first implementation assignment.
@@ -1328,3 +1376,4 @@ authority or an onward data transfer. The same rules apply to previously connect
 8. After the first test, Pablo approved [the full build](#what-the-full-build-adds): host colours around an
    unchanged Spectra, our own rail with tiling, every Spectra tool, honest permission labels, snippets that open
    in place, and ChatGPT and Claude in Connections and setup. ChatGPT is tested throughout, Claude at the end.
+   The separate rail was dropped on 23 December for Spectra's own.

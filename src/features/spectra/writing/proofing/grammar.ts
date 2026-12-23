@@ -64,6 +64,9 @@ const sentenceCapital = (language: ProofLanguage): Finder => (text, push) => {
     if (!word) continue;
     const letter = word[0]!;
     if (letter === letter.toUpperCase()) continue;
+    // A label or a unit on its own ("rad", "m/s") and a symbol ("m is the mass") aren't sentences to start.
+    if (at === first && !/[.!?…]\s*$/.test(text) && text.trim().split(/\s+/).length < 4) continue;
+    if (/^[/^·]/.test(text.slice(at + word.length)) || (word.length === 1 && !/[aàeiouy]/i.test(word))) continue;
     // A sentence after "e.g." or "etc." goes on; "iPhone", "eBay" and a lone "i" are their own rules.
     const before = text.slice(Math.max(0, at - 6), at);
     if (/\b(e\.g|i\.e|etc|vs|approx|cf|p|pp|no|fig|ca)\.\s*$/i.test(before)) continue;

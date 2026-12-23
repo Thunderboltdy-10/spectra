@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { Icon } from "@/components/icons";
 import { Users } from "@/components/icons/glyph-icons";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -22,6 +22,13 @@ export type SharedItem = FunctionReturnType<typeof api.sentCopies.sharedWithMe>[
 type Filter = "all" | "new";
 
 export const sentCopyHref = (sentCopyId: string) => `/shared/${sentCopyId}`;
+
+/** The artifacts others shared with the person, by id. */
+export function useSharedWithMeWork(on: boolean): ReadonlySet<string> {
+  const args = useAuthedArgs({});
+  const items = useQuery(api.sentCopies.sharedWithMe, on ? args : "skip");
+  return useMemo(() => new Set(on ? (items ?? []).flatMap((item) => [item.artifactId, item.keptArtifactId].filter((id) => id !== undefined && id !== null).map(String)) : []), [items, on]);
+}
 
 export function SharedWithMe({ onOpenWork }: { onOpenWork: (artifactId: string) => void }) {
   const items = useQuery(api.sentCopies.sharedWithMe, useAuthedArgs({}));

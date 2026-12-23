@@ -37,6 +37,8 @@ type PaneStore = Panes & {
   hydrated: boolean;
   /** The Side is put away: its tabs stay, the panel does not show until it is brought back. */
   sideTucked: boolean;
+  /** Whose tabs the Side shows, on a page that keeps its own (`tabsBeside`). */
+  page: string | undefined;
   /** The pane the person last worked in: where Ctrl+W and Ctrl+Tab act. */
   focus: PaneName;
   drag: PaneDrag | null;
@@ -47,6 +49,9 @@ type PaneStore = Panes & {
   close: (pane: PaneName, id: string) => PaneTab | null;
   move: (id: string, to: PaneName, index?: number) => void;
   activate: (pane: PaneName, id: string) => void;
+  /** Nothing beside is in front; the tabs stay. */
+  restSide: () => void;
+  setPage: (page: string | undefined) => void;
   retitle: (kind: TabKind, ref: string, title: string, glyph?: IconName) => void;
   setFocus: (pane: PaneName) => void;
   tuckSide: (tucked: boolean) => void;
@@ -81,6 +86,7 @@ export const usePanes = create<PaneStore>()((set, get) => {
     ...EMPTY_PANES,
     hydrated: false,
     sideTucked: false,
+    page: undefined,
     focus: "main",
     drag: null,
     over: null,
@@ -130,6 +136,12 @@ export const usePanes = create<PaneStore>()((set, get) => {
       const state = panesOf(get());
       if (!state[pane].some((tab) => tab.id === id)) return;
       apply(pane === "main" ? { ...state, mainActive: id } : { ...state, sideActive: id });
+    },
+    restSide: () => {
+      if (get().sideActive) apply({ ...panesOf(get()), sideActive: null });
+    },
+    setPage: (page) => {
+      if (get().page !== page) set({ page });
     },
     retitle: (kind, ref, title, glyph) => {
       const state = panesOf(get());

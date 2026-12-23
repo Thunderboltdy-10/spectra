@@ -42,7 +42,7 @@ import {
   startOfLocalDay,
   startOfLocalWeek,
 } from "../domain/local-days";
-import { requestSpectra } from "../../data/request";
+import { CalendarActionError, calendarPost } from "../data/calendar-post";
 import { deadlinesInLessons } from "../domain/in-lesson";
 import { layoutTimedLanes, type TimedLane } from "../domain/timed-lanes";
 import { useClassBook } from "../../school/use-class-book";
@@ -52,7 +52,7 @@ import { TaskPeek } from "./task-peek";
 import { isPeekable, schoolRecordOf, useTaskPeek } from "./use-task-peek";
 import { CalendarSchoolChanges } from "../../school/school-change";
 import { useOpenSchoolTask } from "../../school/open-school-task";
-import { formatTime, isDeadline, isReschedulable, layerFor } from "../domain/item-format";
+import { formatClock, formatTime, hourLabel, isDeadline, isReschedulable, layerFor } from "../domain/item-format";
 import { CalendarItemCard, type OpenedCalendarItem } from "./calendar-item-card";
 import { CalendarComposer, type CalendarDraft, type ComposerPlace } from "./calendar-composer";
 import type { CalendarView } from "../domain/views";
@@ -507,15 +507,6 @@ function mergeById(current: CalendarItem[], incoming: CalendarItem[]) {
 
 /** A failed Calendar action. The route strips the code from `message`, so the
  * code travels separately and is what callers branch on. */
-class CalendarActionError extends Error {
-  constructor(
-    message: string,
-    readonly code?: string,
-  ) {
-    super(message);
-  }
-}
-
 function isGestureConflict(error: unknown) {
   return (
     error instanceof CalendarActionError &&
@@ -536,21 +527,6 @@ function announceGestureConflict(reopen: boolean) {
       : "Calendar changed elsewhere, so it now shows the block's latest position.",
     { id: GESTURE_CONFLICT_TOAST_ID, duration: 8_000 },
   );
-}
-
-async function calendarPost(body: Record<string, unknown>) {
-  const response = await requestSpectra("/api/spectra/calendar", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok)
-    throw new CalendarActionError(
-      payload?.error?.message ?? "Calendar action failed.",
-      typeof payload?.error?.code === "string" ? payload.error.code : undefined,
-    );
-  return payload.data;
 }
 
 type DragPayload =
@@ -2181,7 +2157,7 @@ function WeekGridBody({
         <div className="spectra-calendar-gutter relative" style={{ height: hoursHeight }} data-calendar-hours>
           {todayShown ? (
             <span className="cal-now-pill" style={{ top: (minutesOnDay(now, timezone) / 60) * HOUR_PX }} aria-hidden>
-              {formatTime(now, timezone)}
+              {formatClock(now, timezone)}
             </span>
           ) : null}
           {Array.from({ length: HOURS }, (_, hour) =>
@@ -2191,7 +2167,7 @@ function WeekGridBody({
                 className="absolute right-2 -translate-y-1/2 text-micro tabular-nums text-[var(--text-tertiary)]"
                 style={{ top: hour * HOUR_PX }}
               >
-                {String(hour).padStart(2, "0")}:00
+                {hourLabel(hour)}
               </span>
             ),
           )}

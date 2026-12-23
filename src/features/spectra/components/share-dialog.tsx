@@ -70,7 +70,7 @@ export function ShareDialog({
         </header>
         {!together ? (
           <div className="share-body" key="copy">
-            <ShareSendCopy artifactId={resourceId} beforeShare={beforeShare} />
+            <ShareSendCopy artifactIds={[resourceId]} beforeShare={beforeShare} />
           </div>
         ) : (
         <div className="share-body" key="together">

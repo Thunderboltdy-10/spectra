@@ -204,6 +204,8 @@ export interface HarnessBackend {
     input: { query?: string; type?: string; folderId?: string; limit: number },
     signal: AbortSignal,
   ): Promise<LibraryItem[]>;
+  /** The folders and workspaces at the top of the Library. */
+  listPlaces?(signal: AbortSignal): Promise<LibraryItem[]>;
   /** Search by meaning and words across everything the user can open. */
   search(input: SearchRequest, signal: AbortSignal): Promise<SearchResponse>;
   readThread(input: ThreadReadRequest, signal: AbortSignal): Promise<string>;

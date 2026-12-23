@@ -1,13 +1,15 @@
 "use client";
 
+import { PlaceProposals } from "../proposals/proposal-list";
+import { PlaceWorks } from "../work-units/works-sections";
 import { ShelfSection } from "./shelf-fold";
 import type { WorkPicking } from "./library-note";
 import { FolderCards } from "./folder-cards";
 import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { groupByWhen } from "./shelf-model";
 import { useMovingFilesHere } from "./moving-files";
-import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
-import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
+import { ShelfNotes } from "./shelf-notes";
+import { useShelfGather } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
 import { PlaceSharing } from "../sharing/place-sharing";
 import { isPlaceNode, useShelfFolders, useTreeChildren, type TreeNode } from "./tree-client";
@@ -44,20 +46,18 @@ export function FolderShelf({
   const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 24, withoutThreads: true, withoutType: "folder" });
   const mark = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
-  // Cards and folders here can be dragged onto a folder, a workspace or a
-  // breadcrumb to file them there, as on the Library's home shelf.
-  const moveInto = useShelfMoveInto();
-  const gather = useShelfGather(({ nodeId, intoPlaceId }) => (intoPlaceId ? moveInto(nodeId, intoPlaceId) : undefined), !picking);
+  const gather = useShelfGather();
   const arriving = useMovingFilesHere(folderId).length;
   const sharedCount = shared.reduce((sum, group) => sum + group.works.length, 0);
   const places = [...folders.nodes, ...children.nodes.filter(isPlaceNode)];
   const work = children.nodes.filter((node) => !isPlaceNode(node));
-  const items = useShelfStacks(work);
   if (children.isLoading || folders.isLoading) return <LibraryShelfSkeleton />;
-  const groups = groupByWhen(items, (item) => item.node.activityAt, now);
+  const groups = groupByWhen(work, (node) => node.activityAt, now);
 
   return (
     <div className="library-shelf">
+      <PlaceProposals nodeId={folderId} />
+      {workspaceId ? <PlaceWorks artifactIds={new Set([...work.flatMap((node) => node.sourceId ?? []), ...shared.flatMap((group) => group.works.flatMap((node) => node.sourceId ?? []))])} /> : null}
       <div className="min-w-0">
         <PlaceSharing workspaceId={workspaceId} level={2} />
         {places.length ? (
@@ -67,7 +67,7 @@ export function FolderShelf({
         ) : null}
         {groups.map((group) => (
           <ShelfSection key={group.key} foldKey={`when:${group.key}`} label={group.label} title={group.label}>
-            <ShelfNotes items={group.items} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onMoveInto={moveInto} />
+            <ShelfNotes nodes={group.items} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onGather={gather} />
           </ShelfSection>
         ))}
         <SharedWorkGroups groups={shared} place={name} workspaceId={workspaceId} now={now} onOpen={onOpen} picking={picking} />

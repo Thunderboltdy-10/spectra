@@ -1,19 +1,18 @@
-import fs from "node:fs";
-import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { SpectraWorkspace } from "../data/api";
+import { WorkspacePeople } from "../pages/library-place";
 
-const read = (file: string) =>
-  fs.readFileSync(path.join(process.cwd(), file), "utf8");
-
-/* "Shared" is conveyed by an icon next to the workspace name. An icon alone is
-   invisible to a screen reader, so the indicator must carry text. */
+/* An icon alone is invisible to a screen reader, so the bar's people button
+   must say in words that the workspace is a shared one. */
 describe("shared workspace indicator", () => {
-  it("exposes the workspace header icon as an image with a name", () => {
-    const source = read("src/features/spectra/pages/library-header.tsx");
-    const indicator = source.slice(
-      source.indexOf("workspace?.isShared ?"),
-      source.indexOf("workspace?.isShared ?") + 300,
-    );
-    expect(indicator).toMatch(/role="img" aria-label="Shared workspace"/);
+  const drawn = (workspace: Partial<SpectraWorkspace>) =>
+    renderToStaticMarkup(createElement(WorkspacePeople, { workspace: workspace as SpectraWorkspace, onShare: () => {} }));
+
+  it("names a shared workspace, and how many people are in it", () => {
+    expect(drawn({ isShared: true, sharedWithCount: 3 })).toContain('aria-label="Shared workspace, 3 people"');
+    expect(drawn({ isShared: true })).toContain("<span>Shared</span>");
+    expect(drawn({ isShared: false })).toContain('aria-label="People"');
   });
 });

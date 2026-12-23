@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { ColorField } from "@/components/ui/color-picker";
-import { BookOpen, Loader2, BarChart3, CheckCircle2, GraduationCap, Plus, Trash2, Atom, Brain, Calculator, FlaskConical, NotebookOpen, Sprout } from "@/components/icons/glyph-icons";
+import { Loader2, CheckCircle2, Plus, Trash2 } from "@/components/icons/glyph-icons";
 import {
   Dialog,
   DialogContent,
@@ -16,8 +16,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
+import type { WorkspaceMotifKey } from "../../../../shared/workspace-motifs";
 import { WORKSPACE_INKS, workspaceInk } from "../organization/node-identity";
+import { CoverNameField, EngravingPicker, useEngravingFor } from "../organization/workspace-engraving";
 
 /**
  * The shell's modal dialogs, one voice (ARCHITECTURE-PLATFORM §3).
@@ -29,19 +30,6 @@ import { WORKSPACE_INKS, workspaceInk } from "../organization/node-identity";
  * behavior are unchanged. A shell dialog is never invented per call site
  * again: it lives here or it does not exist.
  */
-
-/* The workspace icon vocabulary is shared with the new-workspace panel. */
-export const workspaceIconChoices = [
-  ["Sparkles", NotebookOpen],
-  ["BookOpen", BookOpen],
-  ["GraduationCap", GraduationCap],
-  ["Atom", Atom],
-  ["FlaskConical", FlaskConical],
-  ["Calculator", Calculator],
-  ["Brain", Brain],
-  ["Sprout", Sprout],
-  ["BarChart3", BarChart3],
-] as const;
 
 export function WorkspaceDeleteDialog({
   open,
@@ -150,8 +138,9 @@ export function WorkspaceColorPicker({ value, onChange }: { value: string; onCha
 
 export function WorkspaceEditDialog({
   open,
-  icon,
-  onIconChange,
+  motif,
+  onMotifChange,
+  seed,
   color,
   onColorChange,
   title,
@@ -165,8 +154,11 @@ export function WorkspaceEditDialog({
   onSave,
 }: {
   open: boolean;
-  icon: string;
-  onIconChange: (key: string) => void;
+  /** The engraving chosen for its cover; null follows its name. */
+  motif: WorkspaceMotifKey | null;
+  onMotifChange: (motif: WorkspaceMotifKey | null) => void;
+  /** What its own rosette is drawn from. */
+  seed?: string;
   color: string;
   onColorChange: (color: string) => void;
   title: string;
@@ -180,50 +172,20 @@ export function WorkspaceEditDialog({
   onCancel: () => void;
   onSave: () => void;
 }) {
+  const automatic = useEngravingFor(open ? title : "");
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
-      <DialogContent className="max-w-[min(430px,calc(100vw-32px))] gap-0 p-5">
+      <DialogContent className="max-w-[min(520px,calc(100vw-32px))] gap-0 p-5">
         <DialogTitle>Edit workspace</DialogTitle>
         <div className="mt-4">
-          <span className="text-caption font-semibold text-[var(--text-primary)]">
-            Icon
-          </span>
-          <div
-            className="mt-2 flex flex-wrap gap-2"
-            role="radiogroup"
-            aria-label="Workspace icon"
-          >
-            {workspaceIconChoices.map(([key, Icon]) => (
-              <button
-                key={key}
-                type="button"
-                role="radio"
-                aria-checked={icon === key}
-                onClick={() => onIconChange(key)}
-                className={cn(
-                  "flex size-10 items-center justify-center rounded-card border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]",
-                  icon === key
-                    ? "border-[var(--accent-cyan)] bg-[color-mix(in_oklab,var(--accent-cyan)_9%,var(--bg-primary))] text-[var(--accent-cyan)]"
-                    : "border-[var(--border-default)] bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]",
-                )}
-                aria-label={key}
-              >
-                <Icon className="size-4" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
+          <CoverNameField value={title} onChange={onTitleChange} color={color} motif={motif ?? automatic} seed={seed} />
         </div>
         <div className="mt-4">
           <WorkspaceColorPicker value={color} onChange={onColorChange} />
         </div>
         <div className="mt-4">
-          <Field label="Workspace name">
-            <Input
-              autoFocus
-              value={title}
-              onChange={(event) => onTitleChange(event.target.value)}
-            />
-          </Field>
+          <span className="workspace-composer-label">Engraving</span>
+          <EngravingPicker value={motif} automatic={automatic} color={color} seed={seed} onChange={onMotifChange} />
         </div>
         <div className="mt-3">
           <Field label="Description">

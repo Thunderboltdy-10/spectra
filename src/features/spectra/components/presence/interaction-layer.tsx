@@ -49,6 +49,7 @@ import {
   PresentationLane,
   type FrameTravel,
 } from "../../collaboration/presentation-lane";
+import { coveredAt } from "../../collaboration/visible-page";
 import { useSpectraMotion } from "../../motion";
 
 /** Presence for an actor whose last frame is older than this is dropped. */
@@ -403,6 +404,7 @@ export const InteractionLayer = memo(function InteractionLayer({
           opacity *= runtime.travel.fadeOpacity(sample);
           // Whatever the viewer has opened over this spot (a menu, a dialog,
           // a popover) stays on top: the body is hidden under it.
+          // So does whatever is pinned to the page: a header text scrolls under.
           if (occluded(surface, anchor, point)) opacity = 0;
         }
         const justCompleted =
@@ -585,8 +587,7 @@ function occluded(
   const y = origin.top + point.top + 2;
   if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight)
     return false;
-  const hit = document.elementFromPoint(x, y);
-  return Boolean(hit && !surface.contains(hit));
+  return coveredAt(surface, x, y);
 }
 
 function ActorPresence({ visual }: { visual: ActorVisual }) {
@@ -613,17 +614,18 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
   }
 
   if (placement.offSurface) {
+    const writing =
+      state.actor.kind === "ai" &&
+      (state.act.kind === "type" || state.act.kind === "insert" || state.act.kind === "replace");
+    // Someone out of view is in the people list at the top; a tag pinned to the
+    // page's edge would sit over its header. Only Spectra writing gets a way there.
+    if (!writing) return null;
     return (
       <EdgeMarker
         edge={placement.offSurface}
-        box={placement.box}
         color={color}
         label={label}
         opacity={opacity}
-        writing={
-          state.actor.kind === "ai" &&
-          (state.act.kind === "type" || state.act.kind === "insert" || state.act.kind === "replace")
-        }
         onReveal={visual.reveal}
       />
     );
@@ -908,63 +910,34 @@ function DropTargetOutline({
   );
 }
 
-/**
- * Edge marker for a collaborator working outside the visible viewport. Reads as
- * "someone is over there", which is honest, rather than a cursor pinned to the
- * border pretending to point at whatever is nearby.
- */
+/** Spectra writing past the page's edge: says so, and scrolls there. */
 function EdgeMarker({
   edge,
-  box,
   color,
   label,
   opacity,
-  writing = false,
   onReveal,
 }: {
   edge: OffSurfaceEdge;
-  box: SurfaceBox;
   color: string;
   label: string;
   opacity: number;
-  /** Spectra writing past the edge: the chip says so and scrolls there. */
-  writing?: boolean;
   onReveal?: () => void;
 }) {
-  const vertical = edge === "top" || edge === "bottom";
-  if (writing && vertical && onReveal) {
-    return (
-      <button
-        type="button"
-        tabIndex={-1}
-        className="spectra-presence-edge spectra-presence-edge--writing"
-        data-edge={edge}
-        style={{ "--presence-color": color, opacity, left: "50%" } as unknown as React.CSSProperties}
-        onClick={onReveal}
-      >
-        <span className="spectra-presence-edge-name">
-          {label} is writing {edge === "bottom" ? "below ↓" : "above ↑"}
-        </span>
-      </button>
-    );
-  }
+  if ((edge !== "top" && edge !== "bottom") || !onReveal) return null;
   return (
-    <div
-      className="spectra-presence-edge"
+    <button
+      type="button"
+      tabIndex={-1}
+      className="spectra-presence-edge spectra-presence-edge--writing"
       data-edge={edge}
-      style={
-        {
-          "--presence-color": color,
-          opacity,
-          ...(vertical
-            ? { left: Math.max(12, box.left + box.width / 2) }
-            : { top: Math.max(12, box.top + box.height / 2) }),
-        } as unknown as React.CSSProperties
-      }
-      title={label}
+      style={{ "--presence-color": color, opacity, left: "50%" } as unknown as React.CSSProperties}
+      onClick={onReveal}
     >
-      <span className="spectra-presence-edge-name">{label}</span>
-    </div>
+      <span className="spectra-presence-edge-name">
+        {label} is writing {edge === "bottom" ? "below ↓" : "above ↑"}
+      </span>
+    </button>
   );
 }
 

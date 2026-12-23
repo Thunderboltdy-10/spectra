@@ -444,7 +444,7 @@ function layoutNodes(board: WhiteboardContent, layout: WhiteboardLayout) {
       });
     });
   }
-  // Normalise to a small positive margin and frame the viewport on the result.
+  // Normalise to a small positive margin. The view is left as one nobody chose, so the board fits itself to whatever pane it opens in.
   if (board.nodes.length) {
     const minX = Math.min(...board.nodes.map((node) => node.x));
     const minY = Math.min(...board.nodes.map((node) => node.y));
@@ -452,14 +452,7 @@ function layoutNodes(board: WhiteboardContent, layout: WhiteboardLayout) {
       node.x += 80 - minX;
       node.y += 80 - minY;
     }
-    const width = Math.max(...board.nodes.map((node) => node.x + node.width)) + 80;
-    const height = Math.max(...board.nodes.map((node) => node.y + node.height)) + 80;
-    board.viewport = {
-      ...board.viewport,
-      x: 0,
-      y: 0,
-      zoom: Math.max(0.35, Math.min(1, 1_400 / width, 900 / height)),
-    };
+    board.viewport = { ...board.viewport, x: 0, y: 0, zoom: 1 };
   }
   return board;
 }

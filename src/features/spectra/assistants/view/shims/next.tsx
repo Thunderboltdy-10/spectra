@@ -1,30 +1,45 @@
-import { lazy, Suspense, type AnchorHTMLAttributes, type ComponentType, type ImgHTMLAttributes, type ReactNode } from "react";
-import { openInSpectra } from "../host";
+import { lazy, Suspense, useSyncExternalStore, type AnchorHTMLAttributes, type ComponentType, type ImgHTMLAttributes, type ReactNode } from "react";
+import { go, history, listen, pathNow, searchNow } from "../address";
 
-/* The parts of Next.js the editor uses. A page of the app opens in Spectra itself. */
+/* Next.js as Spectra's pages use it, over the address kept in the view (address.ts). */
 
-const router = { push: openInSpectra, replace: openInSpectra, prefetch: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined };
-const noParams = new URLSearchParams();
+type Options = { scroll?: boolean };
+const router = {
+  push: (href: string, _options?: Options) => go(href),
+  replace: (href: string, _options?: Options) => go(href, { replace: true }),
+  prefetch: () => undefined,
+  back: history.back,
+  forward: history.forward,
+  refresh: () => undefined,
+};
 export const useRouter = () => router;
-export const usePathname = () => "/assistant-view";
-export const useSearchParams = () => noParams;
+export const usePathname = () => useSyncExternalStore(listen, pathNow);
+
+let kept = { search: "", params: new URLSearchParams() };
+const paramsNow = () => {
+  const search = searchNow();
+  if (search !== kept.search) kept = { search, params: new URLSearchParams(search) };
+  return kept.params;
+};
+export const useSearchParams = () => useSyncExternalStore(listen, paramsNow);
 export const useParams = () => ({});
 export const useSelectedLayoutSegment = () => null;
-export const redirect = openInSpectra;
+export const redirect = (href: string) => go(href, { replace: true });
 export const notFound = () => {
   throw new Error("Not found");
 };
 
-export function Link({ href, children, prefetch: _prefetch, scroll: _scroll, replace: _replace, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; prefetch?: unknown; scroll?: unknown; replace?: unknown; children?: ReactNode }) {
+type LinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; prefetch?: unknown; scroll?: unknown; replace?: boolean; children?: ReactNode };
+export function Link({ href, children, prefetch: _prefetch, scroll: _scroll, replace, ...props }: LinkProps) {
   return (
     <a
       {...props}
-      href={href}
+      href={String(href)}
       onClick={(event) => {
         props.onClick?.(event);
-        if (event.defaultPrevented) return;
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || (props.target && props.target !== "_self")) return;
         event.preventDefault();
-        openInSpectra(String(href));
+        go(String(href), { replace });
       }}
     >
       {children}

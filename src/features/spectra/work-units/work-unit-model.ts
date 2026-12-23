@@ -1,0 +1,143 @@
+import type { WorkUnitRead } from "../../../../convex/workUnits";
+import type { PresentedWorkType } from "../artifacts/presentation";
+import { validateWorkbenchTree, type WorkbenchNode } from "../workbench/layout/split-tree";
+
+export type { WorkUnitRead };
+export type WorkRole = WorkUnitRead["links"][number]["role"];
+
+/** Its groups, in the order they are read. "Material" is the rest, and needs no name when it is all there is. */
+export const ROLES: readonly { role: WorkRole; title: string; one: string }[] = [
+  { role: "draft", title: "Draft", one: "The draft" },
+  { role: "criteria", title: "Criteria", one: "What it is judged by" },
+  { role: "evidence", title: "Evidence", one: "Evidence" },
+  { role: "practice", title: "Practice", one: "Practice" },
+  { role: "material", title: "Everything else", one: "Just material" },
+];
+
+export function groupsOf(links: WorkUnitRead["links"]) {
+  const groups = ROLES.map(({ role, title }) => ({ role, title, links: links.filter((link) => link.role === role) })).filter((group) => group.links.length);
+  return groups.length === 1 && groups[0]!.role === "material" ? [{ ...groups[0]!, title: "" }] : groups;
+}
+
+/** Something in a work as a card draws it. */
+export const paperOf = (link: WorkUnitRead["links"][number]) => ({
+  _id: String(link.artifactId),
+  blueprintKey: link.type as PresentedWorkType,
+  updatedAt: link.updatedAt,
+  title: link.title,
+  nativeFormat: link.nativeFormat,
+});
+
+/** Two stand out of a card; the rest are a hover away. */
+export const CARD_PAPERS = 2;
+
+/** Those to show on its card: the draft first, then what was touched last. */
+export function facesOf(links: WorkUnitRead["links"], shown = CARD_PAPERS) {
+  const ordered = [...links].sort((a, b) => Number(b.role === "draft") - Number(a.role === "draft") || b.updatedAt - a.updatedAt);
+  return { faces: ordered.slice(0, shown), more: Math.max(0, ordered.length - shown) };
+}
+
+function layoutOf(text: string | undefined): WorkbenchNode | null {
+  if (!text) return null;
+  try {
+    const layout = JSON.parse(text) as WorkbenchNode;
+    return layout && typeof layout === "object" && !validateWorkbenchTree(layout).length ? layout : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where Continue goes (docs/product/WORK.md, "What Continue does"): the next
+ * step when it names a place, inside everything as it was left; else as it was
+ * left; else the draft, or what was touched last. With nothing in it, its page.
+ */
+export function resumeOf(unit: Pick<WorkUnitRead, "links" | "next" | "arrangement">) {
+  const { arrangement, next } = unit;
+  // Something let go of since it was left does not come back with it.
+  const left = (arrangement?.open ?? []).map(String);
+  const kept = left.filter((id) => unit.links.some((link) => String(link.artifactId) === id));
+  const open = kept.length === left.length ? left : kept;
+  const target = next?.artifactId ? String(next.artifactId) : null;
+  const shown = target && !open.includes(target) ? [target] : open;
+  const fallback = facesOf(unit.links, 1).faces[0];
+  return {
+    /** The one to go on in. */
+    front: target ?? open[0] ?? (fallback ? String(fallback.artifactId) : null),
+    open: shown.length ? shown : fallback ? [String(fallback.artifactId)] : [],
+    layout: shown === left ? layoutOf(arrangement?.layout) : null,
+    side: arrangement?.side ?? [],
+    thread: arrangement?.thread ?? null,
+    reveal: target && next?.anchor ? next.anchor : null,
+  };
+}
+
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`);
+/** More than this does not fit the card's three lines. */
+const CARD_WORDS = 150;
+
+/** The card's one text: what was done last, then what comes next. When both don't fit, what comes next. */
+export function cardLine(unit: Pick<WorkUnitRead, "links" | "next" | "cardMessage" | "told" | "status">) {
+  const touched = [...unit.links].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const last = unit.told ? sentence(/^.+?[.!?](?=\s|$)/.exec(unit.cardMessage)?.[0] ?? unit.cardMessage) : touched ? `You last changed ${touched.title}.` : "Nothing in it yet.";
+  const next = unit.next && unit.status === "active" ? sentence(unit.next.text) : "";
+  return { last: next && last.length + next.length > CARD_WORDS ? "" : last, next };
+}
+
+/** One way to go on with a work. The first is what Continue does. */
+export type WorkWay = {
+  key: string;
+  title: string;
+  why?: string;
+  /** The type it is drawn as, and what the press says. */
+  type: string;
+  action: "Continue" | "Do this" | "Open" | "Ask";
+} & ({ kind: "next" } | { kind: "option"; text: string } | { kind: "open"; artifactId: string } | { kind: "ask"; prompt: string });
+
+const WAYS = 4;
+
+/**
+ * The ways to go on (docs/product/WORK.md, "What next"): its next step, the
+ * others kept with it, then what the work itself makes worth doing. Only real
+ * ones: a work with nothing else to it has just the one.
+ */
+export function waysOn(unit: WorkUnitRead, daysLeft: number | null): WorkWay[] {
+  const typeOf = (artifactId: string | undefined) => unit.links.find((link) => link.artifactId === artifactId)?.type ?? "document";
+  const by = (role: WorkRole) => unit.links.find((link) => link.role === role);
+  const lead = facesOf(unit.links, 1).faces[0];
+  const draft = by("draft");
+  const criteria = by("criteria");
+  const practice = by("practice");
+  const ways: WorkWay[] = [];
+  if (unit.next) ways.push({ key: "next", kind: "next", title: unit.next.text, why: unit.next.why, type: typeOf(unit.next.artifactId), action: "Continue" });
+  else if (lead) ways.push({ key: "next", kind: "next", title: `Carry on with ${lead.title}`, type: lead.type, action: "Continue" });
+  for (const option of unit.options) ways.push({ key: `option:${option.text}`, kind: "option", text: option.text, title: option.text, why: option.why, type: typeOf(option.artifactId), action: "Do this" });
+  if (unit.openQuestions[0])
+    ways.push({ key: "question", kind: "ask", title: unit.openQuestions[0], why: "Still open. Think it through with Spectra.", type: "thread_reference", action: "Ask", prompt: `Help me settle this for "${unit.title}": ${unit.openQuestions[0]}` });
+  if (draft && (criteria || unit.criteria.length))
+    ways.push({ key: "criteria", kind: "ask", title: "Check the draft against what it is judged by", why: criteria?.title ?? unit.criteria.join(", "), type: draft.type, action: "Ask", prompt: `Check ${draft.title} against ${criteria ? criteria.title : `its criteria (${unit.criteria.join("; ")})`} and tell me what is still missing, most important first. Don't change it yet.` });
+  if (practice) ways.push({ key: "practice", kind: "open", artifactId: String(practice.artifactId), title: `Practise with ${practice.title}`, type: practice.type, action: "Open" });
+  if (!unit.next || (daysLeft !== null && daysLeft > 2 && ways.length < 3))
+    ways.push({
+      key: "plan",
+      kind: "ask",
+      title: daysLeft !== null && daysLeft > 2 ? "Plan the days until it is due" : "Work out the next step",
+      type: "planner_task",
+      action: "Ask",
+      prompt: daysLeft !== null && daysLeft > 2 ? `Plan the ${daysLeft} days I have left for "${unit.title}": a short step for each day that has room, looking at my calendar.` : `Look at "${unit.title}" and tell me what to do next, and why.`,
+    });
+  if (ways.length < 2)
+    ways.push({ key: "else", kind: "ask", title: "Ask what else would help", type: "thread_reference", action: "Ask", prompt: `Look at everything in "${unit.title}" and suggest three different things worth doing next, with a short reason for each.` });
+  return ways.slice(0, WAYS);
+}
+
+/** What went wrong, in the server's own words when they were written for a person. */
+export function workFailure(error: unknown, fallback: string) {
+  const said = /WORK_UNIT_[A-Z_]+: ([^\n]+?)(?:\s+at |\n|$)/.exec(error instanceof Error ? error.message : String(error));
+  return said?.[1] ?? fallback;
+}
+
+/** Soonest due first, then what was worked on last: the order stays put between visits. */
+export function inProgress(units: readonly WorkUnitRead[]) {
+  return units.filter((unit) => unit.status === "active").sort((a, b) => (a.dueDay ?? "9999").localeCompare(b.dueDay ?? "9999") || b.updatedAt - a.updatedAt);
+}

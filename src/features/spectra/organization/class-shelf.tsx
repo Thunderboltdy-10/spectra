@@ -13,12 +13,14 @@ import { inkStyle, type ClassBook } from "../school/use-class-book";
 import { DueTask, TaskLink, type TaskOpen } from "./due-task";
 import { schoolTaskHref, useOpenSchoolTask } from "../school/open-school-task";
 import type { WorkPicking } from "./library-note";
-import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
-import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
+import { ShelfNotes } from "./shelf-notes";
+import { useShelfGather } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
 import { isPlaceNode, useShelfFolders, useTreeChildren, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 import { ShelfSection, useShelfFold } from "./shelf-fold";
+import { PlaceProposals } from "../proposals/proposal-list";
+import { PlaceWorks } from "../work-units/works-sections";
 import { PlaceSharing } from "../sharing/place-sharing";
 
 /*
@@ -79,15 +81,6 @@ export function useClassTasks(providerClassId: string | null, _now: number) {
   return { loading: Boolean(providerClassId) && school === undefined, ...split_ };
 }
 
-/** The line under a class's name: its code, then what is to do and how much of it is late. */
-export function classSentence(identity: ClassIdentity, name: string, ahead: readonly SchoolTask[], now: number) {
-  const late = ahead.filter((task) => task.dueAt !== null && task.dueAt < startOfDay(now)).length;
-  const todo = ahead.length
-    ? `${ahead.length} to do${late ? `, ${late === ahead.length ? (late === 1 ? "and it is late" : "all of them late") : `${late} of them late`}` : ""}.`
-    : "Nothing to do for now.";
-  return `${identity.code && identity.code !== name ? `${identity.code}. ` : ""}${todo}`;
-}
-
 export function ClassShelf({
   folderId,
   workspaceId,
@@ -125,10 +118,7 @@ export function ClassShelf({
   const taskNodes = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 100, typeFilter: TASK_TYPE, enabled: !tasksHidden });
   const loadRest = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
-  // Cards and folders here can be dragged onto a folder, a workspace or a
-  // breadcrumb to file them there, as on the Library's home shelf.
-  const moveInto = useShelfMoveInto();
-  const gather = useShelfGather(({ nodeId, intoPlaceId }) => (intoPlaceId ? moveInto(nodeId, intoPlaceId) : undefined), !picking);
+  const gather = useShelfGather();
 
   const folders = [...shelfFolders.nodes, ...children.nodes.filter(isPlaceNode)];
   const work = children.nodes.filter((node) => !isPlaceNode(node));
@@ -154,10 +144,8 @@ export function ClassShelf({
     () => pastMonths([...behind.map((task): PastTask => ({ recordId: task.recordId, title: task.title, dueAt: task.dueAt, school: task })), ...olderSchool], now),
     [behind, now, olderSchool],
   );
-  const ownTaskItems = useShelfStacks(ownTasks);
-  const workItems = useShelfStacks(work);
-  const shownOwnTasks = allOwnTasks ? ownTaskItems : ownTaskItems.slice(0, WORK_SHOWN);
-  const shownWork = allWork ? workItems : workItems.slice(0, WORK_SHOWN);
+  const shownOwnTasks = allOwnTasks ? ownTasks : ownTasks.slice(0, WORK_SHOWN);
+  const shownWork = allWork ? work : work.slice(0, WORK_SHOWN);
   // Late tasks can be put out of sight, so To do shows what can still be done on time.
   const [hideLate, toggleHideLate] = useShelfFold("class:todo:hide-late");
   const today = startOfDay(now);
@@ -218,16 +206,18 @@ export function ClassShelf({
 
           <PlaceSharing workspaceId={workspaceId} />
 
-          {ownTaskItems.length ? (
+          {ownTasks.length ? (
             <ShelfSection foldKey="class:own-tasks" id="class-own-tasks" level={3} title="Your tasks" count={ownTasks.length}>
-              <ShelfNotes items={shownOwnTasks} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onMoveInto={moveInto} />
-              {ownTaskItems.length > WORK_SHOWN ? (
+              <ShelfNotes nodes={shownOwnTasks} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onGather={gather} />
+              {ownTasks.length > WORK_SHOWN ? (
                 <button type="button" className="today-link mt-3 inline-block" aria-expanded={allOwnTasks} onClick={() => setAllOwnTasks((open) => !open)}>
                   {allOwnTasks ? "Show fewer" : `Show all ${ownTasks.length}`}
                 </button>
               ) : null}
             </ShelfSection>
           ) : null}
+          <PlaceProposals nodeId={folderId} />
+          <PlaceWorks level={3} artifactIds={new Set(work.flatMap((node) => node.sourceId ?? []))} />
           <ShelfSection foldKey="class:work" id="class-work" level={3} title="Your artifacts" count={work.length}>
             {work.length || folders.length ? (
               <>
@@ -237,10 +227,10 @@ export function ClassShelf({
                   </div>
                 ) : null}
                 {/* Inside the class every card is the class's, so each keeps its kind's colour. */}
-                <ShelfNotes items={shownWork} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onMoveInto={moveInto} />
-                {workItems.length > WORK_SHOWN ? (
+                <ShelfNotes nodes={shownWork} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onGather={gather} />
+                {work.length > WORK_SHOWN ? (
                   <button type="button" className="today-link mt-3 inline-block" aria-expanded={allWork} onClick={() => setAllWork((open) => !open)}>
-                    {allWork ? "Show fewer" : children.status === "Exhausted" ? `Show all ${workItems.length}` : "Show all"}
+                    {allWork ? "Show fewer" : children.status === "Exhausted" ? `Show all ${work.length}` : "Show all"}
                   </button>
                 ) : null}
                 {allWork ? <div ref={loadRest} aria-hidden /> : null}

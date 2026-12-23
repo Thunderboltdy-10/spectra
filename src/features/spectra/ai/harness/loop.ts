@@ -30,6 +30,7 @@ import {
   type ShownWidget,
   type WidgetOutput,
 } from "./types";
+import { answersLine, partsOf, SKIP_QUESTION } from "../../../../../shared/questions";
 
 /*
  * One model <-> tools loop.
@@ -62,6 +63,8 @@ const LATE_ANSWER_MS = 6 * 60 * 60 * 1000;
 /** The answer in the words shown afterwards. */
 export function answeredLabel(pending: PendingInput | null | undefined, answer: InputAnswer) {
   if (answer.kind === "approval") return answer.allowed ? (answer.alwaysAllow ? "Allowed, and always allowed from now on" : "Allowed") : "Not allowed";
+  if (answer.text === SKIP_QUESTION) return "Skipped";
+  if (answer.parts?.length && pending) return answersLine(partsOf(pending), answer.parts);
   const chosen = answer.choiceLabel || pending?.options?.find((option) => option.key === answer.choiceKey)?.label;
   const note = answer.text?.trim();
   if (chosen && note) return `${chosen}. ${note}`;
@@ -693,7 +696,7 @@ export async function runHarnessLoop(
         state.messages.push(toolMessage(call, outcome));
         state.answers = [
           ...(state.answers ?? []).filter((entry) => entry.toolCallId !== call.id),
-          { toolCallId: call.id, kind: open.kind, question: open.question, label: answeredLabel(open, pendingAnswer), textAt: state.text.length },
+          { toolCallId: call.id, kind: open.kind, question: open.question, label: answeredLabel(open, pendingAnswer), textAt: state.text.length, ...(open.kind === "question" ? { parts: partsOf(open), ...(pendingAnswer.kind === "question" && pendingAnswer.parts ? { said: pendingAnswer.parts } : {}) } : {}) },
         ].slice(-MAX_ANSWERS);
         state.pendingCalls.shift();
         state.pending = undefined;

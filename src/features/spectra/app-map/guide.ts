@@ -1,4 +1,4 @@
-import type { AppHelp, AppHint, AppIntro, PageManifest } from "./types";
+import type { AppHelp, AppHint, AppIntro, AppTip, PageManifest } from "./types";
 
 /*
  * How each page explains itself (08, "Every page explains itself"): the intro
@@ -10,6 +10,14 @@ import type { AppHelp, AppHint, AppIntro, PageManifest } from "./types";
  * "connections"). `show` names actions the page places: Show me performs them.
  * Hints follow 08's table order; at most eight in the whole app.
  */
+
+/** What appears only once something is open or picked, in the order it matters. */
+export const TIPS: readonly AppTip[] = [
+  { id: "tip.beside", at: ".pane-row--side .pane-tab:has([aria-selected='true'])", text: "Want more room? Drag this tab to the top row, or press full screen." },
+  { id: "tip.tray", at: ".tray", text: "What you pick stays here while you look around." },
+  { id: "tip.work", at: ".work-tab-slot", text: "Everything for this work is up here. Press one to open it." },
+  { id: "tip.continue", at: ".unit-card .unit-card-foot button", text: "Goes back to where you stopped." },
+];
 
 type Guide = { intro?: AppIntro; help?: readonly AppHelp[]; hints?: readonly AppHint[] };
 
@@ -32,11 +40,14 @@ export const GUIDES: Readonly<Record<string, Guide>> = {
   },
   library: {
     intro: {
-      picture: "sync",
-      lines: ["Everything you make or bring in lives here, in folders and classes.", "Add brings in files you already have. Sync keeps them linked to where they came from."],
+      picture: "library",
+      key: "library.kinds",
+      kinds: true,
+      lines: ["Three things keep your Library in order."],
       show: ["work.create", "library.import"],
     },
     help: [
+      { question: "Can one thing be in a folder and in a work?", answer: "Yes. It stays in its folder, and the work points to it. Removing a work never deletes what is in it." },
       { question: "What is the difference between Sync and Copy?", answer: "Sync keeps the file linked: changes go both ways. Copy makes a separate copy in Spectra that you change on its own.", show: ["library.import"] },
       { question: "How do I make something new?", answer: "New makes a document, flashcards, a quiz, slides and more, in the folder you are in.", show: ["work.create"] },
       { question: "Where do deleted things go?", answer: "To the Trash, for 30 days. Open it from the views at the top of the Library." },

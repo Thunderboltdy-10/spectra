@@ -118,7 +118,7 @@ export function AgentStarters({ busy, onStart }: { busy: boolean; onStart: (star
         Make your first agent
       </h2>
       <p className="mt-2 max-w-2xl text-ui leading-6 text-[var(--text-secondary)]">
-        An agent is a helper with one job, set up once and there whenever you ask. Start from one of these and change anything, or start blank with New agent.
+        An agent is a helper with one job, set up once and there whenever you ask. Start from one of these and change anything, or start blank with Make an agent.
       </p>
       {subjects.length ? (
         <>

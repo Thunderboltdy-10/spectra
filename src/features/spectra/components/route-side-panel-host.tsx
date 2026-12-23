@@ -1,6 +1,6 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { ArtifactStudio } from "./artifact-studio-part";
 import { usePathname } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +15,7 @@ import {
   type SpectraArtifact,
 } from "../data/api";
 import { createApplicationCommandDispatcher } from "../commands/application-dispatcher";
+import { fullInWork } from "../work-units/open-work";
 import { spectraBus, type SpectraCommands, type SpectraCommandOutcome } from "../events";
 import { requestViewportAction } from "../viewport-readiness";
 import { useSpectraPreferences } from "../settings/preference-store";
@@ -24,9 +25,10 @@ import {
   writeSharedWorkbenchSession,
 } from "../workbench";
 import { usePanes } from "../panes/pane-store";
-import { artifactSeed, setSideHostReady, threadSeed } from "../panes/pane-drop";
-import { SideTabRow, SidePagePanel } from "../panes/side-tab-row";
-import { IconButton } from "@/components/ui/icon-button";
+import { artifactSeed, closePaneTab, leaveBeside, setSideHostReady, threadSeed } from "../panes/pane-drop";
+import { frontBeside, tabsBeside } from "../panes/pane-model";
+import { BesideRail } from "../panes/beside-rail";
+import { SidePagePanel, SideToggle, SideTabRow } from "../panes/side-tab-row";
 import { presentArtifact } from "../artifacts/presentation";
 import { launchFrom, useLifeLanding } from "../life/use-life";
 import { threadName } from "../threads/threads-model";
@@ -36,7 +38,6 @@ import { rememberFullViewOrigin, requestFullView } from "./full-view-origin";
 import { createLatestStudioLoad } from "./latest-studio-load";
 import { expectLanding } from "../anchors/open-anchor";
 import {
-  StudioSplitPlaceholder,
   useArtifactStudioState,
 } from "./artifact-studio-shell";
 import { workspaceHref } from "../pages/shell-location";
@@ -69,11 +70,6 @@ const ROUTE_SIDE_PANEL_PREFIXES = [
  */
 const THREAD_SIDE_PREFIXES = ["/library", "/workspace"];
 
-const ArtifactStudio = dynamic(
-  () => import("./artifact-studio").then((module) => module.ArtifactStudio),
-  { loading: () => <StudioSplitPlaceholder /> },
-);
-
 type ConversationTarget = string | SpectraCommands["run.openConversation"];
 
 export function RouteSidePanelHost() {
@@ -89,16 +85,16 @@ export function RouteSidePanelHost() {
   const liveExchange = useIslandEngine()?.engine.liveExchange ?? null;
   const [work, setWork] = useState<SpectraArtifact | null>(null);
   /* Side's tabs (01, "Panes and tabs") are kept with Main's, per device: the
-     one in front shows, the others stay mounted so a thread keeps its scroll
-     and its draft. One artifact at a time sits beside; the next replaces it. */
-  const sideTabs = usePanes((state) => state.side);
+     one in front shows, and threads stay mounted so each keeps its scroll and its
+     draft. An artifact is loaded as its tab comes forward. */
+  const allTabs = usePanes((state) => state.side);
   const sideActive = usePanes((state) => state.sideActive);
-  const activeTab = sideTabs.find((tab) => tab.id === sideActive) ?? null;
+  const ownPage = usePanes((state) => state.page);
+  const sideTabs = useMemo(() => tabsBeside(allTabs, ownPage), [allTabs, ownPage]);
+  const activeTab = frontBeside({ side: allTabs, sideActive }, ownPage);
   const threadTabs = useMemo(() => sideTabs.filter((tab) => tab.kind === "thread"), [sideTabs]);
   const pageTabs = useMemo(() => sideTabs.filter((tab) => tab.kind === "page"), [sideTabs]);
-  const thread = activeTab?.kind === "thread" ? activeTab : (threadTabs.at(-1) ?? null);
-  /** Works under the one open, each opened from inside the one before it. */
-  const covered = useRef<string[]>([]);
+  const thread = activeTab?.kind === "thread" ? activeTab : null;
   // How wide the work and the thread sit beside the page is kept across pages and reloads.
   const [workWidth, setWorkWidth] = useKeptWidth("work", 620);
   const [threadWidth, setThreadWidth] = useKeptWidth("thread", 480);
@@ -131,9 +127,9 @@ export function RouteSidePanelHost() {
         return;
       }
       setWork(result.artifact);
-      const panes = usePanes.getState();
-      for (const tab of panes.side) if (tab.kind === "artifact" && tab.ref !== result.artifact._id) panes.close("side", tab.id);
+      const { sideTucked, tuckSide } = usePanes.getState();
       usePanes.getState().open("side", artifactSeed(result.artifact._id, result.artifact.title, presentArtifact(result.artifact).glyph));
+      if (restoring && sideTucked) tuckSide(true);
       openSplit(result.artifact);
     },
     [openSplit, router, workLoad],
@@ -196,9 +192,11 @@ export function RouteSidePanelHost() {
     if (!eligible || !hydrated) return;
     setSideHostReady(true);
     const carried = carriedSplitWorkId();
-    const kept = usePanes.getState().side.find((tab) => tab.kind === "artifact")?.ref;
-    const next = carried ?? kept;
-    if (next) void loadWork(next, undefined, true);
+    const panes = usePanes.getState();
+    // The one in front beside another page may not be one of this page's: the last of its own is, then.
+    const kept = frontBeside(panes) ?? tabsBeside(panes.side).at(-1);
+    if (carried || kept?.kind === "artifact") void loadWork(carried ?? kept!.ref, undefined, true);
+    else if (kept) panes.activate("side", kept.id);
     return () => {
       setSideHostReady(false);
       workLoad.cancel();
@@ -209,12 +207,11 @@ export function RouteSidePanelHost() {
   // Its tab closed from the row (or moved to Main): the artifact leaves the Side.
   const workTabOpen = sideTabs.some((tab) => tab.kind === "artifact" && tab.ref === work?._id);
   useEffect(() => {
-    if (!work || workTabOpen) return;
+    if (!work || workTabOpen || activeTab?.kind === "artifact") return;
     workLoad.cancel();
-    covered.current = [];
     closeStudio();
     setWork(null);
-  }, [closeStudio, work, workLoad, workTabOpen]);
+  }, [activeTab?.kind, closeStudio, work, workLoad, workTabOpen]);
 
   const sideSession = useMemo(
     () => ({
@@ -300,23 +297,18 @@ export function RouteSidePanelHost() {
         fullscreen(command.workId);
         return;
       }
-      const shown = studio.activeArtifactId;
-      covered.current = command.from && shown && shown !== command.workId ? [...covered.current, shown] : [];
       void loadWork(command.workId);
     });
-    const removeThread = spectraBus.handle(
-      "run.openConversation",
-      (command) => loadThread(command),
-    );
+    const removeThread = spectraBus.handle("run.openConversation", loadThread);
     return () => {
       removeWork();
       removeThread();
     };
-  }, [eligible, fullscreen, loadThread, loadWork, studio.activeArtifactId]);
+  }, [eligible, fullscreen, loadThread, loadWork]);
 
   // The island rests as the reply bar of the thread open here.
-  const showsWork = Boolean(work) && (activeTab?.kind === "artifact" || !activeTab);
-  const showsThread = threadsOnly ? Boolean(thread) : activeTab?.kind === "thread";
+  const showsWork = Boolean(work) && activeTab?.kind === "artifact";
+  const showsThread = Boolean(thread);
   const showsPage = activeTab?.kind === "page" ? activeTab : null;
   const sideThreadId = (eligible || threadsOnly) && !tucked && showsThread ? thread?.ref ?? null : null;
   const sideThreadTitle = thread?.title ?? "";
@@ -349,21 +341,14 @@ export function RouteSidePanelHost() {
 
   function closeWork() {
     workLoad.cancel();
-    const back = covered.current.pop();
-    if (back) {
-      void loadWork(back);
-      return;
-    }
+    if (work && leaveBeside(work._id)?.kind === "artifact") return;
     closeStudio();
     setWork(null);
-    const panes = usePanes.getState();
-    const tab = panes.side.find((entry) => entry.kind === "artifact");
-    if (tab) panes.close("side", tab.id);
   }
 
   function closeThread(id: string) {
     threadLoad.cancel();
-    usePanes.getState().close("side", id);
+    closePaneTab("side", id);
   }
 
   // A thread opened here grows out of the card or row it was opened from (a work's studio lands itself).
@@ -371,39 +356,24 @@ export function RouteSidePanelHost() {
   const threadSlot = useRef<HTMLDivElement>(null);
   useLifeLanding(threadSlot, thread?.ref);
 
-  if (threadsOnly ? !threadTabs.length : !eligible || (!work && !threadTabs.length && !pageTabs.length)) return null;
+  if (!(eligible || threadsOnly) || !sideTabs.length) return null;
+  /** In the Library the artifact beside is the Library's own to draw; this draws the thread. */
+  const away = tucked || !(showsThread || showsPage || showsWork);
   return (
     <>
-    {tucked && threadTabs.length ? (
-      /* Put away, the Side waits in the page's top corner, where its own button stood. */
-      <IconButton
-        icon="sidePanel"
-        label="Show the threads beside"
-        size="compact"
-        tooltipSide="bottom"
-        className="pane-side-reopen"
-        onClick={() => {
-          const panes = usePanes.getState();
-          panes.tuckSide(false);
-          const front = thread ?? threadTabs.at(-1);
-          if (!front) return;
-          panes.activate("side", front.id);
-          // The island comes up to reply to it, without changing how it rests.
-          spectraBus.emit("island.compose", { thread: { threadId: front.ref, title: front.title } });
-        }}
-      />
-    ) : null}
+    <SideToggle />
     <div
-      ref={tucked ? undefined : measureSide}
-      data-pane="side"
-      data-pane-drop="side"
-      hidden={tucked}
+      ref={away ? undefined : measureSide}
+      data-pane={away ? undefined : "side"}
+      data-pane-drop={away ? undefined : "side"}
+      hidden={away}
       className="pane-side spectra-wave-y relative z-chrome flex h-full max-w-[calc(100vw-76px)] shrink-0 flex-col [&[hidden]]:hidden"
     >
-      <SideTabRow showing={threadsOnly ? true : undefined} />
+      {away ? null : <SideTabRow />}
       <div className="flex min-h-0 flex-1">
       {!threadsOnly && studio.mode === "split" && studio.activeArtifact ? (
         <div ref={workSlot} data-side-slot="work" hidden={!showsWork} className="flex h-full min-w-0 max-w-full shrink-0 [&[hidden]]:hidden">
+        <BesideRail value={BARE_RAIL}>
         <ArtifactStudio
           mode="split"
           artifact={studio.activeArtifact}
@@ -417,6 +387,7 @@ export function RouteSidePanelHost() {
           onExpand={() => {
             // The Side panel grows into the full view.
             launchFrom(workSlot.current);
+            if (fullInWork(studio.activeArtifact!._id)) return;
             fullscreen(studio.activeArtifact!._id);
           }}
           onActivateTab={activateTab}
@@ -425,6 +396,7 @@ export function RouteSidePanelHost() {
           onOpenThread={(next) => void loadThread(next.id)}
           executeApplicationCommand={applicationCommandDispatcher}
         />
+        </BesideRail>
         </div>
       ) : null}
       {threadTabs.map((tab) => {
@@ -459,6 +431,9 @@ export function RouteSidePanelHost() {
     </>
   );
 }
+
+/** The row is drawn over the whole Side here, not by the panel. */
+const BARE_RAIL = { row: null };
 
 const SIDE_WIDTH_KEY = "spectra.side.width";
 

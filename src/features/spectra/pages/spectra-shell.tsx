@@ -1,7 +1,6 @@
 "use client";
 
 import { pageShownAgain } from "@/components/layout/scroll-memory";
-import { cn } from "@/lib/utils";
 import { distinctHubTabs, hubTabsWithoutWorkspace, stackWithoutTab, workSetLabel, type WorkspaceHubTab } from "./hub-tabs";
 import { EditorSkeleton } from "../components/editor-skeleton";
 import { fullViewRequested, takeFullViewRequest } from "../components/full-view-origin";
@@ -20,8 +19,9 @@ import {
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
-import dynamic from "next/dynamic";
-import { useMutation, useQuery } from "convex/react";
+import { whenSettled } from "../shell/ready-part";
+import { ArtifactStudio, prepareStudio } from "../components/artifact-studio-part";
+import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { toast } from "@/components/ui/toast";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -48,14 +48,28 @@ import { useShellArtifactOpen } from "../components/use-shell-artifact-open";
 import { useShellArtifactContent } from "../components/use-shell-artifact-content";
 import { mergeShellArtifactContent } from "../components/shell-artifact-content";
 import { createShellArtifactAccess } from "../components/shell-artifact-access";
-import { SelectionActionBar } from "../components/context-controls";
 import { InvitationStrip } from "../components/invitation-strip";
 import { WorkbenchInspectorTabs } from "../components/workbench-inspector-tabs";
 import { RunDetailPanel } from "../components/run-detail-panel";
 import { usePanes } from "../panes/pane-store";
-import { threadSeed } from "../panes/pane-drop";
+import { reportLibrarySets, setAnswered, tilesMade, useLibrarySets, type SetWork } from "../panes/library-sets";
+import { useTilesReady } from "../components/use-tiles-ready";
+import { KeepAsWork } from "../work-units/keep-as-work";
+import { setAside, showOverview, useOpenWork, workInFront, workOpened, type OpenHow } from "../work-units/open-work";
+import { layoutOnScreen, layTilesOut, restoreSide, useKeepArrangement } from "../work-units/use-arrangement";
+import { useWorkUnitActions } from "../work-units/use-work-units";
+import { WorkFrame } from "../work-units/work-page";
+import { PlaceNav } from "../components/place-nav";
+import { fullInWork, openFromWork } from "../work-units/open-work";
+import { resumeOf } from "../work-units/work-unit-model";
+import { revealPlace } from "../work/place";
+import { forgetBeside, leaveBeside, leaveSide, threadSeed } from "../panes/pane-drop";
+import { frontBeside } from "../panes/pane-model";
+import { BesideRail } from "../panes/beside-rail";
+import { SideTabRow } from "../panes/side-tab-row";
+import { useWorkBeside } from "../panes/use-work-beside";
 import { ChatBrowserPanel } from "../components/chat-browser-panel";
-import { LibraryHeader, WorkspaceHeader } from "./library-header";
+import { PlaceEntries, PlaceLinks, WorkspaceEntries, WorkspacePeople } from "./library-place";
 import { useProvideIslandEngine } from "../island/engine";
 import { createApplicationCommandDispatcher } from "../commands/application-dispatcher";
 import { applyPreferencePatch } from "../settings/schema";
@@ -81,7 +95,11 @@ import {
   WorkspaceEditDialog,
 } from "../components/shell-dialogs";
 import { LibraryOrganizer } from "../organization/library-organizer";
+import { LibrarySideElsewhere, LibrarySideFrame } from "../organization/library-side";
+import { askLibraryView } from "../organization/library-side-store";
+import type { OrganizerLocation } from "../organization/organizer-rail";
 import { WORKSPACE_INKS, workspaceInk } from "../organization/node-identity";
+import { isWorkspaceMotif, type WorkspaceMotifKey } from "../../../../shared/workspace-motifs";
 import { WorkspaceComposer, type WorkspaceDraft } from "../organization/workspace-composer";
 import { LibraryShelfSkeleton } from "../organization/library-shelf-skeleton";
 import { LoadingRows } from "@/components/ui/page-state";
@@ -190,6 +208,9 @@ type Selection =
  * `nodeId` is a folder within it (null is the top), so walking into folders
  * can be walked back out of; one without leaves the folder where it is.
  */
+/** The tabs of what is open beside, on top of its panel. */
+const SECOND_ROW = { row: <SideTabRow /> };
+
 type ShellNavEntry = {
   kind: "hub" | "artifact-split" | "artifact-tab";
   hubTabId: string | null;
@@ -236,11 +257,6 @@ function aiEditedExpiresAt(
     return artifact.updatedAt + AI_EDITED_FLASH_FALLBACK_MS;
   return undefined;
 }
-
-const ArtifactStudio = dynamic(
-  () => import("../components/artifact-studio").then((module) => module.ArtifactStudio),
-  { loading: () => <StudioSplitPlaceholder /> },
-);
 
 function expireLiveAiChrome<T extends SpectraArtifact>(
   artifact: T,
@@ -442,20 +458,15 @@ function workspaceHubTab(
  * The Library on its way, laid out as it will stand: its command bar, then the
  * shelf at its top or rows inside a folder, so the ghosts hand over in place.
  */
-function WorkspaceContentSkeleton({ shelf }: { shelf: boolean }) {
+function WorkspaceContentSkeleton({ shelf, lead }: { shelf: boolean; lead: ReactNode }) {
   return (
     <>
-      <div aria-hidden className="flex h-[52px] shrink-0 items-center gap-3 border-b border-[var(--border-default)] px-5">
-        <div data-life-ghost className="h-8 w-[240px] animate-pulse rounded-control bg-[var(--bg-secondary)]" />
-        <div data-life-ghost className="ml-auto h-8 w-[min(560px,50%)] animate-pulse rounded-control bg-[var(--bg-secondary)]" />
-      </div>
-      {shelf ? (
-        <section className="min-w-0 flex-1 overflow-hidden px-8 pt-6">
-          <LibraryShelfSkeleton />
-        </section>
-      ) : (
-        <LoadingRows count={8} label="Opening the Library" className="px-3 pt-2" />
-      )}
+      <header className="surface-bar library-bar">
+        <div className="surface-bar-where">{lead}</div>
+      </header>
+      <section className="library-cards min-w-0 flex-1 overflow-hidden">
+        {shelf ? <LibraryShelfSkeleton /> : <LoadingRows count={8} label="Opening the Library" />}
+      </section>
     </>
   );
 }
@@ -662,23 +673,6 @@ function Inspector({
   }
 
   return null;
-}
-
-function WorkspaceHeaderSkeleton() {
-  return (
-    <div
-      className="border-b border-[var(--border-default)] px-5 pb-4 pt-4"
-      aria-label="Loading workspace overview"
-    >
-      <div data-life-ghost className="flex items-start gap-4">
-        <div data-life-ghost-bar className="size-14 animate-pulse rounded-card bg-[var(--bg-secondary)]" />
-        <div className="min-w-0 flex-1 pt-1">
-          <div data-life-ghost-bar className="h-7 w-52 max-w-full animate-pulse rounded-control bg-[var(--bg-secondary)]" />
-          <div data-life-ghost-bar className="mt-3 h-4 w-80 max-w-full animate-pulse rounded-control bg-[var(--bg-secondary)]" />
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function OverviewLoadFailure({
@@ -901,6 +895,7 @@ export function SpectraShell({
   const requestedThreadId = searchParams.get("threadId") ?? undefined;
   const requestedHome = searchParams.get("home") === "1";
   const openObjects = useSpectraContextStore((state) => state.openObjects);
+  useEffect(() => whenSettled(() => void prepareStudio()), []);
   const [artifactAccess] = useState(createShellArtifactAccess);
   const {
     pending: pendingArtifactOpen,
@@ -933,10 +928,10 @@ export function SpectraShell({
     useState<string | null>(null);
   /** The name typed in the Library's composer before it went on to the workspace composer. */
   const [workspaceCreateTitle, setWorkspaceCreateTitle] = useState("");
-  const [workspaceEditOpen, setWorkspaceEditOpen] = useState(false);
+  const [workspaceEditId, setWorkspaceEditId] = useState<string | null>(null);
   const [workspaceEditTitle, setWorkspaceEditTitle] = useState("");
   const [workspaceEditDescription, setWorkspaceEditDescription] = useState("");
-  const [workspaceEditIcon, setWorkspaceEditIcon] = useState("Sparkles");
+  const [workspaceEditMotif, setWorkspaceEditMotif] = useState<WorkspaceMotifKey | null>(null);
   const [workspaceEditColor, setWorkspaceEditColor] = useState<string>(WORKSPACE_INKS[0][0]);
   const [workspaceEditClass, setWorkspaceEditClass] = useState(false);
   const [hubTabs, setHubTabs] = useState<WorkspaceHubTab[]>(() => [
@@ -964,6 +959,8 @@ export function SpectraShell({
   const poppedRef = useRef(false);
   /** The deep-linked work this shell has already acted on, opened or reported. */
   const openedDeepLinkRef = useRef<string | null>(null);
+  // Leaving the page stops an open on its way, so coming back to it asks again.
+  useEffect(() => () => void (openedDeepLinkRef.current = null), []);
   const previousRequestedArtifactIdRef = useRef<string | undefined>(
     requestedArtifactId,
   );
@@ -1174,11 +1171,9 @@ export function SpectraShell({
     )?.id ?? null;
   /* The thread beside is the Side's, as on every page (the same row of tabs,
      kept across pages): the one in front, unless the Side is put away. */
-  const sideThreadTab = usePanes((state) => {
-    if (state.sideTucked) return null;
-    const threads = state.side.filter((tab) => tab.kind === "thread");
-    return threads.find((tab) => tab.id === state.sideActive) ?? threads.at(-1) ?? null;
-  });
+  const sideTucked = usePanes((state) => state.sideTucked);
+  const sideFront = usePanes((state) => frontBeside(state, state.page));
+  const sideThreadTab = !sideTucked && sideFront?.kind === "thread" ? sideFront : null;
   const liveThread = useMemo(
     () => (sideThreadTab ? { id: sideThreadTab.ref, title: sideThreadTab.title } : null),
     [sideThreadTab],
@@ -1684,7 +1679,11 @@ export function SpectraShell({
   // A work being made takes the panel's place before it opens there.
   const creatingType = usePendingCreation();
   const creatingBeside = creatingType !== null && !studio.isOpen;
-  const studioBeside = creatingBeside || (studio.mode === "split" && Boolean(studio.activeArtifact));
+  // One thing beside at a time: the artifact, unless a thread's tab is in front of it or the Side is put away.
+  const workBeside = studio.mode === "split" ? studio.activeArtifact : null;
+  const workShown = Boolean(workBeside) && !sideTucked && sideFront?.kind !== "thread";
+  const studioBeside = creatingBeside || workShown;
+  useWorkBeside(studio.mode === "tab" ? "library:full" : "library", workBeside, dropBeside);
   const workbenchPanes = useMemo<WorkbenchPaneSpec[]>(() => {
     const panes: WorkbenchPaneSpec[] = [];
     if (studioBeside)
@@ -2013,8 +2012,8 @@ export function SpectraShell({
         setChatBrowserOpen(false);
         panes.open("side", threadSeed(thread.id, thread.title));
       } else {
-        const front = panes.side.find((tab) => tab.id === panes.sideActive && tab.kind === "thread");
-        if (front) panes.close("side", front.id);
+        const front = frontBeside(panes, panes.page);
+        if (front?.kind === "thread") leaveSide(front.id);
       }
     },
     [],
@@ -2027,9 +2026,8 @@ export function SpectraShell({
       }),
     [allArtifacts, tileArtifactIds],
   );
-  const workspaceRuns = selectedWorkspaceId
-    ? runs.filter((run) => run.workspaceId === selectedWorkspaceId)
-    : runs;
+  // Tiles are laid out once they have all arrived: laid out one by one, they would lose the places they were left in.
+  const tilesReady = useTilesReady(activeHubTabId, tileArtifactIds.length, tiledArtifacts.length);
   const workspaces = useMemo(
     () =>
       sortSpectraWorkspaces(
@@ -2043,12 +2041,7 @@ export function SpectraShell({
   const {
     composerThread,
     setComposerThread,
-    selectedContextIds,
-    selectedObjectKeys,
-    selectionCount,
     open: openPointers,
-    setSelectedContextIds,
-    clearDraftSelection,
     setVisibleObjects,
     setActiveWorkspaceContext,
   } = useSpectraContext(allArtifacts, workspaces);
@@ -2565,11 +2558,10 @@ export function SpectraShell({
     [artifactAccess, setHydratedArtifacts, setOverview],
   );
   /* Work that is open is on screen, not the subject: a new conversation is
-     only tied to it when it was picked, or this conversation already is. */
+     only tied to it when this conversation already is. */
   const runArtifact =
     commandFocusArtifact &&
-    (composerThread?.artifactId === commandFocusArtifact._id ||
-      selectedContextIds.has(commandFocusArtifact._id))
+    composerThread?.artifactId === commandFocusArtifact._id
       ? commandFocusArtifact
       : undefined;
   /* With nothing open, the place is the focus: "what's here" means this folder. */
@@ -2730,9 +2722,8 @@ export function SpectraShell({
       // Overview cache is not the membership test. Embeds, follow, and
       // calendar can name work that is not in the loaded snapshot yet; a
       // silent miss leaves Open source looking wired and doing nothing.
-      // Nothing open is taken off the screen for something else: the new one gets a tab.
-      const covers = Boolean(studio.activeArtifactId && studio.activeArtifactId !== artifactId);
-      openArtifactById(artifactId, surface === "full" || covers || studio.mode === "tab" ? "tab" : "split");
+      // Beside the page each has a tab in the second row; over a full page it gets one in the main row.
+      openArtifactById(artifactId, surface === "full" || studio.mode === "tab" ? "tab" : "split");
     }
     // The app shell's navigator handles navigation.show on every page; the
     // workbench shows the library and workspaces in its own hub.
@@ -2785,7 +2776,7 @@ export function SpectraShell({
     };
     const navigateWorkspaceHome = () => goToHomeHub();
     const showLibraryTab = () => {
-      if (workSetIsolated) {
+      if (workSetIsolated || activeWorkSetTab) {
         // Over works side by side, it is the Library's own page that comes back.
         const page = [...hubTabs].reverse().find((tab) => !tab.workSet);
         if (page) activateHubTab(page.id);
@@ -2832,8 +2823,13 @@ export function SpectraShell({
     const removeShare = spectraBus.handle("surface.share", shareFromShell);
     const removeRunDetails = spectraBus.on("run.openDetails", ({ runId, title }) => void openRunPanel(runId, title));
     const removeTileBeside = spectraBus.on("work.tileBeside", tileBeside);
+    const removeCloseTab = spectraBus.handle("work.closeTab", ({ workId }) => {
+      if (!studio.tabs.some((tab) => tab.artifactId === workId)) return false;
+      closeArtifactTab(workId);
+    });
     return () => {
       removeTileBeside();
+      removeCloseTab();
       removeRunDetails();
       removeOpenArtifact();
       removeOpenConversation();
@@ -2860,21 +2856,10 @@ export function SpectraShell({
     }
   }
 
-  // What each picked work is, for work the loaded overview does not hold (picked from the shelf's full tree).
+  // What each work put side by side is, for work the loaded overview does not hold (picked from the shelf's full tree).
+  /** The artifact open full that the next one takes the place of. */
+  const replacedTabRef = useRef<string | null>(null);
   const pickedWorkRef = useRef(new Map<string, { title: string; type?: string }>());
-  function toggleContextArtifact(artifactId: string, work: { title: string; type?: string }) {
-    pickedWorkRef.current.set(artifactId, work);
-    setMultiSelectMode(true);
-    setSelectedContextIds((current) => {
-      const next = new Set(current);
-      if (next.has(artifactId)) next.delete(artifactId);
-      else if (next.size < 24) next.add(artifactId);
-      else
-        toast.message("You can select up to 24 artifacts at once.");
-      return next;
-    }, new Map([[artifactId, work.title]]));
-  }
-
   /**
    * The organizer names a work by its id, because that is what the
    * tree stores. A work made a moment ago is not in the loaded overview yet, so a
@@ -2900,11 +2885,10 @@ export function SpectraShell({
   /**
    * A link straight to one work: /library/<workId>, or ?artifactId=.
    *
-   * It cannot be judged until the first overview has arrived, because until then
-   * every id is equally absent. Once it has, a link that resolves to nothing has
-   * to say so — otherwise the reader lands on an unchanged surface with no
-   * explanation of why the thing they followed is not in front of them. Fires
-   * once per id, so dismissing the toast does not summon it again.
+   * It opens at once, without waiting for the Library's lists: the artifact is
+   * read by its own id. Inside a workspace the workspace comes first, because
+   * one that is gone clears what is open. A link that resolves to nothing says
+   * so, once per id, so dismissing the toast does not summon it again.
    */
   useEffect(() => {
     /* A native history write is synchronous, while Next's hook snapshot can
@@ -2938,7 +2922,7 @@ export function SpectraShell({
     poppedRef.current = false;
     previousRequestedArtifactIdRef.current = routeArtifactId;
     if (openedDeepLinkRef.current === routeArtifactId) return;
-    if (!overview) return;
+    if (!overview && requestedWorkspaceId) return;
     openedDeepLinkRef.current = routeArtifactId;
     // "Open full" pressed elsewhere arrives here; it opens full on that one
     // press. A work already open full in a tab stays full across a reload.
@@ -2972,48 +2956,73 @@ export function SpectraShell({
     studio.isOpen,
   ]);
 
-  function clearSelection() {
-    clearDraftSelection();
-  }
-
-  // The picked work goes into the island's message as references, and picking ends: the question is the next step.
-  const setWorksShared = useMutation(api.workspaceSharing.setWorksShared);
-  function shareSelection(shared: boolean) {
-    void setWorksShared({ artifactIds: [...selectedContextIds], shared }).then(
-      (result) => {
-        const done = result.changed === 1 ? "1 artifact" : `${result.changed} works`;
-        if (result.changed)
-          toast.success(shared ? `Shared ${done} with their workspace.` : `Made ${done} private.`);
-        else if (!result.skipped) toast.success(shared ? "Already shared." : "Already private.");
-        if (result.skipped)
-          toast.error(`${result.skipped} stayed as they were: only your own artifacts inside a workspace can be shared with it.`);
-      },
-      (error) => toast.error(describeFailure(error, { fallback: "The picked artifacts did not change." }).message),
+  // Where every page's tabs share one row (the top rail), it shows the tiled sets and asks for them here.
+  useEffect(() => {
+    if (!hubTabsRestored) return;
+    reportLibrarySets(
+      hubTabs.flatMap((tab) => (tab.workSet ? [{ id: tab.id, label: tab.label, ...(tab.unit ? { unit: tab.unit } : {}) }] : [])),
+      studio.mode === "tab" ? null : (activeWorkSetTab?.id ?? null),
     );
-  }
+  }, [activeWorkSetTab?.id, hubTabs, hubTabsRestored, studio.mode]);
+  const askedSet = useLibrarySets((state) => state.asked);
+  useEffect(() => {
+    if (!askedSet || !hubTabsRestored) return;
+    const there = hubTabs.some((tab) => tab.id === askedSet.id);
+    // One to show is answered once it is in front (reportLibrarySets).
+    if (askedSet.to === "close" || !there || (activeWorkSetTab?.id === askedSet.id && studio.mode !== "tab")) setAnswered();
+    if (askedSet.to === "close") closeHubTab(askedSet.id);
+    else if (there) activateHubTab(askedSet.id);
+    // The tab functions are render-local; one answer per ask is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedSet, hubTabsRestored]);
 
-  function askAboutSelection() {
-    const references = [...selectedContextIds].flatMap((id) => {
-      const loaded = allArtifacts.find((artifact) => artifact._id === id);
-      const work = loaded ? { title: loaded.title, type: loaded.blueprintKey } : pickedWorkRef.current.get(id);
-      return work ? [{ id, type: work.type ?? "document", title: work.title }] : [];
-    });
-    if (!references.length) return;
-    spectraBus.emit("island.compose", { fresh: true, references });
-    clearSelection();
-    setMultiSelectMode(false);
-  }
+  // Artifacts opened side by side from the tray, on whatever page it was pressed.
+  const askedTiles = useLibrarySets((state) => state.making);
+  useEffect(() => {
+    if (!askedTiles || !hubTabsRestored) return;
+    tilesMade();
+    for (const work of askedTiles) pickedWorkRef.current.set(work.id, { title: work.title, type: work.type });
+    openArtifactsInTiles(askedTiles.map((work) => work.id));
+    // The tab functions are render-local; one answer per ask is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedTiles, hubTabsRestored]);
 
-  function openSelectedArtifactsInTiles() {
-    const selectedIds = [...selectedContextIds]
-      .filter((id) => pickedWorkRef.current.has(id) || allArtifacts.some((artifact) => artifact._id === id))
-      .slice(0, 24);
-    if (selectedIds.length === 0) {
-      toast.message("Select one or more artifacts first.");
-      return;
-    }
-    openArtifactsInTiles(selectedIds);
-  }
+  const convex = useConvex();
+  const workUnits = useWorkUnitActions();
+  // A work asked for, from a card, a menu or the assistant, on whatever page that was.
+  const askedWork = useOpenWork((state) => state.asked);
+  useEffect(() => {
+    if (!askedWork || !hubTabsRestored) return;
+    void openWorkUnit(askedWork.id, askedWork.how);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as above.
+  }, [askedWork, hubTabsRestored]);
+  // The work in front is what Spectra is told is open.
+  /* `?new=document` and its kind are answered by the Library's own page
+     (library-organizer). With a work, a workspace or an artifact in front that
+     page isn't there to answer, so it is brought forward first. */
+  const libraryAsk =
+    surface === "library" && !requestedArtifactId && !requestedWorkspaceId
+      ? (["new", "add", "view", "source", "folder"] as const).find((key) => searchParams.get(key))
+      : undefined;
+  const libraryCovered = Boolean(selectedWorkspaceId) || studio.mode === "tab" || Boolean(activeWorkSetTab) || workSetIsolated;
+  const broughtForwardRef = useRef(false);
+  useEffect(() => {
+    if (!libraryAsk) broughtForwardRef.current = false;
+    if (!libraryAsk || !hubTabsRestored || !libraryCovered || broughtForwardRef.current) return;
+    broughtForwardRef.current = true;
+    const { pathname: at, search } = window.location;
+    goToHomeHub();
+    // Going there tidied the address; what was asked for is still to be done.
+    window.history.replaceState(null, "", `${at}${search}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- goToHomeHub is new every render; one ask is answered once
+  }, [libraryAsk, libraryCovered, hubTabsRestored]);
+  const unitInFront = studio.mode === "tab" ? undefined : activeWorkSetTab?.unit;
+  const unitLabel = activeWorkSetTab?.label;
+  useEffect(() => {
+    workInFront(unitInFront && unitLabel ? { id: unitInFront, title: unitLabel } : null);
+    return () => workInFront(null);
+  }, [unitInFront, unitLabel]);
+  const keepArrangement = useKeepArrangement(unitInFront, tileArtifactIds, composerThread);
 
   /** Works dragged from the Library onto the one open beside it: side by side, snapped to the side they were dropped on. */
   function tileBeside({ besideId, side, works }: { besideId: string; side: SnapSide; works: Array<{ id: string; title: string; type?: string }> }) {
@@ -3023,12 +3032,13 @@ export function SpectraShell({
     const workIds = works.map((work) => work.id).filter((id) => id !== besideId).slice(0, 23);
     if (!workIds.length || !pickedWorkRef.current.has(besideId)) return;
     queueTileSnap(besideId, side, workIds);
-    openArtifactsInTiles([besideId, ...workIds]);
+    // Beside one that is already side by side with others, it joins them.
+    if (tileArtifactIds.includes(besideId)) addTiles(workIds);
+    else openArtifactsInTiles([besideId, ...workIds]);
   }
 
-  function openArtifactsInTiles(ids: string[]) {
-    cancelArtifactOpen();
-    const objects = ids.flatMap((id) => {
+  function tilesFor(ids: string[]) {
+    return ids.flatMap((id) => {
         const artifact = allArtifacts.find((item) => item._id === id);
         const label = artifact?.title ?? pickedWorkRef.current.get(id)?.title;
         return label
@@ -3043,18 +3053,24 @@ export function SpectraShell({
             ]
           : [];
       });
+  }
+
+  function openArtifactsInTiles(ids: string[]) {
+    cancelArtifactOpen();
+    const objects = tilesFor(ids);
     // The studio closes first: closing it closes its work, which would take that work's new tile with it.
     studio.closeStudio();
     setTileObjects(objects);
     openedDeepLinkRef.current = null;
-    replaceWorkspaceLocation(selectedWorkspaceId);
-    setWorkSetIsolated(true);
     // The picked work gets its own tab in the top rail, so the page it was picked on stays where it was.
     const tab: WorkspaceHubTab = { ...workspaceHubTab(workSetLabel(objects.map((object) => object.label))), workSet: objects };
+    // Known before the address moves, so the row over every page shows the set and not the Library behind it.
+    reportLibrarySets([...useLibrarySets.getState().sets, { id: tab.id, label: tab.label }], tab.id);
+    replaceWorkspaceLocation(selectedWorkspaceId);
+    setWorkSetIsolated(true);
     setHubTabs((current) => [...current, tab]);
     setActiveHubTabId(tab.id);
     pushShellNav({ kind: "hub", hubTabId: tab.id });
-    clearSelection();
     setMultiSelectMode(false);
   }
 
@@ -3066,13 +3082,15 @@ export function SpectraShell({
   /** A work set's tab follows the tiles added to it or closed in it, and goes with the last one. */
   function updateWorkSet(objects: SpectraOpenObject[]) {
     if (!activeWorkSetTab) return;
-    if (!objects.length) {
+    if (!objects.length && !activeWorkSetTab.unit) {
       closeHubTab(activeWorkSetTab.id);
       return;
     }
     setHubTabs((current) =>
       current.map((tab) =>
-        tab.id === activeWorkSetTab.id ? { ...tab, label: workSetLabel(objects.map((object) => object.label)), workSet: objects } : tab,
+        tab.id === activeWorkSetTab.id
+          ? { ...tab, ...(tab.unit ? {} : { label: workSetLabel(objects.map((object) => object.label)) }), workSet: objects }
+          : tab,
       ),
     );
   }
@@ -3082,18 +3100,94 @@ export function SpectraShell({
     if (activeWorkSetTab?.workSet) updateWorkSet(activeWorkSetTab.workSet.filter((object) => object.id !== artifactId));
   }
 
-  function addArtifactTile(artifactId: string) {
-    const artifact = allArtifacts.find((item) => item._id === artifactId);
-    if (!artifact) return;
-    const tile = {
-      type: "artifact" as const,
-      id: artifact._id,
-      label: artifact.title,
-      workspaceId: artifact.placements?.[0]?.workspaceId,
-      presentation: "tile" as const,
-    };
-    addTileObject(tile);
-    if (activeWorkSetTab?.workSet && !activeWorkSetTab.workSet.some((object) => object.id === tile.id)) updateWorkSet([...activeWorkSetTab.workSet, tile]);
+  function addTiles(ids: string[]) {
+    const tiles = tilesFor(ids);
+    tiles.forEach(addTileObject);
+    const held = activeWorkSetTab?.workSet;
+    const joining = tiles.filter((tile) => !held?.some((object) => object.id === tile.id));
+    if (held && joining.length) updateWorkSet([...held, ...joining]);
+    // What is laid beside a work's own things is part of it from then on.
+    if (activeWorkSetTab?.unit && joining.length) {
+      showOverview(activeWorkSetTab.unit, false);
+      void workUnits.join({ id: activeWorkSetTab.unit, title: activeWorkSetTab.label }, joining.map((tile) => ({ id: tile.id, title: tile.label })));
+    }
+  }
+
+  /** Puts these on screen in the work's tab, in place of what was there. */
+  function showInWork(unitId: string, works: SetWork[], layout: string | null) {
+    for (const work of works) pickedWorkRef.current.set(work.id, { title: work.title, type: work.type });
+    layTilesOut(layout);
+    const objects = tilesFor(works.map((work) => work.id));
+    setTileObjects(objects);
+    updateWorkSet(objects);
+    showOverview(unitId, false);
+  }
+
+  /** A work's tab pressed: what is open already comes forward; one of a pair goes back to its pair; any other shows alone. */
+  function showWorkArtifact(unitId: string, work: SetWork) {
+    const open = activeWorkSetTab?.workSet ?? [];
+    if (open.some((object) => object.id === work.id)) return showOverview(unitId, false);
+    const aside = useOpenWork.getState().aside[unitId];
+    if (aside?.open.some((held) => held.id === work.id)) {
+      setAside(unitId, null);
+      return showInWork(unitId, aside.open, aside.layout);
+    }
+    if (open.length > 1) setAside(unitId, { open: open.map(({ id, label }) => ({ id, title: label })), layout: layoutOnScreen() });
+    showInWork(unitId, [work], null);
+  }
+
+  function besideInWork(unitId: string, work: SetWork) {
+    const open = activeWorkSetTab?.workSet ?? [];
+    if (open.some((object) => object.id === work.id)) return showOverview(unitId, false);
+    setAside(unitId, null);
+    pickedWorkRef.current.set(work.id, { title: work.title, type: work.type });
+    addTiles([work.id]);
+  }
+
+  /** Opens a work in its tab: as it was left, or on its own page. */
+  async function openWorkUnit(id: string, how: OpenHow) {
+    const unit = await convex.query(api.workUnits.open, { workUnitId: id }).catch(() => null);
+    workOpened();
+    if (!unit) {
+      toast.error("That work isn't here any more.");
+      return;
+    }
+    for (const link of unit.links) pickedWorkRef.current.set(String(link.artifactId), { title: link.title, type: link.type });
+    const there = hubTabs.find((tab) => tab.unit === id);
+    const resume = resumeOf(unit);
+    const full = typeof how === "object" ? how.full : null;
+    const held = there?.workSet ?? [];
+    // What stands in it already stays; else it is laid out as it was left, unless what is asked for wasn't part of that.
+    const asItIs = Boolean(held.length && (!full || held.some((object) => object.id === full)));
+    const asLeft = !full || resume.open.includes(full);
+    const objects = asItIs ? held : tilesFor(asLeft ? resume.open : [full!]);
+    cancelArtifactOpen();
+    studio.closeStudio();
+    openedDeepLinkRef.current = null;
+    if (!asItIs && asLeft) layTilesOut(resume.layout);
+    if (!asItIs || there?.id !== activeHubTabId) setTileObjects(objects);
+    if (objects.length) setWorkSetIsolated(true);
+    showOverview(id, !full || !objects.length);
+    const tab: WorkspaceHubTab = { ...(there ?? workspaceHubTab(unit.title)), label: unit.title, unit: id, workSet: objects };
+    reportLibrarySets([...useLibrarySets.getState().sets.filter((set) => set.id !== tab.id), { id: tab.id, label: tab.label }], tab.id);
+    replaceWorkspaceLocation(selectedWorkspaceId);
+    setHubTabs((current) => (there ? current.map((each) => (each.id === tab.id ? tab : each)) : [...current, tab]));
+    setActiveHubTabId(tab.id);
+    pushShellNav({ kind: "hub", hubTabId: tab.id });
+    setMultiSelectMode(false);
+    if (how === "overview") return;
+    if (!asItIs) restoreSide(resume.side);
+    if (resume.thread && !composerThread) setComposerThread(resume.thread);
+    if (full || !resume.front) return;
+    // Its page, with what comes next beside it.
+    openFromWork(id, resume.front);
+    if (resume.reveal) revealPlace(resume.reveal);
+  }
+
+  /** The title comes along for one this page has not loaded yet. */
+  function addArtifactTile(artifactId: string, title?: string) {
+    if (title && !pickedWorkRef.current.has(artifactId)) pickedWorkRef.current.set(artifactId, { title });
+    addTiles([artifactId]);
   }
 
   function closeTileSet() {
@@ -3167,7 +3261,7 @@ export function SpectraShell({
     // Works side by side cover the page: one opened "beside" them would open
     // out of sight, so it gets a tab of its own and the set keeps its tab.
     const { tilesIsolated, tileArtifactIds: tiled } = useSpectraContextStore.getState();
-    const coveredBySet = tilesIsolated && !tiled.includes(artifact._id) && artifact.blueprintKey !== "thread_reference";
+    const coveredBySet = tilesIsolated && !activeWorkSetTab?.unit && !tiled.includes(artifact._id) && artifact.blueprintKey !== "thread_reference";
     if (mode === "tab" || coveredBySet) openResolvedArtifactTab(artifact, historyMode);
     else openResolvedArtifactPanel(artifact, historyMode, preserveFollow);
   // The pending request carries its own fresh body, never a cached list row.
@@ -3183,6 +3277,11 @@ export function SpectraShell({
     openedDeepLinkRef.current = artifact._id;
     const opened = !studio.tabs.some((tab) => tab.artifactId === artifact._id);
     studio.openTab(artifact);
+    const replaced = replacedTabRef.current;
+    replacedTabRef.current = null;
+    // One with words still to be saved keeps its tab.
+    if (replaced && replaced !== artifact._id && !studio.dirtyIds.has(replaced)) studio.closeTab(replaced);
+    forgetBeside(artifact._id);
     if (historyMode !== "none") pushShellNav({
       kind: "artifact-tab",
       hubTabId: null,
@@ -3205,6 +3304,23 @@ export function SpectraShell({
   }
 
   function closeActiveStudio() {
+    // The tab next to it comes forward; with none, the panel closes.
+    if (studio.activeArtifactId && leaveBeside(studio.activeArtifactId)?.kind === "artifact") return;
+    dropBeside();
+  }
+
+  /** Going somewhere else in the Library leaves what is open beside where it is. */
+  function keepBeside() {
+    const beside = useSpectraContextStore.getState().openObjects.find((row) => row.type === "artifact" && row.presentation === "split")?.id;
+    if (!beside || !studio.focusBeside(beside)) {
+      studio.closeStudio();
+      return undefined;
+    }
+    openedDeepLinkRef.current = beside;
+    return beside;
+  }
+
+  function dropBeside() {
     cancelArtifactOpen();
     openedDeepLinkRef.current = null;
     studio.closeStudio();
@@ -3322,6 +3438,10 @@ export function SpectraShell({
       if (entry.hubTabId && hubTabs.some((tab) => tab.id === entry.hubTabId)) {
         const tab = hubTabs.find((item) => item.id === entry.hubTabId);
         if (!tab) return;
+        if (tab.id !== activeHubTabId) {
+          if (tab.workSet) setTileObjects(tab.workSet);
+          else leaveWorkSet();
+        }
         // A place tab may have walked on since (into a workspace, or back out); the step names where it stood.
         const workspaceId = tab.workSet ? tab.workspaceId : entry.workspaceId;
         if (workspaceId !== tab.workspaceId) retargetHubTab(tab.id, workspaceId);
@@ -3442,13 +3562,13 @@ export function SpectraShell({
   function enterPlace(tabId: string, workspaceId: string | undefined, nodeId?: string | null) {
     leaveWorkSet();
     setActiveHubTabId(tabId);
-    studio.closeStudio();
+    const beside = keepBeside();
     setSelection(null);
     setSelectedWorkspaceId(workspaceId);
     if (workspaceId) void loadWorkspace(workspaceId);
     if (nodeId !== undefined) setCurrentLibraryNodeId(nodeId);
     hubFoldersRef.current.set(tabId, nodeId ?? null);
-    pushShellNav({ kind: "hub", hubTabId: tabId, workspaceId, nodeId: nodeId ?? null });
+    pushShellNav({ kind: beside ? "artifact-split" : "hub", hubTabId: tabId, workspaceId, artifactId: beside, nodeId: nodeId ?? null });
   }
 
   function goToHomeHub() {
@@ -3458,10 +3578,10 @@ export function SpectraShell({
       setHubTabs((current) => [...current, home]);
     leaveWorkSet();
     setActiveHubTabId(home.id);
-    studio.closeStudio();
+    const beside = keepBeside();
     setSelection(null);
     setSelectedWorkspaceId(undefined);
-    pushShellNav({ kind: "hub", hubTabId: home.id });
+    pushShellNav({ kind: beside ? "artifact-split" : "hub", hubTabId: home.id, artifactId: beside });
   }
 
   function activateHubTab(tabId: string) {
@@ -3473,24 +3593,17 @@ export function SpectraShell({
       setWorkSetIsolated(true);
     } else leaveWorkSet();
     setActiveHubTabId(tabId);
-    // Tabs are independent: the work in front keeps its own tab, and this page
-    // comes back with whatever it had open beside it.
-    const beside =
-      studio.mode === "tab"
-        ? (useSpectraContextStore.getState().openObjects.find((row) => row.type === "artifact" && row.presentation === "split")?.id ?? null)
-        : null;
-    if (!beside || !studio.focusBeside(beside)) studio.closeStudio();
+    const beside = keepBeside();
     setSelection(null);
     if (tab.workspaceId) void loadWorkspace(tab.workspaceId);
     else {
       setSelectedWorkspaceId(undefined);
     }
-    if (beside) openedDeepLinkRef.current = beside;
     pushShellNav({
       kind: beside ? "artifact-split" : "hub",
       hubTabId: tabId,
       workspaceId: tab.workspaceId,
-      artifactId: beside ?? undefined,
+      artifactId: beside,
       nodeId: hubFoldersRef.current.get(tabId),
     });
   }
@@ -4041,31 +4154,37 @@ export function SpectraShell({
     }
   }
 
-  function openWorkspaceEdit() {
-    if (!workspaceHeader) return;
-    setWorkspaceEditTitle(workspaceHeader.title);
-    setWorkspaceEditDescription(workspaceHeader.description ?? "");
-    setWorkspaceEditIcon(workspaceHeader.icon ?? "Sparkles");
-    setWorkspaceEditColor(workspaceInk(workspaceHeader.color));
-    setWorkspaceEditClass(workspaceIsClass(workspaceHeader));
-    setWorkspaceEditOpen(true);
+  /** The workspace the edit dialog is about: the open one, or one picked in the Library. */
+  const workspaceById = (id: string | null) =>
+    !id ? null : id === workspaceHeader?._id ? workspaceHeader : (workspaces.find((item) => item._id === id) ?? null);
+  const workspaceEdited = workspaceById(workspaceEditId);
+
+  function openWorkspaceEdit(id: string | null = workspaceHeader?._id ?? null) {
+    const target = workspaceById(id);
+    if (!target) return;
+    setWorkspaceEditTitle(target.title);
+    setWorkspaceEditDescription(target.description ?? "");
+    setWorkspaceEditMotif(isWorkspaceMotif(target.motif) ? target.motif : null);
+    setWorkspaceEditColor(workspaceInk(target.color));
+    setWorkspaceEditClass(workspaceIsClass(target));
+    setWorkspaceEditId(target._id);
   }
 
   async function updateWorkspaceMetadata() {
-    if (!workspaceHeader || !workspaceEditTitle.trim()) return;
-    setBusyKey(`workspace:update:${workspaceHeader._id}`);
+    if (!workspaceEdited || !workspaceEditTitle.trim()) return;
+    setBusyKey(`workspace:update:${workspaceEdited._id}`);
     try {
       await postSpectra({
         action: "updateWorkspace",
-        workspaceId: workspaceHeader._id,
+        workspaceId: workspaceEdited._id,
         title: workspaceEditTitle.trim(),
         description: workspaceEditDescription.trim(),
-        icon: workspaceEditIcon,
+        motif: workspaceEditMotif,
         color: workspaceEditColor,
-        ...(workspaceEditClass !== workspaceIsClass(workspaceHeader) ? { isClass: workspaceEditClass } : {}),
+        ...(workspaceEditClass !== workspaceIsClass(workspaceEdited) ? { isClass: workspaceEditClass } : {}),
       });
-      setWorkspaceEditOpen(false);
-      await loadOverview(workspaceHeader._id, true);
+      setWorkspaceEditId(null);
+      await loadOverview(selectedWorkspaceId ?? undefined, true);
     } catch (error) {
       toast.error(
         describeFailure(error, { fallback: "Could not update workspace." })
@@ -4154,6 +4273,92 @@ export function SpectraShell({
       [islandFocusId, islandFocusTitle, runEngine],
     ),
   );
+
+  const steps = {
+    onBack: navCursor > 0 ? navigateShellBack : undefined,
+    onForward: navCursor >= 0 && navCursor < navStackRef.current.length - 1 ? navigateShellForward : undefined,
+  };
+  /** In the Library's own bar the path starts with home; a work's bar has no path, so home is with these. */
+  const placeNav = <PlaceNav {...steps} />;
+  const workNav = <PlaceNav {...steps} onTop={() => goToLibraryTop()} />;
+  /** Pressed in the side while a work or an artifact fills the page. */
+  const goFromSide = (to: OrganizerLocation, workspaceId?: string) => {
+    if (to.kind === "folder") {
+      if (workspaceId) goToWorkspaceHub(workspaceId, to.nodeId ?? undefined);
+      else goToLibraryTop(to.nodeId ?? undefined);
+      return;
+    }
+    askLibraryView(to);
+    goToLibraryTop();
+  };
+  const openFromSide = (artifactId: string) => {
+    if (studio.mode !== "tab") return openArtifactById(artifactId);
+    if (artifactId === studio.activeArtifactId) return;
+    // Full screen it stays full screen: the next takes the place of the one in front.
+    replacedTabRef.current = studio.activeArtifactId ?? null;
+    openArtifactById(artifactId, "tab");
+  };
+  const placeTools = workspace ? (
+    <WorkspacePeople workspace={workspaceHeader} onShare={() => setWorkspaceShareOpen(true)} />
+  ) : (
+    <PlaceLinks folderId={currentLibraryNodeId} />
+  );
+  const placeEntries = workspace ? (
+    <WorkspaceEntries
+      onOpenThreads={() =>
+        spectraBus.emit("threads.open", {
+          scope: workspaceHeader?._id ? { workspaceId: workspaceHeader._id, title: workspaceHeader.title } : undefined,
+        })
+      }
+      onEdit={() => openWorkspaceEdit()}
+      onExport={() => void exportWorkspaceManifest()}
+      onDelete={() => {
+        setWorkspaceDeleteConfirmation("");
+        setWorkspaceDeleteOpen(true);
+      }}
+    />
+  ) : (
+    <PlaceEntries folderId={currentLibraryNodeId} onOpenThreads={() => spectraBus.emit("threads.open", {})} />
+  );
+  /** The artifact open beside the page, or beside a work. */
+  const besideStudio =
+    workShown && studio.activeArtifact ? (
+      <BesideRail value={SECOND_ROW}>
+      <ArtifactStudio
+        key={studio.activeArtifact._id}
+        mode="split"
+        artifact={studio.activeArtifact}
+        artifacts={allArtifacts}
+        tabs={studio.tabs}
+        dirtyIds={studio.dirtyIds}
+        busy={
+          busyKey ===
+          `artifact:update:${studio.activeArtifact._id}`
+        }
+        panelWidth={paneWidths.studio ?? studioPanelWidth}
+        panelOverlay={paneOverlay.studio ?? false}
+        sourceLabel={workspace?.title ?? surfaceLabel}
+        onPanelWidthChange={(next) =>
+          notePaneIntent("studio", Math.max(0, next - studioPaneRoom))
+        }
+        onPaneRoomChange={setStudioPaneRoom}
+        onClose={closeActiveStudio}
+        onExpand={(artifact) => fullInWork(artifact._id) || openArtifactTab(artifact)}
+        onActivateTab={activateArtifactTab}
+        onCloseTab={closeArtifactTab}
+        onArchive={archiveArtifact}
+        onShare={
+          studio.activeArtifact.ownership !== "shared"
+            ? (artifact) => setArtifactShareTarget(artifact)
+            : undefined
+        }
+        onDirtyChange={studio.setDirty}
+        onOpenThread={setLiveThread}
+        executeApplicationCommand={applicationCommandDispatcher}
+        compact={false}
+      />
+      </BesideRail>
+    ) : null;
 
   return (
     <div className="spectra-wave-y relative flex h-full min-h-0">
@@ -4252,9 +4457,10 @@ export function SpectraShell({
             />
           ) : null}
           <WorkspaceEditDialog
-            open={workspaceEditOpen && !!workspaceHeader}
-            icon={workspaceEditIcon}
-            onIconChange={setWorkspaceEditIcon}
+            open={!!workspaceEdited}
+            motif={workspaceEditMotif}
+            onMotifChange={setWorkspaceEditMotif}
+            seed={workspaceEdited?._id}
             color={workspaceEditColor}
             onColorChange={setWorkspaceEditColor}
             title={workspaceEditTitle}
@@ -4263,8 +4469,8 @@ export function SpectraShell({
             onDescriptionChange={setWorkspaceEditDescription}
             isClass={workspaceEditClass}
             onIsClassChange={setWorkspaceEditClass}
-            busy={busyKey === `workspace:update:${workspaceHeader?._id}`}
-            onCancel={() => setWorkspaceEditOpen(false)}
+            busy={busyKey === `workspace:update:${workspaceEdited?._id}`}
+            onCancel={() => setWorkspaceEditId(null)}
             onSave={() => void updateWorkspaceMetadata()}
           />
           <ArtifactDeleteDialog
@@ -4286,15 +4492,47 @@ export function SpectraShell({
             }}
             onCreate={createWorkspace}
           />
+          <LibrarySideFrame
+            artifactOpen={studioShown}
+            elsewhere={
+              <LibrarySideElsewhere
+                artifactId={studio.mode === "tab" ? studio.activeArtifactId : null}
+                onGo={goFromSide}
+                onOpen={openFromSide}
+              />
+            }
+          >
           <div
             ref={workbenchRowRef}
             data-split-host
             className="relative flex min-h-0 min-w-0 flex-1"
           >
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-              {workSetIsolated && tiledArtifacts.length > 0 && studio.mode !== "tab" ? (
+              {studio.mode !== "tab" && (activeWorkSetTab?.unit || (workSetIsolated && tileArtifactIds.length > 0)) ? (
+                <div data-split-host className="relative flex min-h-0 min-w-0 flex-1">
+                <WorkFrame
+                  unitId={activeWorkSetTab?.unit}
+                  open={tileArtifactIds}
+                  onTitle={(title) => activeWorkSetTab && setHubTabs((current) => current.map((tab) => (tab.id === activeWorkSetTab.id && tab.label !== title ? { ...tab, label: title } : tab)))}
+                  onGone={() => activeWorkSetTab && closeHubTab(activeWorkSetTab.id)}
+                  onShow={(work) => activeWorkSetTab?.unit && showWorkArtifact(activeWorkSetTab.unit, work)}
+                  onBeside={(work) => activeWorkSetTab?.unit && besideInWork(activeWorkSetTab.unit, work)}
+                  onPutAway={closeTileArtifact}
+                  lead={workNav}
+                >
+                {!tilesReady ? <StudioSplitPlaceholder /> : (
                 <ArtifactTileSurface
                   isolated
+                  bar={!activeWorkSetTab?.unit}
+                  onLayout={keepArrangement}
+                  actionSlot={
+                    activeWorkSetTab && !activeWorkSetTab.unit ? (
+                      <KeepAsWork
+                        artifacts={tiledArtifacts.map((artifact) => ({ id: artifact._id, title: artifact.title, type: artifact.blueprintKey }))}
+                        onKept={({ id, title }) => setHubTabs((current) => current.map((tab) => (tab.id === activeWorkSetTab.id ? { ...tab, unit: id, label: title } : tab)))}
+                      />
+                    ) : null
+                  }
                   artifacts={tiledArtifacts}
                   allArtifacts={allArtifacts}
                   dirtyIds={studio.dirtyIds}
@@ -4317,6 +4555,10 @@ export function SpectraShell({
                   onOpenThread={setLiveThread}
                   executeApplicationCommand={applicationCommandDispatcher}
                 />
+                )}
+                </WorkFrame>
+                {besideStudio}
+                </div>
               ) : studio.mode === "tab" && studio.activeArtifact ? (
                 <div className="relative flex min-h-0 min-w-0 flex-1">
                 <ArtifactStudio
@@ -4372,43 +4614,6 @@ export function SpectraShell({
                           }
                         />
                       ) : null}
-                      {/* The Library's own header needs nothing loaded, so only a workspace's waits. */}
-                      {surfaceLoading && (requestedWorkspaceId || surface !== "library") ? (
-                        <WorkspaceHeaderSkeleton />
-                      ) : needsSchool || surfaceFailure ? null : workspace ? (
-                        <WorkspaceHeader
-                          workspace={workspaceHeader}
-                          items={entries.map((entry) => entry.item)}
-                          runs={workspaceRuns}
-                          optimisticActive={Boolean(
-                            runEngine.liveExchange &&
-                            runEngine.liveExchange.status !== "failed" &&
-                            runEngine.liveExchange.status !== "stopped",
-                          )}
-                          optimisticRunId={runEngine.liveExchange?.runId}
-                          onEditWorkspace={openWorkspaceEdit}
-                          onShareWorkspace={() => setWorkspaceShareOpen(true)}
-                          onExportWorkspace={() =>
-                            void exportWorkspaceManifest()
-                          }
-                          onDeleteWorkspace={() => {
-                            setWorkspaceDeleteConfirmation("");
-                            setWorkspaceDeleteOpen(true);
-                          }}
-                          onOpenChats={() =>
-                            spectraBus.emit("threads.open", {
-                              scope: workspaceHeader?._id ? { workspaceId: workspaceHeader._id, title: workspaceHeader.title } : undefined,
-                            })
-                          }
-                        />
-                      ) : (
-                        <LibraryHeader
-                          surface={surface}
-                          folderId={currentLibraryNodeId}
-                          workspaceCount={workspaces.length}
-                          onOpenChats={() => spectraBus.emit("threads.open", {})}
-                        />
-                      )}
                       {needsSchool ? (
                         <NeedsSchoolEmpty />
                       ) : surfaceFailure ? (
@@ -4420,7 +4625,10 @@ export function SpectraShell({
                         />
                       ) : surfaceLoading || !scopeReady ? (
                         <div className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
-                          <WorkspaceContentSkeleton shelf={surface === "library" && !requestedWorkspaceId && !currentLibraryNodeId} />
+                          <WorkspaceContentSkeleton
+                            lead={placeNav}
+                            shelf={surface === "library" && !requestedWorkspaceId && !currentLibraryNodeId}
+                          />
                         </div>
                       ) : (
                         /* One surface. The Library scoped to whatever is open owns
@@ -4439,8 +4647,10 @@ export function SpectraShell({
                             }
                             firstRun={firstRun}
                             initialNodeId={requestedNodeId ?? scopeNodeId}
+                            toolbarLead={placeNav}
+                            placeTools={placeTools}
+                            placeEntries={placeEntries}
                             selectionMode={multiSelectMode}
-                            selectedObjectKeys={selectedObjectKeys}
                             activeWorkId={studio.activeArtifact?._id}
                             busy={Boolean(busyKey?.startsWith("artifact:"))}
                             importing={busyKey === "library:import"}
@@ -4454,7 +4664,6 @@ export function SpectraShell({
                             }}
                             selecting={multiSelectMode}
                             onToggleSelect={() => setMultiSelectMode((value) => !value)}
-                            contextIds={selectedContextIds}
                             onOpenWork={openArtifactById}
                             folderId={currentLibraryNodeId}
                             onLocationChange={(nodeId, from) => {
@@ -4464,6 +4673,7 @@ export function SpectraShell({
                               rememberLibraryFolder(nodeId);
                             }}
                             onOpenWorkspace={goToWorkspaceHub}
+                            onEditWorkspace={(id) => openWorkspaceEdit(id)}
                             onLeaveScope={goToLibraryTop}
                             onOpenThread={(threadId, title) =>
                               setLiveThread({ id: threadId, title })
@@ -4473,11 +4683,6 @@ export function SpectraShell({
                                 (item) => item._id === artifactId,
                               );
                               if (found) setArtifactShareTarget(found);
-                            }}
-                            onToggleContext={toggleContextArtifact}
-                            onSelectWork={(ids, named) => {
-                              setMultiSelectMode(true);
-                              setSelectedContextIds(new Set(ids), named);
                             }}
                           />
                         </div>
@@ -4502,41 +4707,7 @@ export function SpectraShell({
                     {creatingBeside ? (
                       <CreationPanel type={creatingType} width={paneWidths.studio ?? studioPanelWidth} overlay={paneOverlay.studio ?? false} />
                     ) : null}
-                    {studio.mode === "split" && studio.activeArtifact ? (
-                      <ArtifactStudio
-                        key={studio.activeArtifact._id}
-                        mode="split"
-                        artifact={studio.activeArtifact}
-                        artifacts={allArtifacts}
-                        tabs={studio.tabs}
-                        dirtyIds={studio.dirtyIds}
-                        busy={
-                          busyKey ===
-                          `artifact:update:${studio.activeArtifact._id}`
-                        }
-                        panelWidth={paneWidths.studio ?? studioPanelWidth}
-                        panelOverlay={paneOverlay.studio ?? false}
-                        sourceLabel={workspace?.title ?? surfaceLabel}
-                        onPanelWidthChange={(next) =>
-                          notePaneIntent("studio", Math.max(0, next - studioPaneRoom))
-                        }
-                        onPaneRoomChange={setStudioPaneRoom}
-                        onClose={closeActiveStudio}
-                        onExpand={openArtifactTab}
-                        onActivateTab={activateArtifactTab}
-                        onCloseTab={closeArtifactTab}
-                        onArchive={archiveArtifact}
-                        onShare={
-                          studio.activeArtifact.ownership !== "shared"
-                            ? (artifact) => setArtifactShareTarget(artifact)
-                            : undefined
-                        }
-                        onDirtyChange={studio.setDirty}
-                        onOpenThread={setLiveThread}
-                        executeApplicationCommand={applicationCommandDispatcher}
-                        compact={false}
-                      />
-                    ) : null}
+                    {besideStudio}
                     {!workSetIsolated && tiledArtifacts.length > 0 ? (
                       <ArtifactTileSurface
                         artifacts={tiledArtifacts}
@@ -4565,35 +4736,6 @@ export function SpectraShell({
                 </section>
               )}
             </div>
-            {multiSelectMode ? (
-              <div
-                className={cn(
-                  // Centred like the island above it: on the page between the columns, or on the screen.
-                  "pointer-events-none fixed bottom-[calc(var(--spectra-composer-safe-area,84px)+8px)] z-composer-dock flex justify-center px-4 transition-[left,right] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
-                  preferences.ai.islandCentre === "screen"
-                    ? "left-0 right-0"
-                    : "left-[calc(var(--spectra-rail-width,0px)+var(--spectra-lead-width,0px))] right-[calc(var(--spectra-side-width,0px)+8px)]",
-                )}
-              >
-                <div className="pointer-events-auto">
-                  <SelectionActionBar
-                    count={selectionCount}
-                    onClear={clearSelection}
-                    onExit={() => {
-                      clearSelection();
-                      setMultiSelectMode(false);
-                    }}
-                    onTile={
-                      selectedContextIds.size
-                        ? openSelectedArtifactsInTiles
-                        : undefined
-                    }
-                    onAsk={selectedContextIds.size ? askAboutSelection : undefined}
-                    onShare={selectedContextIds.size ? shareSelection : undefined}
-                  />
-                </div>
-              </div>
-            ) : null}
             {chatBrowserOpen ? (
               <ChatBrowserPanel
                 scope={chatBrowserScope}
@@ -4630,6 +4772,7 @@ export function SpectraShell({
               />
             ) : null}
           </div>
+          </LibrarySideFrame>
         </div>
       </div>
     </div>

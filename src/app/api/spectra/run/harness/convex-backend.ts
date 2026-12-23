@@ -17,6 +17,7 @@ import type {
   ThreadReadRequest,
   WebResult,
 } from "@/features/spectra/ai/harness/backend";
+import { namedBy } from "@/features/spectra/assistants/match";
 import type { AgentBenchState } from "@/features/spectra/ai/harness/agent-bench";
 import type { AgentCompilationState } from "@/features/spectra/ai/harness/agent-compilation";
 import type { AgentDraftChecks, AgentReleaseRow, AgentReleaseState } from "@/features/spectra/ai/harness/agent-releases";
@@ -42,7 +43,7 @@ import { classMarkerWorkspace } from "../../../../../../shared/agents/builtin";
 import { prepareStoredAttachments, type StoredAttachment } from "./attachments";
 import { attachmentParts, readPlaces } from "./environment";
 import { localFileCountForApplicationCommand } from "./authority";
-import { executeOperation, rows, type EffectContext } from "./effects";
+import { executeApplicationCommand, executeOperation, rows, type EffectContext } from "./effects";
 import { act, mutate, query, safeJson } from "./io";
 import { openSyncedFile, readFromBackup, readStoredFile, workBehindRow } from "./stored-files";
 import { isSchoolApiPurpose, readSchoolApi, readSchoolTaskOfWork } from "./school-read";
@@ -622,7 +623,20 @@ export class ConvexHarnessBackend implements HarnessBackend {
     await this.record(request.toolCallId, [{ operation, requiresConfirmation }]);
   }
 
+  /** A look an outside assistant takes has no run to be recorded on, and nothing to undo or approve. */
+  private async lookWithCommand(request: CommandRequest, signal: AbortSignal): Promise<CommandResult> {
+    const { operation, requiresConfirmation } = await this.commandOperation(request);
+    if (requiresConfirmation || operation.type !== "app.command") throw new Error("ASSISTANT_NOT_AVAILABLE: This changes something, so it can't run as a look.");
+    try {
+      const output = await executeApplicationCommand(this.actorClerkId, "", "", operation.input.command, operation.input.args, undefined, undefined, signal);
+      return { ok: true, content: clip(safeJson(output), LONG_RESULTS[request.command] ?? 3_000) };
+    } catch (error) {
+      return { ok: false, content: `That did not work: ${plainError(error)}` };
+    }
+  }
+
   async runCommand(request: CommandRequest, signal: AbortSignal): Promise<CommandResult> {
+    if (!this.input.runId) return this.lookWithCommand(request, signal);
     let operationId = this.toolOperations.get(request.toolCallId)?.[0];
     let operation: ModelOperation;
     let requiresConfirmation: boolean;
@@ -667,7 +681,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
         },
       });
       this.executedAny = true;
-      if (commandCanBeReversed(request.command)) this.changedWorkspace = true;
+      if (commandCanBeReversed(request.command, request.args)) this.changedWorkspace = true;
       this.affected.push(...affected);
       return {
         ok: true,
@@ -740,6 +754,10 @@ export class ConvexHarnessBackend implements HarnessBackend {
     const recent = [...(await recents(type)), ...unopened]
       .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
       .slice(0, limit);
+    const paths: Record<string, string> = recent.length
+      ? await query<unknown & object, Record<string, string>>("orgTree:pathsForWorks", { actorClerkId: this.actorClerkId, ids: recent.map((artifact) => String(artifact._id)) }).catch(() => ({}))
+      : {};
+    const locationOf = (artifact: Record<string, unknown>) => paths[String(artifact._id)] || text(rows(artifact.placements)[0]?.workspaceTitle);
     return recent.map((artifact) => ({
       id: String(artifact._id),
       kind: "work" as const,
@@ -748,9 +766,14 @@ export class ConvexHarnessBackend implements HarnessBackend {
       title: text(artifact.title) || "Untitled",
       artifactId: String(artifact._id),
       ...(artifact.storageHome === "device" ? { onComputer: true } : {}),
-      ...(text(rows(artifact.placements)[0]?.workspaceTitle) ? { location: text(rows(artifact.placements)[0]!.workspaceTitle) } : {}),
+      ...(locationOf(artifact) ? { location: locationOf(artifact) } : {}),
       ...(typeof artifact.updatedAt === "number" ? { updatedAt: artifact.updatedAt } : {}),
     }));
+  }
+
+  async listPlaces(): Promise<LibraryItem[]> {
+    const top = await query<unknown & object, { nodes?: unknown }>("orgTree:listContainers", { actorClerkId: this.actorClerkId, parentId: "root" }).catch(() => ({ nodes: [] }));
+    return rows(top.nodes).map((item) => this.libraryItem(item)).filter((item) => item.kind === "folder" || item.kind === "workspace");
   }
 
   private libraryItem(item: Record<string, unknown>): LibraryItem {
@@ -785,25 +808,44 @@ export class ConvexHarnessBackend implements HarnessBackend {
   }
 
   async search(input: SearchRequest): Promise<SearchResponse> {
-    const [response, onComputer] = await Promise.all([
+    const artifacts = !input.kinds?.length || input.kinds.includes("artifact" as SearchKind);
+    const [response, onComputer, named] = await Promise.all([
       act<unknown & object, SemanticSearchResponse>("semantic:search", {
         query: input.query.trim().slice(0, 500),
         kinds: input.kinds?.length ? input.kinds : SEMANTIC_KINDS.filter((kind): kind is SearchKind => kind !== "memory"),
         limit: Math.max(1, Math.min(30, input.limit)),
         hints: this.searchHints(),
       }),
-      !input.kinds?.length || input.kinds.includes("artifact" as SearchKind)
-        ? this.searchComputer(input.query, input.limit)
-        : Promise.resolve([] as SearchHit[]),
+      artifacts ? this.searchComputer(input.query, input.limit) : Promise.resolve([] as SearchHit[]),
+      artifacts ? this.searchNames(input.query) : Promise.resolve([] as SearchHit[]),
     ]);
-    const hits = response.results.map(searchHit);
-    const known = new Set(hits.map((hit) => hit.id));
+    const found = response.results.map(searchHit);
+    const seen = new Set([...found, ...onComputer].map((hit) => hit.id));
+    const hits = [...named.filter((hit) => !seen.has(hit.id)), ...found];
+    const known = new Set(found.map((hit) => hit.id));
     const computerIds = new Set(onComputer.map((hit) => hit.id));
     return {
       hits: [...onComputer.filter((hit) => !known.has(hit.id)), ...hits.map((hit) => computerIds.has(hit.id) ? { ...hit, onComputer: true } : hit)],
       mode: response.mode,
       ...(response.degraded ? { degraded: response.degraded.reason } : {}),
     };
+  }
+
+  /** A synced file nobody has opened has only its name, which the index doesn't hold. */
+  private async searchNames(queryText: string): Promise<SearchHit[]> {
+    const items = await this.listLibrary({ query: queryText, limit: 12 });
+    return items
+      .filter((item) => item.kind === "work" && item.artifactId && namedBy(queryText, item.title))
+      .slice(0, 4)
+      .map((item) => ({
+        kind: "artifact" as SearchKind,
+        id: item.artifactId!,
+        title: item.title,
+        typeLabel: item.type ?? "Work",
+        ...(item.type ? { subtype: item.type } : {}),
+        ...(item.onComputer ? { onComputer: true } : {}),
+        ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
+      }));
   }
 
   /** Words on the person's computer aren't in the cloud's index, and Bridge finds them quickly. */
@@ -1290,7 +1332,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
       return (this.schoolUnavailable = "ManageBac is not connected for this school, so there are no school records. That doesn't mean they have no classes or deadlines. Don't try again, and say nothing about it unless they asked about ManageBac or their school records.");
     if (result.identityRequired === true)
       return (this.schoolUnavailable =
-        "School records aren't available in this conversation. Don't try again and carry on with what you have. Say nothing about it unless they asked about ManageBac or their school records; if they did, they can finish verifying their account in Settings.");
+        "Their school uses ManageBac, but Spectra hasn't matched them to their student account there yet, so there are no school records to read. Don't try again and carry on with what you have. Say nothing about it unless they asked about ManageBac, their school records or everything that is due; if they did, say exactly this, and that Match my account on Spectra's School page fixes it. It goes by the email their school has for them.");
     const records = Array.isArray(result.records) ? result.records : [];
     if (!records.length)
       return `No ${input.purpose.replace(/_/g, " ")} records yet. A ManageBac sync (managebac tool, action sync) may be needed; the user approves it.`;

@@ -9,12 +9,16 @@ import { ConnectionMini, SyncPicture } from "@/components/ui/kit-diagrams";
 import { LAYER_CLASS } from "@/components/ui/layers";
 import { spectraTargetSelector } from "@/components/ui/spectra-targets";
 import { cn } from "@/lib/utils";
+import { useBridgeAvailability } from "../bridge/availability";
+import { useLayoutProfile } from "../shell/layout-profile";
 import { appPage, pageForPath } from "../app-map";
-import type { AppHint, PageManifest } from "../app-map/types";
+import { TIPS } from "../app-map/guide";
+import type { PageManifest } from "../app-map/types";
 import { visibleBox } from "../collaboration/ai-touch";
 import { spectraBus } from "../events";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { HINT_GIVE_UP, HINT_SETTLE_MS, hintDue } from "./first-run";
+import { HINT_SETTLE_MS, hintDue } from "./first-run";
+import { Kinds } from "./kinds";
 import { showMe, showMeLabel, shownLabel, takePendingShowMe } from "./show-me";
 
 /*
@@ -95,8 +99,12 @@ function PageIntroCard({ page }: { page: PageManifest }) {
   const setIntro = useGuideStore((state) => state.setIntro);
   const [leaving, setLeaving] = useState(false);
   const intro = page.intro;
-  const due = Boolean(ready && intro && !integrations.introsSeen.includes(page.id));
   const id = page.id;
+  const seen = intro?.key ?? id;
+  // Connecting this computer is no use once it is connected, and can't be done from inside another app.
+  const { ownWindow } = useLayoutProfile();
+  const settled = useBridgeAvailability() === "ready" || !ownWindow;
+  const due = Boolean(ready && intro && !(settled && intro.show?.includes("devices.pair")) && !integrations.introsSeen.includes(seen));
 
   useEffect(() => {
     if (!due || !id) return;
@@ -109,19 +117,20 @@ function PageIntroCard({ page }: { page: PageManifest }) {
   const dismiss = () => {
     setLeaving(true);
     window.setTimeout(() => {
-      update("integrations", { introsSeen: [...new Set([...integrations.introsSeen, page.id])].slice(-64) });
+      update("integrations", { introsSeen: [...new Set([...integrations.introsSeen, seen])].slice(-64) });
       setIntro(null);
     }, 220);
   };
 
   if (!due || !intro) return null;
   return (
-    <section className="guide-intro" data-leaving={leaving || undefined} aria-label={`About ${page.title}`}>
-      <GuidePicture picture={intro.picture} />
+    <section className="guide-intro" data-kinds={intro.kinds} data-leaving={leaving || undefined} aria-label={`About ${page.title}`}>
+      {intro.kinds ? null : <GuidePicture picture={intro.picture} />}
       <div className="guide-intro-body">
         {intro.lines.map((line) => (
           <p key={line}>{line}</p>
         ))}
+        {intro.kinds ? <Kinds /> : null}
         {intro.show?.length ? (
           <div className="guide-intro-chips">
             {intro.show.map((command) => (
@@ -195,10 +204,14 @@ function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void 
   useEffect(() => {
     panelRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) close();
+      if (event.key !== "Escape" || event.defaultPrevented || somethingOpen()) return;
+      // Help is on top: Escape puts it away before anything open under it.
+      event.preventDefault();
+      event.stopPropagation();
+      close();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [close]);
 
   // Show me acts on the page, so the panel steps out of its way first.
@@ -231,6 +244,12 @@ function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void 
       </header>
 
       <div className="guide-panel-scroll">
+        {page.intro?.kinds ? (
+          <section className="guide-panel-block">
+            <h3>Folder, workspace or work?</h3>
+            <Kinds />
+          </section>
+        ) : null}
         {page.sections?.length ? (
           <section className="guide-panel-block">
             <h3>On this page</h3>
@@ -332,7 +351,7 @@ function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void 
 
 /** Something else is open: a menu, a dialog, a sheet. A hint never talks over it. */
 function somethingOpen() {
-  return Boolean(document.querySelector("[role='dialog'][data-state='open'], [role='alertdialog'], [role='menu'][data-state='open'], [data-radix-popper-content-wrapper]"));
+  return Boolean(document.querySelector(".spectra-setup, [role='dialog'][data-state='open'], [role='alertdialog'], [role='menu'][data-state='open'], [data-radix-popper-content-wrapper]"));
 }
 
 function visibleTarget(command: string): HTMLElement | null {
@@ -342,7 +361,7 @@ function visibleTarget(command: string): HTMLElement | null {
 
 type Place = { left: number; top: number; side: "below" | "above" | "right"; ring: { left: number; top: number; width: number; height: number } };
 
-const HINT_WIDTH = 248;
+const HINT_WIDTH = 284;
 
 function placeFor(element: HTMLElement): Place {
   const box = element.getBoundingClientRect();
@@ -356,10 +375,23 @@ function placeFor(element: HTMLElement): Place {
   return { side: "above", left, top: box.top - 12, ring };
 }
 
+type Shown = { id: string; text: string; element: HTMLElement };
+/** Tips shown since the app opened: each comes back another day, not on the next page. */
+const tipsShown = new Set<string>();
+
+/** A tip whose thing is on screen now. */
+function tipDue(done: readonly string[]): Shown | null {
+  for (const tip of TIPS) {
+    if (done.includes(tip.id) || tipsShown.has(tip.id)) continue;
+    for (const element of document.querySelectorAll<HTMLElement>(tip.at)) if (visibleBox(element)) return { id: tip.id, text: tip.text, element };
+  }
+  return null;
+}
+
 /**
- * One open hint at a time (08, "Hints on key buttons"): after the page has
- * settled, never over an intro, a menu or a dialog, and gone for good once its
- * button is used or Got it is pressed. Not used in three visits, it gives up.
+ * One open hint at a time (08, "Hints on key buttons" and "Tips"): after the
+ * page has settled, never over an intro, a menu or a dialog, and gone for good
+ * once its button is used or Got it is pressed. Until then it comes back.
  */
 function HintLayer() {
   const pathname = usePathname();
@@ -367,47 +399,48 @@ function HintLayer() {
   const { ready, integrations, update } = useGuideReady();
   const intro = useGuideStore((state) => state.intro);
   const help = useGuideStore((state) => state.help);
-  const [shown, setShown] = useState<{ hint: AppHint; element: HTMLElement } | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [place, setPlace] = useState<Place | null>(null);
   const hintId = useId();
-  // One hint per visit: once one has been shown here, the next waits for another visit.
-  const visit = useRef<{ path: string | null; counted: boolean; spent: boolean }>({ path: null, counted: false, spent: false });
+  // One button's hint per visit: once one has been shown here, the next waits for another visit.
+  const spent = useRef(false);
 
-  const due = ready && page ? hintDue(page.hints, integrations.hintsDone, integrations.hintVisits) : null;
+  const due = ready && page ? hintDue(page.hints, integrations.hintsDone) : null;
 
-  const finish = (command: string) => {
+  const finish = (id: string) => {
     setShown(null);
-    if (integrations.hintsDone.includes(command)) return;
-    update("integrations", { hintsDone: [...integrations.hintsDone, command].slice(-32) });
+    if (integrations.hintsDone.includes(id)) return;
+    update("integrations", { hintsDone: [...integrations.hintsDone, id].slice(-32) });
   };
   // The open hint's listeners always close it with what is saved now.
   const finishing = useEffectEvent(finish);
-  const countVisit = useEffectEvent((command: string) =>
-    update("integrations", { hintVisits: { ...integrations.hintVisits, [command]: Math.min(HINT_GIVE_UP, (integrations.hintVisits[command] ?? 0) + 1) } }),
-  );
+  const next = useEffectEvent((): Shown | null => {
+    const tip = tipDue(integrations.hintsDone);
+    if (tip) return tip;
+    const element = due && !spent.current ? visibleTarget(due.command) : null;
+    return element && due ? { id: due.command, text: due.text, element } : null;
+  });
 
   // A new page is a new visit.
   useEffect(() => {
-    visit.current = { path: pathname, counted: false, spent: false };
+    spent.current = false;
     setShown(null);
   }, [pathname]);
 
   // Wait for stillness, then open the due hint on its button.
   useEffect(() => {
-    if (!due || shown || intro || help || visit.current.spent) return;
+    if (!ready || shown || intro || help) return;
     let timer = 0;
     const arm = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (somethingOpen()) return arm();
-        const element = visibleTarget(due.command);
-        if (!element) return;
-        visit.current.spent = true;
-        if (!visit.current.counted) {
-          visit.current.counted = true;
-          countVisit(due.command);
-        }
-        setShown({ hint: due, element });
+        // Nothing due waits for the next press: whatever opens, opens with one.
+        const found = next();
+        if (!found) return;
+        if (found.id.startsWith("tip.")) tipsShown.add(found.id);
+        else spent.current = true;
+        setShown(found);
       }, HINT_SETTLE_MS);
     };
     arm();
@@ -417,12 +450,12 @@ function HintLayer() {
       window.clearTimeout(timer);
       for (const event of restless) window.removeEventListener(event, arm, { capture: true });
     };
-  }, [due, help, intro, shown]);
+  }, [due, help, intro, ready, shown]);
 
   // While open: follow the button, describe it, and close when it is used or Escape is pressed.
   useLayoutEffect(() => {
     if (!shown) return;
-    const { element, hint } = shown;
+    const { element, id } = shown;
     const control = element.matches("button, a, [role='button']") ? element : element.querySelector<HTMLElement>("button, a, [role='button']") ?? element;
     const before = control.getAttribute("aria-describedby");
     control.setAttribute("aria-describedby", [before, hintId].filter(Boolean).join(" "));
@@ -436,20 +469,23 @@ function HintLayer() {
       frame = window.requestAnimationFrame(follow);
     };
     follow();
-    const used = () => finishing(hint.command);
+    const used = () => finishing(id);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") finishing(hint.command);
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finishing(id);
     };
     element.addEventListener("pointerdown", used, { capture: true });
     element.addEventListener("click", used, { capture: true });
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.cancelAnimationFrame(frame);
       if (before) control.setAttribute("aria-describedby", before);
       else control.removeAttribute("aria-describedby");
       element.removeEventListener("pointerdown", used, { capture: true });
       element.removeEventListener("click", used, { capture: true });
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [hintId, shown]);
 
@@ -469,8 +505,8 @@ function HintLayer() {
         data-side={place.side}
         style={{ left: place.left, top: place.top, width: HINT_WIDTH }}
       >
-        <span className="guide-hint-text">{shown.hint.text}</span>
-        <button type="button" className="guide-hint-done" onClick={() => finish(shown.hint.command)}>
+        <span className="guide-hint-text">{shown.text}</span>
+        <button type="button" className="guide-hint-done" onClick={() => finish(shown.id)}>
           Got it
         </button>
       </div>

@@ -2,41 +2,35 @@
 
 import { spectraObjectKey, useSpectraContextStore } from "@/stores/spectra-context-store";
 import { pagePlace } from "@/features/spectra/components/page-sides";
-import { openWorkInSide, sideClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Icon, type IconName } from "@/components/icons";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Icon } from "@/components/icons";
 import { presentNode } from "@/features/spectra/artifacts/presentation";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { AdministrationIdentity } from "@/features/spectra/administration/api";
-import { readIdentity } from "@/features/spectra/administration/identity";
-import { byRailGroup, RAIL_DESTINATIONS, railFor } from "@/features/spectra/app-map";
+import { byRailGroup, RAIL_DESTINATIONS } from "@/features/spectra/app-map";
 import { formatRelativeTime } from "@/features/spectra/components/spectra-view-model";
 import { useWorkspaceCatalog } from "@/features/spectra/data/use-catalog-pages";
-import { getSpectraThreads, keptSpectraThreads, type SpectraSchoolMessage, type SpectraThread } from "@/features/spectra/data/api";
+import { getSpectraThreads, keptSpectraThreads, type SpectraThread } from "@/features/spectra/data/api";
 import { threadClick } from "@/features/spectra/components/side-open";
 import { spectraBus } from "@/features/spectra/events";
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { life } from "@/features/spectra/life/life";
-import { useLifeEntrance } from "@/features/spectra/life/use-life";
 import { isActiveRunStatus, useRunTabs } from "@/features/spectra/island/run-tabs";
 import { useTreeQuickView } from "@/features/spectra/organization/tree-client";
 import { useSpectraPreferences } from "@/features/spectra/settings/preference-store";
 import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
+import { NoticesBell, useRailDestinations, useRailNotices } from "./rail-parts";
 import { RailRecentWorks } from "./rail-recent-works";
 import { useClassBook } from "@/features/spectra/school/use-class-book";
 import { threadName } from "@/features/spectra/threads/threads-model";
+import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { FeedbackButton } from "./feedback-button";
-import { MessageLetter } from "./message-letter";
-import { reviewShareInvitations, SHARE_INVITATIONS_HREF, type ShellNotification } from "./shell-notifications";
-import { useShellNotifications } from "./use-shell-notifications";
-import { NeedsYouRow, needsYouCountWords, useNeedsYou, type NeedsYouList } from "@/features/spectra/sync/needs-you";
 import { WorkingMark } from "@/components/ui/skeleton";
 import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
@@ -144,30 +138,6 @@ const THREAD_LIMIT = 8;
 export type { RailDestination } from "@/features/spectra/app-map";
 export { RAIL_DESTINATIONS };
 
-/** The destinations this person can open: the admin pages only for those who hold them. */
-const IDENTITY_RETRY_MS = 12_000;
-
-const ROLES_KEY = "spectra:rail-roles";
-type RailRoles = { schoolAdmin: boolean; operator: boolean };
-
-/** The admin rows the rail drew last time in this tab, so they are there from the first frame instead of popping in. */
-function rememberedRoles(): RailRoles {
-  try {
-    const saved = JSON.parse(window.sessionStorage.getItem(ROLES_KEY) ?? "null") as RailRoles | null;
-    if (saved) return { schoolAdmin: saved.schoolAdmin === true, operator: saved.operator === true };
-  } catch {}
-  return { schoolAdmin: false, operator: false };
-}
-
-function destinationsFor(identity: AdministrationIdentity | null | undefined, remembered: RailRoles | null) {
-  if (identity === undefined) return railFor(remembered ?? { schoolAdmin: false, operator: false });
-  const roles = { schoolAdmin: identity?.membership?.role === "school_admin", operator: identity?.account.platformOperator === true };
-  try {
-    window.sessionStorage.setItem(ROLES_KEY, JSON.stringify(roles));
-  } catch {}
-  return railFor(roles);
-}
-
 /** Which destination is current. Threads have their own section below the destinations. */
 export function activeRailDestination(pathname: string): string | null {
   return RAIL_DESTINATIONS.find(({ routes, exact }) => routes.some((route) => pathname === route || (!exact && pathname.startsWith(`${route}/`))))?.key ?? null;
@@ -179,7 +149,8 @@ function pulseFrom(element: Element, strength = 0.7) {
   life.pulse(r.left + r.width / 2, r.top + r.height / 2, strength);
 }
 
-export function Rail() {
+export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's own browser, where this window is not one. */ onOpenElsewhere?: (path: string) => void; /** The assistant that is told what is open here. */ seenBy?: string }) {
+  const { ownWindow } = useLayoutProfile();
   const pathname = usePathname();
   const router = useSpectraRouter();
   const { preferences, update: updatePreferences } = useSpectraPreferences();
@@ -195,7 +166,9 @@ export function Rail() {
   // writing the first render's guess would widen the rail for a frame and animate it back.
   const [settled, setSettled] = useState(false);
   useLayoutEffect(() => {
-    setPreferred(window.localStorage.getItem(STORAGE_KEY) === "true");
+    const kept = window.localStorage.getItem(STORAGE_KEY);
+    // Beside a chat there is less width, so it starts as icons until the person opens it.
+    setPreferred(kept === null ? !ownWindow : kept === "true");
     setSettled(true);
     const query = window.matchMedia?.(NARROW);
     if (!query) return;
@@ -206,7 +179,7 @@ export function Rail() {
     sync();
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
-  }, []);
+  }, [ownWindow]);
   useEffect(
     () =>
       spectraBus.on("shell.sidebarCrowd", ({ crowded: next }) => {
@@ -241,84 +214,13 @@ export function Rail() {
   useEffect(() => spectraBus.on("shell.focusSidebarSearch", () => spectraBus.emit("threads.open", {})), []);
   const active = activeRailDestination(pathname);
 
-  // Undefined while it is on its way: the account row waits as a skeleton, never a made-up name.
-  const [identity, setIdentity] = useState<AdministrationIdentity | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    let known = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const load = () => {
-      clearTimeout(retry);
-      void readIdentity()
-        .then((value) => {
-          if (!live) return;
-          known = true;
-          setIdentity(value);
-        })
-        // Not reached yet: it tries again, and fills in the name once it can.
-        .catch(() => {
-          if (live) retry = setTimeout(load, IDENTITY_RETRY_MS);
-        });
-    };
-    const again = () => {
-      if (!known) load();
-    };
-    load();
-    window.addEventListener("online", again);
-    window.addEventListener("focus", again);
-    return () => {
-      live = false;
-      clearTimeout(retry);
-      window.removeEventListener("online", again);
-      window.removeEventListener("focus", again);
-    };
-  }, []);
-
-  const notifications = useShellNotifications();
-  // Needs you sits behind the bell, above the notifications (01-map.md).
-  const needsYou = useNeedsYou(5);
+  const { identity, destinations } = useRailDestinations();
+  const notices = useRailNotices();
   const mail = useQuery(api.mail.unread, {});
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [reading, setReading] = useState<SpectraSchoolMessage | null>(null);
-  const openNotification = useCallback(
-    (item: ShellNotification) => {
-      if (item.kind === "message" || item.kind === "feedback") setReading(item.message ?? null);
-      else if (item.kind === "share") reviewShareInvitations(router);
-      else if (item.href || !openWorkInSide(item.artifactId)) router.push(item.href ?? `/library/${encodeURIComponent(item.artifactId)}`);
-      void notifications.markRead(item);
-    },
-    [notifications, router],
-  );
-  // A notification opened from the island acts as it would from the list.
-  const chooseRef = useRef({ items: notifications.items, open: openNotification });
-  chooseRef.current = { items: notifications.items, open: openNotification };
-  useEffect(
-    () =>
-      spectraBus.on("notifications.choose", ({ id }) => {
-        const item = chooseRef.current.items.find((candidate) => candidate.id === id);
-        if (item) chooseRef.current.open(item);
-      }),
-    [],
-  );
-  useEffect(() => setNotificationsOpen(false), [pathname]);
-  const refreshNotifications = useRef(notifications.refresh);
-  refreshNotifications.current = notifications.refresh;
-  useEffect(
-    () =>
-      spectraBus.on("notifications.open", () => {
-        setNotificationsOpen(true);
-        void refreshNotifications.current();
-      }),
-    [],
-  );
 
   /* The marker glides to whatever the pointer is over, and home again. */
   const navRef = useRef<HTMLElement>(null);
   const [marker, setMarker] = useState({ top: 0, height: 20, visible: false });
-  // Read before the first paint, after hydration, so the server's rail and the first client rail agree.
-  const [remembered, setRemembered] = useState<RailRoles | null>(null);
-  useLayoutEffect(() => setRemembered(rememberedRoles()), []);
-  const destinations = useMemo(() => destinationsFor(identity, remembered), [identity, remembered]);
   const destinationOrder = useDragReorder({
     ids: useMemo(
       () =>
@@ -525,7 +427,7 @@ export function Rail() {
 
         <div className={cn("shrink-0 border-t border-[var(--border-subtle)] py-2", collapsed ? "flex flex-col items-center gap-1 px-2" : "flex items-center gap-1 px-2")}>
           <div className={collapsed ? undefined : "min-w-0 flex-1"}>
-            <AccountMenu identity={identity} collapsed={collapsed} />
+            <AccountMenu identity={identity} collapsed={collapsed} onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} />
           </div>
           {collapsed ? (
             <Tooltip label="Search" shortcut="Ctrl K" side="right">
@@ -547,30 +449,7 @@ export function Rail() {
               </Link>
             </Tooltip>
           )}
-          <Tooltip label="Notifications" side={collapsed ? "right" : "top"}>
-            <button
-              type="button"
-              aria-label={[
-                "Notifications",
-                needsYou?.count ? needsYouCountWords(needsYou) : null,
-                notifications.unreadCount ? `${notifications.unreadCount} unread` : null,
-              ].filter(Boolean).join(", ")}
-              aria-expanded={notificationsOpen}
-              data-notifications-bell=""
-              className="feedback-trigger relative"
-              onClick={() => {
-                // Pressed again while open, it puts the panel away.
-                if (notificationsOpen) return setNotificationsOpen(false);
-                setNotificationsOpen(true);
-                void notifications.refresh();
-              }}
-            >
-              <Icon name="bell" size={16} aria-hidden="true" />
-              {notifications.unreadCount || needsYou?.count ? (
-                <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--bg-desk)]" />
-              ) : null}
-            </button>
-          </Tooltip>
+          <NoticesBell notices={notices} side={collapsed ? "right" : "top"} />
           {collapsed ? (
             <Tooltip label="Settings" side="right">
               <Link href="/settings" aria-label="Settings" className="feedback-trigger" aria-current={pathname?.startsWith("/settings") ? "page" : undefined}>
@@ -589,22 +468,7 @@ export function Rail() {
       ) : (
         <button type="button" aria-label="Hide navigation" tabIndex={-1} className="spectra-rail-phone-scrim" onClick={toggle} />
       )}
-      {notificationsOpen ? (
-        <NotificationsPanel
-          needsYou={needsYou}
-          items={notifications.items}
-          loading={notifications.loading}
-          unreadCount={notifications.unreadCount}
-          onMarkAllRead={() => void notifications.markAllRead()}
-          onRestore={notifications.restore}
-          onChoose={(item) => {
-            setNotificationsOpen(false);
-            openNotification(item);
-          }}
-          onClose={() => setNotificationsOpen(false)}
-        />
-      ) : null}
-      <MessageLetter message={reading} onClose={() => setReading(null)} />
+      {notices.panel}
     </>
   );
 }
@@ -615,6 +479,7 @@ export function Rail() {
  * opens as its own page; the + starts a new one right where the student is.
  */
 function RailThreads() {
+  const { island } = useLayoutProfile();
   const tabs = useRunTabs();
   const [threads, setThreads] = useState<SpectraThread[] | null>(null);
   useEffect(() => {
@@ -665,19 +530,22 @@ function RailThreads() {
             <Icon name="search" size={13} />
           </button>
         </Tooltip>
-        <Tooltip label="New thread" shortcut="Ctrl Shift N" side="right">
-          <button
-            type="button"
-            aria-label="New thread"
-            onClick={(event) => {
-              pulseFrom(event.currentTarget, 0.6);
-              spectraBus.emit("island.compose", { fresh: true });
-            }}
-            className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
-          >
-            <Icon name="add" size={14} />
-          </button>
-        </Tooltip>
+        {/* Without the island there is nothing to write it in: the chat beside is where one starts. */}
+        {island ? (
+          <Tooltip label="New thread" shortcut="Ctrl Shift N" side="right">
+            <button
+              type="button"
+              aria-label="New thread"
+              onClick={(event) => {
+                pulseFrom(event.currentTarget, 0.6);
+                spectraBus.emit("island.compose", { fresh: true });
+              }}
+              className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+            >
+              <Icon name="add" size={14} />
+            </button>
+          </Tooltip>
+        ) : null}
       </div>
       {threads === null ? (
         <ul aria-hidden className="space-y-px">
@@ -783,203 +651,5 @@ function PinnedWorks() {
         </section>
       ) : null}
     </>
-  );
-}
-
-/**
- * A notice with its own Restore. The press shows at once (a turning mark),
- * and the row lights up as the work lands back in the Library before the
- * notice leaves the list.
- */
-function RestorableNotice({ item, onRestore, children }: { item: ShellNotification; onRestore: (item: ShellNotification) => Promise<void>; children: ReactNode }) {
-  const [state, setState] = useState<"idle" | "working" | "done" | "failed">("idle");
-  const restore = async () => {
-    setState("working");
-    try {
-      await onRestore(item);
-      setState("done");
-    } catch {
-      setState("failed");
-    }
-  };
-  return (
-    <div className="rail-notice flex w-full items-start gap-2 rounded-control px-2.5 py-2 hover:bg-[var(--bg-hover)]" data-restored={state === "done" || undefined} data-source-delete>
-      {children}
-      <button
-        type="button"
-        onClick={() => void restore()}
-        disabled={state === "working" || state === "done"}
-        aria-live="polite"
-        className={cn(
-          "inline-flex h-7 shrink-0 items-center gap-1 rounded-chip border px-2.5 text-micro font-medium transition-colors",
-          state === "done"
-            ? "border-transparent text-[var(--brand-primary)]"
-            : "border-[var(--border-default)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]",
-        )}
-      >
-        {state === "working" ? <WorkingMark className="size-3" /> : <Icon name={state === "done" ? "check" : "undo"} size={12} />}
-        {state === "done" ? "Restored" : state === "failed" ? "Try again" : "Restore"}
-      </button>
-    </div>
-  );
-}
-
-const NOTIFICATION_MARK: Record<ShellNotification["kind"], IconName> = {
-  comment: "conversations",
-  planner: "task",
-  timetable: "calendar",
-  share: "share",
-  sharing: "people",
-  message: "mail",
-  "source-delete": "trash",
-  feedback: "reply",
-};
-
-function NotificationHeading({ children }: { children: ReactNode }) {
-  return <p className="px-2.5 pb-0.5 pt-2 text-micro font-semibold text-[var(--text-tertiary)] first:pt-1">{children}</p>;
-}
-
-function NotificationRow({ item, onChoose, onRestore }: { item: ShellNotification; onChoose: (item: ShellNotification) => void; onRestore: (item: ShellNotification) => Promise<void> }) {
-  const unread = !item.readAt && item.kind !== "share" && item.kind !== "sharing";
-  const face = (
-    <>
-      <Icon name={NOTIFICATION_MARK[item.kind]} size={15} className="mt-px shrink-0 text-[var(--text-tertiary)]" />
-      <span className="min-w-0 flex-1">
-        <strong className="block truncate text-micro font-semibold">{item.title}</strong>
-        <span className="mt-0.5 line-clamp-2 block text-micro leading-3.5 text-[var(--text-secondary)]">{item.detail}</span>
-      </span>
-      {unread ? <i className="mt-1 size-1.5 shrink-0 rounded-full bg-[var(--brand-primary)]" /> : null}
-    </>
-  );
-  const row = "flex w-full gap-2.5 rounded-control px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]";
-  // Deleted at its source: Restore sits on the row, so putting it back is one click.
-  if (item.restorable)
-    return (
-      <RestorableNotice item={item} onRestore={onRestore}>
-        <Link href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`} prefetch={false} onClick={() => onChoose(item)} className="flex min-w-0 flex-1 gap-2.5">
-          {face}
-        </Link>
-      </RestorableNotice>
-    );
-  // A message, or a reply to feedback, opens where it is read, not on a page of its own.
-  if (item.kind === "message" || item.kind === "feedback")
-    return (
-      <button type="button" onClick={() => onChoose(item)} className={row}>
-        {face}
-      </button>
-    );
-  return (
-    <Link href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`} prefetch={false} onClick={sideClick(() => onChoose(item))} className={row}>
-      {face}
-    </Link>
-  );
-}
-
-function NotificationsPanel({
-  needsYou,
-  items,
-  loading,
-  unreadCount,
-  onMarkAllRead,
-  onRestore,
-  onChoose,
-  onClose,
-}: {
-  needsYou: NeedsYouList | undefined;
-  items: ShellNotification[];
-  loading: boolean;
-  unreadCount: number;
-  onMarkAllRead: () => void;
-  onRestore: (item: ShellNotification) => Promise<void>;
-  onChoose: (item: ShellNotification) => void;
-  onClose: () => void;
-}) {
-  const panelRef = useRef<HTMLElement>(null);
-  useLifeEntrance(panelRef);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (target && !panelRef.current?.contains(target) && !target.closest("[data-account-row], [role='menu'], [data-notifications-bell]")) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("pointerdown", onPointer);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("pointerdown", onPointer);
-    };
-  }, [onClose]);
-  // Unread first, then the rest; each row says by its mark what kind it is.
-  const shown = items.slice(0, 30);
-  const groups = [
-    { label: "New", items: shown.filter((item) => !item.readAt && item.kind !== "share" && item.kind !== "sharing") },
-    { label: needsYou?.count || shown.some((item) => !item.readAt && item.kind !== "share" && item.kind !== "sharing") ? "Earlier" : "Recent", items: shown.filter((item) => item.readAt || item.kind === "share" || item.kind === "sharing") },
-  ].filter((group) => group.items.length);
-  return (
-    <section
-      ref={panelRef}
-      aria-label="Notifications"
-      // Anchored beside the bell at the rail's foot, opening upward and never taller than the window.
-      className="fixed bottom-3 left-[calc(var(--spectra-rail-width,232px)+8px)] z-panel flex max-h-[calc(100dvh-24px)] w-[340px] flex-col overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
-    >
-      <header className="flex items-center gap-2 border-b border-[var(--border-subtle)] py-2 pl-4 pr-2">
-        <strong data-panel-title className="min-w-0 flex-1 text-caption">
-          Notifications
-        </strong>
-        <button
-          type="button"
-          disabled={!unreadCount}
-          onClick={onMarkAllRead}
-          className="flex h-7 items-center gap-1 rounded-chip px-2 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35"
-        >
-          <Icon name="check" size={14} />
-          Mark read
-        </button>
-        <IconButton icon="close" label="Close" size="compact" shortcut="Esc" onClick={onClose} />
-      </header>
-      <div className="spectra-thin-scrollbar max-h-[480px] min-h-0 flex-1 overflow-y-auto p-1.5">
-        {needsYou?.count ? (
-          <section aria-label="Needs you" data-needs-you-bell>
-            <NotificationHeading>Needs you</NotificationHeading>
-            <ul>
-              {needsYou.entries.map((entry) => (
-                <NeedsYouRow key={entry.id} entry={entry} onChoose={onClose} />
-              ))}
-            </ul>
-          </section>
-        ) : null}
-        {groups.map((group) => (
-          <section key={group.label} aria-label={group.label}>
-            <NotificationHeading>{group.label}</NotificationHeading>
-            {group.items.map((item) => (
-              <NotificationRow key={`${item.kind}:${item.id}`} item={item} onChoose={onChoose} onRestore={onRestore} />
-            ))}
-          </section>
-        ))}
-        {!items.length && !loading && !needsYou?.count ? (
-          <div className="px-6 py-8 text-center">
-            <p className="text-caption font-semibold">You are all caught up.</p>
-            <p className="mt-1 text-micro leading-4 text-[var(--text-tertiary)]">Replies to your feedback, messages from your school, shares and reminders arrive here.</p>
-          </div>
-        ) : null}
-      </div>
-      <footer className="flex items-center gap-1 border-t border-[var(--border-subtle)] px-1.5 py-1.5">
-        <Link href={SHARE_INVITATIONS_HREF} prefetch={false} onClick={onClose} className="flex h-7 items-center gap-1.5 rounded-chip px-2 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
-          <Icon name="people" size={14} />
-          Shared with you
-        </Link>
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            spectraBus.emit("feedback.open", {});
-          }}
-          className="ml-auto flex h-7 items-center gap-1.5 rounded-chip px-2 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          <Icon name="reply" size={14} />
-          Send feedback
-        </button>
-      </footer>
-    </section>
   );
 }

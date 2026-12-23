@@ -16,6 +16,7 @@ import { answeredLabel, type LoopState } from "@/features/spectra/ai/harness/loo
 import { RunStalledError } from "@/features/spectra/ai/harness/types";
 import { alwaysAllowLabel, withThreadAllows } from "@/features/spectra/ai/harness/permissions";
 import { citedSources, mergeSources, withoutCitations } from "@/features/spectra/ai/harness/sources";
+import { partsOf } from "../../../../../../shared/questions";
 import type { ArtifactTouch, HarnessMessage, InputAnswer, PendingInput, Steer } from "@/features/spectra/ai/harness/types";
 import { SPECTRA_RUN_HEARTBEAT_INTERVAL_MS, SPECTRA_RUN_QUIET_HEARTBEAT_MS } from "@/features/spectra/ai/run-lease";
 import { runLog, withSpectraRunLog } from "@/features/spectra/ai/run-log";
@@ -215,6 +216,8 @@ export function resumePayload(params: AttemptParams) {
     open: params.open,
     selection: params.selection,
     references: params.references,
+    tray: params.tray,
+    work: params.work,
     timeZone: params.timeZone,
     agentId: params.agentId,
     relayId: params.relayId,
@@ -425,6 +428,8 @@ async function readBeforeFirstTurn(params: AttemptParams) {
       open: params.open,
       selection: params.selection,
       references: params.references,
+      tray: params.tray,
+      work: params.work,
       surface: params.surface,
       workspaceId: params.workspaceId,
       attachments: params.attachments,
@@ -633,7 +638,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     if (saved && params.mode === "resume" && sameAttempt) {
       if (loaded?.pending && loaded.answer) {
         resume = { state: saved, answer: loaded.answer };
-        publish({ type: "input_answered", runId, toolCallId: loaded.pending.toolCallId, label: answeredLabel(loaded.pending, loaded.answer) });
+        publish({ type: "input_answered", runId, toolCallId: loaded.pending.toolCallId, label: answeredLabel(loaded.pending, loaded.answer), asked: { kind: loaded.pending.kind, question: loaded.pending.question, ...(loaded.pending.kind === "question" ? { parts: partsOf(loaded.pending) } : {}) }, ...(loaded.answer.kind === "question" && loaded.answer.parts ? { said: loaded.answer.parts } : {}) });
       } else restore = saved;
     } else if (saved && params.mode === "retry") {
       // An answer given before the run was interrupted is not asked for again.
@@ -902,6 +907,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           executionId,
           question: pending.question,
           ...(pending.options?.length ? { options: pending.options } : {}),
+          ...(pending.parts?.length ? { parts: pending.parts } : {}),
           ...(pending.allowText ? { allowText: true } : {}),
           ...(allowLabel ? { alwaysAllowLabel: allowLabel } : {}),
         },

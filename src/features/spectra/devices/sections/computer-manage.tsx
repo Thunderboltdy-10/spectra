@@ -9,6 +9,7 @@ import { useHub } from "../hub-context";
 import { PairingPanel, THIS_COMPUTER_LIFE_KEY } from "../pairing-panel";
 import { OfficeSection } from "./office-section";
 import { SetUp } from "./computer-parts";
+import { useLayoutProfile } from "../../shell/layout-profile";
 
 /*
  * Connections › Computers (03): one page, no tabs of its own. This
@@ -31,6 +32,7 @@ export function ComputerManage({
   actions: ReactNode;
 }) {
   const hub = useHub();
+  const { ownWindow } = useLayoutProfile();
   const { here, model, now } = hub;
   const devices = useMemo(() => [...(here ? [here] : []), ...model.others], [here, model.others]);
   const leftOut = useMemo(
@@ -54,7 +56,7 @@ export function ComputerManage({
         {notice}
       </p>
 
-      {permission === "denied" && hub.local.reachability !== "connected" ? (
+      {ownWindow && permission === "denied" && hub.local.reachability !== "connected" ? (
         <StudioNote artifactId="devices" identity="network-denied" role="alert" tone="danger" wide keep="visit">
           <strong>Your browser is blocking Spectra from reaching Spectra for desktop.</strong> {NETWORK_PERMISSION_FIX}
         </StudioNote>

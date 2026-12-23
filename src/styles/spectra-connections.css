@@ -28,6 +28,7 @@
   .cx-map .cx-node {
     align-items: center;
   }
+  .cx-map .cx-line-mark,
   .cx-map .cx-lines {
     display: none;
   }
@@ -1926,7 +1927,7 @@ button.cx-sync-name:focus-visible {
   padding: 0 12px 6px;
   border-bottom: 1px solid var(--border-default);
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 500;
   line-height: 1.25;
   color: var(--text-primary);
@@ -2201,4 +2202,59 @@ a.cx-board-main:hover .cx-board-title {
   .cx-computer [data-wanted] > * {
     animation: none;
   }
+}
+
+/* ------------------------------------------------- ChatGPT and Claude */
+
+.cx-host-steps {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+.cx-host-steps > button {
+  margin-left: -12px;
+}
+.cx-host-steps ol,
+.cx-host-after {
+  display: grid;
+  gap: 6px;
+  max-width: 62ch;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.cx-host-steps ol {
+  padding-left: 1.4em;
+  list-style: decimal;
+}
+.cx-host-steps ol li::marker {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.cx-host-after {
+  padding-left: 1.1em;
+  list-style: disc;
+}
+.cx-host-after li::marker {
+  color: var(--text-tertiary);
+}
+.cx-host-address {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.cx-host-address span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+.cx-host-grants li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
 }

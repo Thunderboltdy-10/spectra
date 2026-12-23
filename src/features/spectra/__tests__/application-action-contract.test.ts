@@ -35,6 +35,10 @@ const cases: Array<{ command: string; args: Record<string, unknown>; mutation?: 
   { command: "bring_from_computer", args: { paths: ["Documents/Report.docx"] } },
   { command: "pair_device", args: {}, event: "devices_action", status: "requested" },
   { command: "control_device", args: { action: "retry_folder", grantId: "grant" }, event: "devices_action", status: "requested" },
+  { command: "use_tray", args: { action: "clear" }, event: "tray_changed", status: "requested" },
+  { command: "look_at_works", args: { action: "open", workId: "unit" }, event: "work_opened", status: "requested" },
+  { command: "change_works", args: { action: "update", workId: "unit", title: "Economics IA" }, mutation: "workUnits:update", event: "work_changed" },
+  { command: "propose", args: { action: "accept", proposalId: "proposal" }, mutation: "proposals:answer", event: "proposal_answered" },
   { command: "remove_device", args: { deviceId: "device" }, mutation: "bridge:revokeDevice", event: "devices_changed" },
   { command: "change_folder_sync", args: { action: "new_files", mountId: "mount", newFiles: "off" }, mutation: "syncPolicy:setFolderNewFiles", event: "devices_changed" },
   { command: "organize_library", args: { action: "rename", targetIds: ["node"], name: "Sources" }, mutation: "orgTree:rename" },
@@ -106,6 +110,7 @@ describe("application action contract matrix (stubbed persistence)", () => {
       skills: [{ id: "skill-mark", name: "Mark an essay", purpose: "Grades against the rubric.", triggers: [{ kind: "keyword", terms: ["mark"] }], procedure: [], evaluationCases: [] }],
     });
     seams.query.mockImplementation(async (name: string) => {
+      if (name === "workUnits:get") return { workUnitId: "unit", title: "Economics IA", links: [] };
       if (name === "artifactEmbeds:listForContainer") return { canConfigure: true, embeds: [{ embedId: "embed", state: "ready" }] };
       if (name === "spectraArtifacts:get") return { blueprintKey: "document" };
       if (name === "spectraArtifacts:listAgentReleases") return [{ releaseId: "release" }];

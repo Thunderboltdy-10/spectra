@@ -31,13 +31,13 @@ async function requireActor(ctx: QueryCtx | MutationCtx) {
   return actor;
 }
 
-const headRow = (ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">) =>
+export const headRow = (ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">) =>
   ctx.db.query("spectraMemoryHeads").withIndex("by_account", (q) => q.eq("accountId", accountId)).unique();
 
 const topicRow = (ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, slug: string) =>
   ctx.db.query("spectraMemoryTopics").withIndex("by_account_slug", (q) => q.eq("accountId", accountId).eq("slug", slug)).unique();
 
-async function memoryEnabled(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">) {
+export async function memoryEnabled(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">) {
   const preferences = await ctx.db.query("memoryPreferences").withIndex("by_account", (q) => q.eq("accountId", accountId)).unique();
   return preferences?.enabled !== false;
 }
@@ -113,7 +113,7 @@ type ChangeArgs = Omit<MemoryChange, "source"> & {
 type Actor = NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>>;
 
 /** One change to the files, journalled under its run so undoing the run puts it back. */
-async function applyChange(ctx: MutationCtx, actor: Actor, args: ChangeArgs): Promise<MemoryChangeResult> {
+export async function applyChange(ctx: MutationCtx, actor: Pick<Actor, "accountId" | "schoolId">, args: ChangeArgs): Promise<MemoryChangeResult> {
     const now = Date.now();
     const row = await headRow(ctx, actor.accountId);
     const current = row

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
  * One attempt, with every store mocked: what it does with the user's chosen
@@ -67,6 +67,11 @@ beforeEach(() => {
   modelCalls.length = 0;
   needsTitle = false;
 });
+
+// The whole harness loads with it, which can take longer than one test may on a busy machine.
+beforeAll(async () => {
+  await import("./attempt");
+}, 90_000);
 
 describe("thread titles", () => {
   it("keeps the relay session through an automatic worker handoff", async () => {

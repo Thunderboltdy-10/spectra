@@ -2,9 +2,8 @@
 
 **Product and implementation proposal · 21 December 2026, extended 22 December**
 
-The small test in ChatGPT and Claude is done and reviewed. The complete roadmap below is now being built, with
-[what was added after the first test](#added-after-the-first-test), in
-[the agreed order](../MCP.md#order-of-the-full-build).
+Built, with [what was added after the first test](#added-after-the-first-test). Where the two disagree, the
+addition wins. How it behaves inside ChatGPT and Claude is in [MCP.md](../MCP.md#what-the-full-build-adds).
 
 A student says “Let's finish my Econ IA.” They expect to see the right draft, remember why they chose
 that argument and know what still needs doing. They shouldn't have to remember which assistant helped,
@@ -32,14 +31,14 @@ Spectra, ChatGPT or Claude. Never require a project setup step.
 
 Agreed on 22 December 2026. Where an older paragraph disagrees, this section wins.
 
-- **Real Home and Library.** Work lives in both, in Spectra and in the hosts. The temporary `/dev/work` page goes.
+- **Real Home and Library.** Work lives in both, in Spectra and in the hosts.
 - **A card you can use.** The work card is made like the Library's shelf: custom, interactive, with its actual
   artifacts showing. Pressing one opens it there.
 - **Continue restores the whole arrangement** in Spectra: page, thread, open panels and tabs. In ChatGPT and Claude
   it returns the panel to where they were, because neither can open a chosen old chat.
 - **Share from the artifact.** A quick Share inside every artifact, in Spectra and in the hosts.
-- **The same rail everywhere it appears.** Tabs in the hosts and in the Library
-  [tile by dragging](../MCP.md#our-own-rail-with-tiling).
+- **The same rail and tabs everywhere.** Library tabs [tile by dragging](../MCP.md#the-same-rail-and-tabs), in Spectra
+  and in the hosts.
 - Work is the default way of getting things done in Spectra itself, not something made for the hosts.
 
 ### Pick first, decide later
@@ -61,8 +60,8 @@ awkward to open together. Menus list every action rather than the likely ones.
 ### Starting and growing a work
 
 1. **Suggested.** A skeleton card in the chat, on Home or in the Library, with **Accept** and **Decline**. This is
-   not a permission prompt. Nothing is created until it is accepted, one suggestion shows at a time, and a declined
-   one doesn't return from the same evidence.
+   not a permission prompt. Nothing is created until it is accepted, and a declined one doesn't return from the same
+   evidence. It is a [proposal](PROPOSALS.md), like a suggested workspace, folder or tidy-up.
 2. **From the tray**, or from things already open side by side.
 3. **From a goal.** Type or say it. Spectra suggests artifacts from everywhere, to tick together, with
    [the same picker the assistant uses](../MCP.md#questions-people-answer-in-place). Starting empty is fine.
@@ -74,8 +73,8 @@ A work has its own row of tabs, which tile. This replaces any return of a genera
 
 - Stacks are removed: the name, the menus, the commands and the stored grouping. The **folder** is the only way to
   group items in the Library.
-- Folders take over the look people liked in stacks. A folder lists its items on its front, and one press turns it
-  into cards with a tab each.
+- Folders stay exactly as they were: a press goes in, and resting on one lays its contents beside it. They take on
+  nothing of the stacks' look (Pablo, 22 December).
 - Dropping one card on another makes a folder holding both, with a name suggested and ready to change, and Undo.
   Dropping never makes a work.
 - Existing stacks become real folders, once, where their newest item lives. Items already in that place move into
@@ -529,18 +528,18 @@ a distinct shared title and message from that subset. Never reveal the private c
 
 ### The work card
 
-Give each outcome a distinct card in Spectra's design language. Show a short place label, editable
-title, a sentence about progress and the next step, and up to three real, independently clickable
-artifact previews with a remaining count. Try a slight overlap like papers on a desk. Keep titles
-legible and every target keyboard accessible. Show a deadline or collaborators when useful. Avoid
-invented completion percentages. Use existing [artifact cards](../../src/features/spectra/components/work-card.tsx)
-and preview loading as references.
+A work is a paper sleeve (`work-units/work-unit-card.tsx`). Its two leading artifacts stand out of it, so only their
+tops show, the way a folder's newest things peek over its edge. The sleeve's front has a thumb's cut and takes a little
+of their colours. On it are the title and due day, two or three lines saying what was last done and what is next, then
+**Continue**, **Other ideas** and how many more artifacts it holds. It has one description, never two, and no invented
+percentages.
 
-The card body opens the overview. **Continue** jumps to the working point. A preview opens that file.
-Keep those actions distinct and avoid nested buttons. The menu offers rename, organization, sharing,
-completion, workspace actions and **What AI knows** as permissions allow. A discussion-only card
-can start with text alone. Compact panels use a short message and smaller previews. Completed work
-has a quieter appearance in its collection. A direct working request can bypass the card entirely.
+- **Continue** opens the best next step in the panel beside the page. Full screen moves it into the work.
+- **Other ideas** opens the same suggestion rows Home uses. When there is only one way forward, it isn't shown.
+- Resting on the card shows everything in the work, at most three across and two down, with the ways to go on above.
+- Pressing the title opens the work's own page. Pressing an artifact opens it beside.
+- Right click offers Continue, Open the whole work, Rename, Mark complete and Remove. Removing never deletes what is
+  in it.
 
 ### Home answers what to do next
 
@@ -682,7 +681,7 @@ Neither track needs a working public connector to start.
 | [Run completion](../../src/app/api/spectra/run/harness/attempt.ts) records touched artifacts and regions, attempts to save the reply, then handles personal reflection and thread folding | Use the same lifecycle for a distinct work update. Confirm durable messages before deriving discussion facts. The reply save can fail independently. Recover committed changes by receipt even if the run stopped |
 | [Memory reflection](../../src/features/spectra/ai/harness/memory-reflection.ts) and [compaction](../../src/features/spectra/ai/harness/compaction.ts) | Reuse validation and bounded synthesis patterns. Separate personal memory, thread compression and the work record. Do not wait for compaction. Avoid two model calls to capture the same fact |
 | [Environment](../../src/app/api/spectra/run/harness/environment.ts) and [thread reader](../../src/app/api/spectra/run/harness/thread-read.ts) | Fetch selected work as scoped evidence on the relevant request. Keep the current thread's own history. No wholesale cross-thread injection or automatic context chips |
-| [Semantic sources](../../convex/semanticSources.ts), [calendar links](../../src/features/spectra/calendar/ui/calendar-plans.ts) and [stacks](../../convex/workStacks.ts) | Resolve exact links first. Register an authorized work source with the existing search pipeline. Stacks are [replaced by folders](#stacks-go-folders-are-the-default). Keep every item's ID |
+| [Semantic sources](../../convex/semanticSources.ts) and [calendar links](../../src/features/spectra/calendar/ui/calendar-plans.ts) | Resolve exact links first. Register an authorized work source with the existing search pipeline. Keep every item's ID |
 
 ### W1 — Recognize and organize
 

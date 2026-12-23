@@ -105,6 +105,20 @@ describe("the blob Worker", () => {
 });
 
 describe("spelling lists at the edge", () => {
+  it("go out unpacked, with nothing said of packing", async () => {
+    const { env } = bucket();
+    const packed = await new Response(new Response("apple").body!.pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
+    const get = env.BLOBS.get.bind(env.BLOBS);
+    await env.BLOBS.put("spelling/en-0123456789.txt", packed);
+    env.BLOBS.get = (async (key: string) => {
+      const found = await get(key);
+      return found && { ...found, httpEtag: found.httpEtag, httpMetadata: { contentEncoding: "gzip" } };
+    }) as typeof env.BLOBS.get;
+    const read = await handle(new Request(`${ORIGIN}/spelling/en-0123456789.txt`), env, now);
+    expect(read.headers.get("Content-Encoding")).toBeNull();
+    expect(await read.text()).toBe("apple");
+  });
+
   it("read R2 once and then answer from the data centre's cache", async () => {
     const { env } = bucket();
     await env.BLOBS.put("spelling/en-0123456789.txt", new TextEncoder().encode("apple").buffer as ArrayBuffer);

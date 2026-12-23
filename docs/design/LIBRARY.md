@@ -8,75 +8,105 @@ came. There is no separate workspace page.
 
 - A workspace is a special folder in the Library. Opening one keeps the reader in the Library: the URL is
   `/library?workspaceId=<id>` (and `&nodeId=<folder>` inside it), and the old `/workspace/<id>` redirects there.
-- The header adapts to the place: the Library's own title at the top, the workspace's name, line and commands
-  (Threads, People, ⋯) inside one, and a class's ink for a School class. The bar under it never moves (see
-  [SHELL.md](SHELL.md), "Page anatomy").
+- Nothing stands over the contents: no title and no description. The path in the bar and the tab already say where
+  this is, so a place opens straight onto what is in it, as a file explorer does. Screen readers still get a heading.
+- What only this place offers sits in the bar (`pages/library-place.tsx`): the people in a workspace beside its path,
+  and the rest first in the bar's menu (Threads, workspace settings, export, delete, or Open in School for a class).
 - The tab names the place it shows. Moving to another place retargets the tab rather than opening a new one, unless
   that place is already open in another tab, which is then brought forward.
-- Folders never change the view. A workspace opened from list view opens as a list, and from the overview as an
-  overview.
+- Folders never change the view. A workspace opened from the list opens as a list, and from Cards as cards.
 
-## Views
+## One page, two ways to draw it
 
-There are two views, and the reader's choice is remembered on this device (`spectra.library.view`).
+The Library works like a file explorer. Everything stays where it is when the view changes: the same bar, the same
+sidebar, the same sections in the same order. Only how things are drawn changes, and the choice is remembered on this
+device (`spectra.library.view`).
 
-- **The overview** (`shelf` in code; "Shelf" on screen until Phase 2 renames it) shows work as index cards (the same
-  `WorkCardBody` Home uses), their faces the work itself.
-- **The list** is for scanning and arranging: rows of 42 px, 14.5 px names, a 28 px kind tile. It can be sorted,
-  filtered, dragged, renamed in place and picked from.
-  - Resting the pointer on a row of work lifts that work's card beside it (`row-peek.tsx`). The first card waits
-    450 ms; once one is up, the next row's swaps in at once. Any scroll, press, key or drag puts it away. The card
-    never takes the pointer.
-  - **Quick access** is a collapsible pane on the right (`spectra.library.quick-pane`), like a file manager's
-    sidebar: Home, Recent, Favorites, Shared, the places tree and Trash. It hides itself below 760 px of Library
-    width.
+- **The bar** sits on top, in line with the row of the panel beside it: back, forward, the path, search, Cards or List,
+  New, Add and one menu. The contents start right under it. When it gets narrow the path keeps its room: search folds to
+  its icon first (a press opens it), then New and Add drop their words.
+- **The side** has its own section below.
+- **The menu** (`SurfaceMoreMenu`) holds the rest: card size, what to show, where it is from, Pick several, and the
+  order in the list. It wears the active tone while something narrows the view.
+- **The sections** (`list-sections.ts` for the list, `library-shelf.tsx` for Cards) at the top are In progress,
+  Workspaces, Folders, then artifacts under headings a person would say out loud (Today, Yesterday, Earlier this week,
+  then month names). Inside a place: its works, its folders, its artifacts. More arrives as the reader scrolls.
+- Recent, Favorites, Shared and search results follow the chosen view. New from one of them starts at the top of
+  where the reader is; in Works it starts a work, and in Workspaces a workspace.
 
-The bar holds only where the reader is, the search and New. Everything else (overview or list, the type shown, the
-order, Select several, quick access, Empty Trash) is in one three-dots menu at its end, which wears the active tone
-while a type or an order narrows the view (`SurfaceMoreMenu`).
+**Cards** show things as they look, and no two kinds look alike. Small, Medium and Large set their size.
 
-Recent, Favorites, Shared, search results and Trash are ways of looking, not places: they are always lists. New work
-made from one of them starts at the top of where the reader is, and folders are only made in a place.
+- **An artifact** is a sheet of paper with its own face (`WorkCardBody`).
+- **A folder** is a pocket with the tops of up to two artifacts showing. Every folder is the same colour; one a person
+  chose shows on its small icon.
+- **A work** is a sleeve tinted by what it holds, with two tops showing ([WORK.md](../product/WORK.md)).
+- **A workspace** is a small cover, all of it in the workspace's colour, with its subject engraved on it
+  (`workspace-motif.tsx`: sine curves for Maths, supply and demand for Economics). The name's own words choose it first
+  (`shared/workspace-motifs.ts`), then what the name means, compared once with what each engraving is for
+  (`convex/workspaceMotifs.ts`), and a person can pick any of them when making or editing it. A name that says nothing gets
+  a rosette of its own. Its foot counts what is inside by kind; the contents themselves never show.
+- **A proposal** is the same card with a dashed edge, above the rest ([PROPOSALS.md](../product/PROPOSALS.md)).
 
-## The overview
+One top takes the whole width; two share it.
 
-- At the top: what was touched lately, newest first, under plain headings a person would say out loud (Today,
-  Yesterday, Earlier this week, Earlier this month, then month names). It keeps going as the reader scrolls
-  (`useLoadOnApproach`), one page at a time; nothing is folded behind "show all".
-- Beside it: the workspaces (in their colours) and what is in no workspace.
-- A folder or a non-class workspace shows its own work the same way, with the folders inside it down the side. With
-  nothing down the side, the cards take the whole width, three to a row.
+**The list** is for scanning and arranging: rows of 42 px with Name, Location, From, Type and Changed. It can be sorted,
+filtered, dragged, renamed in place and picked from. Resting on a row lifts its card beside it (`row-peek.tsx`): 450 ms
+for the first, at once for the next, and gone with any scroll, press, key or drag.
 
-## Stacks
+A folder, a workspace and a work are different things. The **?** beside the path says how, with a picture of each
+(`onboarding/kinds.tsx`), and so does Setup.
 
-> **Being removed.** Folders become the only way to group work and take over this look; dropping a card on another
-> will make a folder. See [the decision](../product/WORK.md#stacks-go-folders-are-the-default). Until that is built,
-> this section describes what the app does today.
+## Folders
 
-Works laid on one another in an overview become one card (`shelf-stacks.tsx`, `convex/workStacks.ts`). Gathering moves
-nothing: each work still lives where it was; `orgNodes.stackId` only groups how overviews show them.
+Folders are the only way to group things (`folder-cards.tsx`, `new-folder.ts`), and they look and work as they always
+have: a kraft folder with its newest things peeking over its edge and its name on the front. A press goes into it.
+Resting on it lays its contents beside it, a list the pointer can move onto to open any of them. There is no second
+look and nothing on a shelf is gathered into a folder on its own: works show as works wherever they are listed.
 
-- **Making one:** drag a card onto another; the card under it lifts and says "Stack here". A stack holds 12 at most.
-- **Closed** (the default), it is a kraft folder: how many it holds on its tab, and every work's name inside,
-  scrolling when there are many. A name opens its work in one press, so the folder is the quick way in.
-- **Opened** (the folder's tab, or a press anywhere on it), the folder wipes away top to bottom and the card under it
-  has a binder tab per work, spaced like the tabs above a page and scrolling sideways. A tab turns the card to that
-  work; the face opens it. Which of the two a stack shows is remembered on this device.
-- **Undoing:** the open card's menu puts it back in the folder, takes the work shown out, or unstacks all. Dragging a
-  work out of a stack and letting go on the open overview takes it out too. A stack of one is no stack.
+- **Making one:** drop a card on another, which says "New folder". The folder is made where the card dropped on lives,
+  both move into it, its suggested name (`shared/folder-name.ts`: the words the names share) is ready to type over, and
+  the toast has Undo (`orgTree.folderOf`, `undoFolderOf`). Dropping never makes a work, and letting go on nothing does
+  nothing.
+
+Folders replaced stacks, which only grouped how works showed. `orgTreeIntegrity:stacksToFolders` turned each one into a
+folder where its newest item lived; items from elsewhere stayed there and show in it as references.
+
+## The tray
+
+Picking comes before deciding (`tray/`). Ctrl or Shift, a box dragged over empty shelf, **Add to tray**, a drag onto the
+tray, **Pick all** in the finder and the assistant all add to it.
+
+- It stays through folders, search, Home and a reload. Only taking things out or clearing it empties it.
+- It offers Open side by side, Make a work, Move and Share, then **More**. Each covers everything picked. One that a
+  picked item can't take is dimmed and says which item and why (`tray-model.ts`).
+- While something is dragged, the tray lights up as a place to drop. Holding it over a folder opens the folder.
+- A right click shows a handful of likely actions, then **More** (`more` in the App Map).
 
 ## A class
 
-A ManageBac class's workspace has an overview of its own (`class-shelf.tsx`): its To do first, then its work, then
+A ManageBac class's workspace has a page of its own (`class-shelf.tsx`): its To do first, then its works and artifacts, then
 Shared in this class (`docs/workspace/11-sharing.md`). It wears the class's ink.
 
 ## The path
 
-- The breadcrumb starts with a house icon for the top of the Library ("Library home"), then each place on the way
-  down. The top is never called "Library" in the path.
+- The path starts with a home icon (the Library), then each place on the way down. The one you are in is underlined.
 - Every step is a way back and a place to drop things.
 - Recent and Trash appear as a last, unclickable step.
 - The path runs through a workspace like any folder; stepping above it leaves the workspace.
+
+## The side
+
+One sidebar beside whatever the Library shows: a folder, a work, or an artifact on its own (`library-side.tsx`).
+
+- On top: Library, Recent, Favorites, Shared, Works and Workspaces, dragged into any order (kept in the person's
+  preferences). Then the places, each opening onto its folders and artifacts, and Trash at the foot.
+- Its button is always first in the row of tabs. Its folds, its width and how far it is scrolled are the same
+  everywhere, so going from one thing to another never loses the place.
+- Opening something unfolds the way to it, once. Folded again, it stays folded.
+- An artifact pressed opens beside the page. With one already open in full, it takes that one's place, in full.
+- On a page too narrow for both, it is drawn over the page, only when asked for.
+- It needs 720px beside a page and 900px beside an open artifact. Beside a chat in ChatGPT or Claude it starts closed,
+  unless the person keeps it open.
 
 ## Costs
 

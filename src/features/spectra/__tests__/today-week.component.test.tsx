@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { CalendarItem } from "../calendar/domain/model";
 import { TodayWeek } from "../today/today-week";
+import { leadDay, onDay } from "../today/today-model";
+
+const posted = vi.hoisted(() => vi.fn());
+vi.mock("../calendar/data/calendar-post", () => ({ calendarPost: posted }));
+afterEach(() => {
+  cleanup();
+  posted.mockReset();
+});
 
 vi.mock("../data/use-catalog-pages", () => ({ useWorkspaceCatalog: () => ({ items: [{ _id: "physics-workspace", title: "Physics HL" }] }) }));
 vi.mock("../school/school-classes", () => ({ useDueByClass: () => ({ tasks: [] }) }));
@@ -11,11 +19,51 @@ vi.mock("../school/open-school-task", () => ({ schoolTaskHref: (id: string) => `
 vi.mock("../calendar/ui/calendar-plans", () => ({ usePlanGroups: () => ({ toDo: [], own: [] }), planWorkId: () => undefined }));
 vi.mock("../school/use-class-book", async (original) => ({ ...(await original<typeof import("../school/use-class-book")>()), useClassBook: () => ({ loading: false, classes: [], named: () => null, idNamed: () => null, of: () => null }) }));
 
-it("opens a class's matching workspace from Home and keeps Calendar as the fallback", () => {
-  const now = new Date(2026, 9, 30, 12).getTime();
-  const item = (title: string, kind: CalendarItem["kind"]): CalendarItem => ({ id: title, title, kind, startAt: now, endAt: now + 3_600_000, allDay: false, sourceLocked: false, status: "active", timePrecision: "exact", timezone: "Europe/Madrid", revision: 1, linkedWorkIds: [] });
-  render(<TodayWeek now={now} failed={false} agenda={{ today: [item("Physics HL", "official_event"), item("Unfiled class", "official_event"), item("Reading", "personal_event")], upcoming: [], open: [] }} />);
+const noon = new Date(2026, 9, 30, 12).getTime();
+const DAY = 86_400_000;
+const item = (title: string, kind: CalendarItem["kind"], startAt = noon): CalendarItem => ({ id: title, title, kind, startAt, endAt: startAt + 3_600_000, allDay: false, sourceLocked: kind === "official_event", status: "active", timePrecision: "exact", timezone: "Europe/Madrid", revision: 1, linkedWorkIds: [] });
+const week = (today: CalendarItem[], later: CalendarItem[]) => render(<TodayWeek now={noon} failed={false} agenda={{ today, upcoming: [], week: later, open: [] }} />);
+const lead = () => document.querySelector<HTMLElement>(".today-day[data-lead]")!;
+
+it("opens a class's matching workspace from Home, and the Calendar on its day otherwise", () => {
+  week([item("Physics HL", "official_event"), item("Unfiled class", "official_event"), item("Reading", "personal_event")], []);
   expect(screen.getByRole("link", { name: /Physics HL/ }).getAttribute("href")).toBe("/library?workspaceId=physics-workspace");
-  expect(screen.getByRole("link", { name: /Unfiled class/ }).getAttribute("href")).toBe("/calendar");
-  expect(screen.getByRole("link", { name: /Reading/ }).getAttribute("href")).toBe("/calendar");
+  expect(screen.getByRole("link", { name: /Unfiled class/ }).getAttribute("href")).toBe(`/calendar?at=${noon}`);
+  expect(screen.getByRole("link", { name: /Reading/ }).getAttribute("href")).toBe(`/calendar?at=${noon}`);
+  expect(screen.getByRole("link", { name: /^Today, Friday 30/ }).getAttribute("href")).toBe(`/calendar?at=${new Date(2026, 9, 30).getTime()}`);
+});
+
+it("opens on the next day with something on, and says which day that is", () => {
+  week([], [item("Football", "personal_event", noon + DAY)]);
+  expect(lead().textContent).toContain("Tomorrow");
+  expect(lead().textContent).toContain("Football");
+  cleanup();
+  week([item("Breakfast", "personal_event", noon - 5 * 3_600_000)], [item("Exam", "personal_event", noon + 3 * DAY)]);
+  expect(lead().textContent).toContain("In 3 days");
+  expect(screen.getByText("Done for today")).toBeTruthy();
+  cleanup();
+  week([], []);
+  expect(lead().textContent).toContain("Today");
+});
+
+it("keeps today while anything is left in it", () => {
+  const entries = (...items: Pick<CalendarItem, "startAt" | "endAt" | "allDay">[]) => ({ entries: items.map((entry) => ({ item: entry })) });
+  expect(leadDay([entries({ startAt: 0, endAt: 20, allDay: false }), entries({ startAt: 99, allDay: false })], 10)).toBe(0);
+  expect(leadDay([entries({ startAt: 0, endAt: 5, allDay: true }), entries({ startAt: 99, allDay: false })], 10)).toBe(0);
+  expect(leadDay([entries({ startAt: 0, endAt: 5, allDay: false }), entries(), entries({ startAt: 99, allDay: false })], 10)).toBe(2);
+});
+
+it("moves what they added to the day it is let go on, and back when the Calendar says no", async () => {
+  posted.mockRejectedValue(new Error("CALENDAR_GESTURE_CONFLICT: It moved elsewhere."));
+  week([item("Physics HL", "official_event"), item("Reading", "personal_event")], []);
+  expect(screen.getByRole("link", { name: /Physics HL/ }).getAttribute("draggable")).toBe("false");
+  const reading = screen.getByRole("link", { name: /Reading/ });
+  const start = createEvent.dragStart(reading, { dataTransfer: { setData: () => undefined } });
+  fireEvent(reading, start);
+  const days = [...document.querySelectorAll<HTMLElement>(".today-day")];
+  fireEvent.dragOver(days[2]!, { dataTransfer: {} });
+  fireEvent.drop(days[2]!, { dataTransfer: {} });
+  expect(days[2]!.textContent).toContain("Reading");
+  expect(posted).toHaveBeenCalledWith({ action: "moveWorkBlock", itemId: "Reading", ...onDay({ startAt: noon, endAt: noon + 3_600_000 }, new Date(2026, 10, 1).getTime()), expectedRevision: 1 });
+  await waitFor(() => expect(days[0]!.textContent).toContain("Reading"));
 });

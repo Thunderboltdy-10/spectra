@@ -16,6 +16,17 @@ export const THREAD_COLUMN_MAX = 460;
 /** Where the width dragged on its edge is kept (PanelResizer). */
 export const THREAD_COLUMN_KEY = "spectra.chat.threadsWidth";
 
+/** Asked for from another page: the column opens once the chat page is there. */
+let asked: { query?: string } | null = null;
+export const askForThreads = (query?: string) => {
+  asked = { query };
+};
+export function takeAskedThreads() {
+  const taken = asked;
+  asked = null;
+  return taken;
+}
+
 function keptWidth() {
   try {
     const saved = Number(window.localStorage.getItem(THREAD_COLUMN_KEY));

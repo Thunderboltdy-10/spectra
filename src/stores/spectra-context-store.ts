@@ -38,7 +38,6 @@ export type SpectraOpenObject = {
 
 type SpectraContextState = {
   continuation: SpectraContinuation | null;
-  selectionDraft: SpectraContextObject[];
   visible: SpectraContextObject[];
   activeWorkspace: { id: string; title: string } | null;
   globalScope: boolean;
@@ -52,9 +51,6 @@ type SpectraContextState = {
   setContinuation: (thread: SpectraContinuation | null) => void;
   setActiveWorkspace: (workspace: { id: string; title: string } | null) => void;
   setGlobalScope: (global: boolean) => void;
-  toggleSelection: (object: SpectraContextObject, cap?: number) => { added: boolean; atLimit: boolean };
-  setSelectionDraft: (objects: SpectraContextObject[]) => void;
-  clearSelection: () => void;
   setVisible: (objects: SpectraContextObject[]) => void;
   reconcile: (available: Array<{ type: SpectraContextObjectType; id: string; label?: string; workspaceId?: string }>, options?: { completeTypes?: SpectraContextObjectType[] }) => void;
   setObjectAvailability: (type: SpectraContextObjectType, id: string, available?: { label?: string; workspaceId?: string }) => void;
@@ -121,7 +117,6 @@ function upsertOpenObject(objects: SpectraOpenObject[], object: SpectraOpenObjec
 
 export const useSpectraContextStore = create<SpectraContextState>()(persist((set, get) => ({
   continuation: null,
-  selectionDraft: [],
   visible: [],
   activeWorkspace: null,
   globalScope: true,
@@ -135,15 +130,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
   setContinuation: (continuation) => set((state) => ({ continuation, revision: state.revision + 1 })),
   setActiveWorkspace: (activeWorkspace) => set((state) => ({ activeWorkspace, globalScope: !activeWorkspace, revision: state.revision + 1 })),
   setGlobalScope: (globalScope) => set((state) => ({ globalScope, activeWorkspace: globalScope ? null : state.activeWorkspace, revision: state.revision + 1 })),
-  toggleSelection: (object, cap = 24) => {
-    const current = get().selectionDraft;
-    const existing = current.some((row) => sameObject(row, object));
-    if (!existing && current.length >= cap) return { added: false, atLimit: true };
-    set((state) => ({ selectionDraft: existing ? state.selectionDraft.filter((row) => !sameObject(row, object)) : [...state.selectionDraft, { ...object, source: "selected" }], revision: state.revision + 1 }));
-    return { added: !existing, atLimit: false };
-  },
-  setSelectionDraft: (selectionDraft) => set((state) => ({ selectionDraft: dedupe(selectionDraft.map((row) => ({ ...row, source: "selected" }))), revision: state.revision + 1 })),
-  clearSelection: () => set((state) => ({ selectionDraft: [], revision: state.revision + 1 })),
   setVisible: (visible) => set((state) => ({
     visible: dedupe(visible.map((row) => ({ ...row, source: "visible" as const }))),
     revision: state.revision + 1,
@@ -179,7 +165,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
     const tileArtifactIds = state.tileArtifactIds.filter((id) => openTileIds.has(id));
     const openKeys = new Set(reconcileOpenObjects.map(spectraObjectKey));
     return {
-      selectionDraft: reconcileRows(state.selectionDraft),
       visible: reconcileRows(state.visible),
       openObjects: reconcileOpenObjects,
       activeOpenObjectKey: state.activeOpenObjectKey && openKeys.has(state.activeOpenObjectKey) ? state.activeOpenObjectKey : null,
@@ -197,7 +182,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
     });
     if (available) {
       return {
-        selectionDraft: update(state.selectionDraft),
         visible: update(state.visible),
         openObjects: state.openObjects.map((row) => row.type === type && row.id === id ? { ...row, label: available.label ?? row.label, workspaceId: available.workspaceId ?? row.workspaceId } : row),
         revision: state.revision + 1,
@@ -207,7 +191,6 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
     const nextOpen = state.openObjects.filter((row) => spectraObjectKey(row) !== key);
     const nextTiles = type === "artifact" ? state.tileArtifactIds.filter((artifactId) => artifactId !== id) : state.tileArtifactIds;
     return {
-      selectionDraft: update(state.selectionDraft),
       visible: update(state.visible),
       openObjects: nextOpen,
       activeOpenObjectKey: state.activeOpenObjectKey === key ? (nextOpen.at(-1) ? spectraObjectKey(nextOpen.at(-1)!) : null) : state.activeOpenObjectKey,
@@ -334,7 +317,7 @@ export const useSpectraContextStore = create<SpectraContextState>()(persist((set
 }), {
   name: "spectra.context.v2",
   storage: createJSONStorage(() => localStorage),
-  partialize: (state) => ({ continuation: state.continuation, selectionDraft: state.selectionDraft, activeWorkspace: state.activeWorkspace, globalScope: state.globalScope, openObjects: state.openObjects, activeOpenObjectKey: state.activeOpenObjectKey, tileArtifactIds: state.tileArtifactIds, tileSizes: state.tileSizes, tilesIsolated: state.tilesIsolated, revision: state.revision }),
+  partialize: (state) => ({ continuation: state.continuation, activeWorkspace: state.activeWorkspace, globalScope: state.globalScope, openObjects: state.openObjects, activeOpenObjectKey: state.activeOpenObjectKey, tileArtifactIds: state.tileArtifactIds, tileSizes: state.tileSizes, tilesIsolated: state.tilesIsolated, revision: state.revision }),
   version: 2,
   // Rehydrate from the mounted shell so the server and the first client render
   // share the same empty session. Reading storage during module evaluation made

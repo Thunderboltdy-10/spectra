@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
-import { readArtifactResponse } from "../data/api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readArtifactAhead, readArtifactResponse } from "../data/api";
+
+afterEach(() => vi.useRealTimers());
 
 describe("reading a work", () => {
   it("shares a read already on its way, and asks again once it has returned", async () => {
@@ -25,5 +27,16 @@ describe("reading a work", () => {
     await expect(stopped).rejects.toBeDefined();
     finish(new Response("{}"));
     expect((await kept).ok).toBe(true);
+  });
+
+  it("opens with the answer asked for ahead, then goes to the server again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const request = vi.fn(async () => new Response(JSON.stringify({ artifact: { _id: "c1" } })));
+    readArtifactAhead("c1", request);
+    for (const reader of ["the tabs", "the page"]) expect(await (await readArtifactResponse("c1", undefined, request)).json(), reader).toEqual({ artifact: { _id: "c1" } });
+    expect(request).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 600);
+    await readArtifactResponse("c1", undefined, request);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });

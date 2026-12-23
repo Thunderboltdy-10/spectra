@@ -35,6 +35,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -309,6 +310,11 @@ export function FlashcardStudio({
   );
   const deckMediaInputRef = useRef<HTMLInputElement>(null);
   const studioRef = useRef<HTMLDivElement>(null);
+  // Opened somewhere narrow (a tile), the list starts put away, as it does in the side panel.
+  useLayoutEffect(() => {
+    const width = studioRef.current?.clientWidth;
+    if (width && width < 760) setRailCollapsed(true);
+  }, []);
   const focusCardIdRef = useRef<string>(undefined);
   const sections = useMemo(
     () => Array.from(new Set(cards.map((card) => card.section || "Section 1"))),

@@ -79,6 +79,23 @@ describe("created artifact effect identity", () => {
     await expect(f.bind()).rejects.toThrow("no longer pending");
   });
 
+  it("clears the blank of a creation that failed, and never something written", async () => {
+    const discard = (f: Awaited<ReturnType<typeof fixture>>) => f.actor.mutation(api.spectraArtifacts.discardPendingForRun, { ...f.attempt, artifactId: f.pending.artifactId });
+    const failed = await fixture("create");
+    expect(await discard(failed)).toEqual({ discarded: 1 });
+    expect(await failed.t.run(ctx => ctx.db.get(failed.pending.artifactId))).toBeNull();
+
+    const typed = await fixture("create");
+    await typed.t.run(ctx => ctx.db.patch(typed.pending.artifactId, { content: body("Human writing") }));
+    expect(await discard(typed)).toEqual({ discarded: 0 });
+
+    const landed = await fixture("create");
+    await landed.activate(landed.createId);
+    await landed.actor.action(prepare, { ...landed.attempt, operationId: landed.createId });
+    await landed.commitCreation();
+    expect(await discard(landed)).toEqual({ discarded: 0 });
+  });
+
   it("rejects preexisting or edited artifact even when AI presentation flags match", async () => {
     const f = await fixture();
     await f.t.run(ctx => ctx.db.patch(f.pending.artifactId, { content: body("Human writing before bind") }));

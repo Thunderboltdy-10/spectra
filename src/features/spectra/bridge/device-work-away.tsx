@@ -37,6 +37,8 @@ export function useDeviceWorkAway(artifact: Placed, checkRelay = false) {
   if (artifact.storageHome !== "device" || local) return null;
   if (checkingLocal || (relayKey && relay?.key !== relayKey)) return "checking" as const;
   if (relayKey && relay?.available) return null;
+  // Inside an assistant only the open work asks its computer; a row can't tell, so it says nothing.
+  if (availability === "out-of-reach") return checkRelay ? "Its computer isn't on, or Spectra for desktop isn't running there." : null;
   if (availability !== "ready") return bridgeUnavailableReason(availability);
   if (!storeId) return "Spectra for desktop isn't answering for this artifact.";
   return "This artifact is kept on another of your computers. Open it there, or move it to the cloud from that computer.";
@@ -58,7 +60,7 @@ export function useDeviceWorkAwayNote(artifact: Placed | undefined) {
 
 export function DeviceWorkAway({ title, reason, noBackup }: { title: string; reason: string | "checking"; noBackup?: boolean }) {
   if (reason === "checking")
-    return <EditorSkeleton type="work" note={`Reading ${title} from this computer`} />;
+    return <EditorSkeleton type="work" note={`Reading ${title} from your computer`} />;
   return (
     <div className="relative flex h-full min-h-[240px] flex-col items-center justify-center gap-3 px-6 text-center">
       <p className="text-[length:var(--text-title)] font-medium text-[var(--text-primary)]">{title} is on your computer</p>
@@ -72,7 +74,7 @@ export function DeviceWorkAway({ title, reason, noBackup }: { title: string; rea
         href="/connections/computers"
         className="rounded-control border border-[var(--border-default)] px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)]"
       >
-        Go to Devices
+        Go to Computers
       </Link>
       <StudioExit />
     </div>

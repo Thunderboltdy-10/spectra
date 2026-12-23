@@ -4,15 +4,13 @@ import { useCallback, useState } from "react";
 
 /*
  * How the reader likes to look at the Library, remembered on this device
- * (LIBRARY.md, "Views"): shelf or list, and whether the list keeps its quick
- * access pane open. Every place keeps the same view, so stepping into a
+ * (LIBRARY.md, "Views"): cards or a list, and how large the cards are. Every place keeps the same view, so stepping into a
  * folder or a workspace never changes it, and a new tab opens in it too.
  */
 
 export type LibraryView = "shelf" | "list";
 
 const VIEW_KEY = "spectra.library.view";
-const PANE_KEY = "spectra.library.quick-pane";
 
 function read(key: string) {
   try {
@@ -51,14 +49,7 @@ export function useLibraryView() {
   return useRemembered<LibraryView>(VIEW_KEY, "shelf", ["shelf", "list"]);
 }
 
-/** Whether the list shows its quick access pane. Open until the reader closes it. */
-export function useQuickPane() {
-  const [value, remember] = useRemembered(PANE_KEY, "open", ["open", "closed"]);
-  const toggle = useCallback(() => remember(value === "open" ? "closed" : "open"), [remember, value]);
-  return [value === "open", toggle] as const;
-}
+export type CardSize = "small" | "medium" | "large";
 
-/** How a stack on a shelf shows: closed in its folder, or open as cards with a tab each. */
-export function useStackLook(stackId: string) {
-  return useRemembered<"folder" | "cards">(`spectra.library.stack.${stackId}`, "folder", ["folder", "cards"]);
-}
+/** How large folders, works and artifacts are drawn on Cards. */
+export const useCardSize = () => useRemembered<CardSize>("spectra.library.card-size", "medium", ["small", "medium", "large"]);

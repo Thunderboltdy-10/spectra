@@ -1,4 +1,5 @@
 import type { CodeFile } from "./model";
+import { pythonFiles } from "./python-files";
 
 export type PythonRuntimeEvent =
   | { type: "status"; status: "loading" | "running" }
@@ -13,6 +14,8 @@ export type PythonRuntimeEvent =
 const MAX_OUTPUT_CHARACTERS = 120_000;
 const MAX_RENDER_CHARACTERS = 700_000;
 const DEFAULT_TIMEOUT_MS = 12_000;
+/** Python is a 5 MB download the first time. That wait is not the program's running time. */
+const LOADING_TIMEOUT_MS = 60_000;
 const MAX_SOURCE_BYTES = 1_500_000;
 const MAX_PROJECT_FILES = 120;
 const MAX_REUSE_RUNS = 4;
@@ -36,7 +39,6 @@ let reusableRuntimeSlot: RuntimeSlot | null = null;
 
 function workerSource(assetBase: string) {
   return `
-    import { loadPyodide } from ${JSON.stringify(`${assetBase}pyodide.mjs`)};
     const ASSET_BASE = ${JSON.stringify(assetBase)};
     const MAX_OUTPUT = ${MAX_OUTPUT_CHARACTERS};
     const MAX_RENDER = ${MAX_RENDER_CHARACTERS};
@@ -60,7 +62,10 @@ function workerSource(assetBase: string) {
         outputCharacters = 0;
         const startedAt = performance.now();
         send({ type: 'status', status: 'loading' });
-        pyodidePromise ||= loadPyodide({ indexURL: ASSET_BASE });
+        // Brought in while running: an assistant's page refuses a worker's own imports from another address.
+        pyodidePromise ||= import(ASSET_BASE + 'pyodide.mjs')
+          .then(({ loadPyodide }) => loadPyodide({ indexURL: ASSET_BASE }))
+          .catch((error) => { pyodidePromise = undefined; throw error; });
         const pyodide = await pyodidePromise;
         const startupMs = performance.now() - startedAt;
         pyodide.setStdout({ batched: (value) => write('stdout', value) });
@@ -207,7 +212,7 @@ export function runPythonInIsolatedWorker({
   if (deniedPackage)
     throw new Error(`${deniedPackage} is not in Spectra's approved local Python package set.`);
   const createSlot = (): RuntimeSlot => {
-    const blob = new Blob([workerSource("/api/spectra/runtime/python/")], { type: "text/javascript" });
+    const blob = new Blob([workerSource(new URL(pythonFiles.address, window.location.origin).href)], { type: "text/javascript" });
     const url = URL.createObjectURL(blob);
     return { worker: new Worker(url, { name: "spectra-python-runtime", type: "module" }), url, busy: false, runs: 0 };
   };
@@ -245,6 +250,10 @@ export function runPythonInIsolatedWorker({
     if (value.requestId !== requestId) return;
     if (!value || typeof value !== "object" || typeof value.type !== "string")
       return;
+    if (value.type === "status" && value.status === "running") {
+      clearTimeout(timer);
+      timer = window.setTimeout(ranTooLong, timeoutMs);
+    }
     onEvent(value);
     if (
       value.type === "complete" ||
@@ -261,13 +270,17 @@ export function runPythonInIsolatedWorker({
     });
     finish(true);
   };
-  const timer = window.setTimeout(() => {
+  const ranTooLong = () => {
     onEvent({
       type: "limit",
       message: `Python execution exceeded the ${Math.round(timeoutMs / 1000)} second runtime limit and was stopped.`,
     });
     finish(true);
-  }, timeoutMs);
+  };
+  let timer = window.setTimeout(() => {
+    onEvent({ type: "error", message: "Python took too long to load. Check your connection and run it again." });
+    finish(true);
+  }, LOADING_TIMEOUT_MS);
   let safeResources: Record<string, unknown> = {};
   let safeParameters: Record<string, string | number | boolean> = {};
   let safeAssets: typeof assets = [];

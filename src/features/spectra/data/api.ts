@@ -1,3 +1,4 @@
+import type { QuestionPart } from "../../../../shared/questions";
 import type { MemoryChange, MemoryChangeResult, MemoryHead } from "../../../../shared/memory-files";
 import type { ArtifactTypeKey } from "../artifacts/types";
 import type { CompilerStageState as FoundryCompilerStageState } from "../agents/foundry/compiler";
@@ -277,6 +278,8 @@ export type SpectraWorkspace = {
   description?: string;
   icon?: string;
   color?: string;
+  /** The engraving chosen for its cover. */
+  motif?: string;
   status: "active" | "archived";
   defaultView: "cards" | "library";
   starterKey?: string;
@@ -768,6 +771,7 @@ export type SpectraRunTab = {
     toolCallId: string;
     question: string;
     options: Array<{ key: string; label: string; description?: string; item?: { type: string; id: string } }>;
+    parts?: QuestionPart[];
     allowText: boolean;
   } | null;
   checkpointSummary?: string;
@@ -1224,13 +1228,41 @@ async function withDeviceBody<T extends SpectraArtifact | null>(artifact: T): Pr
 type SharedRead = { response: Promise<Response>; stop: AbortController; waiting: number; kept: boolean };
 const artifactReads = new Map<string, SharedRead>();
 
+/**
+ * An artifact asked for before the page that shows it is drawn. Every part of
+ * that page that reads it as it opens takes this answer; after that moment, or
+ * when the page comes late, a read goes to the server again.
+ */
+const AHEAD_MS = 5_000;
+const OPENING_MS = 500;
+const readsAhead = new Map<string, { response: Promise<Response>; until: number }>();
+
+export function readArtifactAhead(artifactId: string, request: typeof fetch) {
+  const response = request(`/api/spectra?${new URLSearchParams({ action: "artifact", artifactId })}`, { cache: "no-store" });
+  readsAhead.clear();
+  readsAhead.set(artifactId, { response, until: Date.now() + AHEAD_MS });
+  response.catch(() => readsAhead.delete(artifactId));
+}
+
+function takeAhead(artifactId: string) {
+  const ahead = readsAhead.get(artifactId);
+  const now = Date.now();
+  if (!ahead || ahead.until <= now) {
+    readsAhead.delete(artifactId);
+    return null;
+  }
+  ahead.until = Math.min(ahead.until, now + OPENING_MS);
+  // Each reader gets a copy, so the kept one can still be read by the next.
+  return ahead.response.then((response) => response.clone());
+}
+
 export function readArtifactResponse(artifactId: string, signal?: AbortSignal, request: typeof requestSpectra = requestSpectra): Promise<Response> {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("The read was stopped.", "AbortError"));
   let shared = artifactReads.get(artifactId);
   if (!shared) {
     const qs = new URLSearchParams({ action: "artifact", artifactId });
     const stop = new AbortController();
-    const response = request(`/api/spectra?${qs.toString()}`, { cache: "no-store", signal: stop.signal });
+    const response = takeAhead(artifactId) ?? request(`/api/spectra?${qs.toString()}`, { cache: "no-store", signal: stop.signal });
     const entry: SharedRead = { response, stop, waiting: 0, kept: false };
     shared = entry;
     artifactReads.set(artifactId, entry);

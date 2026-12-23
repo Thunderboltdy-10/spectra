@@ -1,5 +1,6 @@
 "use client";
 
+import { AnsweredInputs } from "./harness-run-parts";
 import { buttonVariants } from "@/components/ui/button";
 import { useId, useState } from "react";
 import { toast } from "@/components/ui/toast";
@@ -41,24 +42,11 @@ export function ChoiceBlock({
   const selected = selectedTitle ?? pending;
   if (selectedTitle)
     return (
-      <section
-        className="mt-4 border-l-2 border-[color-mix(in_oklab,var(--accent-cyan)_45%,var(--border-default))] py-1 pl-3"
-        data-conversation-action="choice-answered"
-        aria-label="Answered question"
-      >
-        <div className="text-caption font-semibold text-[var(--text-primary)]">
-          {question}
-        </div>
-        <p className="mt-1 text-micro text-[var(--text-secondary)]">
-          {selectedTitle === "Skipped"
-            ? "Skipped"
-            : `Answered: ${selectedTitle}`}
-        </p>
-      </section>
+      <AnsweredInputs answers={[{ key: "choice", question, label: selectedTitle }]} />
     );
   return (
     <section
-      className="mt-4 overflow-hidden rounded-card border border-[color-mix(in_oklab,var(--accent-cyan)_20%,var(--border-default))] bg-[color-mix(in_oklab,var(--accent-cyan)_4%,var(--bg-elevated))] p-3"
+      className="mt-4 overflow-hidden rounded-card spectra-question-paper border p-3"
       data-conversation-action="choice"
       aria-label="Choose one response"
       aria-describedby={hintId}
@@ -82,7 +70,7 @@ export function ChoiceBlock({
                 saveFailure(error, "Could not save that choice. Try again.");
               });
             }}
-            className={`group min-h-11 rounded-card border px-3 py-2.5 text-left transition motion-reduce:transition-none ${selected === option.title ? "border-[var(--accent-cyan)] bg-[color-mix(in_oklab,var(--accent-cyan)_10%,var(--bg-primary))]" : "border-[var(--border-default)] bg-[var(--bg-primary)] hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 hover:border-[color-mix(in_oklab,var(--accent-cyan)_45%,var(--border-default))] hover:shadow-[0_5px_18px_rgba(27,20,12,0.06)] disabled:opacity-55"}`}
+            className={`group min-h-11 rounded-card border px-3 py-2.5 text-left transition motion-reduce:transition-none ${selected === option.title ? "border-[var(--text-primary)] bg-[color-mix(in_oklab,var(--text-primary)_10%,var(--bg-primary))]" : "border-[var(--border-default)] bg-[var(--bg-primary)] hover:border-[color-mix(in_oklab,var(--text-primary)_45%,var(--border-default))] disabled:opacity-55"}`}
           >
             <span className="block text-caption font-semibold text-[var(--text-primary)]">
               {option.title}
@@ -138,24 +126,13 @@ export function BatchedChoiceBlock({
   const hintId = useId();
   if (selectedTitle)
     return (
-      <section
-        className="mt-4 border-l-2 border-[color-mix(in_oklab,var(--accent-cyan)_45%,var(--border-default))] py-1 pl-3"
-        data-conversation-action="choice-batch-answered"
-        aria-label="Answered questions"
-      >
-        <p className="text-caption font-semibold text-[var(--text-primary)]">
-          {questions.length} questions asked
-        </p>
-        <p className="mt-1 text-micro text-[var(--text-secondary)]">
-          {selectedTitle}
-        </p>
-      </section>
+      <AnsweredInputs answers={[{ key: "choices", question: `${questions.length} questions asked`, label: selectedTitle }]} />
     );
   const remaining = questions.filter((question) => !answers[question.id]).length;
   const complete = remaining === 0;
   return (
     <section
-      className="mt-4 rounded-card border border-[color-mix(in_oklab,var(--accent-cyan)_20%,var(--border-default))] bg-[color-mix(in_oklab,var(--accent-cyan)_4%,var(--bg-elevated))] p-3"
+      className="mt-4 rounded-card spectra-question-paper border p-3"
       aria-label="Answer multiple questions"
     >
       <p className="mb-2 text-caption font-bold text-[var(--text-primary)]">
@@ -179,7 +156,7 @@ export function BatchedChoiceBlock({
                       [question.id]: option.key ?? "",
                     }))
                   }
-                  className={`rounded-chip border px-2 py-1.5 text-left text-micro font-semibold ${answers[question.id] === option.key ? "border-[var(--accent-cyan)] bg-[color-mix(in_oklab,var(--accent-cyan)_9%,var(--bg-primary))]" : "border-[var(--border-default)] bg-[var(--bg-primary)] hover:border-[var(--accent-cyan)]"}`}
+                  className={`rounded-chip border px-2 py-1.5 text-left text-micro font-semibold ${answers[question.id] === option.key ? "border-[var(--text-primary)] bg-[color-mix(in_oklab,var(--text-primary)_9%,var(--bg-primary))]" : "border-[var(--border-default)] bg-[var(--bg-primary)] hover:border-[var(--text-primary)]"}`}
                 >
                   {option.title}
                 </button>

@@ -1,0 +1,574 @@
+/*
+ * Answering a question from Spectra: the island's card, a thread, a chat in
+ * ChatGPT or Claude (questions/question-form.tsx). Everything takes the width
+ * it is given, so the same form fits a card and a page.
+ */
+.spectra-question-paper {
+  /* The warm paper every question is asked on: the same as a card waiting for a yes. */
+  border-color: color-mix(in oklab, var(--warning) 42%, var(--card-border));
+  background: color-mix(in oklab, var(--warning) 4%, var(--card-paper));
+}
+.spectra-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  container: answer / inline-size;
+}
+
+/* ---- Options as rows ---- */
+.spectra-answer-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.spectra-answer-option {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--control-radius);
+  outline: none;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  text-align: left;
+  transition:
+    border-color var(--motion-fast),
+    background-color var(--motion-fast);
+}
+.spectra-answer-option:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+.spectra-answer-option:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+.spectra-answer-option[data-on] {
+  border-color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.spectra-answer-option:disabled {
+  opacity: 0.55;
+}
+.spectra-answer-mark {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 3px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 999px;
+  transition:
+    border-width var(--motion-fast),
+    border-color var(--motion-fast);
+}
+[data-on] > .spectra-answer-mark,
+[data-on] > button > .spectra-answer-mark {
+  border-width: 4.5px;
+  border-color: var(--text-primary);
+}
+.spectra-answer-mark[data-several] {
+  border-radius: 4px;
+}
+[data-on] > .spectra-answer-mark[data-several] {
+  border-width: 1.5px;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+}
+.spectra-answer-label {
+  display: block;
+  font-size: var(--text-ui);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.spectra-answer-description {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+/* In a short form the options sit side by side while they fit. */
+.spectra-answer-options--form {
+  flex-flow: row wrap;
+}
+.spectra-answer-options--form .spectra-answer-option {
+  width: auto;
+  max-width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px 5px 9px;
+}
+.spectra-answer-options--form .spectra-answer-mark {
+  margin-top: 0;
+}
+
+/* ---- Buttons that answer, and a long list ---- */
+.spectra-answer-press,
+.spectra-answer-select {
+  border: 1px solid var(--border-default);
+  border-radius: var(--control-radius);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+}
+.spectra-answer-press {
+  min-height: 34px;
+  padding: 0 14px;
+  font-weight: 550;
+  transition:
+    border-color var(--motion-fast),
+    opacity var(--motion-fast);
+}
+.spectra-answer-press:hover {
+  border-color: var(--border-strong);
+}
+.spectra-answer-press:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.spectra-answer-press[data-main] {
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+}
+.spectra-answer-press:disabled {
+  opacity: 0.4;
+}
+
+/* ---- Words ---- */
+.spectra-answer-box,
+.spectra-answer-words,
+.spectra-answer-find {
+  border: 1px solid var(--border-default);
+  border-radius: var(--control-radius);
+  background: var(--bg-primary);
+  transition: border-color var(--motion-fast);
+}
+.spectra-answer-box {
+  display: flex;
+  flex-direction: column;
+}
+.spectra-answer-box:focus-within,
+.spectra-answer-words:focus,
+.spectra-answer-find:focus-within {
+  border-color: var(--border-strong);
+}
+.spectra-answer-field,
+.spectra-answer-words {
+  display: block;
+  width: 100%;
+  overflow: hidden auto;
+  outline: none;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  resize: none;
+  white-space: pre-wrap;
+}
+.spectra-answer-field {
+  min-height: 40px;
+  max-height: 220px;
+  padding: 9px 11px 2px;
+  border: 0;
+  background: transparent;
+}
+.spectra-answer-words {
+  padding: 8px 11px;
+}
+:is(.spectra-answer-field, .spectra-answer-words)::placeholder {
+  color: var(--text-tertiary);
+}
+.spectra-answer-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 4px;
+}
+.spectra-answer-send {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  transition: opacity var(--motion-fast);
+}
+.spectra-answer-send:disabled {
+  opacity: 0.3;
+}
+.spectra-answer-send:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+/* ---- Files to send, and things picked ---- */
+.spectra-answer-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0 8px 8px;
+  list-style: none;
+}
+.spectra-answer-files li {
+  display: inline-flex;
+  max-width: min(240px, 100%);
+  height: 24px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--chip-radius);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.spectra-answer-picked {
+  padding: 0;
+}
+.spectra-answer-picked li {
+  height: 28px;
+  color: var(--text-primary);
+}
+.spectra-answer-files button {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+}
+.spectra-answer-files button:hover {
+  color: var(--text-primary);
+}
+
+/* ---- Finding artifacts and places ---- */
+.spectra-answer-find {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.spectra-answer-find > .spectra-answer-picked {
+  padding: 8px 8px 0;
+}
+.spectra-answer-find .artifact-finder {
+  max-height: 248px;
+}
+.spectra-answer-find .artifact-finder-input {
+  height: 38px;
+  padding-inline: 11px;
+}
+.spectra-answer-find .place-in-list {
+  max-height: 208px;
+  padding: 4px 4px 12px;
+}
+
+/* ---- A day and a time ---- */
+.spectra-answer-when,
+.spectra-answer-amount,
+.spectra-answer-point {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.spectra-answer-when-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.spectra-answer-day {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 18px;
+}
+.spectra-answer-day > p[data-clash] {
+  color: var(--warning);
+  font-weight: 550;
+}
+.spectra-answer-day ul {
+  display: grid;
+  max-height: 112px;
+  overflow-y: auto;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.spectra-answer-day li {
+  display: flex;
+  gap: 8px;
+}
+.spectra-answer-day li > :first-child {
+  width: 44px;
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.spectra-answer-day li[data-clash] {
+  color: var(--text-primary);
+}
+
+/* ---- An amount ---- */
+.spectra-answer-amount {
+  gap: 2px;
+}
+.spectra-answer-amount output {
+  color: var(--text-primary);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 28px;
+}
+.spectra-answer-amount output span {
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  font-weight: 400;
+}
+.spectra-answer-amount input {
+  width: 100%;
+  height: 24px;
+  accent-color: var(--text-primary);
+}
+.spectra-answer-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- An order ---- */
+.spectra-answer-order {
+  align-items: center;
+  cursor: grab;
+}
+.spectra-answer-place {
+  width: 14px;
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.spectra-answer-moves {
+  display: inline-flex;
+  flex: none;
+}
+.spectra-answer-moves button {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--text-tertiary);
+}
+.spectra-answer-moves button:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.spectra-answer-moves button:disabled {
+  opacity: 0.35;
+}
+
+/* ---- Versions beside each other ---- */
+.spectra-answer-compare {
+  display: grid;
+  gap: 8px;
+}
+.spectra-answer-version {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  transition: border-color var(--motion-fast);
+}
+.spectra-answer-version:hover {
+  border-color: var(--border-strong);
+}
+.spectra-answer-version[data-on] {
+  border-color: var(--text-primary);
+}
+.spectra-answer-version > [role="radio"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: inherit;
+  color: var(--text-primary);
+  text-align: left;
+}
+.spectra-answer-version > .spectra-answer-press {
+  margin: 0 8px 8px;
+}
+.spectra-answer-body {
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 0 12px 12px;
+  font-size: var(--text-ui);
+}
+.spectra-answer-body:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+@container answer (min-width: 560px) {
+  .spectra-answer-compare {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+  .spectra-answer-body {
+    max-height: 340px;
+  }
+}
+[data-island-question][data-wide] {
+  --question-width: 900px;
+}
+
+/* ---- Pointing at a part ---- */
+.spectra-answer-point {
+  align-items: flex-start;
+}
+.spectra-answer-point blockquote {
+  margin: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--control-radius);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+}
+.spectra-answer-point footer {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.spectra-pointing-frame {
+  position: fixed;
+  z-index: var(--z-toast);
+  border: 2px solid var(--text-primary);
+  border-radius: 8px;
+  pointer-events: none;
+  transition:
+    top 90ms ease-out,
+    left 90ms ease-out,
+    width 90ms ease-out,
+    height 90ms ease-out;
+}
+.spectra-pointing-frame[hidden] {
+  display: none;
+}
+.spectra-pointing-note {
+  position: fixed;
+  z-index: var(--z-toast);
+  bottom: 28px;
+  left: 50%;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  font-size: var(--text-ui);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+[data-pointing] * {
+  cursor: crosshair !important;
+}
+/* Its own question steps aside, so what is under it can be pointed at. */
+[data-pointing] [data-island-root] {
+  opacity: 0;
+  pointer-events: none !important;
+}
+[data-pointing] [data-island-root] * {
+  pointer-events: none !important;
+}
+
+/* ---- A short form, and yes or no ---- */
+.spectra-answer-field-set {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+}
+.spectra-answer-field-set > legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 550;
+}
+.spectra-answer-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.spectra-answer-skip {
+  margin-top: 8px;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+}
+.spectra-answer-skip:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ---- Answered, folded to a line ---- */
+.spectra-answered {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.spectra-answered-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 20px;
+}
+.spectra-answered-question,
+.spectra-answered-answer {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spectra-answered-question {
+  flex: 0 1 auto;
+}
+.spectra-answered-answer {
+  max-width: 60%;
+  flex: 0 1 auto;
+  color: var(--text-primary);
+  font-weight: 550;
+}
+.spectra-answered-answer[data-plain] {
+  font-weight: 400;
+}
+.spectra-answered-line button {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.spectra-answered-line button:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}

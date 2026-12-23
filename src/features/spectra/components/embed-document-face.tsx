@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { documentSections } from "../../../../shared/embed-sections";
+import { foldText, headingIn, type WorkRegion } from "../anchors/locate";
 import { documentContentToProseMirrorJson } from "../lenses/document-projection";
 import { richContentFromProseMirror } from "../rich-content/prosemirror";
 import { SpectraRichContent } from "./spectra-rich-content";
@@ -17,21 +18,36 @@ function readable(node: Node): Node {
 
 /** How much of an undivided document a small embed lays out. */
 const OPENING = 24;
+/** How much of a passage is shown when a heading opens it. */
+const PASSAGE = 6;
+
+const wordsOf = (node: Node): string => node.text ?? node.content?.map(wordsOf).join("") ?? "";
+
+/** The block a region names, or a heading with what is under it. */
+function passageIn(blocks: Node[], region: WorkRegion) {
+  const wanted = headingIn(region.id);
+  const at = blocks.findIndex((block) => block.attrs?.blockId === region.id);
+  const start = at >= 0 ? at : blocks.findIndex((block) => block.type === "heading" && foldText(wordsOf(block)) === wanted);
+  if (start < 0) return blocks.slice(0, PASSAGE);
+  if (blocks[start]!.type !== "heading") return blocks.slice(start, start + 1);
+  const next = blocks.findIndex((block, index) => index > start && block.type === "heading");
+  return blocks.slice(start, Math.min(next < 0 ? blocks.length : next, start + PASSAGE));
+}
 
 /**
  * A document, or one of its sections, as it reads: its headings, lists,
  * tables, equations and pictures. Loaded on its own, as the conversion is the
  * document studio's.
  */
-export default function EmbedDocumentFace({ content, sectionId, compact }: { content: Record<string, unknown>; sectionId?: string; compact: boolean }) {
+export default function EmbedDocumentFace({ content, sectionId, passage, compact }: { content: Record<string, unknown>; sectionId?: string; /** Only this place in it. */ passage?: WorkRegion; compact: boolean }) {
   const ast = useMemo(() => {
     const doc = documentContentToProseMirrorJson(content) as unknown as Node;
     const blocks = doc.content ?? [];
     const section = sectionId ? documentSections(blocks).find((candidate) => candidate.id === sectionId) : undefined;
-    const shown = section ? blocks.slice(section.from, section.to) : compact ? blocks.slice(0, OPENING) : blocks;
+    const shown = passage ? passageIn(blocks, passage) : section ? blocks.slice(section.from, section.to) : compact ? blocks.slice(0, OPENING) : blocks;
     // An embed inside the embedded document is not drawn again inside itself.
     return richContentFromProseMirror({ type: "doc", content: shown.filter((node) => node.type !== "spectraReference").map(readable) });
-  }, [compact, content, sectionId]);
+  }, [compact, content, passage, sectionId]);
   if (!ast.blocks.length) return <p className="work-embed-empty">Nothing written yet</p>;
   return <SpectraRichContent ast={ast} className="work-embed-document-prose" />;
 }

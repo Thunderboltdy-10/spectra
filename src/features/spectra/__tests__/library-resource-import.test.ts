@@ -47,7 +47,7 @@ describe("Library Import resource citizens (D29)", () => {
     expect(LIBRARY_IMPORT_ACCEPT.split(",")).toContain(".doc");
     expect(LIBRARY_IMPORT_ACCEPT.split(",")).toContain(".docx");
     const src = readFileSync(
-      resolve(__dirname, "../organization/library-import.ts"),
+      resolve(__dirname, "../organization/import-kinds.ts"),
       "utf8",
     );
     // Legacy OLE .doc must not be mapped as editable document work.

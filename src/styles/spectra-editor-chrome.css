@@ -12,7 +12,8 @@
 /* One line above the work: what kind it is (its mark), its name, where it is
    kept, and on the right what can be done with it. */
 .spectra-artifact-studio[data-studio-mode] .spectra-artifact-header {
-  padding-block: 5px;
+  /* Under the route, room before the workbar's own tabs. */
+  padding-block: 6px 12px;
 }
 .spectra-artifact-kind {
   display: grid;
@@ -38,16 +39,12 @@
 .spectra-artifact-studio[data-studio-mode] .spectra-artifact-title {
   min-width: 4ch;
   max-width: 100%;
-  max-height: 2.4em;
   flex: 0 1 auto;
   font-size: 21px !important;
   font-weight: 400;
   line-height: 1.2 !important;
   field-sizing: content;
-}
-/* At rest it is one line: a long name fades out (a textarea has no ellipsis),
-   and is whole again while it is being changed. */
-.spectra-artifact-studio[data-studio-mode] .spectra-artifact-title:not(:focus) {
+  /* One line, at rest and while it is changed, so the page under it never moves. */
   height: 1.4em;
   max-height: 1.4em;
   min-height: 0;
@@ -55,8 +52,9 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.spectra-artifact-studio[data-studio-mode] .spectra-artifact-title[data-long]:not(:focus) {
-  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent 100%);
+/* Cut short by the room there is, it fades out (a textarea has no ellipsis). */
+.spectra-artifact-studio[data-studio-mode] .spectra-artifact-title[data-cut]:not(:focus) {
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent 100%);
 }
 .spectra-artifact-header textarea:first-of-type {
   letter-spacing: -0.012em;

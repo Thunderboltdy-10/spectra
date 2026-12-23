@@ -1,16 +1,20 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { Check, ChevronRight, Home, Star, Trash2, Users, Clock } from "@/components/icons/glyph-icons";
+import { useEffect, useMemo, useRef, type HTMLAttributes } from "react";
+import { Check, ChevronRight, Trash2 } from "@/components/icons/glyph-icons";
+import { Icon, type IconName } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { useTreeContainers, type QuickViewKey, type TreeNode } from "./tree-client";
+import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
+import { useSpectraPreferences } from "../settings/preference-store";
+import { useTreeChildren, useTreeContainers, type QuickViewKey, type TreeNode } from "./tree-client";
 import { nodeIdentity } from "./node-identity";
 import { FolderIssueMark } from "../bridge/folder-issues";
 import { clickIntent, type ClickIntent } from "./tree-model";
 
 /**
- * The navigation rail: containers only, one subscription per open branch, so an
- * unopened folder costs nothing and an open one stays live.
+ * The Library's sidebar: every place, and in an open one its folders, then its
+ * artifacts. One subscription pair per open branch, so an unopened folder costs
+ * nothing and an open one stays live.
  *
  * Recent, Favorites and Shared sit with the top rather than among the
  * places, because they are ways of looking across the same tree, not a
@@ -20,18 +24,23 @@ import { clickIntent, type ClickIntent } from "./tree-model";
 export type OrganizerLocation =
   | { kind: "folder"; nodeId: string | null }
   | { kind: "quick"; view: QuickViewKey }
+  /** One kind of thing from the whole Library: the works, or the workspaces. */
+  | { kind: "only"; what: "works" | "workspaces" }
   | { kind: "trash" };
 
 export type RailHandlers = {
   /** `trail` is the way down to a folder from the top, the folder last. */
   onNavigate: (location: OrganizerLocation, trail?: readonly TreeNode[]) => void;
   onToggle: (nodeId: string) => void;
-  onBeginDrag: (event: React.PointerEvent, node: TreeNode) => void;
-  onContextMenu: (event: React.MouseEvent, node: TreeNode) => void;
-  onNodesSeen: (nodes: readonly TreeNode[]) => void;
-  /** Ctrl or Shift on a folder, or Space on it: adds it to the selection. `order` is every folder the rail shows, top to bottom. */
+  /** An artifact pressed. */
+  onOpen: (node: TreeNode) => void;
+  onBeginDrag?: (event: React.PointerEvent, node: TreeNode) => void;
+  onContextMenu?: (event: React.MouseEvent, node: TreeNode) => void;
+  onNodesSeen?: (nodes: readonly TreeNode[]) => void;
+  /** What makes an artifact's row draggable where the list's own dragging isn't on screen. */
+  dragProps?: (node: TreeNode) => HTMLAttributes<HTMLElement>;
+  /** Ctrl or Shift on a folder, or Space on it: adds it to the selection. `order` is everything the rail shows, top to bottom. */
   onPick?: (node: TreeNode, intent: Exclude<ClickIntent, "replace">, order: readonly string[]) => void;
-  onClearPicks?: () => void;
   /** Tab out of the rail: straight to the list beside it. */
   onLeave?: () => void;
 };
@@ -96,46 +105,46 @@ function onRailKey(event: React.KeyboardEvent<HTMLElement>, handlers: RailHandle
     case " ":
       if (node && handlers.onPick) handlers.onPick(node, event.shiftKey ? "range" : "toggle", railOrder(row));
       break;
-    case "Escape":
-      if (!handlers.onClearPicks) return;
-      handlers.onClearPicks();
-      break;
     default:
       return;
   }
   event.preventDefault();
 }
 
-const QUICK_VIEWS: Array<{
-  view: QuickViewKey;
-  label: string;
-  icon: typeof Clock;
-}> = [
-  { view: "recent", label: "Recent", icon: Clock },
-  { view: "favorites", label: "Favorites", icon: Star },
-  { view: "shared", label: "Shared", icon: Users },
+/** Over the folders, in the order this person dragged them to. */
+const OPTIONS: Array<{ key: string; label: string; icon: IconName; to: OrganizerLocation }> = [
+  { key: "home", label: "Library", icon: "home", to: { kind: "folder", nodeId: null } },
+  { key: "recent", label: "Recent", icon: "clock", to: { kind: "quick", view: "recent" } },
+  { key: "favorites", label: "Favorites", icon: "star", to: { kind: "quick", view: "favorites" } },
+  { key: "shared", label: "Shared", icon: "people", to: { kind: "quick", view: "shared" } },
+  { key: "works", label: "Works", icon: "work", to: { kind: "only", what: "works" } },
+  { key: "workspaces", label: "Workspaces", icon: "layers", to: { kind: "only", what: "workspaces" } },
 ];
+
+/** Places come first in a branch, and School holds the tasks. */
+const NOT_FILES = ["folder", "workspace", "planner_task"] as const;
+
+const sameView = (a: OrganizerLocation, b: OrganizerLocation) =>
+  (a.kind === "quick" && b.kind === "quick" && a.view === b.view) || (a.kind === "only" && b.kind === "only" && a.what === b.what);
 
 export function OrganizerRail({
   location,
   expanded,
   dropNodeId,
-  floorId = null,
-  floorLabel = "Home",
   handlers,
   picked,
+  openArtifactId,
   className,
 }: {
   location: OrganizerLocation;
   expanded: ReadonlySet<string>;
   /** The rail branch a drag is currently hovering, or "root". */
   dropNodeId: string | null | undefined;
-  /** The subtree this rail is confined to; null is the account root. */
-  floorId?: string | null;
-  floorLabel?: string;
   handlers: RailHandlers;
-  /** Folders in the current selection, marked where the rail shows them. */
+  /** What is in the current selection, marked where the rail shows it. */
   picked?: ReadonlySet<string>;
+  /** The artifact open now, marked where it lives. */
+  openArtifactId?: string | null;
   className?: string;
 }) {
   const navRef = useRef<HTMLElement>(null);
@@ -146,7 +155,7 @@ export function OrganizerRail({
     ...handlers,
     onNodesSeen: (nodes) => {
       for (const node of nodes) known.current.set(node.nodeId, node);
-      seen(nodes);
+      seen?.(nodes);
     },
   };
   /* One Tab stop: the place you're in, or the top when that place is
@@ -167,7 +176,12 @@ export function OrganizerRail({
     top?.setAttribute("tabindex", "0");
     lentStop.current = top;
   });
-  const atFloor = location.kind === "folder" && location.nodeId === floorId;
+  const { preferences, update } = useSpectraPreferences();
+  const kept = preferences.appearance.librarySideOrder;
+  const options = useDragReorder({
+    ids: useMemo(() => applyOrder(OPTIONS, (option) => option.key, kept).map((option) => option.key), [kept]),
+    onReorder: (librarySideOrder) => update("appearance", { librarySideOrder }),
+  });
   const row = (active: boolean) =>
     cn(
       "flex h-9 w-full shrink-0 items-center gap-2.5 rounded-chip px-2 text-left text-body transition-colors",
@@ -188,32 +202,28 @@ export function OrganizerRail({
     >
       {/* The way File Explorer opens: the top, the ways of looking across
           everything, then every place, with the Trash at the foot. */}
-      <button
-        type="button"
-        data-drop-node={floorId ?? "root"}
-        data-drop-kind="container"
-        data-life-receive
-        data-rail-row
-        tabIndex={atFloor ? 0 : -1}
-        onClick={() => handlers.onNavigate({ kind: "folder", nodeId: floorId })}
-        className={cn(row(atFloor), dropNodeId === (floorId ?? "root") && "ring-2 ring-brand")}
-      >
-        <Home className="size-4 shrink-0" strokeWidth={1.9} />
-        <span className="min-w-0 truncate">{floorLabel}</span>
-      </button>
-      {QUICK_VIEWS.map(({ view, label, icon: Icon }) => (
-        <button
-          key={view}
-          type="button"
-          data-rail-row
-          tabIndex={location.kind === "quick" && location.view === view ? 0 : -1}
-          onClick={() => handlers.onNavigate({ kind: "quick", view })}
-          className={row(location.kind === "quick" && location.view === view)}
-        >
-          <Icon className="size-4 shrink-0" strokeWidth={1.9} />
-          {label}
-        </button>
-      ))}
+      <div ref={(node) => void (options.containerRef.current = node)} className="flex shrink-0 flex-col">
+        {options.order.map((key) => {
+          const { label, icon, to } = OPTIONS.find((option) => option.key === key)!;
+          const home = to.kind === "folder";
+          const active = home ? location.kind === "folder" && location.nodeId === null : sameView(location, to);
+          return (
+            <button
+              key={key}
+              type="button"
+              data-rail-row
+              {...(home ? { "data-drop-node": "root", "data-drop-kind": "container", "data-life-receive": "" } : {})}
+              tabIndex={active ? 0 : -1}
+              {...options.itemProps(key)}
+              onClick={() => handlers.onNavigate(to)}
+              className={cn(row(active), home && dropNodeId === "root" && "ring-2 ring-brand")}
+            >
+              <Icon name={icon} size={16} className="shrink-0" />
+              <span className="min-w-0 truncate">{label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       <div className="mt-4 shrink-0 px-2 pb-1 text-caption font-medium text-[var(--text-tertiary)]">
         Places
@@ -221,7 +231,7 @@ export function OrganizerRail({
       {/* A long tree scrolls inside its own region instead of pushing the Trash away. */}
       <div ref={treeScroll} className="organizer-rail-tree min-h-0 flex-1 overflow-y-auto">
         <RailBranch
-          parentId={floorId}
+          parentId={null}
           depth={0}
           trail={[]}
           location={location}
@@ -229,6 +239,7 @@ export function OrganizerRail({
           dropNodeId={dropNodeId}
           handlers={railHandlers}
           picked={picked}
+          openArtifactId={openArtifactId}
         />
       </div>
 
@@ -255,6 +266,7 @@ function RailBranch({
   dropNodeId,
   handlers,
   picked,
+  openArtifactId,
 }: {
   parentId: string | null;
   depth: number;
@@ -264,23 +276,26 @@ function RailBranch({
   dropNodeId: string | null | undefined;
   handlers: RailHandlers;
   picked?: ReadonlySet<string>;
+  openArtifactId?: string | null;
 }) {
   /* This component only exists while its parent is open, so the subscription
      lives exactly as long as the branch the reader can see. */
   const { nodes, status, loadMore } = useTreeContainers(parentId, true);
+  const inside = useTreeChildren(parentId, { sortKey: "name", withoutThreads: true, withoutType: NOT_FILES, pageSize: 30 });
+  const files = inside.nodes.filter((node) => node.kind === "work" || node.kind === "link");
   const seen = handlers.onNodesSeen;
   useEffect(() => {
-    if (nodes) seen(nodes);
-  }, [nodes, seen]);
+    seen?.([...nodes, ...inside.nodes]);
+  }, [nodes, inside.nodes, seen]);
 
   if (status === "LoadingFirstPage") return <RailSkeleton />;
-  if (nodes.length === 0 && status === "Exhausted")
+  if (nodes.length === 0 && status === "Exhausted" && files.length === 0 && inside.status === "Exhausted")
     return depth === 0 ? null : (
       <p
         className="py-1 text-caption text-[var(--text-tertiary)]"
-        style={{ paddingLeft: 10 + depth * 13 }}
+        style={{ paddingLeft: 24 + depth * 13 }}
       >
-        No folders inside
+        Empty
       </p>
     );
 
@@ -311,8 +326,8 @@ function RailBranch({
               data-branch={hasChildren}
               data-picked={isPicked || undefined}
               tabIndex={selected ? 0 : -1}
-              onPointerDown={(event) => handlers.onBeginDrag(event, node)}
-              onContextMenu={(event) => handlers.onContextMenu(event, node)}
+              onPointerDown={(event) => handlers.onBeginDrag?.(event, node)}
+              onContextMenu={(event) => handlers.onContextMenu?.(event, node)}
               onClick={(event) => {
                 const intent = clickIntent(event);
                 if (intent !== "replace" && handlers.onPick) {
@@ -322,7 +337,7 @@ function RailBranch({
                 handlers.onNavigate({ kind: "folder", nodeId: node.nodeId }, [...trail, node]);
               }}
               className={cn(
-                "rail-folder group flex h-9 cursor-default items-center gap-1.5 rounded-chip pr-1.5 text-body transition-colors",
+                "rail-folder group flex h-9 cursor-pointer items-center gap-1.5 rounded-chip pr-1.5 text-body transition-colors",
                 ROW_FOCUS,
                 isPicked
                   ? "bg-[color-mix(in_oklab,var(--brand-primary)_11%,var(--bg-elevated))] text-[var(--text-primary)]"
@@ -390,6 +405,7 @@ function RailBranch({
                 dropNodeId={dropNodeId}
                 handlers={handlers}
                 picked={picked}
+                openArtifactId={openArtifactId}
               />
             ) : null}
           </div>
@@ -402,7 +418,55 @@ function RailBranch({
           onClick={() => loadMore(50)}
           className="mx-2 my-1 rounded-control px-2 py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring-color)] disabled:opacity-50"
         >
-          {status === "LoadingMore" ? "Loading folders…" : "Load more folders"}
+          {status === "LoadingMore" ? "Loading…" : "Show more folders"}
+        </button>
+      ) : null}
+      {files.map((node) => {
+        const identity = nodeIdentity(node, false);
+        const Icon = identity.icon;
+        const isPicked = picked?.has(node.nodeId) ?? false;
+        const front = Boolean(openArtifactId) && (node.target?.sourceId ?? node.sourceId) === openArtifactId;
+        return (
+          <div key={node.nodeId} role="treeitem" aria-selected={front}>
+            <div
+              data-rail-row
+              data-rail-node={node.nodeId}
+              data-picked={isPicked || undefined}
+              tabIndex={front ? 0 : -1}
+              title={node.name}
+              {...handlers.dragProps?.(node)}
+              onPointerDown={(event) => handlers.onBeginDrag?.(event, node)}
+              onContextMenu={(event) => handlers.onContextMenu?.(event, node)}
+              onClick={(event) => {
+                const intent = clickIntent(event);
+                if (intent !== "replace" && handlers.onPick) handlers.onPick(node, intent, railOrder(event.currentTarget));
+                else handlers.onOpen(node);
+              }}
+              className={cn(
+                "rail-folder flex h-8 cursor-pointer items-center gap-1.5 rounded-chip pr-1.5 text-body transition-colors",
+                ROW_FOCUS,
+                isPicked
+                  ? "bg-[color-mix(in_oklab,var(--brand-primary)_11%,var(--bg-elevated))] text-[var(--text-primary)]"
+                  : front
+                  ? "bg-[var(--bg-hover)] font-medium text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
+              )}
+              style={{ paddingLeft: 24 + depth * 13 }}
+            >
+              <Icon className="size-[15px] shrink-0" style={{ color: identity.color }} strokeWidth={1.9} />
+              <span className="min-w-0 flex-1 truncate">{node.name}</span>
+            </div>
+          </div>
+        );
+      })}
+      {inside.status === "CanLoadMore" && files.length ? (
+        <button
+          type="button"
+          onClick={() => inside.loadMore(50)}
+          className="mx-2 my-1 rounded-control px-2 py-1 text-caption text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--focus-ring-color)]"
+          style={{ marginLeft: 16 + depth * 13 }}
+        >
+          Show more
         </button>
       ) : null}
     </div>
@@ -425,14 +489,22 @@ function RailSkeleton() {
 
 /**
  * Marks a scroll region with what lies past its edges (data-more="above",
- * "below" or "both"), so a long tree fades where there is more (LIB-1).
+ * "below" or "both"), so a long tree fades where there is more (LIB-1). How
+ * far it was scrolled carries over to the next page of the Library.
  */
+let scrolledTo = 0;
 function useScrollCue<T extends HTMLElement>() {
   const ref = useRef<T | null>(null);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
+    /* Back where it was scrolled, once its folders are in and until the reader scrolls. */
+    let owed = scrolledTo;
     const mark = () => {
+      if (owed && element.scrollHeight - element.clientHeight >= owed) {
+        element.scrollTop = owed;
+        owed = 0;
+      }
       const above = element.scrollTop > 2;
       const below = element.scrollTop + element.clientHeight < element.scrollHeight - 2;
       const value = above && below ? "both" : above ? "above" : below ? "below" : "";
@@ -440,13 +512,20 @@ function useScrollCue<T extends HTMLElement>() {
       else delete element.dataset.more;
     };
     mark();
-    element.addEventListener("scroll", mark, { passive: true });
+    const scrolled = () => {
+      if (!owed) scrolledTo = element.scrollTop;
+      mark();
+    };
+    const taken = () => void (owed = 0);
+    element.addEventListener("scroll", scrolled, { passive: true });
+    element.addEventListener("wheel", taken, { passive: true });
     const resize = new ResizeObserver(mark);
     resize.observe(element);
     const mutation = new MutationObserver(mark);
     mutation.observe(element, { childList: true, subtree: true });
     return () => {
-      element.removeEventListener("scroll", mark);
+      element.removeEventListener("scroll", scrolled);
+      element.removeEventListener("wheel", taken);
       resize.disconnect();
       mutation.disconnect();
     };

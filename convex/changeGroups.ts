@@ -1,3 +1,4 @@
+import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { withLiveVector } from "./artifactLiveState";
 import { v } from "convex/values";
@@ -14,6 +15,7 @@ import { getAuthenticatedActor } from "./identityShared";
 import {
   canonicalSnapshotJson,
   loadVersionAfter,
+  loadVersionBefore,
   retainSnapshotObject,
   type SnapshotStrategy,
 } from "./artifactSnapshots";
@@ -929,7 +931,7 @@ export const commitRestore = mutation({
   },
 });
 
-export const revertPlanForRun = mutation({
+export const revertPlanForRun = query({
   args: { runId: v.id("spectraAiRuns") },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
@@ -946,44 +948,59 @@ export const revertPlanForRun = mutation({
       snapshot: unknown;
     }> = [];
     const blocked: Array<{ artifactId: string; reason: string }> = [];
-    for (const group of groups) {
-      if (group.source !== "ai") continue;
+    // A run may change one artifact several times. Its copy from before the first change is the one to go back to.
+    const first = new Map<Id<"spectraArtifacts">, Doc<"changeGroups">>();
+    for (const group of groups)
+      if (group.source === "ai" && group.status === "committed" && !first.has(group.artifactId)) first.set(group.artifactId, group);
+    for (const group of first.values()) {
+      const block = (reason: string) => blocked.push({ artifactId: String(group.artifactId), reason });
       if (group.baseSnapshot === undefined) {
         // Before/after copies are let go two weeks after a run (collaborationRetention.ts).
-        if (group.status === "committed" && (group.committedAt ?? 0) < Date.now() - CHANGE_GROUP_SNAPSHOT_KEEP_MS)
-          blocked.push({
-            artifactId: String(group.artifactId),
-            reason: "This run finished over two weeks ago. Undo from Version history if you want the earlier copy.",
-          });
+        if ((group.committedAt ?? 0) < Date.now() - CHANGE_GROUP_SNAPSHOT_KEEP_MS)
+          block("This run finished over two weeks ago. Undo from Version history if you want the earlier copy.");
         continue;
       }
-      const versions = await ctx.db
-        .query("spectraArtifactVersions")
-        .withIndex("by_artifact_created", (q) =>
-          q.eq("artifactId", group.artifactId),
-        )
-        .order("desc")
-        .take(12);
       const cutoff = group.committedAt ?? group.lastActivityAt;
-      const laterHuman = versions.some(
-        (version) =>
-          version.createdAt > cutoff &&
-          version.source !== "ai" &&
-          version.source !== "restore" &&
-          version.source !== "checkpoint",
-      );
+      const [versions, open] = await Promise.all([
+        ctx.db
+          .query("spectraArtifactVersions")
+          .withIndex("by_artifact_created", (q) => q.eq("artifactId", group.artifactId).gt("createdAt", cutoff))
+          .order("desc")
+          .take(12),
+        ctx.db
+          .query("changeGroups")
+          .withIndex("by_artifact_status_activity", (q) => q.eq("artifactId", group.artifactId).eq("status", "open"))
+          .take(20),
+      ]);
+      const laterHuman =
+        versions.some((version) =>
+          version.source === "checkpoint"
+            // Kept before another change went in, so it holds words someone typed. A named one is only a mark.
+            ? String((version.provenance as { kind?: string } | undefined)?.kind).startsWith("pre_")
+            : version.source !== "ai" && version.source !== "restore",
+        ) ||
+        // Typed a moment ago and not in a version yet.
+        open.some(
+          (other) =>
+            other.source === "human" &&
+            other.lastActivityAt > cutoff &&
+            (isOmittedChangeGroupSnapshot(other.finalSnapshot) || JSON.stringify(other.baseSnapshot) !== JSON.stringify(other.finalSnapshot)),
+        );
       if (laterHuman) {
-        blocked.push({
-          artifactId: String(group.artifactId),
-          reason:
-            "You edited this after Spectra finished. Undo from Version history if you want the earlier copy.",
-        });
+        block("You edited this after Spectra finished. Undo from Version history if you want the earlier copy.");
         continue;
       }
-      restored.push({
-        artifactId: group.artifactId,
-        snapshot: group.baseSnapshot,
-      });
+      let snapshot: unknown = group.baseSnapshot;
+      if (isOmittedChangeGroupSnapshot(snapshot)) {
+        // A long artifact's copy is too big for the group's own row. Its version points at it.
+        const version = group.versionId ? await ctx.db.get(group.versionId) : null;
+        snapshot = version ? await loadVersionBefore(ctx, version).catch(() => undefined) : undefined;
+        if (!snapshot) {
+          block("The copy from before this change is gone, so it can't be put back.");
+          continue;
+        }
+      }
+      restored.push({ artifactId: group.artifactId, snapshot });
     }
     return { restored, blocked };
   },

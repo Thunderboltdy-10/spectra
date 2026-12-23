@@ -43,6 +43,14 @@ for (const relative of files) {
    and command hints. "work" as a verb or as effort ("time for work") is fine;
    a counted work ("a work", "your works") is not. Operator diagnostics
    (superadmin), API routes, model prompts and tests are out of scope. */
+/* A work is also a thing of its own now: one goal with the artifacts it needs
+   (docs/product/WORK.md). Copy about that thing says so here, word for word. */
+const ABOUT_WORKS = new Set([
+  "That work isn't here any more.",
+  "Continue a work",
+  "See what is in progress, and open a work as it was left.",
+  "Start or change a work",
+]);
 const uiRoots = [
   "src/app",
   "src/components",
@@ -108,7 +116,8 @@ for (const uiRoot of uiCopyRoots) {
     for (const rule of uiRules) {
       rule.pattern.lastIndex = 0;
       for (const match of source.matchAll(rule.pattern)) {
-        const value = text(match[rule.group ?? 1] ?? "");
+        // The last strip is a hole cut short by a quote inside it: code, not copy.
+        const value = text(match[rule.group ?? 1] ?? "").replace(/\$\{[^}]*$/, "");
         if (rule.name === "JSX text" && /=>|[;()]|&&|\|\||[`*]|\w\.\w+\[/.test(value)) continue;
         // A JSON example in a placeholder is a data contract, not copy.
         if (/^\s*\{(?:\\n|\s)*"/.test(value)) continue;
@@ -132,7 +141,7 @@ for (const uiRoot of uiRoots) {
       rule.pattern.lastIndex = 0;
       for (const match of source.matchAll(rule.pattern)) {
         const value = text(match[rule.group ?? 1] ?? "");
-        if (!word.test(value)) continue;
+        if (!word.test(value) || ABOUT_WORKS.has(value) || value.startsWith("Start a work from a goal or from artifacts")) continue;
         if (rule.test && !rule.test(value)) continue;
         // JSX text that is really code (generics, arrows) is not copy.
         if (rule.name === "JSX text" && /=>|[;()]|&&|\|\|/.test(value)) continue;

@@ -1,8 +1,8 @@
 /*
  * Main and Side, each with a row of tabs (docs/workspace/01-map.md, "Panes and
- * tabs"). A tab is a quiet chip until it is in front: then it lifts onto the
- * paper and a thin spectrum line draws under it. Dragging opens a gap where
- * the tab will land; the pane that can take it glows faintly.
+ * tabs"). The main row's tab in front is a card with the brand line on top.
+ * The Side's row is quieter: flat chips, the one in front filled in. Dragging
+ * opens a gap where the tab will land; the pane that can take it glows faintly.
  */
 
 .pane-main-header {
@@ -68,28 +68,9 @@
   background: var(--bg-elevated);
   color: var(--text-primary);
   box-shadow:
-    0 0 0 1px var(--border-subtle),
-    0 1px 5px color-mix(in oklab, var(--text-primary) 7%, transparent);
-}
-/* The spectrum line under the tab in front draws out from its middle. */
-.pane-tab::after {
-  content: "";
-  position: absolute;
-  right: 10px;
-  bottom: -1px;
-  left: 10px;
-  height: 2px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, var(--hue-red), var(--hue-orange), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet));
-  opacity: 0;
-  transform: scaleX(0.2);
-  transition:
-    transform 360ms var(--ease-spring),
-    opacity var(--motion-fast) var(--ease-standard);
-}
-.pane-tab[data-active]::after {
-  opacity: 0.85;
-  transform: scaleX(1);
+    0 0 0 1px color-mix(in oklab, var(--brand-primary) 36%, var(--border-default)),
+    inset 0 2px var(--brand-primary),
+    0 1px 6px rgb(27 20 12 / 0.06);
 }
 .pane-tab[data-dragging] {
   opacity: 0.28;
@@ -261,72 +242,80 @@
 .pane-side {
   transition: box-shadow var(--motion-base) var(--ease-standard);
 }
-/* The Side's row is the Library's row: the same height (its line meets the
-   page's), the same tabs with their close inside, and the Side's own line
-   running from the sheet's top to its foot. */
+/* The Side's row lines up with the page's own bar beside it, so the two read
+   as one line across. Its tabs are flat, as a work's are: no card, no line. */
 .pane-row--side {
   height: 42px;
   flex: none;
   gap: 4px;
   padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--border-subtle);
+}
+.pane-side > .pane-row--side {
   border-left: 1px solid var(--border-subtle);
 }
 .pane-row--side .pane-row-tabs {
-  gap: 6px;
+  gap: 2px;
 }
 .pane-row--side .pane-tab {
-  height: 32px;
-  min-width: 120px;
-  max-width: 236px;
-  flex: none;
-  padding-right: 3px;
-  border: 1px solid transparent;
+  height: 30px;
+  min-width: 72px;
+  max-width: 220px;
+  flex: 0 1 auto;
+  border-radius: var(--radius-control);
   animation-duration: 240ms;
 }
-.pane-row--side .pane-tab:hover {
-  background: var(--bg-hover);
-}
 .pane-row--side .pane-tab[data-active] {
-  border-color: color-mix(in oklab, var(--brand-primary) 36%, var(--border-default));
-  background: var(--bg-elevated);
-  box-shadow:
-    inset 0 2px var(--brand-primary),
-    0 1px 6px rgb(27 20 12 / 0.06);
-}
-.pane-row--side .pane-tab::after {
-  content: none;
+  min-width: 132px;
+  flex-shrink: 0;
+  background: var(--bg-hover);
+  box-shadow: none;
 }
 .pane-row--side .pane-tab-body {
-  padding-left: 10px;
-  gap: 6px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 400;
 }
 .pane-row--side .pane-tab-glyph {
-  color: var(--text-secondary);
+  color: inherit;
 }
 .pane-row--side .pane-tab-close {
   margin-right: 0;
-  opacity: 1;
 }
-.pane-row--side .pane-tab-expand {
-  opacity: 0;
+.pane-row--side .pane-tab-close:last-child {
+  margin-right: 5px;
 }
-.pane-row--side .pane-tab:is(:hover, :focus-within, [data-active]) .pane-tab-expand {
-  opacity: 1;
+/* Full screen and close take room only on the tab in front and the one pointed at. */
+.pane-row--side .pane-tab:not([data-active], :hover, :focus-within) .pane-tab-close {
+  display: none;
+}
+.pane-row--side .pane-tab:not([data-active], :hover, :focus-within) .pane-tab-body {
+  padding-right: 10px;
 }
 .pane-row--side .pane-row-tabs:has(.pane-tab:nth-of-type(9)) .pane-tab:not([data-active]) .pane-tab-title {
   max-width: none;
 }
-.pane-side-tuck {
-  flex: none;
+/* The Library's own side has its button at the start of the row over the page, and what is
+   open beside has its at the end: the page's top corner, wherever the Side itself is drawn. */
+.pane-library-side {
+  margin-right: 6px;
 }
-/* Put away, the Side's button waits in the page's top corner, where it stood. */
-.pane-side-reopen {
+.pane-side-toggle {
   position: fixed;
   top: 14px;
   right: 15px;
-  z-index: var(--z-chrome);
+  z-index: calc(var(--z-chrome) + 1);
   animation: pane-reopen-in 260ms var(--ease-spring) both;
+}
+[data-tabbed]:has(.pane-side-toggle) .pane-row--main {
+  padding-right: 36px;
+}
+/* A Side that reaches the corner leaves the button its place. */
+.pane-row--side {
+  padding-right: 42px;
+}
+[data-tabbed] .spectra-sheet-page .pane-row--side {
+  padding-right: 6px;
 }
 @keyframes pane-reopen-in {
   from {
@@ -349,18 +338,6 @@
   background: var(--bg-elevated);
   container-type: inline-size;
   animation: pane-side-in 320ms var(--ease-spring) both;
-}
-.pane-side-page-head {
-  display: flex;
-  height: 44px;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: var(--text-ui);
-  font-weight: 600;
-  color: var(--text-primary);
 }
 .pane-side-page-body {
   min-height: 0;
@@ -452,7 +429,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pane-tab,
-  .pane-side-reopen,
+  .pane-side-toggle,
   .pane-slot,
   .pane-side-page,
   .pane-side-zone,
@@ -461,9 +438,6 @@
   }
   .pane-gap {
     width: 92px;
-  }
-  .pane-tab::after {
-    transition: none;
   }
   .pane-tab-working {
     animation: none;
@@ -479,30 +453,7 @@
   clip-path: inset(50%);
 }
 
-/* The top row is only the Library's; the Side's row only while a thread is in front. */
-.pane-main-header[hidden],
-.pane-row--side[hidden] {
+/* The top row is only the Library's. */
+.pane-main-header[hidden] {
   display: none;
-}
-
-/* A page beside names itself: glyph, title, open full size, close. */
-.pane-side-page-head {
-  display: flex;
-  height: 42px;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-.pane-side-page-title {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

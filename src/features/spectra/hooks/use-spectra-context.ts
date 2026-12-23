@@ -32,21 +32,9 @@ export function useSpectraContext(
   const [threads, setThreads] = useState<SpectraThread[]>([]);
   const [threadsLoaded, setThreadsLoaded] = useState(false);
   const continuation = useSpectraContextStore((state) => state.continuation);
-  const selectionDraft = useSpectraContextStore(
-    (state) => state.selectionDraft,
-  );
   const visible = useSpectraContextStore((state) => state.visible);
   const setContinuation = useSpectraContextStore(
     (state) => state.setContinuation,
-  );
-  const setSelectionDraft = useSpectraContextStore(
-    (state) => state.setSelectionDraft,
-  );
-  const toggleSelection = useSpectraContextStore(
-    (state) => state.toggleSelection,
-  );
-  const clearSelection = useSpectraContextStore(
-    (state) => state.clearSelection,
   );
   const setVisible = useSpectraContextStore((state) => state.setVisible);
   const reconcile = useSpectraContextStore((state) => state.reconcile);
@@ -58,21 +46,6 @@ export function useSpectraContext(
     () => new Map(artifacts.map((artifact) => [artifact._id, artifact])),
     [artifacts],
   );
-  const selectedContextIds = useMemo(
-    () =>
-      new Set(
-        selectionDraft
-          .filter((row) => row.type === "artifact")
-          .map((row) => row.id),
-      ),
-    [selectionDraft],
-  );
-  const selectedObjectKeys = useMemo(
-    () =>
-      new Set(selectionDraft.map((row) => `${row.type}:${row.id}`)),
-    [selectionDraft],
-  );
-
   /*
    * What is open on screen, as pointers for the run's environment block: id,
    * type and title only. The continued conversation is the run's own thread,
@@ -88,46 +61,6 @@ export function useSpectraContext(
       return [{ id: item.id, type, title: item.label }];
     });
   }, [artifactById, continuation?.id, visible]);
-
-  /*
-   * Picks work by id. Work the loaded overview does not hold (a shelf shows the
-   * whole tree) is kept by its row already in the selection, or named by
-   * `named`, so it can be picked like any other.
-   */
-  const setSelectedContextIds = useCallback(
-    (action: SetStateAction<Set<string>>, named?: ReadonlyMap<string, string>) => {
-      // The selection as it is now, not as it was at the last render: picks in quick succession all count.
-      const draft = useSpectraContextStore.getState().selectionDraft;
-      const next =
-        typeof action === "function"
-          ? action(new Set(draft.filter((row) => row.type === "artifact").map((row) => row.id)))
-          : action;
-      setSelectionDraft(
-        [...next].flatMap<SpectraContextObject>((id) => {
-          const artifact = artifactById.get(id);
-          if (!artifact) {
-            const kept = draft.find((row) => row.type === "artifact" && row.id === id);
-            const label = kept?.label ?? named?.get(id);
-            return label ? [{ type: "artifact" as const, id, label, source: "selected" as const, capability: "tile" as const }] : [];
-          }
-          return [
-            {
-              type: "artifact" as const,
-              id,
-              label: artifact.title,
-              workspaceId: artifact.placements?.[0]?.workspaceId,
-              source: "selected" as const,
-              capability:
-                artifact.blueprintKey === "thread_reference"
-                  ? ("context" as const)
-                  : ("tile" as const),
-            },
-          ];
-        }),
-      );
-    },
-    [artifactById, setSelectionDraft],
-  );
 
   const setComposerThread = useCallback(
     (action: SetStateAction<SpectraContinuation | null>) => {
@@ -173,12 +106,6 @@ export function useSpectraContext(
       setVisible(objects.map((object) => ({ ...object, source: "visible" })));
     },
     [setVisible],
-  );
-
-  const toggleSelectedObject = useCallback(
-    (object: SpectraContextObject, cap = 24) =>
-      toggleSelection({ ...object, source: "selected" }, cap),
-    [toggleSelection],
   );
 
   useEffect(() => {
@@ -290,13 +217,7 @@ export function useSpectraContext(
   return {
     composerThread: continuation,
     setComposerThread,
-    selectedContextIds,
-    selectedObjectKeys,
-    selectionCount: selectionDraft.length,
     open,
-    setSelectedContextIds,
-    toggleSelectedObject,
-    clearDraftSelection: clearSelection,
     setVisibleArtifactIds,
     setVisibleObjects,
     setActiveWorkspaceContext: setActiveWorkspace,

@@ -36,6 +36,10 @@ import { ConnectSheetMount } from "@/features/spectra/connections/connect-sheet"
 import { SourceWalksMount } from "@/features/spectra/connectors/source-walks";
 import { MainTabRow } from "@/features/spectra/panes/main-tab-row";
 import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
+import { TileDropLayer } from "@/features/spectra/panes/tile-drop";
+import { Tray } from "@/features/spectra/tray/tray";
+import { WorkUnitsMount } from "@/features/spectra/work-units/new-work";
+import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { Rail } from "./rail";
 import { ScrollMemory } from "./scroll-memory";
 import { PageFind } from "./page-find";
@@ -49,18 +53,19 @@ const FIXED_PAGES = ["/agents", "/calendar", "/home", "/library", "/workspace"];
 /** Pages that keep open works as tabs. */
 const TABBED_PAGES = ["/library", "/mail", "/workspace"];
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({ children, onOpenElsewhere, seenBy }: { children: ReactNode; /** Shows a page in the person's browser, where this window is inside another app. */ onOpenElsewhere?: (path: string) => void; /** The assistant beside this window, which is told what is open in it. */ seenBy?: string }) {
   const ready = useAccountStorageReady();
   return ready ? (
     <AccountGate bare={<main id="main-content" className="min-h-dvh overflow-y-auto bg-[var(--bg-primary)]">{children}</main>}>
-      <AppShellContent>{children}</AppShellContent>
+      <AppShellContent onOpenElsewhere={onOpenElsewhere} seenBy={seenBy}>{children}</AppShellContent>
     </AccountGate>
   ) : (
     <AccountConnectionState />
   );
 }
 
-function AppShellContent({ children }: { children: ReactNode }) {
+function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: ReactNode; onOpenElsewhere?: (path: string) => void; seenBy?: string }) {
+  const { rail, island, ownWindow } = useLayoutProfile();
   const router = useRouter();
   const pathname = usePathname();
   const noScroll = under(pathname, FIXED_PAGES);
@@ -99,10 +104,10 @@ function AppShellContent({ children }: { children: ReactNode }) {
         onFocusSearch={() => spectraBus.emit("threads.open", {})}
       />
       <KeyboardShortcutsHelp />
-      <SignedInContinue />
+      {ownWindow ? <SignedInContinue /> : null}
       <UniversalKBar />
-      <DesktopOpenListener />
-      <Rail />
+      {ownWindow ? <DesktopOpenListener /> : null}
+      {rail === "side" ? <Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /> : null}
       <div
         data-shell-sheet=""
         data-tabbed={workTabs ? "" : undefined}
@@ -123,9 +128,14 @@ function AppShellContent({ children }: { children: ReactNode }) {
           </Suspense>
         </header>
         <main id="main-content" tabIndex={-1} className={cn("relative flex min-h-0 flex-1 flex-col outline-none", noScroll && "overflow-hidden")}>
-        <ProductOfflineBanner />
-        <BridgeDiscoveryMount />
-        <BridgeConnection />
+        {/* The computer's Bridge answers Spectra's own window, not one inside another app's page. */}
+        {ownWindow ? (
+          <>
+            <ProductOfflineBanner />
+            <BridgeDiscoveryMount />
+            <BridgeConnection />
+          </>
+        ) : null}
         <LivePulseMount />
         <ActivityBeat />
         <AutocorrectMount />
@@ -138,16 +148,23 @@ function AppShellContent({ children }: { children: ReactNode }) {
           <div className="relative min-h-0 min-w-0 flex-1" data-spectra-app-surface="true">
             {children}
           </div>
+          <TileDropLayer />
           <SideDropZone />
           <ViewportReferencePicker />
         </div>
-        <IslandHost />
-        <SchoolSetupMount />
+        {island ? <IslandHost /> : null}
+        <Tray />
+        <WorkUnitsMount />
+        {ownWindow ? <SchoolSetupMount /> : null}
         <TaskMoveMount />
         <SchoolTaskCardHost />
-        <FirstRunMount />
-        <HelpMount />
-        <SetupMount />
+        {ownWindow ? (
+          <>
+            <FirstRunMount />
+            <HelpMount />
+            <SetupMount />
+          </>
+        ) : null}
         <ConnectSheetMount />
         <SourceWalksMount />
         </main>

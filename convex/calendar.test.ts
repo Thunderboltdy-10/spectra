@@ -115,6 +115,34 @@ describe("Calendar scheduled work blocks", () => {
     await expect(user.mutation(api.calendar.createPersonalItem, input)).rejects.toThrow("CALENDAR_IDEMPOTENCY_REPLAY_REMOVED");
   });
 
+  it("keeps one item for something copied from another app, and the words changed here since", async () => {
+    const t = setupTest();
+    const seeded = await seedCalendarTask(t);
+    const user = t.withIdentity(identity);
+    const item = { kind: "personal_event" as const, title: "Rehearsal", notes: "Hall B", startAt: 1_790_330_400_000, endAt: 1_790_334_000_000, timezone: "Europe/Madrid", actorKind: "ai" as const };
+    const from = { app: "Google Calendar", id: "evt_1" };
+    const first = await user.mutation(api.calendar.createPersonalItem, { ...item, copiedFrom: from, idempotencyKey: "ai:copied-item-01" });
+    expect(first).toMatchObject({ copiedFrom: { app: "Google Calendar" } });
+    expect(first).not.toHaveProperty("source.provider");
+    // The calendar page reads its own list rows, and they say so too.
+    const rows = await t.run((ctx) => ctx.db.query("calendarItemReadModels").withIndex("by_item", (q) => q.eq("itemId", first.id)).collect());
+    expect(rows).toMatchObject([{ copiedFrom: { app: "Google Calendar", at: expect.any(Number) } }]);
+    expect(rows[0]!.copiedFrom).not.toHaveProperty("title");
+    await user.mutation(api.calendar.editPersonalItem, { itemId: first.id, notes: "Hall B, bring the score" });
+    const before = await t.run((ctx) => ctx.db.get(first.id));
+    const again = await user.mutation(api.calendar.createPersonalItem, { ...item, title: "Dress rehearsal", notes: "Hall C", startAt: item.startAt + 3_600_000, endAt: item.endAt + 3_600_000, copiedFrom: { app: "google", id: "evt_1" }, idempotencyKey: "ai:copied-item-02" });
+    expect(again).toMatchObject({ id: first.id, title: "Dress rehearsal", notes: "Hall B, bring the score", startAt: item.startAt + 3_600_000 });
+    await user.mutation(api.calendar.createPersonalItem, { ...item, copiedFrom: { app: "Google Calendar", id: "evt_2" }, idempotencyKey: "ai:copied-item-03" });
+    const saved = () => t.run((ctx) => ctx.db.query("calendarItems").withIndex("by_account_kind", (q) => q.eq("ownerAccountId", seeded.accountId).eq("kind", "personal_event")).collect());
+    expect(await saved()).toHaveLength(2);
+    // Undoing the second copy brings back what was there.
+    await user.mutation(api.spectraRunUndo.putBackCopiedItem, { itemId: first.id, before });
+    expect(await t.run((ctx) => ctx.db.get(first.id))).toMatchObject({ title: "Rehearsal", startAt: item.startAt });
+    // Taken off here and copied again because they asked: it is back, still once.
+    await user.mutation(api.calendar.removePersonalItem, { itemId: first.id });
+    expect(await user.mutation(api.calendar.createPersonalItem, { ...item, copiedFrom: from, idempotencyKey: "ai:copied-item-04" })).toMatchObject({ id: first.id, status: "active" });
+  });
+
   it("reuses one scheduled block for a retried request and rejects key reuse with different data", async () => {
     const t = setupTest();
     const seeded = await seedCalendarTask(t);

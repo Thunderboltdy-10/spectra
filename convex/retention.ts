@@ -56,6 +56,7 @@ export const RETENTION = {
   dailyBriefs: { class: "cache", by: "with:accounts", owner: "dailyBriefs.ts", rule: "One row per person, rewritten each morning." },
   briefSchedules: { class: "truth", by: "with:accounts", owner: "dailyBriefs.ts", rule: "When the person's brief goes out." },
   workUnits: { class: "truth", by: "with:accounts", owner: "workUnits.ts", rule: "What a person is trying to finish." },
+  proposals: { class: "trace", by: "with:accounts", owner: "proposals.ts", rule: "What Spectra offered to make or tidy; the latest 40 are kept so a declined one does not come back." },
   assistantGrants: { class: "truth", by: "with:accounts", owner: "assistantGrants.ts", rule: "Outside assistants a person let in; a new one clears those that ended." },
   assistantEdits: { class: "trace", by: "with:accounts", owner: "assistantGrants.ts", rule: "Receipts of assistants' edits; each new one clears those older than 7 days." },
   schoolMemberships: { class: "truth", by: "with:schools", owner: "localStudentRehearsal.ts", rule: "Who belongs to a school." },

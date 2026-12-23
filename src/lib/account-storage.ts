@@ -4,8 +4,9 @@ import { clearThreadCache } from "@/features/spectra/data/thread-cache";
 import { clearKeptThreadIndex } from "@/features/spectra/data/api";
 import { clearLibraryIndex } from "@/features/spectra/library-index/library-index";
 import { resetPanes } from "@/features/spectra/panes/pane-store";
+import { resetTray } from "@/features/spectra/tray/tray-store";
 import { ACCOUNT_SCOPE_KEY, prepareAccountStorageScope, retireAccountStorageRequests } from "./account-storage-scope";
-export { accountStorageScope, accountStorageRevision, accountStorageMatches, assertAccountStorageRevision, retireAccountStorageRequests } from "./account-storage-scope";
+export { accountScopeOf, keptAccountScope, accountStorageScope, accountStorageRevision, accountStorageMatches, assertAccountStorageRevision, retireAccountStorageRequests } from "./account-storage-scope";
 
 const ACCOUNT_LOCAL_PREFIXES = [
   "spectra.context.",
@@ -23,6 +24,8 @@ const ACCOUNT_LOCAL_PREFIXES = [
   "spectra.island.",
   // Main and Side tabs name threads and artifacts.
   "spectra.panes.",
+  // What was being gathered, by name.
+  "spectra.tray.",
 ];
 
 function removeMatching(storage: Storage, prefixes: readonly string[]) {
@@ -47,6 +50,7 @@ export function clearAccountScopedStorage() {
   clearKeptThreadIndex();
   clearLibraryIndex();
   resetPanes();
+  resetTray();
   try {
     if (typeof indexedDB !== "undefined")
       indexedDB.deleteDatabase("spectra-yjs-room-v1");

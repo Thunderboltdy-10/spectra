@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { WorkingMark } from "@/components/ui/skeleton";
 import { workTypeMeta, type PresentedWorkType } from "../artifacts/presentation";
+import { SuggestionRow } from "../components/suggestion-row";
 import { dueSentence, taskInstant } from "../components/task/task-time";
 import type { BriefSuggestion, BriefTaskDraft } from "./daily-brief";
 import { useShowcaseTime } from "../showcase/showcase-time";
@@ -15,8 +16,7 @@ import type { BriefState } from "./use-daily-brief";
 
 /*
  * The morning brief on Home (HOME.md, "The morning brief"). It is waiting
- * when the student wakes: the sky over the time it is now, yesterday in a
- * few lines, then the day's few moves, each one press away. Nothing on it is
+ * when the student wakes: the day's few suggestions, each one press away. Nothing on it is
  * a card and there is no writing it again; tomorrow brings the next one, and
  * until it is ready the last one stays.
  */
@@ -103,34 +103,8 @@ function ReadyBrief({ brief, agenda }: { brief: Extract<BriefState, { status: "r
         {brief.earlier ? <p className="morning-earlier">Today&apos;s is on its way.</p> : null}
       </div>
       <div className="morning-body">
-        {brief.ahead || brief.recap || brief.week ? (
-          <BriefFold className="morning-story-fold">
-          {/* Mondays, Your week leads and Next follows smaller; Yesterday is part of the week. */}
-          <div className="morning-story">
-            {brief.week && !brief.earlier ? (
-              <div className="morning-week">
-                <h3 className="morning-label">Your week</h3>
-                <p className="morning-recap">{brief.week}</p>
-              </div>
-            ) : null}
-            {brief.ahead ? (
-              <div>
-                <h3 className="morning-label">Next</h3>
-                <p className={brief.week && !brief.earlier ? "morning-recap-small" : "morning-recap"}>{brief.ahead}</p>
-              </div>
-            ) : null}
-            {brief.recap && !(brief.week && !brief.earlier) ? (
-              <div>
-                <h3 className="morning-label">{brief.earlier ? "The day before" : "Yesterday"}</h3>
-                <p className={brief.ahead ? "morning-recap-small" : "morning-recap"}>{brief.recap}</p>
-              </div>
-            ) : null}
-          </div>
-          </BriefFold>
-        ) : null}
         {brief.suggestions.length ? (
           <BriefFold className="morning-moves-fold">
-            <h3 className="morning-label">{brief.earlier ? "From the last brief" : "For today"}</h3>
             <ul className="morning-moves">
               {moves.map(({ suggestion, index }) => (
                 <Move key={index} suggestion={suggestion} busy={busy === index} onPress={() => press(suggestion, index)} />
@@ -144,9 +118,8 @@ function ReadyBrief({ brief, agenda }: { brief: Extract<BriefState, { status: "r
 }
 
 /**
- * One side of the brief at its height. Whatever does not fit fades into the
- * page under it and is one scroll, or one press, away. The story and the moves
- * fold apart: each runs to its own length.
+ * The brief at its height. Whatever does not fit fades into the page under it
+ * and is one scroll, or one press, away.
  */
 function BriefFold({ className, children }: { className: string; children: ReactNode }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -204,38 +177,31 @@ function Move({ suggestion, busy, onPress }: { suggestion: BriefSuggestion; busy
   // A brief written by a newer Spectra may hold a kind this page does not know yet.
   const action = ACTION[suggestion.kind] ?? ACTION.ask;
   const done = Boolean(suggestion.done);
-  const style = { "--move-ink": meta.color, "--move-tint": meta.soft } as CSSProperties;
   return (
-    <li className="morning-move" data-kind={suggestion.kind} data-done={done || undefined} style={style}>
-      <span className="morning-move-tile" aria-hidden>
-        <Icon name={done ? "check" : meta.glyph} size={15} />
-      </span>
-      <div className="min-w-0">
-        <p className="morning-move-title">{suggestion.title}</p>
-        {suggestion.why ? <p className="morning-move-why">{suggestion.why}</p> : null}
-        {suggestion.kind === "add" && suggestion.task ? <TaskDraft task={suggestion.task} /> : null}
-        {suggestion.kind === "make" ? <p className="morning-move-detail">{meta.label}</p> : null}
-        {suggestion.steps?.length && !done ? (
-          <details className="morning-move-how">
-            <summary>How to do it</summary>
-            <ol>
-              {suggestion.steps.map((step, index) => (
-                <li key={index}>{step}</li>
-              ))}
-            </ol>
-          </details>
-        ) : null}
-      </div>
-      <button
-        type="button"
-        className="morning-move-action"
-        disabled={busy || (done && !suggestion.doneId)}
-        onClick={onPress}
-        aria-label={`${done ? (suggestion.doneId ? "Open" : action.done) : action.label}: ${suggestion.title}`}
-      >
-        {busy ? <WorkingMark /> : done ? (suggestion.doneId ? "Open" : action.done) : action.label}
-      </button>
-    </li>
+    <SuggestionRow
+      look={meta}
+      title={suggestion.title}
+      why={suggestion.why}
+      kind={suggestion.kind}
+      busy={busy}
+      done={done}
+      disabled={done && !suggestion.doneId}
+      action={done ? (suggestion.doneId ? "Open" : action.done) : action.label}
+      onPress={onPress}
+    >
+      {suggestion.kind === "add" && suggestion.task ? <TaskDraft task={suggestion.task} /> : null}
+      {suggestion.kind === "make" ? <p className="suggestion-row-detail">{meta.label}</p> : null}
+      {suggestion.steps?.length && !done ? (
+        <details className="suggestion-row-how">
+          <summary>How to do it</summary>
+          <ol>
+            {suggestion.steps.map((step, index) => (
+              <li key={index}>{step}</li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </SuggestionRow>
   );
 }
 
@@ -244,7 +210,7 @@ function TaskDraft({ task }: { task: BriefTaskDraft }) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const due = task.dueDay ? dueSentence(taskInstant(task.dueDay, task.dueTime ?? null, timeZone), !task.dueTime, timeZone) : null;
   return (
-    <div className="morning-move-draft">
+    <div className="suggestion-row-draft">
       {due ? (
         <span>
           <Icon name="task" size={12} />

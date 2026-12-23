@@ -1,6 +1,6 @@
 "use client";
 
-import { Star } from "lucide-react";
+import { Star } from "@/components/icons/glyph-icons";
 import { toast } from "@/components/ui/toast";
 import { useTreeActions, useTreePlacement } from "../organization/tree-client";
 import { WorkbarMenuAction } from "./artifact-workbar";

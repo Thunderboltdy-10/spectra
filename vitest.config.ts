@@ -33,6 +33,8 @@ export default defineConfig(async () => {
       environment: "node",
       globals: true,
       testTimeout: 15_000,
+      // One worker per core starves the slow suites into timeouts, worse with the local stack running.
+      maxWorkers: "50%",
       setupFiles: ["src/test/setup.ts"],
       exclude: [
         ...configDefaults.exclude,

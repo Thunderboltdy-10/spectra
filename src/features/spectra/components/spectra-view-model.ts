@@ -71,10 +71,6 @@ export function workspaceArtifactCount(workspace: SpectraWorkspace, artifacts: S
   return artifacts.filter((artifact) => artifactPlacements(artifact).some((placement) => placement.workspaceId === workspace._id)).length;
 }
 
-export function workspaceThreadCount(items: SpectraWorkspaceItem[]) {
-  return items.filter((item) => item.kind === "thread" && item.thread).length;
-}
-
 export function workspaceDocumentCount(items: SpectraWorkspaceItem[]) {
   return items.filter((item) => item.artifact?.blueprintKey === "document").length;
 }

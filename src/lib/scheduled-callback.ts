@@ -32,25 +32,77 @@ export function verifyScheduledCallback(request: Request, rawBody: string, purpo
  */
 const ownerSessions = new Map<string, string>();
 
-async function ownerToken(clerk: ReturnType<typeof createClerkClient>, actorClerkId: string) {
+type Clerk = ReturnType<typeof createClerkClient>;
+
+function clerkClient() {
+  const secretKey = process.env.CLERK_SECRET_KEY;
+  if (!secretKey) throw new Error("Scheduled execution authentication is unavailable.");
+  return createClerkClient({ secretKey });
+}
+
+const signingIn = new Map<string, Promise<string | null>>();
+
+/*
+ * A new session for someone who connected an assistant and is no longer
+ * signed in anywhere: a sign-in token made here and spent here at once. Clerk
+ * refuses it for a blocked account or one with a second step to pass. Needs
+ * the Native API turned on in Clerk (docs/LAUNCH.md).
+ */
+function signInAs(clerk: Clerk, userId: string) {
+  const under = signingIn.get(userId);
+  if (under) return under;
+  const started = (async () => {
+    const host = atob((process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "").split("_")[2] ?? "").replace(/\$$/, "");
+    if (!host) return null;
+    const { token } = await clerk.signInTokens.createSignInToken({ userId, expiresInSeconds: 60 });
+    const answer = await fetch(`https://${host}/v1/client/sign_ins?_is_native=1`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ strategy: "ticket", ticket: token }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    const body = (await answer.json().catch(() => null)) as { response?: { status?: string; created_session_id?: string } } | null;
+    return body?.response?.status === "complete" ? (body.response.created_session_id ?? null) : null;
+  })()
+    .catch(() => null)
+    .finally(() => signingIn.delete(userId));
+  signingIn.set(userId, started);
+  return started;
+}
+
+async function mintFor(clerk: Clerk, actorClerkId: string, mint: (sessionId: string) => Promise<{ jwt: string }>, signIn = false) {
   const known = ownerSessions.get(actorClerkId);
   if (known) {
-    const token = await clerk.sessions.getToken(known, "convex", 1_800).catch(() => null);
+    const token = await mint(known).catch(() => null);
     if (token?.jwt) return token.jwt;
     ownerSessions.delete(actorClerkId);
   }
   const sessions = await clerk.sessions.getSessionList({ userId: actorClerkId, status: "active", limit: 10 });
-  const session = sessions.data.sort((left, right) => right.lastActiveAt - left.lastActiveAt)[0];
+  const session = sessions.data.sort((left, right) => right.lastActiveAt - left.lastActiveAt)[0]?.id ?? (signIn ? await signInAs(clerk, actorClerkId) : null);
   if (!session) throw new Error("The owner has no active session for this scheduled run.");
-  const token = await clerk.sessions.getToken(session.id, "convex", 1_800);
-  ownerSessions.set(actorClerkId, session.id);
+  const token = await mint(session);
+  ownerSessions.set(actorClerkId, session);
   if (ownerSessions.size > 500) ownerSessions.delete(ownerSessions.keys().next().value!);
   return token.jwt;
 }
 
-export async function asOwner<T>(actorClerkId: string, task: () => Promise<T>) {
-  const secretKey = process.env.CLERK_SECRET_KEY;
-  if (!secretKey) throw new Error("Scheduled execution authentication is unavailable.");
-  const clerk = createClerkClient({ secretKey });
-  return withWorkerConvexToken(await ownerToken(clerk, actorClerkId), task);
+export async function asOwner<T>(actorClerkId: string, task: () => Promise<T>, { signIn = false }: { signIn?: boolean } = {}) {
+  const clerk = clerkClient();
+  const token = await mintFor(clerk, actorClerkId, (sessionId) => clerk.sessions.getToken(sessionId, "convex", 1_800), signIn);
+  return withWorkerConvexToken(token, task);
+}
+
+/** As the person who connected an assistant. The connection holds until they end it, signed in to Spectra or not; the caller checks its grant. */
+export const asConnected = <T>(actorClerkId: string, task: () => Promise<T>) => asOwner(actorClerkId, task, { signIn: true });
+
+/** The person's own live-data token, for Spectra open inside an assistant. Short, so ending the connection ends it. */
+export function liveDataToken(actorClerkId: string, seconds: number) {
+  const clerk = clerkClient();
+  return mintFor(clerk, actorClerkId, (sessionId) => clerk.sessions.getToken(sessionId, "convex", seconds), true);
+}
+
+/** The person's own sign-in for one of our routes. It stays on this server. */
+export function appSessionToken(actorClerkId: string) {
+  const clerk = clerkClient();
+  return mintFor(clerk, actorClerkId, (sessionId) => clerk.sessions.getToken(sessionId), true);
 }

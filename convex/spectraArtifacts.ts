@@ -4,7 +4,7 @@ import { liveVectorOf, deleteLiveState } from "./artifactLiveState";
 import { action, query } from "./functions";
 import { storedBytes } from "./blobStore";
 import { makeFunctionReference } from "convex/server";
-import { artifactScopeDigest } from "./spectraArtifactWriteScope";
+import { artifactScopeDigest, artifactWriteReceipt } from "./spectraArtifactWriteScope";
 import { canonicalArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { v, type ObjectType } from "convex/values";
@@ -41,6 +41,7 @@ import {
   artifactSummaryProjection,
   artifactSummarySearchText,
   findPrimaryNode,
+  isInTrash,
   placementStatusFor,
   placementsForSource,
   placeSourceNode,
@@ -64,7 +65,7 @@ import {
   projectTimetableSharedContent,
   projectTimetableSnapshot,
 } from "./quizPrivacy";
-import { validateArtifactContent } from "../src/features/spectra/artifacts/registry";
+import { isArtifactTypeKey, validateArtifactContent } from "../src/features/spectra/artifacts/registry";
 import { normalizeSheetsContent } from "../src/features/spectra/sheets/model";
 import { encodeArtifactContentForStorage } from "../shared/sheet-cells";
 import { isDurableContentRef } from "../shared/durable-content";
@@ -642,9 +643,11 @@ export const list = query({
           .includes(needle);
       });
 
+    const livePlaced = new Set(ownPlacementNodes.map((node) => node.sourceId));
     const artifacts = (
       await Promise.all(
         candidateArtifacts.map(async (row) => {
+          if (row.ownerAccountId === actor.accountId && !livePlaced.has(row.artifactId) && (await isInTrash(ctx, actor.accountId, row.artifactId))) return null;
           const projection = row.projection as Record<string, unknown> & {
             blueprintKey?: string;
             updatedAt?: number;
@@ -2415,9 +2418,10 @@ export const create = mutation({
 
 /**
  * A file brought in from a connection can nest deeper than a Convex row
- * allows. Its work is created with the empty default, the full content is
- * stored as a durable payload, and this sets it — only on the creator's own
- * work, untouched since it was made a few minutes ago.
+ * allows, and an Office file's pictures are read from the copy kept for the
+ * work it became. Its work is created with the empty default and this sets
+ * the content — only on the creator's own work, untouched since it was made a
+ * few minutes ago.
  */
 export const adoptImportedContent = mutation({
   args: {
@@ -2430,8 +2434,7 @@ export const adoptImportedContent = mutation({
     if (
       artifact.ownerAccountId !== actor.accountId ||
       artifact.updatedAt !== artifact.createdAt ||
-      Date.now() - artifact.createdAt > 10 * 60_000 ||
-      !isDurableContentRef(args.content)
+      Date.now() - artifact.createdAt > 10 * 60_000
     )
       throw new Error("IMPORT_CONTENT_NOT_ADOPTABLE");
     const content = await contentForArtifactStorage(ctx, artifact.blueprintKey, args.content, {
@@ -3315,8 +3318,9 @@ export const attachResearchEvidence = action({
   },
 });
 
+/** The blank a creation started from, when nothing was written into it: `artifactId` picks one, while its run goes on. */
 export const discardPendingForRun = mutation({
-  args: { runId: v.id("spectraAiRuns"), executionId: v.string() },
+  args: { runId: v.id("spectraAiRuns"), executionId: v.string(), artifactId: v.optional(v.id("spectraArtifacts")) },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const run = await ctx.db.get(args.runId);
@@ -3341,12 +3345,21 @@ export const discardPendingForRun = mutation({
           (artifact.createdFrom?.runId === args.runId &&
             !artifact.currentVersionId)),
     );
+    let discarded = 0;
     for (const artifact of pending) {
+      if (args.artifactId) {
+        // Its run may still have written it, or a person may have: then it is work, not a blank.
+        const operation = artifact.createdFrom?.operationId ? await ctx.db.get(artifact.createdFrom.operationId) : null;
+        if (artifact._id !== args.artifactId || artifact.storageHome === "device" || artifactWriteReceipt(operation?.output) ||
+            !isArtifactTypeKey(artifact.blueprintKey) || isDurableContentRef(artifact.content) ||
+            artifact.createdFrom?.allocationContentDigest !== await artifactScopeDigest(canonicalArtifactWriteContent(artifact.blueprintKey, artifact.content))) continue;
+      }
       await purgeSourceNodes(ctx, "work", artifact._id);
       await deleteLiveState(ctx, artifact._id);
       await ctx.db.delete(artifact._id);
+      discarded += 1;
     }
-    return { discarded: pending.length };
+    return { discarded };
   },
 });
 

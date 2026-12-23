@@ -2,10 +2,15 @@ import { internalQuery } from "./functions";
 import { internalMutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import { suggestFolderName } from "../shared/folder-name";
+import { diskPlaceOf } from "./bridgeFolders";
 import {
   GENERAL_STARTER_KEY,
+  createFolderNode,
+  createLinkNode,
   ensureWorkspaceNode,
   isContainerKind,
+  moveNode,
   typeKeyFor,
   type OrgNode,
 } from "./orgTreeShared";
@@ -363,5 +368,54 @@ export const placeOrphanWorkspaces = internalMutation({
       created.push(workspace.title);
     }
     return { created: created.length, titles: created.slice(0, 20) };
+  },
+});
+
+/**
+ * Stacks became folders (docs/design/LIBRARY.md, "Folders"). Each stack is made
+ * a real folder where its newest item lives. Items of that same place move in;
+ * the others stay where they are and appear in it as references, so nobody's
+ * access changes. In a folder synced with a computer the grouping is only let
+ * go: files on someone's disk are not moved without them.
+ *
+ * Paged by account and idempotent: pass the returned cursor back until `done`.
+ */
+export const stacksToFolders = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())), batch: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("accounts").paginate({ cursor: args.cursor ?? null, numItems: Math.min(Math.max(args.batch ?? 20, 1), 100) });
+    let made = 0;
+    let letGo = 0;
+    for (const account of page.page) {
+      const stacked = await ctx.db.query("orgNodes").withIndex("by_account_stack", (q) => q.eq("accountId", account._id).gt("stackId", "")).collect();
+      const stacks = new Map<string, OrgNode[]>();
+      for (const node of stacked) {
+        stacks.set(node.stackId!, [...(stacks.get(node.stackId!) ?? []), node]);
+        await ctx.db.patch(node._id, { stackId: undefined });
+      }
+      for (const all of stacks.values()) {
+        const items = all.filter((node) => node.deletedAt === undefined).sort((a, b) => (b.activityAt ?? b.updatedAt) - (a.activityAt ?? a.updatedAt));
+        const newest = items[0];
+        const place = newest?.parentId ? await ctx.db.get(newest.parentId) : null;
+        const workspace = place?.workspaceContextId ? await ctx.db.get(place.workspaceContextId) : null;
+        if (items.length < 2 || !newest || (workspace && workspace.status !== "active") || (place && (await diskPlaceOf(ctx, account._id, place)))) {
+          letGo += 1;
+          continue;
+        }
+        const folder = await createFolderNode(ctx, {
+          accountId: account._id,
+          schoolId: newest.schoolId,
+          name: suggestFolderName(items.map((node) => node.name)),
+          parentId: newest.parentId ?? null,
+        });
+        for (const node of items)
+          if ((node.parentId ?? null) === (newest.parentId ?? null)) await moveNode(ctx, node, { parentId: folder._id });
+          else await createLinkNode(ctx, { accountId: account._id, schoolId: node.schoolId, targetNodeId: node._id, parentId: folder._id });
+        // As recent as what it holds, so it stays where the stack was.
+        await ctx.db.patch(folder._id, { activityAt: newest.activityAt });
+        made += 1;
+      }
+    }
+    return { made, letGo, done: page.isDone, cursor: page.isDone ? null : page.continueCursor };
   },
 });

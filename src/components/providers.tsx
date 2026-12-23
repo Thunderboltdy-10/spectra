@@ -20,6 +20,7 @@ import { PageTimings } from "@/features/spectra/telemetry/page-timings";
 import { AccountStorageBoundary } from "./account-storage-boundary";
 import { setKeptQueryClient } from "@/features/spectra/data/use-kept-query";
 import { LibraryIndexOpener } from "@/features/spectra/library-index/library-index-opener";
+import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
@@ -28,8 +29,9 @@ const convexClient = convexUrl ? new ConvexReactClient(convexUrl) : null;
 setKeptQueryClient(convexClient);
 
 function LiveDataProvider({ children }: { children: React.ReactNode }) {
+  const { ownWindow } = useLayoutProfile();
   if (!convexClient) throw new Error("NEXT_PUBLIC_CONVEX_URL is required.");
-  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><AccountStorageBoundary><SchoolLoginSync /><LibraryIndexOpener /><AiAllowanceNotice />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
+  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><AccountStorageBoundary>{ownWindow ? <SchoolLoginSync /> : null}<LibraryIndexOpener /><AiAllowanceNotice />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
 }
 
 /** The life field under and over every page, except the landing page, which has its own. */
@@ -45,6 +47,7 @@ function PathScopedErrorBoundary({ children }: { children: ReactNode }) {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  const { ownWindow } = useLayoutProfile();
   const content = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
     ? <LiveDataProvider>{children}</LiveDataProvider>
     : children;
@@ -53,15 +56,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <ThemeProvider>
         <SpectraMotionConfig>
           {content}
-          <AppLifeField />
+          {ownWindow ? <AppLifeField /> : null}
         </SpectraMotionConfig>
-        <DynamicFavicon />
+        {ownWindow ? <DynamicFavicon /> : null}
         <LocalComputeCacheController />
-        <CookieConsentManager />
+        {ownWindow ? <CookieConsentManager /> : null}
         <QuietReturnFocus />
-        <PageTimings />
+        {ownWindow ? <PageTimings /> : null}
         <ImageViewerHost />
-        <DesktopDownloads />
+        {ownWindow ? <DesktopDownloads /> : null}
         <Toaster
           theme="system"
           position="bottom-right"

@@ -401,6 +401,7 @@ export async function workspacePage(
       description: workspace.description?.slice(0, 2_000),
       icon: workspace.icon,
       color: workspace.color,
+      motif: workspace.motif,
       status: workspace.status,
       defaultView: normalizeWorkspaceView(workspace.defaultView),
       starterKey: workspace.starterKey,

@@ -1044,6 +1044,7 @@ async function handlePost(request: NextRequest) {
         description: optionalString(body.description),
         icon: optionalString(body.icon),
         color: optionalString(body.color),
+        motif: optionalString(body.motif),
         parentNodeId: optionalString(body.parentNodeId),
         syllabusId: optionalString(body.syllabusId),
         syllabusLevel: body.syllabusLevel === "SL" || body.syllabusLevel === "HL" ? body.syllabusLevel : undefined,
@@ -1396,6 +1397,7 @@ async function handlePost(request: NextRequest) {
         description: optionalString(body.description),
         icon: optionalString(body.icon),
         color: optionalString(body.color),
+        ...(body.motif === null ? { motif: null } : { motif: optionalString(body.motif) }),
         defaultView: optionalString(body.defaultView),
         ...(typeof body.isClass === "boolean" ? { isClass: body.isClass } : {}),
       });

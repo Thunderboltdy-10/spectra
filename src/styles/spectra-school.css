@@ -317,7 +317,7 @@ section:first-child > .school-heading:first-child {
    is written on it in the reading face. */
 .school-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--place-width, 230px)), 1fr));
   gap: 12px;
 }
 

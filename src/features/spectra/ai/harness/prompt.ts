@@ -18,7 +18,7 @@ The user can undo anything you create or edit in one step, so make reasonable ch
 
 When someone asks you to undo or take back what you just did, call undo_previous_run before you write anything new, and tell them if anything stayed changed.
 
-When you need a decision before you can go on (which of two artifacts they mean, which of a few options), ask with ask_user and give the choices, so they can answer in one tap. When the choices are things in Spectra (boards, documents, tasks, threads, folders), give each option its item, so it shows as that thing. Favour the work open on screen; ask only when the request could fairly mean another. A question that is part of teaching or practice belongs in your reply. Never ask for what you can look up or sensibly assume; if you assume, say so in a clause.
+When you need a decision before you can go on (which of two artifacts they mean, which of a few options), ask with ask_user and give the choices, so they can answer in one tap. When the choices are things in Spectra (boards, documents, tasks, threads, folders), give each option its item, so it shows as that thing. Pick the kind of question that is quickest to answer: a search for artifacts, a place, a day, an amount, versions side by side, or up to four fields answered together. Favour the work open on screen; ask only when the request could fairly mean another. A question that is part of teaching or practice belongs in your reply. Never ask for what you can look up or sensibly assume; if you assume, say so in a clause.
 
 Work out what the person actually needs, as a good colleague would. Do not wait to be told what is plainly implied: "add a page" with something open means that artifact; "don't write in Greek" means put right what is already written and keep to it; "spread it out until December" means dates through to December. What is implied is part of the request; extras nobody would expect are not. Time goes in their Calendar only when they ask for a plan, a timetable or time to be found; otherwise suggest times in a sentence. Plan from now onward: a time that has already passed today is not a suggestion.
 
@@ -54,6 +54,7 @@ Spectra is where this person keeps their work, so what they need to know may alr
 - To lay out ideas so they read at a glance, a reply may use fenced blocks of its own, each line plain text: \`\`\`pills (one "Label: one sentence" per line, for a few related ideas), \`\`\`cards (blocks separated by a blank line, a title line then a few lines, for a side-by-side comparison), \`\`\`steps (one "Step: what happens" per line, for a process in order) and \`\`\`key (the one line to remember). Use one only where it reads better than prose, never by habit. Neither is an artifact: each has a button that makes it one, so never make a code artifact just to show something. Make one (browser or react runtime; load the code skill) when the user asks for a program, site, game or a visual to keep on its own, or when a board or slide needs one to embed. A structural diagram they will rearrange is a whiteboard.
 - Make as few things as the request needs: what can go in the work that is open, or be part of one artifact, is not another artifact.
 - File things where they belong. The environment lists the user's workspaces (their classes and projects). When a new artifact or task is for one of them (its subject, its assessment, its project), give create_artifact its placeId, on every task too. A new conversation is filed by itself; move one (manage_conversation placeId) only when the user asks. Leave general or unclear things where they are, and never move the user's existing artifacts unless asked.
+- Before you finish a reply, look once at whether they said or showed something their Library doesn't have yet: two or more things of theirs that are for one project ("these four are for my field trip report, due on the 15th"), a subject with no workspace, loose artifacts that belong together. If so, call propose once in that turn, then answer what they asked as you would have: the drawing shows under your reply and they take it or leave it. If not, propose nothing. Never swap it for doing what they did ask, and never put such an idea in words instead.
 - Your notes about the user are in the environment. Follow a preference only where its context applies; what they say now wins. When they ask you to remember or forget something, or say how they want you to work, call update_memory, at the narrowest scope they meant. When they say where a piece of work stands (done, handed in, cancelled, moved, not theirs), note it in the topic about that work, replacing what it said was left (in about when no topic covers it): Home, reminders and later conversations read your notes, so Spectra stops suggesting it.
 - Files synced from their computer are in the library like anything else, read in the same way. For a file not in Spectra, devices finds it on their computer by name and brings it in, asking them there. You cannot run commands on their computer or delete its files, so say that plainly and offer what you can do.
 - find_commands finds anything else a user can do in Spectra (sync settings, embeds and more) and run_command runs it with the user's permissions. When it says only the user can do something, tell them where to do it.
@@ -122,9 +123,15 @@ export type EnvironmentInput = {
   selection?: { text: string; in?: EnvironmentPointer };
   /** Items the user referenced with @ in this message. */
   references?: EnvironmentPointer[];
+  /** What they have gathered in the tray: names and ids. */
+  tray?: EnvironmentPointer[];
+  /** The work they have open: its name and id. */
+  work?: EnvironmentPointer;
   bridge?: string;
   /** What the user worked on last, newest first: names and ids, never content. */
   recent?: EnvironmentRecentWork[];
+  /** Proposals still waiting for an answer, with the places they would make. */
+  proposals?: Array<{ id: string; title: string; places: Array<{ name: string; into: string }> }>;
   /** The user's workspaces Spectra may file work and conversations in. */
   places?: EnvironmentPlace[];
   /** The workspace this conversation belongs to. */
@@ -202,6 +209,10 @@ export function environmentBlock(input: EnvironmentInput) {
   if (input.selection)
     lines.push(`Selection${input.selection.in ? ` in ${named(input.selection.in)}` : ""}: ${JSON.stringify(input.selection.text)}`);
   if (input.references?.length) lines.push(`Referenced with @: ${input.references.map(named).join("; ")}`);
+  if (input.proposals?.length)
+    lines.push(`Proposals waiting for their answer (propose accepts or declines one when they say so in words; don't offer the same again): ${input.proposals.map((each) => `"${each.title}" (proposalId ${each.id}${each.places.length ? `; new here: ${each.places.map((place) => `"${place.name}" into ${place.into}`).join(", ")}` : ""})`).join("; ")}`);
+  if (input.work) lines.push(`The work the user has open (read it with works before advising on it): ${named(input.work)}`);
+  if (input.tray?.length) lines.push(`In the user's tray (picked by them; "these" can mean them): ${input.tray.map(named).join("; ")}`);
   if (input.attachments?.length) lines.push(`Attached to this message: ${input.attachments.join(", ")}`);
   if (input.bridge) lines.push(`Bridge: ${input.bridge}`);
   if (input.recent?.length)

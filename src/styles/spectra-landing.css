@@ -2713,17 +2713,17 @@
 }
 
 /* The moves are Henry's to press; on the page they are only shown. */
-.sp-day-page .morning-move-action,
+.sp-day-page .suggestion-row-action,
 .sp-day-page .morning-more,
-.sp-day-page .morning-move-how {
+.sp-day-page .suggestion-row-how {
   pointer-events: none;
 }
 
-.sp-day-page .morning-move {
+.sp-day-page .suggestion-row {
   transition: opacity 0.6s ease;
 }
 
-.sp-day-page .morning-move[data-done] {
+.sp-day-page .suggestion-row[data-done] {
   animation: sp-day-done 0.7s var(--sp-ease) both;
 }
 
@@ -3494,15 +3494,15 @@
   margin: 0;
 }
 
-.auth-home .morning-move-action {
+.auth-home .suggestion-row-action {
   pointer-events: none;
 }
 
-.auth-home .morning-move {
+.auth-home .suggestion-row {
   transition: opacity 400ms ease;
 }
 
-.auth-home .morning-move-tile {
+.auth-home .suggestion-row-tile {
   transition: background-color 400ms ease, color 400ms ease;
 }
 
@@ -3686,6 +3686,17 @@
 
 .auth-handoff-button:hover {
   background: var(--bg-hover);
+}
+
+/* The one press the page is for. */
+.auth-go {
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+}
+
+.auth-go:hover {
+  background: color-mix(in oklab, var(--text-primary) 88%, var(--bg-primary));
 }
 
 .auth-handoff-button:focus-visible,

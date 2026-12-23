@@ -1,3 +1,4 @@
+import { motifShown } from "./workspaceMotifs";
 import type { Id } from "./_generated/dataModel";
 import { requireSpectraActor } from "./spectraShared";
 import { RETURNED_SHOWN_MS } from "./syncedRootTuck";
@@ -46,8 +47,6 @@ export type OrgNodeView = {
   tucked?: true;
   /** Brought back by a new file from its source: the Library says "New files" until it is opened. */
   returned?: true;
-  /** The shelf stack this work is gathered into, if any. */
-  stackId?: string;
   /** A work in a workspace that its people can see; absent, it is private to its author. */
   sharedWithWorkspace?: boolean;
   /** For links: what they point at, resolved for display. */
@@ -68,6 +67,8 @@ export type OrgNodeView = {
     title: string;
     icon?: string;
     color?: string;
+    /** The engraving on its cover, when its name does not already say it. */
+    motif?: string;
     status: "active" | "archived";
     starterKey?: string;
     /** Whether the workspace is a class, as chosen or from where it came. */
@@ -164,7 +165,6 @@ export function baseView(node: OrgNode): OrgNodeView {
     trashedAt: node.deletedAt,
     ...(node.tuckedAt !== undefined ? { tucked: true as const } : {}),
     ...(node.returnedAt !== undefined && node.returnedAt > Date.now() - RETURNED_SHOWN_MS ? { returned: true as const } : {}),
-    stackId: node.stackId,
     sharedWithWorkspace:
       node.kind === "work" && node.workspaceContextId && sharesWithWorkspace(node) ? true : undefined,
   };
@@ -251,6 +251,7 @@ export async function hydrateNodes(
           title: workspace.title,
           icon: workspace.icon,
           color: workspace.color,
+          motif: motifShown(workspace),
           status: workspace.status,
           starterKey: workspace.starterKey,
           isClass: workspaceIsClass(workspace),

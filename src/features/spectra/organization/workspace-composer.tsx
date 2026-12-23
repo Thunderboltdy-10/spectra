@@ -6,19 +6,22 @@ import { LoaderCircle, Plus } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { SYLLABUS_CATALOG } from "../../../../shared/syllabus/catalog.generated";
-import { WorkspaceColorPicker, workspaceIconChoices } from "../components/shell-dialogs";
+import type { WorkspaceMotifKey } from "../../../../shared/workspace-motifs";
+import { WorkspaceColorPicker } from "../components/shell-dialogs";
 import { WORKSPACE_INKS } from "./node-identity";
+import { CoverNameField, EngravingPicker, useEngravingFor } from "./workspace-engraving";
 
 /*
- * Making a workspace, in the same voice as making an artifact: name it, say
- * what it is for, give it a look, and, for a course, pick the syllabus it
+ * Making a workspace on the cover it will have: name it there, say what it is
+ * for, give it a colour and an engraving, and, for a course, pick the syllabus it
  * follows. The syllabus arrives as the workspace's first artifact, read-only.
  */
 
 export type WorkspaceDraft = {
   title: string;
   description?: string;
-  icon: string;
+  /** The engraving chosen for its cover; without one its name decides. */
+  motif?: WorkspaceMotifKey;
   color: string;
   syllabusId?: string;
   syllabusLevel?: "SL" | "HL";
@@ -42,7 +45,8 @@ export function WorkspaceComposer({
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [icon, setIcon] = useState("Sparkles");
+  const [motif, setMotif] = useState<WorkspaceMotifKey | null>(null);
+  const automatic = useEngravingFor(title);
   const [color, setColor] = useState<string>(WORKSPACE_INKS[0][0]);
   const [syllabusId, setSyllabusId] = useState("");
   const [level, setLevel] = useState<"SL" | "HL" | "">("");
@@ -52,7 +56,7 @@ export function WorkspaceComposer({
     if (!open) return;
     setTitle(initialTitle ?? "");
     setDescription("");
-    setIcon("Sparkles");
+    setMotif(null);
     setColor(WORKSPACE_INKS[0][0]);
     setSyllabusId("");
     setLevel("");
@@ -74,7 +78,6 @@ export function WorkspaceComposer({
     setLevel(entry && entry.levels.length === 1 ? entry.levels[0]! : "");
     // A course workspace is usually named for its course.
     if (entry && !title.trim()) setTitle(entry.title);
-    if (entry) setIcon((current) => (current === "Sparkles" ? "GraduationCap" : current));
   };
 
   const needsLevel = Boolean(syllabus && syllabus.levels.length > 1 && !level);
@@ -84,7 +87,7 @@ export function WorkspaceComposer({
     void onCreate({
       title: title.trim(),
       description: description.trim() || undefined,
-      icon,
+      ...(motif ? { motif } : {}),
       color,
       ...(syllabus ? { syllabusId: syllabus.id, ...(level ? { syllabusLevel: level } : {}) } : {}),
     })
@@ -111,15 +114,9 @@ export function WorkspaceComposer({
           <div className="calendar-composer-head">
             <DialogTitle>New workspace</DialogTitle>
           </div>
-          <input
-            autoFocus
-            aria-label="Workspace name"
-            placeholder="Physics HL, Extended Essay, Robotics club"
-            value={title}
-            maxLength={120}
-            onChange={(event) => setTitle(event.target.value)}
-            className="calendar-composer-title"
-          />
+          <div className="workspace-composer-row">
+            <CoverNameField value={title} onChange={setTitle} color={color} motif={motif ?? automatic} placeholder="Name it" />
+          </div>
           <textarea
             aria-label="Workspace description"
             placeholder="What it is for (optional)"
@@ -190,26 +187,11 @@ export function WorkspaceComposer({
           ) : null}
 
           <div className="workspace-composer-row">
-            <span className="workspace-composer-label">Icon</span>
-            <div className="workspace-composer-icons" role="radiogroup" aria-label="Workspace icon">
-              {workspaceIconChoices.map(([key, Glyph]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="radio"
-                  aria-checked={icon === key}
-                  aria-label={key}
-                  data-active={icon === key || undefined}
-                  onClick={() => setIcon(key)}
-                  className="workspace-composer-icon"
-                >
-                  <Glyph className="h-4 w-4" />
-                </button>
-              ))}
-            </div>
+            <WorkspaceColorPicker value={color} onChange={setColor} />
           </div>
           <div className="workspace-composer-row">
-            <WorkspaceColorPicker value={color} onChange={setColor} />
+            <span className="workspace-composer-label">Engraving</span>
+            <EngravingPicker value={motif} automatic={automatic} color={color} onChange={setMotif} />
           </div>
           {place ? (
             <p className="work-composer-place">

@@ -323,3 +323,6 @@ export async function upsertSourceCalendarItem(
   }
   return { itemId, taskItemId, created, precision: time.precision };
 }
+
+/** One item elsewhere is one item here, however often it is copied. Its app's name varies with who says it, so only the id counts. */
+export const copiedKey = (id: string) => `copied:${id.trim().slice(0, 300)}:item`;

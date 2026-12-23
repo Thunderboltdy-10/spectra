@@ -366,6 +366,9 @@ function SpectraItemDetails({
           <MakePlanButton title={item.title} linked={item.linkedWorkIds} onPlan={() => onPlan(item)} />
         </div>
       ) : null}
+      {item.copiedFrom ? (
+        <p className="calendar-card-source">Copied from {item.copiedFrom.app} on {formatDay(item.copiedFrom.at, timezone)}</p>
+      ) : null}
       {item.source && !item.id.startsWith("lesson:") ? (
         <p className="calendar-card-source">
           {item.source.provider} sets the official time. Give it time of your own with a plan.

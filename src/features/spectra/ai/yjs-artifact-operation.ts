@@ -746,8 +746,9 @@ async function acquirePlanClaims(params: {
   return claims;
 }
 
-function humanHeldRegions(provider: AiRealtimeProvider): Set<string> {
-  const held = new Set<string>();
+/** The regions people hold, each with what its holder is doing there right now. */
+function humanHeldRegions(provider: Pick<AiRealtimeProvider, "awareness">): Map<string, string> {
+  const held = new Map<string, string>();
   for (const state of provider.awareness?.getStates().values() ?? []) {
     const user =
       state?.user && typeof state.user === "object"
@@ -786,15 +787,29 @@ function humanHeldRegions(provider: AiRealtimeProvider): Set<string> {
     for (const regionId of Array.isArray(interaction?.heldRegionIds)
       ? interaction.heldRegionIds
       : []) {
-      if (typeof regionId === "string" && regionId) held.add(regionId);
+      if (typeof regionId === "string" && regionId)
+        held.set(regionId, `${held.get(regionId) ?? ""}${JSON.stringify([act, interaction?.speculation])}`);
     }
   }
   return held;
 }
 
-async function waitForHumanRegions(params: {
-  provider: AiRealtimeProvider;
-  plan: ArtifactYjsMutationPlan;
+/** How long a person's hand must rest before the AI writes where they are. */
+const HUMAN_PAUSE_MS = 1_200;
+/** The longest the AI waits for someone who keeps typing in text that is already shared. */
+const LONGEST_TYPING_WAIT_MS = 4_000;
+
+/**
+ * Wait for people working in the same place. A draft that is not in the shared
+ * document yet (a cell being typed) is waited for until it lands. Text typed
+ * straight into the shared document has nothing to lose: a resting caret, or
+ * someone who never stops typing, must not hold the AI up for good.
+ */
+export async function waitForHumanRegions(params: {
+  provider: Pick<AiRealtimeProvider, "awareness" | "subscribeState">;
+  plan: Pick<ArtifactYjsMutationPlan, "regions">;
+  /** What people type here is in the shared document as they type it. */
+  typedLive?: boolean;
   signal?: AbortSignal;
   onConflict?: (conflict: {
     regionId: string;
@@ -807,23 +822,25 @@ async function waitForHumanRegions(params: {
     params.plan.regions.map((region) => region.regionId),
   );
   const firstHeld = () =>
-    [...humanHeldRegions(params.provider)].find((regionId) =>
+    [...humanHeldRegions(params.provider)].find(([regionId]) =>
       requested.has(regionId),
     );
   let occupied = firstHeld();
   if (!occupied) return;
   await params.onConflict?.({
-    regionId: occupied,
+    regionId: occupied[0],
     queuePosition: 1,
     actorKind: "human",
   });
   await new Promise<void>((resolve, reject) => {
     let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let doing: string | undefined;
     let settled = false;
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
       if (idleTimer) clearTimeout(idleTimer);
+      if (longest) clearTimeout(longest);
       unsubscribe();
       params.signal?.removeEventListener("abort", onAbort);
       if (error) reject(error);
@@ -831,21 +848,23 @@ async function waitForHumanRegions(params: {
     };
     const evaluate = () => {
       occupied = firstHeld();
-      if (occupied) {
+      if (occupied && (!params.typedLive || occupied[1] !== doing)) {
+        doing = occupied[1];
         if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = null;
+        idleTimer = params.typedLive ? setTimeout(() => finish(), HUMAN_PAUSE_MS) : null;
         return;
       }
       if (idleTimer) return;
       // The short idle threshold is deliberately a single debounce after the
       // release event. It is not a polling loop and lets a finishing human
       // transaction/blur settle before semantic target re-resolution.
-      idleTimer = setTimeout(() => finish(), 1_200);
+      idleTimer = setTimeout(() => finish(), HUMAN_PAUSE_MS);
     };
     const onAbort = () =>
       finish(
         abortError(params.signal) ?? new DOMException("Aborted", "AbortError"),
       );
+    const longest = params.typedLive ? setTimeout(() => finish(), LONGEST_TYPING_WAIT_MS) : null;
     const unsubscribe = params.provider.subscribeState(evaluate);
     params.signal?.addEventListener("abort", onAbort, { once: true });
     evaluate();
@@ -967,6 +986,7 @@ async function synchronizeMutation(params: {
     await waitForHumanRegions({
       provider: params.provider,
       plan,
+      typedLive: fabricTypeKey === "document",
       signal: params.signal,
       onConflict: params.onConflict,
       onConflictResolved: params.onConflictResolved,

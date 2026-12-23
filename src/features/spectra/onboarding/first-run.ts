@@ -195,20 +195,10 @@ export function firstMessage(input: { school: boolean; leader: boolean; files: b
   return "Help me plan my week";
 }
 
-/** Visits to a page while its hint was due, after which it stops appearing. */
-export const HINT_GIVE_UP = 3;
 /** How still the page must be before a hint opens. */
 export const HINT_SETTLE_MS = 1_500;
 
-/**
- * The hint due on a page: the first of its hints not used, not closed, and
- * not ignored three times. Inline hints are shown by their own control.
- */
-export function hintDue<T extends { command: string; inline?: boolean }>(hints: readonly T[] | undefined, done: readonly string[], visits: Readonly<Record<string, number>>): T | null {
-  for (const hint of hints ?? []) {
-    if (hint.inline) continue;
-    if (done.includes(hint.command) || (visits[hint.command] ?? 0) >= HINT_GIVE_UP) continue;
-    return hint;
-  }
-  return null;
+/** The hint due on a page: the first of its hints not used and not closed. Inline hints are shown by their own control. */
+export function hintDue<T extends { command: string; inline?: boolean }>(hints: readonly T[] | undefined, done: readonly string[]): T | null {
+  return hints?.find((hint) => !hint.inline && !done.includes(hint.command)) ?? null;
 }

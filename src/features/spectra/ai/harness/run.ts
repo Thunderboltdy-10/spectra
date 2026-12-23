@@ -217,7 +217,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
   const tools = buildHarnessTools(session);
   // Labels name what the user pointed at from the first step, without a read.
   const environment = input.environment;
-  for (const item of [...(environment.recent ?? []), ...(environment.open ?? []), ...(environment.references ?? []), ...(environment.selection?.in ? [environment.selection.in] : [])])
+  for (const item of [...(environment.recent ?? []), ...(environment.open ?? []), ...(environment.references ?? []), ...(environment.tray ?? []), ...(environment.work ? [environment.work] : []), ...(environment.selection?.in ? [environment.selection.in] : [])])
     rememberTitle(session, item.id, item.title, item.type);
   const promptFor = (changed?: Pick<EnvironmentInput, "bridge" | "app">) =>
     buildSystemPrompt({

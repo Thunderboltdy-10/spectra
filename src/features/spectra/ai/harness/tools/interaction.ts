@@ -1,4 +1,5 @@
-import { ToolInputError, type HarnessTool, type InputOption, type TodoItem } from "../types";
+import { ToolInputError, type HarnessTool, type TodoItem } from "../types";
+import { answersForModel, isPlain, QUESTION_KINDS, QuestionError, readQuestion, type QuestionPart } from "../../../../../../shared/questions";
 import { ARTIFACT_TYPE_KEYS } from "../../../artifacts/types";
 import { WIDGET_LIMITS, WidgetLimitError, checkWidgetHtml } from "../../../widgets/widget-document";
 import { requireString, type HarnessSession } from "./shared";
@@ -10,38 +11,72 @@ import { SPECTRA_AGENT_ID } from "../../../../../../shared/agents/builtin";
  * they answer, a visible to-do list for longer work, and an inline widget.
  */
 
-type AskArgs = { question: string; options: InputOption[]; allowText: boolean };
+type AskArgs = { question: string; parts: QuestionPart[]; allowText: boolean };
 
 /** What an option can be, beyond words: any type of work, a thread or a folder. */
 const ITEM_TYPES = new Set<string>([...ARTIFACT_TYPE_KEYS, "thread", "folder"]);
+
+const OPTION_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      label: { type: "string" },
+      description: { type: "string" },
+      item: {
+        type: "object",
+        description: `The Spectra item this option is. type: ${[...ITEM_TYPES].join(", ")}.`,
+        properties: { type: { type: "string" }, id: { type: "string" } },
+        required: ["type", "id"],
+      },
+      body: { type: "string", description: "compare only: the version itself, in Markdown." },
+    },
+    required: ["label"],
+  },
+};
+
+/** What each kind of question takes, the same for a question and for a field of a form. */
+const PART_SCHEMA = {
+  kind: {
+    type: "string",
+    enum: [...QUESTION_KINDS],
+    description:
+      "How it is answered. choice (default with options): one of up to 6. several: any of up to 12. list: one of a long list (up to 40). text (default without options): their own words. confirm: accept or decline a suggestion, with yes and no as the button words. artifacts: they find artifacts themselves, by name or meaning. place: a workspace or folder. when: a day, and a time with time: true, showing what clashes in their calendar. amount: a number on a slider. order: put the options in order. compare: 2-3 real versions side by side (each option's body or item). point: they point at a passage, slide or cell in what is open.",
+  },
+  options: OPTION_SCHEMA,
+  several: { type: "boolean", description: "artifacts: more than one can be picked." },
+  about: { type: "string", description: "artifacts: what they are likely about, so the likely ones come first." },
+  time: { type: "boolean", description: "when: ask for a time too." },
+  minutes: { type: "number", description: "when: how long it takes, to show what clashes." },
+  min: { type: "number", description: "amount." },
+  max: { type: "number", description: "amount (required)." },
+  step: { type: "number", description: "amount." },
+  start: { type: "number", description: "amount: your suggestion, where the slider starts." },
+  unit: { type: "string", description: 'amount: what is counted ("questions", "minutes").' },
+  yes: { type: "string", description: "confirm: the words to accept." },
+  no: { type: "string", description: "confirm: the words to decline." },
+};
 
 export function askUserTool(): HarnessTool<AskArgs> {
   return {
     name: "ask_user",
     description:
-      "Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). Almost always offer 2-4 options: concrete, likely answers written from what you know of the user and the task (each a short label, with a description when the difference is not obvious), so the user can answer with one press. The user can always add a note or write their own answer, so never add an \"Other\" option. Leave options out only for a truly open answer (a name, a title, a topic to write about). The run waits for the reply. Otherwise do not ask for anything you can find out or sensibly assume. When the choice is between things in Spectra (which board, document, task, thread or folder), give each option its item ({ type, id }) and its name as the label: it shows as that thing, with its icon.",
+      "Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). Almost always offer 2-4 options: concrete, likely answers written from what you know of the user and the task (each a short label, with a description when the difference is not obvious), so the user can answer with one press. Pick the kind that fits what is asked: a day with when, a number with amount, artifacts you cannot name yourself with artifacts. The user can always add a note or write their own answer, so never add an \"Other\" option. Leave options out only for a truly open answer (a name, a title, a topic to write about). Need several things at once? Ask them together in fields (2-4), never one after another. The run waits for the reply. Otherwise do not ask for anything you can find out or sensibly assume. An answer is not a permission: deleting, sending and sharing still ask in their own way. When the choice is between things in Spectra (which board, document, task, thread or folder), give each option its item ({ type, id }) and its name as the label: it shows as that thing, with its icon.",
     parameters: {
       type: "object",
       properties: {
-        question: { type: "string", description: "One plain question." },
-        options: {
+        question: { type: "string", description: "One plain question. With fields: what they are for, in a few words." },
+        ...PART_SCHEMA,
+        allowText: { type: "boolean", description: "Accept a typed answer. Default true." },
+        fields: {
           type: "array",
+          description: "A short form: 2-4 questions answered together, each like a question of its own.",
           items: {
             type: "object",
-            properties: {
-              label: { type: "string" },
-              description: { type: "string" },
-              item: {
-                type: "object",
-                description: `The Spectra item this option is. type: ${[...ITEM_TYPES].join(", ")}.`,
-                properties: { type: { type: "string" }, id: { type: "string" } },
-                required: ["type", "id"],
-              },
-            },
-            required: ["label"],
+            properties: { question: { type: "string" }, ...PART_SCHEMA },
+            required: ["question"],
           },
         },
-        allowText: { type: "boolean", description: "Accept a typed answer. Default true." },
       },
       required: ["question"],
       additionalProperties: false,
@@ -49,59 +84,42 @@ export function askUserTool(): HarnessTool<AskArgs> {
     effect: "read",
     label: () => "Asking you a question",
     parse: (raw) => {
-      const options = Array.isArray(raw.options) ? raw.options : [];
-      if (options.length > 6) throw new ToolInputError("Offer at most 6 options.");
-      return {
-        question: requireString(raw, "question", 600),
-        options: options.map((option, index) => {
-          const value = option && typeof option === "object" ? (option as Record<string, unknown>) : {};
-          const label = typeof value.label === "string" ? value.label.trim() : typeof option === "string" ? option.trim() : "";
-          if (!label) throw new ToolInputError(`options[${index}].label is required.`);
-          const item = value.item && typeof value.item === "object" ? (value.item as Record<string, unknown>) : undefined;
-          const itemType = typeof item?.type === "string" ? item.type.trim() : "";
-          const itemId = typeof item?.id === "string" ? item.id.trim() : "";
-          if (item && (!ITEM_TYPES.has(itemType) || !itemId || itemId.length > 200))
-            throw new ToolInputError(`options[${index}].item needs a type (${[...ITEM_TYPES].join(", ")}) and an id.`);
-          return {
-            key: `option-${index + 1}`,
-            label: label.slice(0, 160),
-            ...(typeof value.description === "string" && value.description.trim()
-              ? { description: value.description.trim().slice(0, 300) }
-              : {}),
-            ...(item ? { item: { type: itemType, id: itemId } } : {}),
-          };
-        }),
-        allowText: raw.allowText !== false || !options.length,
-      };
+      try {
+        const { question, parts } = readQuestion(raw, (type) => ITEM_TYPES.has(type));
+        return { question, parts, allowText: raw.allowText !== false || parts.some((part) => part.kind === "text") };
+      } catch (error) {
+        if (error instanceof QuestionError) throw new ToolInputError(error.message);
+        throw error;
+      }
     },
-    execute: async (args) => ({
+    execute: async ({ question, parts, allowText }) => ({
       ok: true,
       content: "",
       pause: {
         kind: "question",
-        question: args.question,
-        ...(args.options.length ? { options: args.options } : {}),
-        allowText: args.allowText,
+        question,
+        ...(isPlain(parts) ? (parts[0]!.options?.length ? { options: parts[0]!.options } : {}) : { parts }),
+        allowText,
       },
     }),
-    answer: (args, answer) => {
+    answer: ({ parts }, answer) => {
       if (answer.kind !== "question") return { ok: false, content: "The user did not answer the question." };
-      const option = answer.choiceKey ? args.options.find((candidate) => candidate.key === answer.choiceKey) : undefined;
+      const doneLabel = "Got your answer";
+      if (answer.parts?.length) {
+        const note = answer.text?.trim();
+        return { ok: true, content: `The user answered:${parts.length > 1 ? "\n" : " "}${answersForModel(parts, answer.parts)}${note ? `\nTheir note: ${note}` : ""}`, doneLabel };
+      }
+      const option = answer.choiceKey ? parts[0]?.options?.find((candidate) => candidate.key === answer.choiceKey) : undefined;
       const chosen = option ? `${option.label}${option.item ? ` (${option.item.type} ${option.item.id})` : ""}` : undefined;
       const picked = chosen || answer.choiceLabel;
       const note = answer.text?.trim();
       const content =
         picked && note
-          ? `The user chose: ${picked}
-Their note: ${note}`
+          ? `The user chose: ${picked}\nTheir note: ${note}`
           : picked || note
             ? `The user answered: ${picked || note}`
             : "The user skipped the question. Use your best judgement and say what you assumed.";
-      return {
-        ok: true,
-        content,
-        doneLabel: "Got your answer",
-      };
+      return { ok: true, content, doneLabel };
     },
   };
 }

@@ -221,8 +221,13 @@ status dot turns yellow. Neither the composer nor the tabs open.
 **The card.**
 
 - **The question** is written in plain words: "Delete *Old notes* permanently?" or "Which class is this quiz for?"
-- **Choices.**
-  - Up to four options, or a short answer field.
+- **Answers.** One form (`questions/question-form.tsx`), the same in the island, in a thread and in ChatGPT and Claude.
+  - The question has the control that is quickest to answer: one or several options as rows, a dropdown, yes or no, a
+    search for artifacts, a place, a day and time (with what the calendar already holds), an amount, an order,
+    versions side by side, or pointing at a part of what is open.
+  - Under it is a box: with nothing picked it is the answer, with something picked it is a note to go with it.
+  - A short form has up to four questions under each other and is sent once.
+  - The card is wider only for versions side by side. While the user points at a part, the island steps aside.
   - For approvals:
     - **Allow** is a split button whose menu has one short item, "Always allow". Its second line names the category
       in a few words ("Deleting files").
@@ -234,6 +239,10 @@ status dot turns yellow. Neither the composer nor the tabs open.
   run resumes where it stopped.
 - **Answering** sends the card back: it parts into dots that pour into the prism, which breathes, turns, and shows
   the working dot again.
+
+**Afterwards.** In the thread the question folds to one line, "Which class is this for? › Economics HL". **Change**
+opens it again while the reply it went into is the last word. The new answer goes in as a message, so nothing already
+done is quietly rewritten.
 
 ## Arriving threads
 
@@ -293,7 +302,7 @@ The island lives in `src/features/spectra/island/`.
 - **Sending** follows "Sending" above; the peek's life (8 s, held while the pointer is on it) is in `island.tsx`.
 - **Tabs** come from one shared store (`run-tabs.ts`); `island-model.ts` arranges them and ranks the one status.
   Which threads the user has seen is kept per browser (`seen.ts`).
-- **Questions** (`questions.ts`) merge the live harness question with saved runs waiting on the user, and each
+- **Questions** (`questions.ts`) are one or more parts (`shared/questions.ts`). They merge the live harness question with saved runs waiting on the user, and each
   answers through the right path (harness answer, card action, choice continuation or a new turn).
 - **The rail** (`island-rail.tsx`) draws the tabs and measures the shape it stands on (`useRailSeat`).
 - **Arranging.** `arrange.ts` keeps the user's order per side and the threads moved across the divider (a choice

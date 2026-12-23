@@ -36,34 +36,38 @@ import type { Ability, CloudProvider } from "../connectors/cloud-links";
 import { life } from "../life/life";
 import { useIslandShowcase } from "../island/phone-rest";
 import { BridgeFlow } from "./bridge-flow";
+import { Kinds } from "./kinds";
 import { endSetupPreview, useSetupDue } from "./setup-state";
 import { firstMessage, reach } from "./first-run";
 import { useFirstRunStatus } from "./first-run-mount";
 import { showMeAfter } from "./show-me";
-import { PassportImport } from "../profile/passport-import";
+import { useAssistantAddress } from "../connections/assistant-connection";
+import type { PassportApp } from "../../../../shared/passport/prompts";
+import { AiYouUse, type PlanWay } from "./ai-you-use";
 
 /*
  * Setup (08): a few short screens on the first day, each with one picture
- * and one choice, every one skippable: Welcome, Classes (with a school),
- * Your accounts, What your AI knows, Spectra for desktop (Windows and Mac), Try Spectra. Done is
+ * and one choice, every one skippable: Welcome, The AI you use, Classes (with a school),
+ * Your accounts, Your Library, Spectra for desktop (Windows and Mac), Try Spectra. Done is
  * Home itself, with the Finish setup card holding whatever was left. Every
  * screen has Finish later; Setup never blocks the app, and it carries on
  * where it was, on any computer.
  */
 
-type StepId = "welcome" | "classes" | "accounts" | "passport" | "desktop" | "try";
+type StepId = "welcome" | "assistants" | "classes" | "accounts" | "library" | "desktop" | "try";
 
 const STEP_NAME: Record<StepId, string> = {
   welcome: "Welcome",
+  assistants: "The AI you use",
   classes: "Classes",
   accounts: "Your accounts",
-  passport: "What your AI knows",
+  library: "Your Library",
   desktop: "Spectra for desktop",
   try: "Try Spectra",
 };
 
 /** The spectrum the progress line fills with, a hue for each step done. */
-const STEP_HUES = ["--hue-red", "--hue-orange", "--hue-yellow", "--hue-green", "--hue-blue", "--hue-violet"];
+const STEP_HUES = ["--hue-red", "--hue-orange", "--hue-yellow", "--hue-green", "--hue-blue", "--hue-violet", "--hue-red"];
 
 const noop = () => () => {};
 /** The platform after mount: the server cannot tell which computer this is. */
@@ -71,9 +75,10 @@ function usePlatform(): BridgePlatform | null {
   return useSyncExternalStore(noop, () => bridgePlatform(), () => null);
 }
 
-const STEP_ORDER: readonly StepId[] = ["welcome", "classes", "accounts", "passport", "desktop", "try"];
+const STEP_ORDER: readonly StepId[] = ["welcome", "assistants", "classes", "accounts", "library", "desktop", "try"];
 /** Steps saved by the Setup before this one, resumed at the screen that now holds them. */
 const OLDER_STEP: Record<string, StepId> = {
+  passport: "desktop",
   bridge: "desktop",
   storage: "desktop",
   subscriptions: "desktop",
@@ -91,6 +96,8 @@ export function savedStepIndex(steps: readonly StepId[], saved: string) {
   const later = steps.findIndex((step) => STEP_ORDER.indexOf(step) > rank);
   return later >= 0 ? later : Math.max(0, steps.length - 1);
 }
+
+const PLAN_FIRST = "spectra.setup.plan-first.v1";
 
 /** Finished in this tab: an older answer echoing back never brings Setup back. */
 let finishedHere = false;
@@ -119,16 +126,22 @@ function Setup() {
   }, [availability]);
   const bridgeHere = availability === "ready" || bridgeSeen;
 
+  const assistantAddress = useAssistantAddress();
+  // Asked to use their own plan: Spectra for desktop comes next instead of near the end, a reload included.
+  const [planFirst, setPlanFirst] = useState(() => window.localStorage.getItem(PLAN_FIRST) === "1");
   const steps = useMemo(() => {
     const list: StepId[] = ["welcome"];
+    list.push("assistants");
+    // Chromebooks, iPads and phones: Spectra for desktop is for Windows and Mac.
+    const desktop = platform !== null && platform !== "other";
+    if (desktop && planFirst) list.push("desktop");
     if (schoolConnected) list.push("classes");
     list.push("accounts");
-    list.push("passport");
-    // Chromebooks, iPads and phones: Spectra for desktop is for Windows and Mac.
-    if (platform !== null && platform !== "other") list.push("desktop");
+    list.push("library");
+    if (desktop && !planFirst) list.push("desktop");
     list.push("try");
     return list;
-  }, [platform, schoolConnected]);
+  }, [planFirst, platform, schoolConnected]);
 
   // Once this person moves a step here, that step is the one shown: an older
   // answer echoing back never sends them back. A save that fails after the
@@ -143,6 +156,7 @@ function Setup() {
   const finish = (choice: Partial<ClassShelfAnswer> = {}, then?: { path: string; command: string }) => {
     finishedHere = true;
     endSetupPreview();
+    window.localStorage.removeItem(PLAN_FIRST);
     update("integrations", { ...choice, setupStatus: "done", setupStep: "" });
     reach("setup_finished");
     spectraBus.emit("workspace.refreshRequested", {});
@@ -160,6 +174,12 @@ function Setup() {
     return update("integrations", { ...choice, setupStep: after });
   };
   const next = () => advance();
+  const setUpDesktop = () => {
+    window.localStorage.setItem(PLAN_FIRST, "1");
+    setPlanFirst(true);
+    hold("desktop");
+    update("integrations", { setupStep: "desktop" });
+  };
   const back = index > 0 ? () => {
     const to = steps[index - 1]!;
     hold(to);
@@ -211,14 +231,16 @@ function Setup() {
         <div className="spectra-setup-body" key={step}>
           {step === "welcome" ? (
             <WelcomeStep onDone={next} />
+          ) : step === "assistants" ? (
+            <AssistantsStep address={assistantAddress} plan={platform === "other" ? null : { ready: bridgeHere, onSetUp: setUpDesktop }} onDone={next} onBack={back} />
           ) : step === "classes" ? (
             <ClassesStep phase={phase} onDone={advance} onBack={back} />
           ) : step === "accounts" ? (
             <AccountsStep onDone={next} onBack={back} upload={uploadAfter} onUpload={setUploadAfter} />
-          ) : step === "passport" ? (
-            <PassportStep onDone={next} onBack={back} />
+          ) : step === "library" ? (
+            <LibraryStep onDone={next} onBack={back} />
           ) : step === "desktop" ? (
-            <DesktopStep platform={platform} ready={bridgeHere} onDone={next} onBack={back} />
+            <DesktopStep platform={platform} ready={bridgeHere} plan={planFirst} onDone={next} onBack={back} />
           ) : (
             <TryStep school={schoolConnected} onDone={next} onBack={back} />
           )}
@@ -326,6 +348,27 @@ function WelcomeStep({ onDone }: { onDone: () => void }) {
         </Actions>
       }
     />
+  );
+}
+
+/* ── The AI you use ──────────────────────────────────────────────── */
+
+function AssistantsStep({ address, plan, onDone, onBack }: { address: string | null; plan: PlanWay | null; onDone: () => void; onBack?: () => void }) {
+  const [picked, setPicked] = useState<PassportApp | null>(null);
+  return (
+    <StepFrame
+      title="Do you already use an AI?"
+      about="Spectra works together with it. Pick yours to see how. You can do any of this later too, in Connections and your Passport."
+      actions={
+        <Actions onBack={onBack}>
+          <Button variant={picked ? "primary" : "ghost"} onClick={onDone}>
+            {picked ? "Continue" : "Skip"}
+          </Button>
+        </Actions>
+      }
+    >
+      <AiYouUse address={address} plan={plan} picked={picked} onPick={setPicked} />
+    </StepFrame>
   );
 }
 
@@ -442,20 +485,22 @@ function AccountsStep({ onDone, onBack, upload, onUpload }: { onDone: () => void
 
 /* ── What your AI knows ─────────────────────────────────────────────── */
 
-function PassportStep({ onDone, onBack }: { onDone: () => void; onBack?: () => void }) {
+/* ── Your Library ────────────────────────────────────────────────────── */
+
+function LibraryStep({ onDone, onBack }: { onDone: () => void; onBack?: () => void }) {
   return (
     <StepFrame
-      title="What your AI knows"
-      about="Already use ChatGPT, Claude or Gemini? Bring what they know about you, so Spectra feels like yours from the first message. Stop whenever you like and pick up later in your Passport."
+      title="Everything goes in your Library"
+      about="Three things keep it in order. You can start without any of them."
       actions={
         <Actions onBack={onBack}>
           <Button variant="primary" onClick={onDone}>
-            Continue
+            Next
           </Button>
         </Actions>
       }
     >
-      <PassportImport setup />
+      <Kinds />
     </StepFrame>
   );
 }
@@ -468,7 +513,7 @@ const DESKTOP_GAINS: readonly { glyph: IconName; words: string }[] = [
   { glyph: "agent", words: "Your own AI subscriptions" },
 ];
 
-function DesktopStep({ platform, ready, onDone, onBack }: { platform: BridgePlatform; ready: boolean; onDone: () => void; onBack?: () => void }) {
+function DesktopStep({ platform, ready, plan, onDone, onBack }: { platform: BridgePlatform; ready: boolean; /** They came here to use their own AI plan. */ plan: boolean; onDone: () => void; onBack?: () => void }) {
   const pairing = devicePairing();
   const pairingState = useSyncExternalStore(pairing.subscribe, pairing.get, pairing.get);
   const requestPairing = useMutation(api.bridge.requestPairing);
@@ -491,7 +536,7 @@ function DesktopStep({ platform, ready, onDone, onBack }: { platform: BridgePlat
     return () => window.clearTimeout(settle);
   }, [pairing, pairingState.phase]);
 
-  if (ready) return <DesktopPaired computer={computer} onDone={onDone} onBack={onBack} />;
+  if (ready) return <DesktopPaired computer={computer} plan={plan} onDone={onDone} onBack={onBack} />;
 
   return (
     <StepFrame
@@ -552,7 +597,7 @@ function DesktopStep({ platform, ready, onDone, onBack }: { platform: BridgePlat
 }
 
 /** Paired: the computer's card, where new artifacts are kept, and the AI subscription offer when one is found. */
-function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone: () => void; onBack?: () => void }) {
+function DesktopPaired({ computer, plan, onDone, onBack }: { computer: string; plan: boolean; onDone: () => void; onBack?: () => void }) {
   const choose = useMutation(api.deviceWorks.choose);
   const sayComputers = useMutation(api.deviceWorks.sayComputers);
   const { storeId } = useDeviceState();
@@ -570,7 +615,7 @@ function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone:
   // Offered whether or not Codex or Claude Code is on this computer yet: the rows install what's missing.
   const { status } = useAgentRuntime();
   const found = (["codex", "claude"] as const).some((runtime) => status?.[runtime]?.state === "ready" || status?.[runtime]?.state === "signed-out");
-  const [offer, setOffer] = useState<"asked" | "using" | "declined">("asked");
+  const [offer, setOffer] = useState<"asked" | "using" | "declined">(plan ? "using" : "asked");
 
   const save = () => {
     const answer = computers && computers !== settings?.computers ? sayComputers({ computers }) : null;

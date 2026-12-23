@@ -8,9 +8,13 @@ From the top:
 1. **The greeting,** with one plain sentence about the day: what Spectra is working on, classes left today, and what
    is due next (`today-model.ts`).
 2. **The morning brief** (below).
-3. **The week,** a desk calendar laid open: today wide, the days after it narrower. Late and unplanned tasks are
-   counted beside it.
-4. **Pick up where you left off:** the latest works as index cards, beside **Threads** still going.
+3. **Suggestions and the week,** side by side: the day's moves on the left, a desk calendar on the right. Late and
+   unplanned tasks are counted beside it. With a panel open they stay side by side, in a tighter form. The first day
+   with something left on it is the large one, always named ("Tomorrow"), and days with more on them are wider. **+**
+   adds to a day, what the student added can be dragged to another day, and a press opens the Calendar.
+4. **Continue:** the works in progress, each with where it stopped, its papers, Continue and Other ideas. The latest
+   artifacts and the threads still going can be added from Edit view. News and setup always show when there are any.
+5. **Suggested for your Library,** when Spectra has something to propose ([PROPOSALS.md](PROPOSALS.md)).
 
 ## The morning brief
 

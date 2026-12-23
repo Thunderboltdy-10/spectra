@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import type { HarnessInputView } from "./stream-events";
 import type { HarnessAnswerValue } from "./harness-exchange";
+import { answersLine, partsOf, SKIP_QUESTION, type QuestionPart } from "../../../../shared/questions";
 
 /*
  * What this person has just answered, from wherever they answered it. A
@@ -11,7 +12,7 @@ import type { HarnessAnswerValue } from "./harness-exchange";
  * the other before the server's next word does.
  */
 
-export type AnsweredNote = { key: string; runId?: string; messageId?: string; question: string; label: string };
+export type AnsweredNote = { key: string; runId?: string; messageId?: string; question: string; label: string; /** What was asked, so the answer can be changed. */ parts?: QuestionPart[] };
 
 const MAX_NOTES = 30;
 const EMPTY: readonly AnsweredNote[] = [];
@@ -48,8 +49,10 @@ export function useAnsweredNotes() {
 }
 
 /** The answer in the words shown afterwards. */
-export function answerLabel(input: Pick<HarnessInputView, "options">, value: HarnessAnswerValue) {
+export function answerLabel(input: Pick<HarnessInputView, "question" | "options" | "parts">, value: HarnessAnswerValue) {
   if (value.kind === "approval") return value.allowed ? "Allowed" : "Not allowed";
+  if (value.text === SKIP_QUESTION) return "Skipped";
+  if (value.parts) return answersLine(partsOf(input), value.parts);
   if (value.choiceKey) return input.options?.find((option) => option.key === value.choiceKey)?.label ?? value.choiceKey;
   return value.text?.trim() || "Skipped";
 }

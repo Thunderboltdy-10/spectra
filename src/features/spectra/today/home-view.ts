@@ -6,21 +6,22 @@ import type { SpectraPreferences } from "../settings/schema/preferences";
 
 /*
  * What Home shows, and in what order (Edit view). Each person arranges their
- * own: the day's brief, the week, their shortcuts, the work and threads to
- * pick up, and the column of what is new. With nothing on, Home is the
+ * own: the day's brief, the week, their shortcuts, and the work and threads to
+ * pick up. What is new and setup left to finish always show, so they are not
+ * theirs to switch. With nothing on, Home is the
  * greeting alone with the island under it, as a plain chat page.
  */
 
-export type HomeSectionId = "brief" | "week" | "shortcuts" | "works" | "threads" | "side";
+export type HomeSectionId = "brief" | "continue" | "week" | "shortcuts" | "works" | "threads";
 export type HomeShortcut = SpectraPreferences["appearance"]["homeShortcuts"][number];
 
 export const HOME_SECTIONS: readonly { id: HomeSectionId; label: string; detail: string; shown: boolean }[] = [
-  { id: "brief", label: "Your day", detail: "What comes next, and what to do today", shown: true },
-  { id: "shortcuts", label: "Shortcuts", detail: "Pages, workspaces and folders you pin", shown: true },
+  { id: "brief", label: "Your day", detail: "What to do today, each one press away", shown: true },
   { id: "week", label: "This week", detail: "Your calendar, seven days at a glance", shown: true },
+  { id: "continue", label: "Continue", detail: "Works in progress, each at its next step", shown: true },
+  { id: "shortcuts", label: "Shortcuts", detail: "Pages, workspaces and folders you pin", shown: true },
   { id: "works", label: "Pick up where you left off", detail: "The work you opened last", shown: false },
   { id: "threads", label: "Threads", detail: "Your latest conversations with Spectra", shown: false },
-  { id: "side", label: "New and setup", detail: "What is new, and setup left to finish, beside the day", shown: true },
 ];
 
 const KNOWN = new Set<string>(HOME_SECTIONS.map((section) => section.id));
@@ -38,6 +39,13 @@ export function resolveHomeSections(saved: readonly { id: string; shown: boolean
     const after = HOME_SECTIONS.slice(0, index).reverse().find((earlier) => result.includes(earlier.id));
     result.splice(after ? result.indexOf(after.id) + 1 : 0, 0, section.id);
   });
+  // The day and the week read together: with both on, the later one stands beside the earlier.
+  const shownAt = (id: HomeSectionId) => ((savedById.get(id) ?? HOME_SECTIONS.find((section) => section.id === id)!.shown) ? result.indexOf(id) : -1);
+  const [day, week] = [shownAt("brief"), shownAt("week")];
+  if (day >= 0 && week >= 0) {
+    const [first, second] = day < week ? [day, week] : [week, day];
+    result.splice(first + 1, 0, ...result.splice(second, 1));
+  }
   return result.map((id) => {
     const base = HOME_SECTIONS.find((section) => section.id === id)!;
     return { ...base, shown: savedById.get(id) ?? base.shown };
@@ -46,7 +54,7 @@ export function resolveHomeSections(saved: readonly { id: string; shown: boolean
 
 /** Home with nothing on but the greeting: the island comes up to meet it. */
 export function isMinimalHome(sections: readonly HomeSection[], shortcuts: readonly HomeShortcut[]) {
-  return !sections.some((section) => section.shown && section.id !== "side" && (section.id !== "shortcuts" || shortcuts.length > 0));
+  return !sections.some((section) => section.shown && (section.id !== "shortcuts" || shortcuts.length > 0));
 }
 
 export function useHomeView() {

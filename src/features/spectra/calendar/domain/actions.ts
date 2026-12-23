@@ -14,8 +14,11 @@ export type CalendarSemanticAction =
   | {
       type: "calendar.create_personal_event";
       title: string;
-      startAt: number;
-      endAt: number;
+      /** A to-do: its time is the moment it is due, or none. */
+      kind?: "task";
+      startAt?: number;
+      /** Left out for a to-do, or something with only a start. */
+      endAt?: number;
       timezone: string;
       notes?: string;
       allDay?: boolean;
@@ -25,7 +28,8 @@ export type CalendarSemanticAction =
       type: "calendar.move_work_block";
       itemId: string;
       startAt: number;
-      endAt: number;
+      /** Left out, it keeps its length. */
+      endAt?: number;
       expectedRevision: number;
     }
   | {
@@ -38,8 +42,8 @@ export type CalendarSemanticAction =
 export type CalendarActionPostcondition = {
   itemId: string;
   kind: "scheduled_work_block" | "personal_event" | "task" | "milestone" | "reminder";
-  startAt: number;
-  endAt: number;
+  startAt?: number;
+  endAt?: number;
   linkedTask: boolean;
 };
 
@@ -81,7 +85,15 @@ export function verifyCalendarActionPostcondition(
   item: CalendarItem,
 ): CalendarActionPostcondition {
   if (action.type === "calendar.create_personal_event") {
-    const dayTask = action.allDay === true && action.endAt - action.startAt <= 86_400_000 &&
+    const { startAt, endAt } = action;
+    if (action.kind === "task" || startAt === undefined || endAt === undefined) {
+      if (item.kind !== (action.kind ?? "personal_event"))
+        throw new Error("CALENDAR_POSTCONDITION_KIND_MISMATCH");
+      if (item.startAt !== startAt || item.endAt !== endAt)
+        throw new Error("CALENDAR_POSTCONDITION_TIME_MISMATCH");
+      return { itemId: item.id, kind: item.kind, startAt, endAt, linkedTask: false };
+    }
+    const dayTask = action.allDay === true && endAt - startAt <= 86_400_000 &&
       item.kind === "task" && Boolean(item.planArtifactId) && !item.sourceLocked;
     if (item.kind !== "personal_event" && !(item.kind === "task" && dayTask))
       throw new Error("CALENDAR_POSTCONDITION_KIND_MISMATCH");
@@ -107,7 +119,7 @@ export function verifyCalendarActionPostcondition(
     throw new Error("CALENDAR_POSTCONDITION_TIME_MISSING");
   const expectedStart =
     action.type === "calendar.resize_work_block" ? item.startAt : action.startAt;
-  if (item.startAt !== expectedStart || item.endAt !== action.endAt)
+  if (item.startAt !== expectedStart || (action.endAt !== undefined && item.endAt !== action.endAt))
     throw new Error("CALENDAR_POSTCONDITION_TIME_MISMATCH");
   const linkedTask = Boolean(item.taskItemId || item.planTaskId);
   if (item.kind === "scheduled_work_block" && !linkedTask)

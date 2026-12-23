@@ -112,7 +112,7 @@ body {
 
 /* The destination open in the rail is a scrap of the page's own paper. */
 .spectra-rail-current {
-  background: var(--bg-primary);
+  background: var(--bg-current);
   box-shadow:
     0 0 0 1px var(--border-subtle),
     0 1px 2px rgb(52 40 28 / 0.06);
@@ -1563,29 +1563,29 @@ body {
 .whiteboard-embed-node {
   align-items: flex-start;
   flex-direction: column;
-  background: linear-gradient(145deg, #fff 0%, #f7faf7 100%);
+  background: var(--card-paper);
   border-radius: var(--card-radius);
   text-align: left;
 }
 
 .whiteboard-embed-node svg {
-  color: #5e51cf;
+  color: var(--ink-violet);
 }
 
 .whiteboard-embed-node strong {
-  color: #2d3933;
+  color: var(--text-primary);
   font-size: 14px;
 }
 
 .whiteboard-embed-node small {
-  color: #87908b;
+  color: var(--text-tertiary);
   font-size: var(--text-micro);
   text-transform: capitalize;
 }
 
 .whiteboard-embed-node[data-unavailable="true"] {
-  background: #f5f5f2;
-  color: #8a918d;
+  background: var(--bg-secondary);
+  color: var(--text-tertiary);
 }
 
 /* An empty page says where to start. It sits like a margin note on the
@@ -1807,7 +1807,7 @@ body {
 .whiteboard-panel > button[data-active="true"],
 .whiteboard-page-list > button:hover,
 .whiteboard-page-list > button[data-active="true"] {
-  background: #f2f0fc;
+  background: color-mix(in oklab, var(--brand-primary) 9%, var(--card-paper));
   color: var(--brand-ink);
 }
 
@@ -1908,17 +1908,17 @@ body {
 .whiteboard-template-list i[data-template="study"] {
   background: linear-gradient(
     90deg,
-    #dcefe4 0 30%,
-    #f9e8c8 30% 65%,
-    #e9e4fb 65% 100%
+    color-mix(in oklab, var(--hue-green) 24%, var(--card-paper)) 0 30%,
+    color-mix(in oklab, var(--hue-orange) 24%, var(--card-paper)) 30% 65%,
+    color-mix(in oklab, var(--hue-violet) 24%, var(--card-paper)) 65% 100%
   );
 }
 
 .whiteboard-template-list i[data-template="retro"] {
   background:
-    linear-gradient(#dff0e4 0 0) 4px 7px / 16px 31px no-repeat,
-    linear-gradient(#fff0bd 0 0) 23px 7px / 16px 31px no-repeat,
-    linear-gradient(#e9e2fb 0 0) 42px 7px / 16px 31px no-repeat,
+    linear-gradient(color-mix(in oklab, var(--hue-green) 24%, var(--card-paper)) 0 0) 4px 7px / 16px 31px no-repeat,
+    linear-gradient(color-mix(in oklab, var(--hue-yellow) 34%, var(--card-paper)) 0 0) 23px 7px / 16px 31px no-repeat,
+    linear-gradient(color-mix(in oklab, var(--hue-violet) 24%, var(--card-paper)) 0 0) 42px 7px / 16px 31px no-repeat,
     var(--bg-secondary);
 }
 
@@ -2167,15 +2167,15 @@ body {
 
 .whiteboard-io-progress {
   border-color: var(--border-strong);
-  background: #f3fbf8;
-  color: #2d6d61;
+  background: color-mix(in oklab, var(--success) 8%, var(--card-paper));
+  color: var(--ink-green);
 }
 
 .whiteboard-presenter {
   position: fixed;
   z-index: calc(var(--z-toast) - 1);
   inset: 0;
-  background: #f7f8f5;
+  background: var(--bg-primary);
 }
 
 .whiteboard-presenter .whiteboard-canvas {
@@ -2193,8 +2193,8 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 0 18px;
-  border-bottom: 1px solid #e1e4de;
-  background: #fff;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--card-paper);
 }
 
 .whiteboard-presenter-bar strong {
@@ -2364,6 +2364,8 @@ body {
   /* Surfaces — a toned paper with lighter sheets on it: work lifts off the
      page by tone, so the page itself never has to be white. The sidebar sits
      one step deeper, so the shell reads as a frame around the work. */
+  /* The one that is chosen in a row of them: the page's own tone, on what surrounds it. */
+  --bg-current: var(--bg-primary);
   --bg-primary: #f3f1ec;
   --bg-secondary: #eae8e2;
   --bg-tertiary: #e1ded7;
@@ -2479,6 +2481,8 @@ body {
 
   /* Cards */
   --card-paper: #fcfbf8;
+  /* The one kraft every folder is made of. */
+  --folder-kraft: #c08a52;
   --card-paper-quiet: #f7f5f1;
   --card-border: #dfdbd3;
   --card-border-soft: #e8e5df;
@@ -2850,13 +2854,14 @@ html[data-spectra-motion="none"] .rail-notice[data-restored] {
   --bg-sidebar: #161615;
   --bg-desk: #0c0c0b;
   --bg-desk-hover: #1b1b1a;
-  --bg-user-bubble: #1e2530;
+  --bg-user-bubble: #272431;
 
-  --bg-elevated: #1e1e24;
-  --bg-elevated-rgb: 30, 30, 36;
-  --bg-hover: #1c1d25;
+  /* Warm like the paper beside them: a menu lifts off a card, and a hover shows on both. */
+  --bg-elevated: #212120;
+  --bg-elevated-rgb: 33, 33, 32;
+  --bg-hover: #282725;
   --bg-overlay: transparent;
-  --bg-code: #0a0a0c;
+  --bg-code: #0b0b0a;
   --bg-code-editor: #1e1e2e;
   --text-code-editor: #cdd6f4;
 
@@ -3046,6 +3051,11 @@ html[data-input="pointer"] :focus-visible {
 
 [data-sonner-toast] [data-content] {
   padding-right: 22px;
+}
+
+[data-sonner-toast][data-styled] [data-button]:not([data-cancel]) {
+  background: var(--text-primary);
+  color: var(--bg-primary);
 }
 
 /* An action sits clear of the close mark rather than under it. */
@@ -4768,6 +4778,33 @@ button[data-spectra-context-trigger="true"]::after {
   border-radius: var(--chip-radius);
   box-shadow: 0 10px 28px -22px rgba(28, 36, 32, 0.55);
   touch-action: none;
+}
+
+/* A slide is one page wherever it is shown: its words are written in ink for light
+   paper, presented and exported that way, so dark never turns the paper under them. */
+.dark .presentation-canvas {
+  color-scheme: light;
+  --card-paper: #fcfbf8;
+  --card-border: #dfdbd3;
+  --bg-primary: #f3f1ec;
+  --bg-secondary: #eae8e2;
+  --bg-tertiary: #e1ded7;
+  --bg-elevated: #fbfaf7;
+  --bg-hover: #e7e4de;
+  --text-primary: #1d1b21;
+  --text-secondary: #58524b;
+  --text-tertiary: #6b655d;
+  --text-placeholder: #6b655d;
+  --border-default: #dcd8d0;
+  --border-subtle: #e6e3dd;
+  --border-strong: #cbc6bc;
+  --brand-primary: #6a4de8; /* spectra-token-allow: light paper in both themes */
+  --ink-red: #c42a4a;
+  --ink-orange: #b0560a;
+  --ink-yellow: #8a6a00;
+  --ink-green: #0d7350;
+  --ink-blue: #236eb4;
+  --ink-violet: #6a4de8;
 }
 
 .presentation-canvas[data-authoring] {
@@ -8417,7 +8454,7 @@ button[data-spectra-context-trigger="true"]::after {
   background:
     linear-gradient(
       180deg,
-      color-mix(in oklab, white 30%, transparent),
+      var(--card-sheen-start),
       transparent 62%
     ),
     color-mix(in oklab, var(--bg-elevated) 94%, transparent);
@@ -9507,7 +9544,7 @@ button[data-spectra-context-trigger="true"]::after {
   overflow: hidden;
   border: 1px solid var(--border-default);
   border-radius: var(--card-radius);
-  background: color-mix(in oklab, white 58%, var(--bg-primary));
+  background: var(--card-paper);
   transition:
     border-color var(--motion-fast) var(--ease-standard),
     box-shadow var(--motion-fast) var(--ease-standard);
@@ -9530,7 +9567,7 @@ button[data-spectra-context-trigger="true"]::after {
   gap: 1px;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border-subtle);
-  background: color-mix(in oklab, white 30%, var(--bg-elevated));
+  background: color-mix(in oklab, var(--text-primary) 2%, var(--card-paper));
 }
 
 .spectra-planner-description > div[role="toolbar"] > span:last-child {
@@ -9636,7 +9673,7 @@ button[data-spectra-context-trigger="true"]::after {
   color: var(--text-primary);
 }
 .code-pane-tab.is-active {
-  background: var(--bg-primary);
+  background: var(--bg-current);
   color: var(--text-primary);
   box-shadow:
     inset 0 -2px var(--accent-cyan),
@@ -9779,7 +9816,7 @@ button[data-spectra-context-trigger="true"]::after {
   font-size: var(--text-micro);
 }
 .code-panel-tab.is-active {
-  background: var(--bg-primary);
+  background: var(--bg-current);
   color: var(--text-primary);
   box-shadow: inset 0 -2px var(--accent-cyan);
 }
@@ -10245,10 +10282,6 @@ body {
 
 
 
-.spectra-workspace-header nav[aria-label="Workspace sections"] {
-  width: max-content;
-}
-
 /* Modal dialogs share the composer-dock layer with the island. While one is
    open, the island must not steal clicks from the dialog footer. Menus are
    left alone: the island's own menus need it to keep its hover
@@ -10317,7 +10350,6 @@ body {
   box-shadow: var(--card-shadow-hover);
 }
 
-.spectra-workspace-header,
 .spectra-artifact-identity {
   animation: spectra-surface-in var(--motion-slow) var(--ease-standard) both;
 }
@@ -10334,7 +10366,6 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spectra-workspace-header,
   .spectra-artifact-identity,
   .spectra-wave-y [data-spectra-card]:hover {
     animation: none !important;
@@ -10490,7 +10521,8 @@ body {
 }
 
 .spectra-artifact-header {
-  padding: 5px var(--spectra-studio-inline-inset) !important;
+  padding-block: 5px;
+  padding-inline: var(--spectra-studio-inline-inset) !important;
 }
 
 .spectra-artifact-header-topline {
@@ -13654,7 +13686,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   background: var(--bg-hover);
 }
 .file-viewer-sheet-tab[aria-selected="true"] {
-  background: var(--bg-primary);
+  background: var(--bg-current);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -14735,8 +14767,8 @@ button.work-origin:hover {
   width: 10px;
   height: 10px;
   border-radius: 999px;
-  background: var(--reply-mark-fill);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--reply-mark-fill) 22%, transparent);
+  background: var(--agent-mark-fill);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--agent-mark-fill) 22%, transparent);
 }
 
 /* The Marker's mark on a written quiz answer, in the Marker's colour. */

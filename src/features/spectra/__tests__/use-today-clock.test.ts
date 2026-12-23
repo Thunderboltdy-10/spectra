@@ -38,6 +38,12 @@ it("advances Home's clock without reads each minute and refreshes its bounded ag
   expect.soft(io.calendar.mock.calls.at(-1)?.slice(0, 2)).toEqual([startOfLocalDay(Date.now()), addLocalDays(startOfLocalDay(Date.now()), 14)]);
 });
 
+it("draws the whole day when Home opens unseen", async () => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const { result } = renderHook(useToday);await flush();
+  expect(result.current.now).toBe(Date.now());expect(result.current.agenda?.today.map(t => t.id)).toEqual(["task-0"]);
+});
+
 it("does no hidden clock work, catches up on return, and cleans up its timer/listeners", async () => {
   const { result, unmount } = renderHook(useToday);await flush();const initial = result.current.now;
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");

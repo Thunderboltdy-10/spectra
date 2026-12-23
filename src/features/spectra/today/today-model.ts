@@ -73,15 +73,37 @@ export function withoutSettled(agenda: TodayAgenda | null, settled: readonly Bri
   };
 }
 
+/**
+ * The day the week opens on: today while anything is left in it, otherwise the
+ * next day with something on, so an empty page is never the big one. With
+ * nothing all week it is today.
+ */
+export function leadDay(days: readonly { entries: readonly { item: Pick<CalendarItem, "startAt" | "endAt" | "allDay"> }[] }[], now: number) {
+  const left = days.findIndex(({ entries }, index) => (index === 0 ? entries.some(({ item }) => item.allDay || (item.endAt ?? item.startAt ?? 0) > now) : entries.length > 0));
+  return Math.max(0, left);
+}
+
+/** The same thing on another day: its time of day stays (across a clock change too), and so does its length. */
+export function onDay(item: Pick<CalendarItem, "startAt" | "endAt">, day: number) {
+  const at = new Date(item.startAt!);
+  const startAt = new Date(new Date(day).setHours(at.getHours(), at.getMinutes(), at.getSeconds(), at.getMilliseconds())).getTime();
+  return { startAt, endAt: startAt + ((item.endAt ?? item.startAt!) - item.startAt!) };
+}
+
 /** The day in one sentence: what Spectra is doing, what is left today, what is next due. */
-export function daySentence({ moving, agenda, now }: { moving: number; agenda: TodayAgenda | null; now: number }) {
+export function daySentence({ moving, agenda, works = [], now }: { moving: number; agenda: TodayAgenda | null; /** The works in progress that have a day. */ works?: readonly { title: string; startAt: number }[]; now: number }) {
   const parts: string[] = [];
   if (moving) parts.push(`Spectra is working on ${moving === 1 ? "a thread" : `${moving} threads`} for you.`);
   if (agenda) {
     const later = agenda.today.filter((item) => (item.endAt ?? item.startAt ?? 0) > now);
     const classes = later.filter((item) => item.kind === "official_event").length;
     if (classes) parts.push(`${classes === 1 ? "One class" : `${classes} classes`} left today.`);
-    const next = [...agenda.today.filter((item) => DUE_KINDS.has(item.kind) && (item.startAt ?? 0) > now), ...agenda.upcoming][0];
+    const soon = now + AGENDA_DAYS * 86_400_000;
+    const next = [
+      ...agenda.today.filter((item) => DUE_KINDS.has(item.kind) && (item.startAt ?? 0) > now),
+      ...agenda.upcoming,
+      ...works.filter((work) => startOfLocalDay(work.startAt) >= startOfLocalDay(now) && work.startAt < soon),
+    ].sort((a, b) => (a.startAt ?? Infinity) - (b.startAt ?? Infinity))[0];
     if (next?.startAt) parts.push(`${next.title} is due ${relativeDay(next.startAt, now)}.`);
     else parts.push("Nothing is due in the next two weeks.");
   }

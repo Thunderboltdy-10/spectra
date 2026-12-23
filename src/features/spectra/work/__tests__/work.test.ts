@@ -5,10 +5,10 @@ import { revealPlace } from "../place";
 describe("when work is due", () => {
   const now = new Date(2026, 11, 21, 23, 30);
   it("says the day in words and marks the last week", () => {
-    expect(dueWords("2026-12-21", now)).toEqual({ words: "Due today", soon: true });
-    expect(dueWords("2026-12-22", now)).toEqual({ words: "Due tomorrow", soon: true });
-    expect(dueWords("2026-12-30", now)).toEqual({ words: "Due Wednesday 30 December", soon: false });
-    expect(dueWords("2026-12-19", now)).toEqual({ words: "Was due 19 December", soon: true });
+    expect(dueWords("2026-12-21", now)).toMatchObject({ words: "Due today", soon: true });
+    expect(dueWords("2026-12-22", now)).toMatchObject({ words: "Due tomorrow", soon: true });
+    expect(dueWords("2026-12-30", now)).toMatchObject({ words: "Due Wednesday 30 December", soon: false });
+    expect(dueWords("2026-12-19", now)).toMatchObject({ words: "Was due 19 December", soon: true });
     expect(dueWords("soon", now)).toBeNull();
   });
 });

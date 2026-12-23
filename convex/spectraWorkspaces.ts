@@ -1,7 +1,7 @@
 import { internal } from "./_generated/api";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import {
   requireWorkspaceCapability,
   requireSpectraActor,
@@ -14,8 +14,11 @@ import {
   listDirectlyGrantedResourceIds,
 } from "./authorityShared";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { incrementOperationalCounter } from "./operationalCounters";
 import { normalizeWorkspaceView } from "../shared/workspace-view";
+import { isWorkspaceMotif } from "../shared/workspace-motifs";
+import { readMotifSoon } from "./workspaceMotifs";
 import { workspacePage } from "./catalogPages";
 import {
   createFolderNode,
@@ -214,60 +217,68 @@ export const list = query({
   },
 });
 
+const createFields = {
+  title: v.string(),
+  description: v.optional(v.string()),
+  icon: v.optional(v.string()),
+  color: v.optional(v.string()),
+  /** The engraving chosen for its cover; without one its name decides. */
+  motif: v.optional(v.string()),
+  defaultView: v.optional(vDefaultView),
+  parentNodeId: v.optional(v.id("orgNodes")),
+  /** A course syllabus (shared/syllabus) the workspace follows. */
+  syllabusId: v.optional(v.string()),
+  syllabusLevel: v.optional(v.union(v.literal("SL"), v.literal("HL"))),
+};
+
+export async function makeWorkspace(ctx: MutationCtx, args: Infer<ReturnType<typeof v.object<typeof createFields>>>) {
+  const actor = await requireSpectraActor(ctx);
+  const syllabusId = args.syllabusId?.trim().slice(0, 80) || undefined;
+  const now = Date.now();
+  const workspaceId = await ctx.db.insert("spectraWorkspaces", {
+    ownerAccountId: actor._id,
+    schoolId: actor.schoolId,
+    title: args.title.trim() || "Untitled workspace",
+    description: args.description?.trim() || undefined,
+    icon: args.icon?.trim() || "Sparkles",
+    color: args.color?.trim() || "var(--ink-violet)",
+    ...(isWorkspaceMotif(args.motif) ? { motif: args.motif } : {}),
+    status: "active",
+    defaultView: args.defaultView ?? "library",
+    // Following a course makes it a class.
+    ...(syllabusId ? { isClass: true } : {}),
+    createdAt: now,
+    updatedAt: now,
+    lastActivityAt: now,
+  });
+  /* A workspace *is* a place in the tree, so it appears there at creation
+     rather than on the next read (D32). */
+  const workspace = await ctx.db.get(workspaceId);
+  if (workspace) {
+    const node = await ensureWorkspaceNode(ctx, workspace);
+    if (args.parentNodeId !== undefined)
+      await moveNode(ctx, node, { parentId: args.parentNodeId });
+  }
+  await readMotifSoon(ctx, workspaceId);
+  // Its syllabus arrives as its first artifact a moment later.
+  if (syllabusId)
+    await ctx.scheduler.runAfter(0, internal.workspaceSyllabus.ensure, {
+      workspaceId,
+      syllabusId,
+      level: args.syllabusLevel,
+    });
+  await incrementOperationalCounter(ctx, {
+    schoolId: actor.schoolId,
+    category: "workspace_created",
+    dimension: "manual",
+    occurredAt: now,
+  });
+  return workspaceId;
+}
+
 export const create = mutation({
-  args: {
-    title: v.string(),
-    description: v.optional(v.string()),
-    icon: v.optional(v.string()),
-    color: v.optional(v.string()),
-    defaultView: v.optional(vDefaultView),
-    parentNodeId: v.optional(v.id("orgNodes")),
-    /** A course syllabus (shared/syllabus) the workspace follows. */
-    syllabusId: v.optional(v.string()),
-    syllabusLevel: v.optional(v.union(v.literal("SL"), v.literal("HL"))),
-  },
-  handler: async (ctx, args) => {
-    const actor = await requireSpectraActor(ctx);
-    const syllabusId = args.syllabusId?.trim().slice(0, 80) || undefined;
-    const now = Date.now();
-    const workspaceId = await ctx.db.insert("spectraWorkspaces", {
-      ownerAccountId: actor._id,
-      schoolId: actor.schoolId,
-      title: args.title.trim() || "Untitled workspace",
-      description: args.description?.trim() || undefined,
-      icon: args.icon?.trim() || "Sparkles",
-      color: args.color?.trim() || "var(--ink-violet)",
-      status: "active",
-      defaultView: args.defaultView ?? "library",
-      // Following a course makes it a class.
-      ...(syllabusId ? { isClass: true } : {}),
-      createdAt: now,
-      updatedAt: now,
-      lastActivityAt: now,
-    });
-    /* A workspace *is* a place in the tree, so it appears there at creation
-       rather than on the next read (D32). */
-    const workspace = await ctx.db.get(workspaceId);
-    if (workspace) {
-      const node = await ensureWorkspaceNode(ctx, workspace);
-      if (args.parentNodeId !== undefined)
-        await moveNode(ctx, node, { parentId: args.parentNodeId });
-    }
-    // Its syllabus arrives as its first artifact a moment later.
-    if (syllabusId)
-      await ctx.scheduler.runAfter(0, internal.workspaceSyllabus.ensure, {
-        workspaceId,
-        syllabusId,
-        level: args.syllabusLevel,
-      });
-    await incrementOperationalCounter(ctx, {
-      schoolId: actor.schoolId,
-      category: "workspace_created",
-      dimension: "manual",
-      occurredAt: now,
-    });
-    return workspaceId;
-  },
+  args: createFields,
+  handler: (ctx, args) => makeWorkspace(ctx, args),
 });
 
 /**
@@ -311,6 +322,7 @@ export const fromFolder = mutation({
     });
     const converted = (await ctx.db.get(node._id))!;
     await stampSubtreeContext(ctx, converted, workspaceId);
+    await readMotifSoon(ctx, workspaceId);
     await incrementOperationalCounter(ctx, {
       schoolId: actor.schoolId,
       category: "workspace_created",
@@ -328,6 +340,8 @@ export const update = mutation({
     description: v.optional(v.string()),
     icon: v.optional(v.string()),
     color: v.optional(v.string()),
+    /** The engraving on its cover; null lets its name decide again. */
+    motif: v.optional(v.union(v.string(), v.null())),
     defaultView: v.optional(vDefaultView),
     isClass: v.optional(v.boolean()),
     runId: v.optional(v.id("spectraAiRuns")),
@@ -356,6 +370,7 @@ export const update = mutation({
       description?: string;
       icon?: string;
       color?: string;
+      motif?: string;
       defaultView?: "cards" | "library";
       isClass?: boolean;
       updatedAt: number;
@@ -380,6 +395,7 @@ export const update = mutation({
       patch.description = args.description.trim() || undefined;
     if (args.icon !== undefined) patch.icon = args.icon.trim() || undefined;
     if (args.color !== undefined) patch.color = args.color.trim() || undefined;
+    if (args.motif !== undefined) patch.motif = isWorkspaceMotif(args.motif) ? args.motif : undefined;
     if (args.defaultView !== undefined) patch.defaultView = args.defaultView;
     if (args.isClass !== undefined) patch.isClass = args.isClass;
     await ctx.db.patch(args.workspaceId, patch);
@@ -390,6 +406,7 @@ export const update = mutation({
         args.workspaceId,
         patch.title,
       );
+    if (patch.title !== undefined || args.motif === null) await readMotifSoon(ctx, args.workspaceId);
     return { workspaceId: args.workspaceId };
   },
 });
@@ -492,6 +509,7 @@ export const finalizePending = mutation({
       args.workspaceId,
       args.title.trim() || workspace.title,
     );
+    await readMotifSoon(ctx, args.workspaceId);
     return { workspaceId: args.workspaceId };
   },
 });

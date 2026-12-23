@@ -52,11 +52,11 @@ export function CapabilityTruthBadge({
     <span
       className={cn(
         "inline-flex min-h-6 items-center gap-1.5 rounded-chip border px-2.5 text-micro font-semibold",
-        good && "border-emerald-600/20 bg-emerald-500/8 text-emerald-800",
-        pending && "border-sky-600/20 bg-sky-500/8 text-sky-800",
-        warning && "border-amber-600/20 bg-amber-500/9 text-amber-800",
+        good && "border-emerald-600/20 bg-emerald-500/8 text-[var(--ink-green)]",
+        pending && "border-sky-600/20 bg-sky-500/8 text-[var(--ink-blue)]",
+        warning && "border-amber-600/20 bg-amber-500/9 text-[var(--ink-orange)]",
         !good && !pending && !warning &&
-          "border-rose-600/20 bg-rose-500/8 text-rose-800",
+          "border-rose-600/20 bg-rose-500/8 text-[var(--ink-red)]",
         className,
       )}
     >

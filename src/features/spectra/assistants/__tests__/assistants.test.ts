@@ -2,14 +2,14 @@ import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { originFor, routeFor } from "../../../../../scripts/local/mcp-routes.mjs";
 import { documentFromMarkdown } from "../../ai/harness/authoring/document";
-import { matchWork, type Candidate } from "../match";
+import { clearlyNamed, matchWork, type Candidate } from "../match";
 import { assistantFor, authorizeRequest, declineAddress, exchangeToken, readConnectRequest, registerClient } from "../oauth";
 import { documentRegions, drawingSources, editRegion } from "../regions";
 import { openToken, sealToken } from "../tokens";
 
 const convexMutation = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/convex-server", () => ({ convexMutation, convexQuery: vi.fn() }));
-vi.mock("@/lib/scheduled-callback", () => ({ asOwner: (_who: string, task: () => unknown) => task() }));
+vi.mock("@/lib/scheduled-callback", () => ({ asConnected: (_who: string, task: () => unknown) => task() }));
 
 const ORIGIN = "https://one.example";
 const CALLBACK = "https://chatgpt.com/connector/callback";
@@ -151,5 +151,27 @@ describe("finding work from a few words", () => {
     expect(matchWork("my IA", all)).toMatchObject({ state: "several" });
     expect(matchWork("", all)).toMatchObject({ state: "several" });
     expect(matchWork("French oral", all)).toEqual({ state: "none" });
+    expect(matchWork("chemistry lab report", [work("trip", "Geography field trip report", "Report on the river")])).toEqual({ state: "none" });
+  });
+
+  it("opens an artifact in no work by its name, when only one is meant", () => {
+    const items = ["Chemistry Lab Report: Rate of Reaction", "Chemistry revision", "Biology lab report"].map((title) => ({ title }));
+    expect(clearlyNamed("chemistry lab report", items)).toBe(items[0]);
+    expect(clearlyNamed("chemistry", items)).toBeUndefined();
+    expect(clearlyNamed("lab report", items)).toBeUndefined();
+    expect(clearlyNamed("physics lab report", items)).toBeUndefined();
+  });
+});
+
+describe("the icon a host draws", () => {
+  // Claude takes only a PNG written out, under 10 KB. ChatGPT makes a stencil of it, so there it is one line drawing.
+  it("is a small picture of its own, in colour and as a drawing", async () => {
+    const { PRISM, PRISM_LINE } = await import("../icons");
+    for (const { src, mimeType } of [PRISM, PRISM_LINE]) {
+      expect(mimeType).toBe("image/png");
+      expect(src).toMatch(/^data:image\/png;base64,iVBOR/);
+      expect(Buffer.from(src.split(",")[1]!, "base64").byteLength).toBeLessThan(10_000);
+    }
+    expect(PRISM.src).not.toBe(PRISM_LINE.src);
   });
 });

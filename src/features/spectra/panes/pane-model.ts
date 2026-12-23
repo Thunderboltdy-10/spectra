@@ -24,6 +24,8 @@ export type PaneTab = {
   href: string;
   title: string;
   glyph: IconName;
+  /** The page an artifact beside is open on, where a page keeps its own (`pageBeside`). */
+  page?: string;
 };
 
 export type Panes = {
@@ -38,7 +40,9 @@ export type TabSeed = Omit<PaneTab, "id">;
 
 export const EMPTY_PANES: Panes = { main: [], mainActive: null, side: [], sideActive: null };
 export const MAIN_TAB_LIMIT = 12;
-export const SIDE_TAB_LIMIT = 6;
+/** How many one page keeps beside it, and how many every page together. */
+export const SIDE_TAB_LIMIT = 8;
+const SIDE_TAB_TOTAL = 40;
 
 let counter = 0;
 export function tabId() {
@@ -46,7 +50,29 @@ export function tabId() {
   return `t${Date.now().toString(36)}${counter.toString(36)}`;
 }
 
-export const sameThing = (a: Pick<PaneTab, "kind" | "ref">, b: Pick<PaneTab, "kind" | "ref">) => a.kind === b.kind && a.ref === b.ref;
+export const sameThing = (a: Pick<PaneTab, "kind" | "ref" | "page">, b: Pick<PaneTab, "kind" | "ref" | "page">) =>
+  a.kind === b.kind && a.ref === b.ref && (a.page ?? "") === (b.page ?? "");
+
+/**
+ * What stands beside a page, in the row's order. The Library and Home
+ * keep their own artifacts; the other pages share theirs. A thread
+ * goes along with the person, except to Home, where it is the page itself.
+ */
+export const tabsBeside = (side: readonly PaneTab[], page?: string) =>
+  side.filter((tab) => (tab.kind === "thread" ? !page?.startsWith("home") : (tab.page ?? "") === (page ?? "")));
+
+/** The tab in front beside a page, if one of its own is. */
+export const frontBeside = (panes: Pick<Panes, "side" | "sideActive">, page?: string): PaneTab | null =>
+  tabsBeside(panes.side, page).find((tab) => tab.id === panes.sideActive) ?? null;
+
+/** The one that comes forward when a tab leaves: the one after it, else the one before. */
+export function nextBeside(tabs: readonly PaneTab[], id: string): PaneTab | null {
+  const index = tabs.findIndex((tab) => tab.id === id);
+  return tabs[index + 1] ?? tabs[index - 1] ?? null;
+}
+
+/** Whether it has its own name yet. An address gives an artifact or a thread none. */
+export const isNamed = ({ kind, title }: Pick<PaneTab, "kind" | "title">) => kind === "page" || (title !== "Artifact" && title !== "Thread");
 
 /** The tab an address makes in Main. Titles of artifacts and threads arrive later (`retitle`). */
 export function seedForAddress(href: string): TabSeed {
@@ -98,10 +124,7 @@ export function follow(panes: Panes, href: string, seed: TabSeed = seedForAddres
     return { ...panes, main, mainActive: holder.id };
   }
   const active = panes.main.find((tab) => tab.id === panes.mainActive);
-  if (!active) {
-    const tab = { ...seed, id: tabId() };
-    return { ...panes, main: [...panes.main, tab].slice(-MAIN_TAB_LIMIT), mainActive: tab.id };
-  }
+  if (!active) return openTab(panes, "main", seed).panes;
   const main = panes.main.map((tab) => (tab.id === active.id ? { ...seed, id: tab.id } : tab));
   return { ...panes, main };
 }
@@ -111,11 +134,20 @@ export function openTab(panes: Panes, pane: PaneName, seed: TabSeed | PaneTab, i
   const tabs = panes[pane];
   const held = tabs.find((tab) => sameThing(tab, seed));
   // A tab moving across from the other pane keeps its id.
-  const tab = held ? { ...held, ...seed, id: held.id } : { ...seed, id: "id" in seed ? seed.id : tabId() };
+  const tab = held ? { ...held, ...seed, ...(!isNamed(seed) ? { title: held.title, glyph: held.glyph } : {}), id: held.id } : { ...seed, id: "id" in seed ? seed.id : tabId() };
   let next = insert(tabs, tab, held && index === undefined ? at(tabs, held.id) : index);
-  const limit = pane === "main" ? MAIN_TAB_LIMIT : SIDE_TAB_LIMIT;
   // Too many: the oldest that isn't the new one goes.
-  while (next.length > limit) next = next.filter((entry) => entry.id !== next.find((other) => other.id !== tab.id)!.id);
+  const trim = (limit: number, counts: (entry: PaneTab) => boolean) => {
+    while (next.filter(counts).length > limit) {
+      const oldest = next.find((entry) => counts(entry) && entry.id !== tab.id)!;
+      next = next.filter((entry) => entry !== oldest);
+    }
+  };
+  if (pane === "main") trim(MAIN_TAB_LIMIT, () => true);
+  else {
+    trim(SIDE_TAB_LIMIT, (entry) => (entry.page ?? "") === (tab.page ?? "") && (entry.kind === "thread") === (tab.kind === "thread"));
+    trim(SIDE_TAB_TOTAL, () => true);
+  }
   return pane === "main" ? { panes: { ...panes, main: next, mainActive: tab.id }, tab } : { panes: { ...panes, side: next, sideActive: tab.id }, tab };
 }
 
@@ -140,8 +172,8 @@ export function moveTab(panes: Panes, id: string, to: PaneName, index?: number):
 }
 
 /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of a pane, round the ends. */
-export function cycle(panes: Panes, pane: PaneName, step: 1 | -1): PaneTab | null {
-  const tabs = panes[pane];
+export function cycle(panes: Panes, pane: PaneName, step: 1 | -1, page?: string): PaneTab | null {
+  const tabs = pane === "side" ? tabsBeside(panes.side, page) : panes.main;
   if (!tabs.length) return null;
   const index = at(tabs, pane === "main" ? panes.mainActive : panes.sideActive);
   return tabs[(Math.max(0, index) + step + tabs.length) % tabs.length] ?? null;
@@ -167,7 +199,7 @@ export function readPanes(raw: unknown): Panes {
     return Boolean(t) && typeof t.id === "string" && typeof t.ref === "string" && typeof t.href === "string" && typeof t.title === "string" && typeof t.glyph === "string" && ["page", "artifact", "thread"].includes(t.kind) && t.href.startsWith("/");
   };
   const main = Array.isArray(value.main) ? value.main.filter(valid).slice(-MAIN_TAB_LIMIT) : [];
-  const side = Array.isArray(value.side) ? value.side.filter(valid).filter((tab) => tab.kind !== "page" || tab.ref.startsWith("side:")).slice(-SIDE_TAB_LIMIT) : [];
+  const side = Array.isArray(value.side) ? value.side.filter(valid).filter((tab) => tab.kind !== "page" || tab.ref.startsWith("side:")).slice(-SIDE_TAB_TOTAL) : [];
   const keep = (tabs: PaneTab[], id: unknown) => (typeof id === "string" && tabs.some((tab) => tab.id === id) ? id : (tabs.at(-1)?.id ?? null));
   return { main, mainActive: keep(main, value.mainActive), side, sideActive: keep(side, value.sideActive) };
 }

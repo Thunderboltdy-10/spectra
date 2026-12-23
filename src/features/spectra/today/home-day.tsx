@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { spectraBus } from "../events";
 import { useClassBook } from "../school/use-class-book";
 import { isActiveRunStatus, useRunTabs } from "../island/run-tabs";
@@ -16,6 +16,12 @@ import { useDragReorder } from "@/components/ui/use-drag-reorder";
 import { TodayShortcuts } from "./today-shortcuts";
 import { TodayThreads } from "./today-threads";
 import { TodayWorks } from "./today-works";
+import { SetUpWithChat } from "../assistants/beside-chat";
+import { useLayoutProfile } from "../shell/layout-profile";
+import { HomeProposals } from "../proposals/proposal-list";
+import { HomeWorks } from "../work-units/works-sections";
+import { inProgress } from "../work-units/work-unit-model";
+import { useWorkUnits } from "../work-units/use-work-units";
 import { HelpButton, PageIntro } from "../onboarding/page-guide";
 import { FinishSetupCard, NewForYou } from "../onboarding/first-run-cards";
 
@@ -30,7 +36,7 @@ import { FinishSetupCard, NewForYou } from "../onboarding/first-run-cards";
 
 /**
  * `mockup` is Home drawn as a picture (the landing page): the brief and the
- * week only, the brief's moves in a column beside its story.
+ * week only.
  */
 export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   const today = useToday();
@@ -39,6 +45,11 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   // What they told Spectra is done or not theirs stops counting here as well.
   const settled = brief.status === "ready" ? brief.settled : undefined;
   const agenda = useMemo(() => withoutSettled(today.agenda, settled), [settled, today.agenda]);
+  const units = useWorkUnits(!mockup);
+  const dated = useMemo(
+    () => inProgress(units ?? []).flatMap(({ title, dueDay }) => (dueDay ? [{ title, startAt: new Date(`${dueDay}T23:59`).getTime() }] : [])),
+    [units],
+  );
   const tabs = useRunTabs();
   const moving = useMemo(() => new Set(tabs.filter((tab) => isActiveRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
   const book = useClassBook();
@@ -48,6 +59,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   const blocks = useDragReorder({ ids: view.sections.map((section) => section.id), onReorder: view.reorder, disabled: !editing, attribute: "data-home-block" });
 
   // A new account with no thread yet and no brief to show gets three first questions in the brief's rows (F9).
+  const { ownWindow } = useLayoutProfile();
   const firstBrief = useMemo(() => {
     if (!now || threads === undefined || threads === null || threads.length > 0) return null;
     if (brief.status === "ready" || brief.status === "writing") return null;
@@ -62,16 +74,25 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   const minimal = !mockup && view.minimal;
   // With one big section or none, it has the page: nothing folds away and the day sits in the middle.
   const roomy = !mockup && (["brief", "week", "works", "threads"] as const).filter((id) => shownSection(id)).length <= 1;
+  // The day's suggestions and the week stand side by side, one half each.
+  const paired = !needsSchool && shownSection("brief") && shownSection("week") && (firstBrief ?? brief).status === "ready";
   const moved = useMemo(() => (threads ? [...threads].sort((a, b) => Number(moving.has(b._id)) - Number(moving.has(a._id))).slice(0, 4) : null), [moving, threads]);
 
   const sectionOf = (id: HomeSectionId): ReactNode => {
-    if (!shownSection(id) || id === "side") return null;
+    if (!shownSection(id)) return null;
     if (needsSchool && (id === "brief" || id === "week")) return null;
     switch (id) {
       case "brief":
         return <TodayBrief key={id} brief={firstBrief ?? brief} agenda={agenda} />;
+      case "continue":
+        return (
+          <Fragment key={id}>
+            <HomeWorks />
+            <HomeProposals />
+          </Fragment>
+        );
       case "week":
-        return now ? <TodayWeek key={id} agenda={agenda} failed={agendaFailed} now={now} roomy={roomy} /> : <div key={id} className="h-[260px]" />;
+        return now ? <TodayWeek key={id} agenda={agenda} failed={agendaFailed} now={now} roomy={roomy} beside={paired} still={mockup} /> : <div key={id} className="h-[260px]" />;
       case "shortcuts":
         return <TodayShortcuts key={id} shortcuts={view.shortcuts} />;
       case "works":
@@ -94,7 +115,6 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   // Just the greeting: small, in the middle of the page, with the island come up under it (spectra-today.css).
   if (minimal) return <MinimalHome title={now ? greeting(new Date(now).getHours(), name) : " "} />;
 
-  const side = !mockup && shownSection("side");
   // Beside the day: what is new, then setup, folded. What needs them lives in
   // the bell and on Connections, not on Home.
   return (
@@ -104,22 +124,22 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
         ref={blocks.containerRef as React.RefObject<HTMLDivElement>}
         data-mockup={mockup || undefined}
         data-editing={editing || undefined}
-        className="today flex flex-wrap gap-x-12 gap-y-14"
+        className="today flex flex-wrap gap-x-10 gap-y-9"
       >
-        <header className="-mb-4 max-w-[760px]">
+        <header className="max-w-[760px]">
           <div className="flex items-center gap-3">
             <h1 className="page-greeting">{now ? greeting(new Date(now).getHours(), name) : " "}</h1>
             {mockup ? null : <HelpButton />}
           </div>
-          <p className="page-greeting-line mt-3 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, agenda, now }) : ""}</p>
+          <p className="page-greeting-line mt-1.5 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, agenda, works: dated, now }) : ""}</p>
           {mockup ? null : <PageIntro pageId="home" />}
           {/* First run (08) and sync: a slim strip under the greeting, never a column that narrows the day. */}
-          {side ? (
+          {mockup ? null : (
             <div className="today-notices" aria-label="New and setup">
               <NewForYou strip />
-              <FinishSetupCard strip />
+              {ownWindow ? <FinishSetupCard strip /> : <SetUpWithChat />}
             </div>
-          ) : null}
+          )}
         </header>
 
         {needsSchool ? (
@@ -143,6 +163,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
             <div
               key={id}
               className="today-block"
+              data-half={(paired && (id === "brief" || id === "week")) || undefined}
               {...(editing
                 ? { ...blocks.itemProps(id), "aria-label": `${label}. Drag to move it, or Alt and the arrow keys.`, tabIndex: 0 }
                 : { "data-home-block": id })}
@@ -158,8 +179,9 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   );
 }
 
-/** Room between the greeting and the island under it. */
-const GREETING_GAP = 22;
+/** Room between the greeting and the island under it: the threads standing on the island's edge have their own height in it, whether or not there are any, so the greeting never moves for them. */
+const THREAD_TABS = 32;
+const GREETING_GAP = THREAD_TABS + 26;
 
 /** Just the greeting, over the island's middle wherever the island is centred (the page or the screen). */
 function MinimalHome({ title }: { title: string }) {
@@ -185,9 +207,17 @@ function MinimalHome({ title }: { title: string }) {
     place();
     const watch = new ResizeObserver(place);
     watch.observe(document.documentElement);
+    // The page narrows when something opens beside it, and the island then slides to its new middle.
+    if (heading.parentElement) watch.observe(heading.parentElement);
     const bar = document.querySelector("[data-island-bar]");
     if (bar) watch.observe(bar);
-    return () => watch.disconnect();
+    const dock = document.querySelector<HTMLElement>("[data-island-dock]");
+    if (dock) watch.observe(dock);
+    dock?.addEventListener("transitionend", place);
+    return () => {
+      watch.disconnect();
+      dock?.removeEventListener("transitionend", place);
+    };
   }, []);
   return (
     <div data-minimal className="today-frame today-frame--minimal">

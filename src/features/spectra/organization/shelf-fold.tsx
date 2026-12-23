@@ -47,6 +47,9 @@ function subscribe(listener: () => void) {
 
 const NOTHING: ReadonlySet<string> = new Set();
 
+/** Every folded section's key. */
+export const useFoldedSections = () => useSyncExternalStore(subscribe, read, () => NOTHING);
+
 /** Whether a section is folded, and the way to fold or open it. */
 export function useShelfFold(key: string) {
   const folded = useSyncExternalStore(subscribe, read, () => NOTHING).has(key);

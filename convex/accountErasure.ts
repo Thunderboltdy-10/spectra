@@ -374,6 +374,7 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("briefSchedules").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   // What they are finishing, and the outside assistants they let in.
   drain((ctx, id, n) => ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("proposals").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("assistantEdits").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("assistantGrants").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
   // Calendar and reminders.

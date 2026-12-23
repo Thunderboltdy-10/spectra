@@ -513,6 +513,12 @@ describe("atomic AI admission without a native binding", () => {
     expect((await f.t.run(ctx => ctx.db.get(f.ids.artifactId)))?.content).toEqual(f.before.content);
   });
 
+  it("lets a new deck replace the blank slide it started with", async () => {
+    const f = await fixture("create", { native: false });
+    f.args.evidence.removesPages = true;
+    await expect(f.commit()).resolves.toMatchObject({ duplicate: false });
+  });
+
   it("refuses a stale room sequence so a newer human edit is never overwritten", async () => {
     const f = await fixture("update", { native: false });
     await f.t.run(ctx => ctx.db.patch(f.ids.roomId, { nextSequence: 3 }));

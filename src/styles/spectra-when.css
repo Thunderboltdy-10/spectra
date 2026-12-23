@@ -365,8 +365,7 @@
   font-size: var(--text-body);
 }
 .workspace-composer-select:focus-visible,
-.workspace-composer-level:focus-visible,
-.workspace-composer-icon:focus-visible {
+.workspace-composer-level:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--focus-ring-color, var(--brand-primary));
 }
@@ -392,26 +391,4 @@
   background: var(--bg-elevated);
   color: var(--text-primary);
   box-shadow: var(--shadow-sm);
-}
-.workspace-composer-icons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.workspace-composer-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control, 8px);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.workspace-composer-icon[data-active] {
-  border-color: var(--accent-cyan);
-  background: color-mix(in oklab, var(--accent-cyan) 9%, var(--bg-primary));
-  color: var(--accent-cyan);
 }

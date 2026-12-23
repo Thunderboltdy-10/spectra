@@ -17,7 +17,7 @@ import type { EmbedShown } from "../../../../shared/embed-sections";
 import { EDITABLE_IN_PLACE, InlineEmbedEditor } from "./artifact-embed-inline";
 
 function openSource(artifactId: string) {
-  spectraBus.command("work.open", { workId: artifactId, surface: "panel", from: "work" });
+  spectraBus.command("work.open", { workId: artifactId, surface: "panel" });
 }
 
 export function useArtifactEmbedContainer(

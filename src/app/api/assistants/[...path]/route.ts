@@ -1,6 +1,6 @@
 import { convexQuery } from "@/lib/convex-server";
 import { readConvexError } from "../../../../../shared/convex-error.mjs";
-import { asOwner } from "@/lib/scheduled-callback";
+import { asConnected } from "@/lib/scheduled-callback";
 import { serveMcp, type Caller } from "@/features/spectra/assistants/mcp";
 import {
   authorizationServer,
@@ -13,7 +13,7 @@ import {
   type GrantToken,
 } from "@/features/spectra/assistants/oauth";
 import { gatewayKeyMatches, openToken } from "@/features/spectra/assistants/tokens";
-import { joinRoom, startView } from "@/features/spectra/assistants/view-session";
+import { askSpectra, joinRoom, renewView, startView } from "@/features/spectra/assistants/view-session";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -27,9 +27,11 @@ export const maxDuration = 60;
 
 const OPEN = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, content-type, mcp-protocol-version, mcp-session-id, mcp-method, mcp-name, last-event-id",
-  "Access-Control-Expose-Headers": "www-authenticate, mcp-session-id",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "authorization, content-type, range, if-none-match, idempotency-key, mcp-protocol-version, mcp-session-id, mcp-method, mcp-name, last-event-id, x-spectra-staged-body, x-spectra-upload-receipt, x-spectra-bytes",
+  "Access-Control-Expose-Headers":
+    "www-authenticate, mcp-session-id, content-disposition, content-range, etag, x-request-id, x-spectra-asset-id, x-spectra-bytes, x-spectra-error, x-spectra-saved-version, x-spectra-upload-receipt",
   "Access-Control-Max-Age": "600",
   "Cache-Control": "no-store",
 };
@@ -47,13 +49,10 @@ async function mcp(request: Request, origin: string) {
   const token = await openToken<GrantToken>("access", resourceOf(origin), sent);
   if (!token) return unauthorized("invalid_token");
   try {
-    return await asOwner(token.clerkId, async () => {
-      const grant = await convexQuery<object, { assistantName: string; scopes: string[] }>("assistantGrants:current", { grantId: token.grantId });
-      const caller: Caller = { ...token, assistantName: grant.assistantName, scopes: grant.scopes, origin };
-      const response = await serveMcp(request, caller);
-      const headers = new Headers(response.headers);
-      for (const [name, value] of Object.entries(OPEN)) headers.set(name, value);
-      return new Response(response.body, { status: response.status, headers });
+    return await asConnected(token.clerkId, async () => {
+      const grant = await convexQuery<object, { assistantName: string; scopes: string[]; timeZone?: string; setUp: Caller["setUp"] }>("assistantGrants:current", { grantId: token.grantId });
+      const caller: Caller = { ...token, assistantName: grant.assistantName, scopes: grant.scopes, origin, timeZone: grant.timeZone ?? "UTC", setUp: grant.setUp };
+      return withOpenHeaders(await serveMcp(request, caller));
     });
   } catch (error) {
     // The grant ended, or the person signed out of Spectra everywhere.
@@ -62,8 +61,16 @@ async function mcp(request: Request, origin: string) {
   }
 }
 
+const withOpenHeaders = (response: Response) => {
+  const headers = new Headers(response.headers);
+  for (const [name, value] of Object.entries(OPEN)) headers.set(name, value);
+  return new Response(response.body, { status: response.status, headers });
+};
+
 async function handle(request: Request, path: string, origin: string): Promise<Response> {
   if (path === "mcp") return mcp(request, origin);
+  // Everything Spectra's own pages ask of its API, from inside an assistant.
+  if (path === "view/api" || path.startsWith("view/api/")) return withOpenHeaders(await askSpectra(origin, bearer(request), path.slice("view/api/".length), request));
   if (request.method === "GET") {
     if (path === "oauth/resource") return json(protectedResource(origin));
     if (path === "oauth/metadata") return json(authorizationServer(origin));
@@ -78,6 +85,7 @@ async function handle(request: Request, path: string, origin: string): Promise<R
     if (path === "oauth/register") return json(await registerClient(origin, await request.json().catch(() => null)), 201);
     if (path === "oauth/token") return json(await exchangeToken(origin, new URLSearchParams(await request.text())));
     if (path === "view/session") return json(await startView(origin, (await request.json()) as Record<string, unknown>));
+    if (path === "view/token") return json(await renewView(origin, bearer(request)));
     if (path === "view/room") return json(await joinRoom(origin, bearer(request), (await request.json()) as Record<string, unknown>));
   }
   return json({ error: "not_found" }, 404);
@@ -105,4 +113,4 @@ async function route(request: Request, { params }: { params: Promise<{ path: str
   }
 }
 
-export { route as GET, route as POST, route as DELETE, route as OPTIONS };
+export { route as GET, route as POST, route as PUT, route as PATCH, route as DELETE, route as OPTIONS };

@@ -1,3 +1,4 @@
+import type { QuestionPart } from "../shared/questions";
 import { builtinAgent, isBuiltinAgentId } from "../shared/agents/builtin";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
@@ -499,7 +500,7 @@ function durableArtifactWritesArmRunUndo(
           (item) => item.type === "artifact" && Boolean(item.id),
         )) ||
         (operation.type === "app.command" &&
-          commandCanBeReversed((operation.input as { command?: unknown } | undefined)?.command))),
+          commandCanBeReversed((operation.input as { command?: unknown } | undefined)?.command, (operation.input as { args?: unknown }).args))),
   );
 }
 
@@ -693,6 +694,8 @@ const vRunPointers = v.object({
   open: v.optional(v.array(vRunPointer)),
   selection: v.optional(v.object({ text: v.string(), in: v.optional(vRunPointer) })),
   references: v.optional(v.array(vRunPointer)),
+  tray: v.optional(v.array(vRunPointer)),
+  work: v.optional(vRunPointer),
 });
 
 /** What a user message records about its files: their names and kinds, never their contents. */
@@ -2112,7 +2115,7 @@ async function waitingHarnessInput(
     .withIndex("by_run", (q) => q.eq("runId", runId))
     .unique();
   const pending = row?.pending as
-    | { kind?: string; toolCallId?: string; question?: string; options?: Array<{ key?: string; label?: string; description?: string; item?: { type: string; id: string } }>; allowText?: boolean }
+    | { kind?: string; toolCallId?: string; question?: string; options?: Array<{ key?: string; label?: string; description?: string; item?: { type: string; id: string } }>; parts?: QuestionPart[]; allowText?: boolean }
     | undefined;
   if (!row || !pending?.toolCallId || !pending.question || (pending.kind !== "question" && pending.kind !== "approval")) return null;
   if (run.executionId && row.executionId !== run.executionId) return null;
@@ -2124,6 +2127,7 @@ async function waitingHarnessInput(
       .filter((option) => option.key && option.label)
       .slice(0, 6)
       .map((option) => ({ key: option.key!, label: option.label!, ...(option.description ? { description: option.description } : {}), ...(option.item ? { item: option.item } : {}) })),
+    ...(pending.parts?.length ? { parts: pending.parts } : {}),
     allowText: pending.kind === "question" && (pending.allowText !== false || !pending.options?.length),
   };
 }
@@ -3276,7 +3280,17 @@ export const previousForUndo = query({
     const { run } = await requireOwnedRun(ctx, args.runId);
     requireCurrentExecution(run.executionId, args.executionId);
     if (run.status !== "running") throw new Error("AI_APPLICATION_OPERATION_NOT_ACTIVE");
-    if (!run.threadId) return null;
+    if (!run.threadId) {
+      // An assistant's steps have no thread: the one before is the last it had saved.
+      const step = await ctx.db.query("assistantEdits").withIndex("by_run", (q) => q.eq("runId", run._id)).first();
+      if (!step) return null;
+      const steps = await ctx.db.query("assistantEdits")
+        .withIndex("by_owner_created", (q) => q.eq("ownerAccountId", run.ownerAccountId).lt("createdAt", step.createdAt))
+        .order("desc").take(20);
+      const before = steps.find((each) => each.grantId === step.grantId && each.state === "saved" && !each.undone);
+      const undone = before ? await ctx.db.get(before.runId) : null;
+      return undone?.executionId && isTerminalRunStatus(undone.status) ? { runId: undone._id, executionId: undone.executionId } : null;
+    }
     const previous = await ctx.db.query("spectraAiRuns")
       .withIndex("by_thread", (q) => q.eq("threadId", run.threadId).lt("_creationTime", run._creationTime))
       .order("desc").first();

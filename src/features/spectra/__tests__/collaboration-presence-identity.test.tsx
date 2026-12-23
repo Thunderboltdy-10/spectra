@@ -29,6 +29,12 @@ describe("collaborator identity", () => {
     expect(screen.getAllByText("Your AI").length).toBeGreaterThan(0);
   });
 
+  it("shows one person once, however many tabs or chats they are here from", () => {
+    render(<CollaborationPresenceIndicator presence={[nadia, { ...nadia, clientId: "second-tab" }, { ...nadia, clientId: "chatgpt" }]} currentClientId="me" currentAccountId="account-me" regions={[]} />);
+    expect(screen.getByRole("button", { name: "1 collaborator present" })).toBeTruthy();
+    expect(screen.getByText("1 here")).toBeTruthy();
+  });
+
   it("paints an idle person in their palette colour, the same one their interaction frames use", () => {
     const expected = actorPresenceColor({
       clientId: nadia.clientId,

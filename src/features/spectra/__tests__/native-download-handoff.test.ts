@@ -47,7 +47,11 @@ it("is the only place that hands a made file to the browser", async () => {
   };
   walk(root);
   // Revoking a blob's address as the link is clicked can cancel the download; the helper keeps it alive.
-  expect(offenders).toEqual(["features/spectra/components/artifact-studio-file-utils.ts"]);
+  expect(offenders).toEqual([
+    // Inside ChatGPT and Claude the page fetches the file itself first; it keeps the address alive a minute too.
+    "features/spectra/assistants/view/network.ts",
+    "features/spectra/components/artifact-studio-file-utils.ts",
+  ]);
 });
 
 it("asks where to save, and downloads only when the Save dialog cannot open", async () => {

@@ -42,6 +42,70 @@ function shownOf(args: Row): { show: EmbedShow; sections?: string[] } | undefine
   return args.show === "one" || args.show === "all" ? { show: args.show } : undefined;
 }
 
+/** What a work links, as the AI names it. */
+const workLinks = (value: unknown) => (Array.isArray(value) ? value : []).map(row).map((link) => ({ artifactId: link.artifactId, role: link.role ?? "material" }));
+
+/** A step of a work, as the AI writes it. */
+const workStep = (step: Row) => ({
+  text: String(step.text ?? ""),
+  ...(typeof step.why === "string" ? { why: step.why } : {}),
+  ...(typeof step.artifactId === "string" ? { artifactId: step.artifactId } : {}),
+  ...(typeof step.region === "string" ? { anchor: step.region } : {}),
+});
+
+/** One change to a work (docs/product/WORK.md): each field asked for is its own small edit, so nothing else is touched. */
+function workChange(args: Row, operationId: string) {
+  const workUnitId = String(args.workId ?? "");
+  switch (args.action) {
+    case "start": return { name: "workUnits:start", args: {
+      key: `ai:${operationId}`,
+      title: String(args.title ?? ""),
+      links: workLinks(args.add),
+      ...(typeof args.goal === "string" ? { goal: args.goal } : {}),
+      ...(typeof args.message === "string" ? { cardMessage: args.message } : {}),
+      ...(typeof args.dueDay === "string" ? { dueDay: args.dueDay } : {}),
+    } };
+    case "delete": return { name: "workUnits:remove", args: { workUnitId } };
+    case "finish":
+    case "reopen": return { name: "workUnits:update", args: { workUnitId, edits: [{ kind: "set_status", status: args.action === "finish" ? "completed" : "active" }] } };
+    case "update": {
+      const next = row(args.next);
+      const decision = row(args.decision);
+      return { name: "workUnits:update", args: { workUnitId, edits: [
+        ...(typeof args.title === "string" ? [{ kind: "set_title", text: args.title }] : []),
+        ...(typeof args.goal === "string" ? [{ kind: "set_goal", text: args.goal }] : []),
+        ...(typeof args.message === "string" ? [{ kind: "set_card_message", text: args.message }] : []),
+        ...(typeof args.dueDay === "string" ? [{ kind: "set_due", ...(args.dueDay === "none" ? {} : { day: args.dueDay }) }] : []),
+        ...(Array.isArray(args.add) && args.add.length ? [{ kind: "add_links", links: workLinks(args.add) }] : []),
+        ...(strings(args.remove).length ? [{ kind: "remove_links", artifactIds: strings(args.remove) }] : []),
+        ...(typeof next.text === "string" ? [{ kind: "set_next_step", ...workStep(next) }] : []),
+        ...(Array.isArray(args.options) ? [{ kind: "set_options", options: args.options.map(row).map(workStep) }] : []),
+        ...(typeof decision.text === "string" ? [{ kind: "record_decision", text: decision.text, ...(typeof decision.reason === "string" ? { reason: decision.reason } : {}) }] : []),
+      ] } };
+    }
+  }
+  throw new Error("AI_APPLICATION_WRITE_NOT_REGISTERED");
+}
+
+/** A proposal, or the person's answer to one that they gave in words (docs/product/PROPOSALS.md). */
+function proposalChange(args: Row, runId: string, threadId?: string) {
+  if (args.action !== "offer") return { name: "proposals:answer", args: {
+    proposalId: String(args.proposalId ?? ""),
+    accept: args.action === "accept",
+    ...(strings(args.leaveOut).length ? { leaveOut: strings(args.leaveOut) } : {}),
+  } };
+  const { why, make, move, rename, work } = args;
+  return { name: "proposals:offer", args: {
+    ...(typeof why === "string" ? { why } : {}),
+    ...(Array.isArray(make) ? { make } : {}),
+    ...(Array.isArray(move) ? { move } : {}),
+    ...(Array.isArray(rename) ? { rename } : {}),
+    ...(work ? { work } : {}),
+    ...(threadId ? { threadId } : {}),
+    runId,
+  } };
+}
+
 /** A fixed semantic dispatch. Callers cannot supply a Convex function name. */
 function mutationFor(command: string, args: Row, runId: string, executionId: string, operationId: string, scopeNodeId?: string, derived?: { publicLinkTokenHash: string }, threadId?: string) {
   const targetIds = strings(args.targetIds);
@@ -112,6 +176,8 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
     case "delete_library_items": return { name: "orgTree:trash", args: { nodeIds: targetIds, leaveFiles: true } };
     case "restore_library_items": return { name: "orgTree:restore", args: { nodeIds: targetIds } };
     case "pin_library_item": return { name: "orgTree:setPinned", args: { nodeId: String(args.targetId ?? ""), pinned: args.pinned === true } };
+    case "change_works": return workChange(args, operationId);
+    case "propose": return proposalChange(args, runId, threadId);
     case "manage_conversation": return { name: "spectraThreads:update", args: {
       threadId: String(args.threadId ?? ""),
       ...(typeof args.title === "string" ? { title: args.title } : {}),
@@ -224,6 +290,7 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
         }) } : {}),
         startAt: time.startAt, endAt: time.endAt, allDay: args.allDay === true, timezone: args.timezone, actorKind: "ai", idempotencyKey: `ai:${runId}:${operationId}`,
         ...(Array.isArray(args.linkedArtifactIds) ? { linkedArtifactIds: args.linkedArtifactIds } : {}),
+        ...(args.copiedFrom ? { copiedFrom: args.copiedFrom } : {}),
       } };
     }
     case "move_calendar_block": {

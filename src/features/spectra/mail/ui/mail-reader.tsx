@@ -9,7 +9,7 @@ import { OverflowMenu, type OverflowItem } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
 import type { MailboxWire } from "../../../../../convex/mail";
-import { requestSpectra } from "../../data/request";
+import { calendarPost } from "../../calendar/data/calendar-post";
 import { spectraBus } from "../../events";
 import { handOffToLibrary } from "../../workbench/library-handoff";
 import { cleanEmail, emailDocument, fitEmailToTheme, themeLook, type EmailLook } from "../clean-email";
@@ -637,13 +637,3 @@ export function EmailFrame({ html, title, look }: { html: string; title: string;
   );
 }
 
-async function calendarPost(body: Record<string, unknown>) {
-  const response = await requestSpectra("/api/spectra/calendar", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(String(payload?.error?.message ?? "That didn't save. Try again.").replace(/^[A-Z_]+:\s*/, ""));
-  return payload.data as Record<string, unknown> | undefined;
-}

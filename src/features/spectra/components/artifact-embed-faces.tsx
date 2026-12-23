@@ -14,7 +14,6 @@ import { ViewOnlyCover } from "./view-only-cover";
 import { isArtifactTypeKey } from "../artifacts/registry";
 import { embedCapabilityEnabled } from "../capabilities";
 import { ArtifactEmbedQuiz } from "./artifact-embed-quiz";
-import { sheetCellEntries } from "../../../../shared/sheet-cells";
 import { plainTextFromStored } from "../rich-content";
 import { SpectraStoredText } from "./spectra-rich-content";
 import { normalizePresentationContent } from "../presentation/model";
@@ -33,6 +32,7 @@ import { useWorkPreview, type PreviewSource } from "../artifacts/use-work-previe
    loads it only when a deck's face is first shown. */
 const BoardView = dynamic(() => import("../whiteboard/board-view").then((module) => module.BoardView), { ssr: false });
 const DocumentReader = dynamic(() => import("./embed-document-face"), { ssr: false, loading: () => <GhostLines count={3} className="p-4" /> });
+const SheetFace = dynamic(() => import("./embed-sheet-face"), { ssr: false, loading: () => <GhostLines count={3} className="p-4" /> });
 const SlideCanvas = dynamic(
   () => import("./presentation-slide-canvas").then((module) => module.SlideCanvas),
   { ssr: false },
@@ -270,27 +270,6 @@ function SlideFace({ content, slideId }: { content: Record<string, unknown>; sli
   );
 }
 
-function SheetFace({ sheet, compact }: { sheet: Record<string, unknown> | undefined; compact: boolean }) {
-  const entries = sheetCellEntries(sheet?.cells, compact ? 12 : 40);
-  return (
-    <div className="work-embed-sheet">
-      <div className="work-embed-sheet-name">{String(sheet?.name ?? "Sheet 1")}</div>
-      {entries.length ? (
-        <div className="work-embed-sheet-grid">
-          {entries.map(([address, value]) => (
-            <div key={address}>
-              <span>{address}</span>
-              <strong>{textFrom(record(value).value ?? value, 40)}</strong>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="work-embed-empty">No cells filled yet</p>
-      )}
-    </div>
-  );
-}
-
 /** A part as its work's list holds it: by its own id, or by its place. */
 function partOf(list: unknown, prefix: string, section: EmbedSection | undefined) {
   const parts = records(list);
@@ -370,7 +349,7 @@ export function EmbedFace({ embed, content: given }: { embed: SpectraArtifactEmb
     case "presentation":
       return parts((section) => <SlideFace content={content} slideId={section?.id} />);
     case "sheets":
-      return parts((section) => <SheetFace sheet={partOf(content.sheets, "sheet", section)} compact={compact} />);
+      return parts((section) => <SheetFace content={content} sheetId={section && String(partOf(content.sheets, "sheet", section)?.id ?? "")} compact={compact} />);
     case "whiteboard":
       return parts((section) => <BoardView content={content} pageId={section?.id} artifactId={source.artifactId} />);
     case "timetable":

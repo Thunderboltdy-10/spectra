@@ -3,14 +3,15 @@
 import { buttonVariants } from "@/components/ui/button";
 import { useState, type CSSProperties } from "react";
 import { Icon as Glyph } from "@/components/icons";
-import { Loader2, ShieldCheck } from "@/components/icons/glyph-icons";
+import { ChevronRight, Loader2, ShieldCheck } from "@/components/icons/glyph-icons";
 import Link from "next/link";
 import { presentById, type PresentedWorkType, workTypeMeta } from "../artifacts/presentation";
 import { calendarTouchHref, isCalendarTouch } from "../calendar/domain/touch";
 import type { HarnessAnswerValue } from "../ai/harness-exchange";
 import { mergeTouch } from "../ai/harness-exchange";
 import { InlineEmphasis } from "./inline-emphasis";
-import { QuestionAnswer } from "./question-answer";
+import { answersLine, partsOf, SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../shared/questions";
+import { QuestionForm } from "../questions/question-form";
 import type { HarnessArtifactTouchView, HarnessInputView } from "../ai/stream-events";
 
 /*
@@ -19,29 +20,66 @@ import type { HarnessArtifactTouchView, HarnessInputView } from "../ai/stream-ev
  * each). Widgets it drew render in thread-widget.tsx.
  */
 
-/** What was asked and what was said, once it has been answered. */
-export function AnsweredInputs({ answers }: { answers: ReadonlyArray<{ key: string; question: string; label: string }> }) {
+type Answered = { key: string; question: string; label: string; parts?: QuestionPart[]; said?: PartAnswer[] };
+
+/** What a changed answer sends: the question it is about, and the answer that now stands. */
+export type ChangedAnswer = { text: string; references: Array<{ id: string; type: string; title: string }> };
+
+const PLAIN_ANSWERS = new Set(["Allowed", "Not allowed", "Skipped"]);
+
+/** What was asked and what was said, once it has been answered: one line, which opens again to change the answer. */
+export function AnsweredInputs({ answers, onChange }: { answers: readonly Answered[]; /** Left out where a new answer would come too late. */ onChange?: (changed: ChangedAnswer) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
   if (!answers.length) return null;
   return (
-    <div className="mt-4 grid gap-2.5" data-conversation-action="input-answered">
-      {answers.map((answer) => (
-        <section
-          key={answer.key}
-          aria-label="Answered"
-          className="border-l-2 border-[color-mix(in_oklab,var(--accent-cyan)_45%,var(--border-default))] pl-3"
-        >
-          {answer.question ? (
-            <p className="whitespace-pre-wrap text-caption font-semibold leading-5 text-[var(--text-primary)]">
-              <InlineEmphasis text={answer.question} />
+    <ul className="spectra-answered" data-conversation-action="input-answered">
+      {answers.map((answer) => {
+        const parts = onChange && answer.parts?.length ? answer.parts : null;
+        const changing = Boolean(parts) && open === answer.key;
+        return (
+          <li key={answer.key} aria-label="Answered">
+            <p className="spectra-answered-line">
+              {answer.question ? (
+                <span className="spectra-answered-question" title={answer.question}>
+                  <InlineEmphasis text={answer.question} />
+                </span>
+              ) : null}
+              {answer.question ? <ChevronRight aria-hidden className="size-3 shrink-0 text-[var(--text-tertiary)]" /> : null}
+              <span className="spectra-answered-answer" data-plain={PLAIN_ANSWERS.has(answer.label) || undefined} title={answer.label}>
+                {answer.label}
+              </span>
+              {parts ? (
+                <button type="button" aria-expanded={changing} onClick={() => setOpen(changing ? null : answer.key)}>
+                  {changing ? "Keep it" : "Change"}
+                </button>
+              ) : null}
             </p>
-          ) : null}
-          <p className="mt-0.5 text-micro text-[var(--text-secondary)]">
-            {answer.label === "Allowed" || answer.label === "Not allowed" || answer.label === "Skipped" ? answer.label : `Answered: ${answer.label}`}
-          </p>
-        </section>
-      ))}
-    </div>
+            {parts && changing ? (
+              <QuestionForm
+                className="mt-2"
+                questionKey={answer.key}
+                parts={parts}
+                said={answer.said}
+                allowText
+                busy={false}
+                onSubmit={({ answers: said }) => {
+                  setOpen(null);
+                  onChange!(changedAnswer(answer.question, parts, said));
+                }}
+              />
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
   );
+}
+
+function changedAnswer(question: string, parts: readonly QuestionPart[], answers: readonly PartAnswer[]): ChangedAnswer {
+  return {
+    text: `Changed my answer to "${question}": ${answersLine(parts, answers)}`,
+    references: answers.flatMap((answer) => (answer.items ?? []).map(({ id, type, title }) => ({ id, type, title }))),
+  };
 }
 
 export function HarnessInputPanel({
@@ -103,17 +141,19 @@ export function HarnessInputPanel({
           </>
       </div>
       ) : (
-        <QuestionAnswer
-          className="mt-2.5"
-          questionKey={input.toolCallId}
-          options={(input.options ?? []).map((option) => ({ key: option.key, label: option.label, description: option.description }))}
-          allowText={showText}
-          busy={Boolean(busy)}
-          onSubmit={(answer) => {
-            if (answer.kind === "choice") void send(answer.key, { kind: "question", choiceKey: answer.key, ...(answer.note ? { text: answer.note } : {}) });
-            else void send("text", { kind: "question", text: answer.text });
-          }}
-        />
+        <>
+          <QuestionForm
+            className="mt-2.5"
+            questionKey={input.toolCallId}
+            parts={partsOf(input)}
+            allowText={showText}
+            busy={Boolean(busy)}
+            onSubmit={({ answers }) => void send("answer", { kind: "question", parts: answers })}
+          />
+          <button type="button" disabled={Boolean(busy)} className="spectra-answer-skip" onClick={() => void send("skip", { kind: "question", text: SKIP_QUESTION })}>
+            Skip, use your judgement
+          </button>
+        </>
       )}
     </section>
   );

@@ -37,11 +37,18 @@ export function noteFailure(language: SpellingLanguage, now = Date.now()) {
 
 export const resetAttempts = () => attempts.clear();
 
+/** A list's words. One that arrives still packed (gzip's own first two bytes) is unpacked here. */
+async function wordsOf(response: Response): Promise<string> {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
+  return new Response(new Response(bytes).body!.pipeThrough(new DecompressionStream("gzip"))).text();
+}
+
 async function cached(url: string): Promise<string | null> {
   if (typeof caches === "undefined") return null;
   try {
     const hit = await (await caches.open(CACHE)).match(url);
-    return hit ? await hit.text() : null;
+    return hit ? await wordsOf(hit) : null;
   } catch {
     return null;
   }
@@ -69,5 +76,5 @@ export async function readWordFile(language: SpellingLanguage): Promise<string> 
   const response = await fetch(url, { mode: "cors", credentials: "omit" });
   if (!response.ok) throw new Error(`SPELLING_${response.status}`);
   void keep(url, response.clone());
-  return response.text();
+  return wordsOf(response);
 }

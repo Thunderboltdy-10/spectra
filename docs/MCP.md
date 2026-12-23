@@ -267,17 +267,32 @@ Sources: [submission](https://developers.openai.com/plugins/deploy/submission) a
 [app review](https://developers.openai.com/plugins/deploy/app-review). Keep every published view address working.
 Claude [asks for no resubmission](https://claude.com/docs/connectors/building/submission) when tools change.
 
-**Settle before a public listing:**
+**Change before a public listing** (read against both sets of rules on 23 December 2026). Private testing needs none of it.
 
-- `look`, `change` and `risky` run many commands each. OpenAI asks for one tool per operation, and Claude refuses
-  tools that mix reads and writes. Ours keep the classes apart, which may be enough for Claude but likely not for
-  OpenAI. The common operations already have their own tools, so the general ones can be left out of the listing.
-- `edit_document` and `edit_artifact` replace words and aren't marked destructive, because every edit can be undone.
-  OpenAI's guidelines count overwriting as destructive. Marking them means more prompts.
-- The wording that says when to use Spectra is broad on purpose. OpenAI restricts broad triggering.
-- Needed too: a verified identity matching the name, a public HTTPS server, the domain challenge at
-  `/.well-known/openai-apps-challenge`, privacy, support and terms pages, a square icon, test cases, a demo video
-  and a reviewer account without two-step sign-in.
+| What | Why |
+|---|---|
+| Leave out `look`, `change` and `risky` | OpenAI 6.2 forbids looking up operations and running them through a general tool. Claude refuses tools that mix reads and writes. Give the commands people use most their own tools |
+| Mark `edit_document`, `edit_artifact` and other edits that overwrite as destructive | OpenAI 6.3: being able to undo doesn't excuse it. Expect more permission prompts |
+| Narrow the server's instructions and tool descriptions to what each does | "Nearly all their work belongs here" is broad triggering (OpenAI 6.1). Claude refuses descriptions that say how to behave |
+| Rework `set_up` and its first-time offer | Claude forbids asking for its memory or chat history. The person should say what to add, or bring it as a file |
+| Make the view work on phones | OpenAI 1.2 asks for desktop and mobile |
+| Settle ManageBac | Both want permission for another service's data. Show the school's permission, or leave it out of the listing at first |
+| Hide plans, prices and upgrades in the view, if any are added | OpenAI 5.1 |
+
+**Prepare:**
+
+- Both: a public HTTPS address, privacy, terms and support pages that cover use from ChatGPT and Claude, a square
+  icon, public setup instructions, and a test account with sample data and no email code or two-step sign-in.
+- ChatGPT: a verified identity matching the name, the challenge at `/.well-known/openai-apps-challenge`, five cases
+  that should work and three that shouldn't, a video of them, and a ZIP package.
+- Claude: a paid plan, three to five PNG screenshots at least 1000px wide with their prompts, and every tool run once.
+  It is scanned and listed as Community. Anthropic picks which become Verified, with no way to apply. Until then a
+  listed Spectra has no sidebar entry, while one added by its address does.
+
+**A real address for testers.** Pushing isn't enough: production answers 404 for the connector. It needs the routes in
+`scripts/local/mcp-gateway.mjs` served from a public host, the view built and served compressed, a production switch in
+place of the three `NODE_ENV` checks, and Clerk's Native API on in production. Testers then add that address themselves,
+with no review.
 
 ## The experience to prove
 

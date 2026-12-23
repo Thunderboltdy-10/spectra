@@ -1,0 +1,167 @@
+name: Spectra for desktop release
+
+# Lives in the public releases repository as .github/workflows/release.yml; the
+# original is bridge/releases-repo/release.yml in the private source repository
+# (scripts/ops/desktop-releases-setup.mjs copies it). A `desktop-v<version>` tag
+# there starts it. GitHub's standard machines are free in a public repository.
+#
+# Everything this prints can be read by anyone, and the source is private:
+#   - it only starts from a dispatch, which takes write access; never add a
+#     pull_request trigger, which would run a stranger's code beside the keys;
+#   - the build's own output goes to a file (.github/scripts/quiet-tauri.py). A
+#     failed build's file is kept on the draft release, which only people with
+#     write access see;
+#   - no artifacts and no caches: anyone can download those.
+#
+# Settings of the public repository:
+#   vars.SPECTRA_CONVEX_URL, vars.SPECTRA_ORIGINS   baked into the app
+#   vars.SPECTRA_SOURCE_REPO                        owner/name of the source
+#   secrets.SPECTRA_SOURCE_KEY                      read-only deploy key of the source
+#   secrets.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)    updater signatures
+on:
+  repository_dispatch:
+    types: [desktop-release]
+
+permissions:
+  contents: write
+
+# One run per version at a time. Never cancelled: half a release would stay behind.
+concurrency:
+  group: desktop-release-${{ github.event.client_payload.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Create the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+      tag: ${{ steps.asked.outputs.tag }}
+      commit: ${{ steps.asked.outputs.commit }}
+    steps:
+      - name: Read what was asked
+        id: asked
+        env:
+          TAG: ${{ github.event.client_payload.tag }}
+          COMMIT: ${{ github.event.client_payload.commit }}
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          # Installed copies refuse an update signed with anything else.
+          [ "$HAS_KEY" = true ] || { echo "TAURI_SIGNING_PRIVATE_KEY is not set in this repository" >&2; exit 1; }
+          [[ "$TAG" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "The tag is not desktop-v<major>.<minor>.<patch>" >&2; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "The commit is not a full commit id" >&2; exit 1; }
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.asked.outputs.tag }}
+        run: |
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/releases" \
+            -f tag_name="${TAG}" \
+            -f name="Spectra for desktop ${TAG#desktop-v}" \
+            -F draft=true --jq .id)
+          echo "release_id=${id}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.target }}
+    needs: release
+    runs-on: ${{ matrix.platform }}
+    # A stuck machine is let go well before GitHub's six hours.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            bundles: nsis
+            target: x86_64-pc-windows-msvc
+          - platform: macos-latest
+            bundles: app,dmg
+            target: aarch64-apple-darwin
+          - platform: macos-15-intel
+            bundles: app,dmg
+            target: x86_64-apple-darwin
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      SPECTRA_CONVEX_URL: ${{ vars.SPECTRA_CONVEX_URL }}
+      SPECTRA_ORIGINS: ${{ vars.SPECTRA_ORIGINS }}
+      SPECTRA_BUILD_LOG: ${{ github.workspace }}/build-${{ matrix.target }}.log
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.SPECTRA_SOURCE_REPO }}
+          ref: ${{ needs.release.outputs.commit }}
+          ssh-key: ${{ secrets.SPECTRA_SOURCE_KEY }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Take the version from the tag
+        shell: bash
+        run: python bridge/scripts/set-version.py "${TAG#desktop-v}"
+
+      - name: Verify the release configuration
+        shell: bash
+        run: python bridge/scripts/verify-release-env.py
+
+      - name: Install the pinned Tauri CLI
+        shell: bash
+        run: bash .github/scripts/install-tauri-cli.sh "${{ matrix.target }}"
+
+      - name: Generate bundle icons
+        shell: bash
+        working-directory: bridge/bridge-app
+        run: cargo tauri icon icons/app-icon.png
+
+      - name: Build and upload installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Do not set APPLE_* here: even empty certificate variables trigger import.
+          # The macOS config uses ad-hoc signing; Windows has no certificate signer.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: bridge/bridge-app
+          tauriScript: python ${{ github.workspace }}/.github/scripts/quiet-tauri.py
+          args: --bundles ${{ matrix.bundles }} --target ${{ matrix.target }}
+          releaseId: ${{ needs.release.outputs.release_id }}
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+
+      - name: Keep the output of a failed build on the draft release
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.release.outputs.release_id }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          [ -s "build-${TARGET}.log" ] || exit 0
+          curl -fsS -o /dev/null -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: text/plain" \
+            --data-binary "@build-${TARGET}.log" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=build-${TARGET}-${GITHUB_RUN_ATTEMPT}.log"
+
+  publish:
+    name: Publish the release
+    needs: [release, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE: repos/${{ github.repository }}/releases/${{ needs.release.outputs.release_id }}
+    steps:
+      # From an earlier try of this run: they quote the source.
+      - name: Remove kept build output
+        run: |
+          logs=$(gh api --paginate "${RELEASE}/assets" --jq '.[] | select(.name | endswith(".log")) | .id')
+          for id in $logs; do gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}"; done
+      - name: Publish
+        run: gh api -X PATCH "${RELEASE}" -F draft=false -F make_latest=true --silent

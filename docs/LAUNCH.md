@@ -99,21 +99,30 @@ download route try the old name second). Release tags are `desktop-v<version>`, 
 the workflow stamps it into the app (`bridge/scripts/set-version.py`), so nothing is bumped in the repository. `/desktop/latest` reads old `bridge-v*`
 tags too.
 
+The installers are built **in that public repository**, where GitHub's standard machines are free; the source stays
+private. The tag starts `.github/workflows/bridge-release.yml` here, one short job that names the tag and the commit to
+`spectra-desktop`. The workflow there ([`bridge/releases-repo/release.yml`](../bridge/releases-repo/release.yml)) reads
+this repository with a read-only deploy key and publishes the release. Its logs are public, so the compiler's output goes to a file; a
+failed build's file is on the draft release, which only people with write access see. Never make this repository public
+for a build: its whole history could be copied, and a fork stays public after it is private again.
+
 1. Rename the repository `Thunderboltdy-10/spectra-bridge` to `spectra-desktop` on GitHub (Settings → General → Repository
-   name). Public, with a README so it has a default branch. Nothing else goes in it.
+   name). Public, with a README so it has a default branch. Nothing goes in it but the release workflow.
 2. Make a fine-grained token with **Contents: read and write** on that repository only.
 3. In **this** repository, Settings → Secrets and variables → Actions:
    - Variables: `SPECTRA_CONVEX_URL` (production Convex URL), `SPECTRA_ORIGINS` (the https web origin, comma-separated
      if several), `BRIDGE_RELEASES_REPO` = `Thunderboltdy-10/spectra-desktop`.
-   - Secrets: `BRIDGE_RELEASES_TOKEN` (the token), `TAURI_SIGNING_PRIVATE_KEY` and
-     `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the key whose public half is `pubkey` in `tauri.conf.json`; it is kept, commented
-     out, in your local `.env.local`). Losing that key means installed copies can never update again.
-   - Optional, for a notarized Mac build: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-     `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`.
+   - Secret: `BRIDGE_RELEASES_TOKEN` (the token).
+   - `gh auth login -s workflow`, then `node scripts/ops/desktop-releases-setup.mjs --apply --key .tmp-n3-updater.key` sets `spectra-desktop` up: the
+     deploy key, the variables, the workflow, and the updater signing key (the one whose public half is `pubkey` in
+     `tauri.conf.json`). Without `--apply` it only says what it would do. Run it again after changing `release.yml`.
+   - That key is `.tmp-n3-updater.key` in the project folder, ignored by git and without a password, so anyone who has the
+     file can sign an update. Keep a copy in a password manager: GitHub never shows a secret again, and without the key installed copies can
+     never update.
    - Vercel: `SPECTRA_DESKTOP_RELEASES_REPO` = `Thunderboltdy-10/spectra-desktop` (optional; that is the default).
 4. Release: tag the commit and push the tag, such as
-   `git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`. The workflow **Spectra for desktop release** builds the signed
-   installers and `latest.json` and publishes them.
+   `git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`. The signed installers and
+   `latest.json` are built and published in `spectra-desktop`; follow it under Actions there.
 5. Check `https://github.com/Thunderboltdy-10/spectra-desktop/releases/latest/download/latest.json` opens, then
    `https://<domain>/desktop/download/windows` downloads the installer.
 6. Every later release: push the next `desktop-v<version>` tag, higher than the last. Installed copies (the old tray-only Bridge included, which keeps the same identifier) check a

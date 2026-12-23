@@ -1,39 +1,36 @@
 name: Spectra for desktop release
 
-# Pushing a tag `desktop-v<version>` builds installers and publishes them, with
-# updater signatures and a manifest, as a release of the public releases
-# repository. The tag alone sets the version: each build stamps it into the app
-# (bridge/scripts/set-version.py), so nothing in the repository is bumped for a
-# release. Spectra's /desktop/download route and the app's updater both read the
-# latest release there.
+# Pushing a tag `desktop-v<version>` releases Spectra for desktop. The tag alone
+# sets the version: each build stamps it into the app (bridge/scripts/set-version.py),
+# so nothing in the repository is bumped for a release.
+#
+# The installers are built in the public releases repository, where GitHub's
+# machines are free: this only asks it to, naming the tag and the commit. What it
+# runs is bridge/releases-repo/release.yml; it reads this repository with a
+# read-only key, so the source stays private. Set up once with
+# scripts/ops/desktop-releases-setup.mjs (docs/LAUNCH.md, section 5).
 #
 # Repository configuration:
-#   vars.SPECTRA_CONVEX_URL       hosted Convex URL baked into the Bridge
-#   vars.SPECTRA_ORIGINS          hosted browser origin(s), comma-separated
 #   vars.BRIDGE_RELEASES_REPO     owner/name of the public releases repository
-#   secrets.BRIDGE_RELEASES_TOKEN a token that can create releases there
-#   secrets.TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) for updater signatures only.
-# Installers have no OS certificate; macOS uses an ad-hoc signature.
+#   secrets.BRIDGE_RELEASES_TOKEN a token with Contents: read and write there
 on:
   push:
     tags:
       - "desktop-v*"
 
-permissions:
-  contents: read
-
-env:
-  RELEASES_REPO: ${{ vars.BRIDGE_RELEASES_REPO || 'Thunderboltdy-10/spectra-desktop' }}
+permissions: {}
 
 jobs:
-  release:
-    name: Create the release
+  start:
+    name: Start the build
     runs-on: ubuntu-latest
-    outputs:
-      release_id: ${{ steps.create.outputs.release_id }}
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.BRIDGE_RELEASES_TOKEN }}
+      RELEASES_REPO: ${{ vars.BRIDGE_RELEASES_REPO || 'Thunderboltdy-10/spectra-desktop' }}
+      # An annotated tag has an id of its own; this is the commit it names.
+      COMMIT: ${{ github.event.head_commit.id || github.sha }}
     steps:
-      - uses: actions/checkout@v4
-
       - name: Tag names a version
         run: |
           [[ "${GITHUB_REF_NAME}" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
@@ -41,90 +38,16 @@ jobs:
             exit 1
           }
 
-      - name: Create the release
-        id: create
-        env:
-          GH_TOKEN: ${{ secrets.BRIDGE_RELEASES_TOKEN }}
+      # GitHub accepts a dispatch nobody listens to, so a missing workflow is said here.
+      - name: The releases repository can build
         run: |
-          id=$(gh api "repos/${RELEASES_REPO}/releases" \
-            -f tag_name="${GITHUB_REF_NAME}" \
-            -f name="Spectra for desktop ${GITHUB_REF_NAME#desktop-v}" \
-            -F draft=true --jq .id)
-          echo "release_id=${id}" >> "$GITHUB_OUTPUT"
+          gh api "repos/${RELEASES_REPO}/contents/.github/workflows/release.yml" --silent || {
+            echo "${RELEASES_REPO} has no release workflow yet: see docs/LAUNCH.md, section 5" >&2
+            exit 1
+          }
 
-  build:
-    name: ${{ matrix.platform }} ${{ matrix.target }}
-    needs: release
-    runs-on: ${{ matrix.platform }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-            bundles: nsis
-            target: x86_64-pc-windows-msvc
-          - platform: macos-latest
-            bundles: app,dmg
-            target: aarch64-apple-darwin
-          - platform: macos-15-intel
-            bundles: app,dmg
-            target: x86_64-apple-darwin
-    env:
-      SPECTRA_CONVEX_URL: ${{ vars.SPECTRA_CONVEX_URL }}
-      SPECTRA_ORIGINS: ${{ vars.SPECTRA_ORIGINS }}
-      # Do not set APPLE_* here: even empty certificate variables trigger import.
-      # The macOS config uses ad-hoc signing; Windows has no certificate signer.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Take the version from the tag
-        shell: bash
-        run: python bridge/scripts/set-version.py "${GITHUB_REF_NAME#desktop-v}"
-
-      - name: Verify the release configuration
-        shell: bash
-        run: python bridge/scripts/verify-release-env.py
-
-      - name: Install the pinned Tauri CLI
-        shell: bash
-        run: cargo install tauri-cli --version 2.11.5 --locked
-
-      - name: Generate bundle icons
-        shell: bash
-        working-directory: bridge/bridge-app
-        run: cargo tauri icon icons/app-icon.png
-
-      - name: Name the releases repository
-        id: releases
-        shell: bash
-        run: echo "owner=${RELEASES_REPO%%/*}" >> "$GITHUB_OUTPUT" && echo "name=${RELEASES_REPO#*/}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and upload installers
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.BRIDGE_RELEASES_TOKEN }}
-        with:
-          projectPath: bridge/bridge-app
-          tauriScript: cargo tauri
-          args: --bundles ${{ matrix.bundles }} --target ${{ matrix.target }}
-          owner: ${{ steps.releases.outputs.owner }}
-          repo: ${{ steps.releases.outputs.name }}
-          releaseId: ${{ needs.release.outputs.release_id }}
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
-
-  publish:
-    name: Publish the release
-    needs: [release, build]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ secrets.BRIDGE_RELEASES_TOKEN }}
-        run: gh api -X PATCH "repos/${RELEASES_REPO}/releases/${{ needs.release.outputs.release_id }}" -F draft=false -F make_latest=true
+      - name: Start the build there
+        run: |
+          gh api "repos/${RELEASES_REPO}/dispatches" -f event_type=desktop-release \
+            -f "client_payload[tag]=${GITHUB_REF_NAME}" -f "client_payload[commit]=${COMMIT}"
+          echo "Building at https://github.com/${RELEASES_REPO}/actions" >> "$GITHUB_STEP_SUMMARY"

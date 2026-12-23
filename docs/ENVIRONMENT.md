@@ -157,8 +157,10 @@ uses `SPECTRA_CONVEX_URL` and `SPECTRA_ORIGINS` as repository variables too.
 | --- | --- |
 | `BRIDGE_RELEASES_REPO` | GitHub variable: release repository `owner/name`, default `Thunderboltdy-10/spectra-desktop`. |
 | `BRIDGE_RELEASES_TOKEN` | GitHub secret: token permitted to publish releases in that repository. |
-| `TAURI_SIGNING_PRIVATE_KEY` | GitHub secret: Tauri updater signing private key. |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | GitHub secret: password for that signing key, if encrypted. |
+| `TAURI_SIGNING_PRIVATE_KEY` | GitHub secret of the **releases** repository, where the installers are built: Tauri updater signing private key. |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | GitHub secret of the releases repository: password for that signing key, if encrypted. |
+| `SPECTRA_SOURCE_KEY` | GitHub secret of the releases repository: read-only deploy key of this one (`scripts/ops/desktop-releases-setup.mjs`). |
+| `SPECTRA_SOURCE_REPO` | GitHub variable of the releases repository: this repository, `owner/name`. |
 | `APPLE_CERTIFICATE` | GitHub secret: macOS distribution signing certificate in the format consumed by the release action. |
 | `APPLE_CERTIFICATE_PASSWORD` | GitHub secret: certificate import password. |
 | `APPLE_SIGNING_IDENTITY` | GitHub secret: matching Developer ID signing identity. |

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { originFor, routeFor } from "../../../../../scripts/local/mcp-routes.mjs";
+import { originFor, routeFor } from "../../../../../workers/assistants/src/routes.mjs";
 import { documentFromMarkdown } from "../../ai/harness/authoring/document";
 import { clearlyNamed, matchWork, type Candidate } from "../match";
 import { assistantFor, authorizeRequest, declineAddress, exchangeToken, readConnectRequest, registerClient } from "../oauth";

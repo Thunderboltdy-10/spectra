@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { ConnectAssistant, StartAgain } from "@/features/spectra/assistants/connect-assistant";
 import { readConnectRequest } from "@/features/spectra/assistants/oauth";
+import { assistantsOn } from "@/features/spectra/assistants/open-to";
 
 export const metadata: Metadata = { title: "Connect an assistant · Spectra", robots: { index: false }, referrer: "no-referrer" };
 
 export default async function ConnectAssistantPage({ searchParams }: { searchParams: Promise<{ request?: string | string[] }> }) {
-  if (process.env.SPECTRA_MCP_ENABLED !== "1" || process.env.NODE_ENV === "production") notFound();
+  if (!assistantsOn()) notFound();
   const { request } = await searchParams;
   const asked = await readConnectRequest(request);
   return (

@@ -1,5 +1,6 @@
 /*
- * What the narrow MCP gateway lets through. Anything not listed here is a 404,
+ * What ChatGPT and Claude may reach, for this Worker and for the gateway of a
+ * computer in development (scripts/local/mcp-gateway.mjs). Anything not listed here is a 404,
  * whatever the app behind it serves.
  */
 

@@ -16,7 +16,7 @@ export const resourceOf = (origin: string) => `${origin}/mcp`;
 const HOSTS: Array<{ name: string; matches: (url: URL) => boolean }> = [
   { name: "ChatGPT", matches: (url) => url.protocol === "https:" && ["chatgpt.com", "chat.openai.com"].includes(url.hostname) },
   { name: "Claude", matches: (url) => url.protocol === "https:" && ["claude.ai", "claude.com"].includes(url.hostname) },
-  { name: "Local test", matches: (url) => url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname) },
+  { name: "Local test", matches: (url) => process.env.NODE_ENV !== "production" && url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname) },
 ];
 
 /** Which assistant a callback address belongs to: its name comes from where it answers, not from what it says. */

@@ -11,6 +11,21 @@ const projectRoot = dirname(fileURLToPath(import.meta.url));
 const yjsEsmRelative = "./node_modules/yjs/dist/yjs.mjs";
 const yjsEsmAbsolute = resolve(projectRoot, "node_modules/yjs/dist/yjs.mjs");
 
+// What the checker of code artifacts opens by itself, so no import tells of it.
+const OPENED_BY_PATH = [
+  "./node_modules/typescript/lib/lib*.d.ts",
+  "./node_modules/@types/react/**/*.d.ts",
+  "./node_modules/@types/react/package.json",
+  "./node_modules/@types/react-dom/**/*.d.ts",
+  "./node_modules/@types/react-dom/package.json",
+  "./node_modules/csstype/index.d.ts",
+  "./node_modules/csstype/package.json",
+  // Python for the assistant loads Pyodide from its folder, by path.
+  "./node_modules/pyodide/**",
+  // Board pictures for the assistant draw their words in this font.
+  "./node_modules/pdfjs-dist/standard_fonts/LiberationSans-*.ttf",
+];
+
 const nextConfig: NextConfig = {
   // Local instances have different Convex URLs and must never share generated
   // client bundles or Next's development-server lock. Keep them outside .next:
@@ -32,22 +47,8 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@lobehub/icons", "@lobehub/ui", "es-toolkit", "y-prosemirror", "@tiptap/y-tiptap",
     "y-protocols", "@hocuspocus/provider", "@hocuspocus/common"],
   serverExternalPackages: ["pdfjs-dist", "@napi-rs/canvas", "esbuild"],
-  // What the checker of code artifacts opens by itself, so no import tells of it.
-  outputFileTracingIncludes: {
-    "/api/spectra/**": [
-      "./node_modules/typescript/lib/lib*.d.ts",
-      "./node_modules/@types/react/**/*.d.ts",
-      "./node_modules/@types/react/package.json",
-      "./node_modules/@types/react-dom/**/*.d.ts",
-      "./node_modules/@types/react-dom/package.json",
-      "./node_modules/csstype/index.d.ts",
-      "./node_modules/csstype/package.json",
-      // Python for the assistant loads Pyodide from its folder, by path.
-      "./node_modules/pyodide/**",
-      // Board pictures for the assistant draw their words in this font.
-      "./node_modules/pdfjs-dist/standard_fonts/LiberationSans-*.ttf",
-    ],
-  },
+  // ChatGPT and Claude run the same tools through /api/assistants.
+  outputFileTracingIncludes: { "/api/spectra/**": OPENED_BY_PATH, "/api/assistants/**": OPENED_BY_PATH },
   turbopack: {
     root: projectRoot,
     resolveAlias: {

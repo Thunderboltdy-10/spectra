@@ -289,10 +289,23 @@ Claude [asks for no resubmission](https://claude.com/docs/connectors/building/su
   It is scanned and listed as Community. Anthropic picks which become Verified, with no way to apply. Until then a
   listed Spectra has no sidebar entry, while one added by its address does.
 
-**A real address for testers.** Pushing isn't enough: production answers 404 for the connector. It needs the routes in
-`scripts/local/mcp-gateway.mjs` served from a public host, the view built and served compressed, a production switch in
-place of the three `NODE_ENV` checks, and Clerk's Native API on in production. Testers then add that address themselves,
-with no review.
+### The public address
+
+People reach production at `https://mcp.spectra.ink/mcp` and add it themselves, with no review. Three parts make it:
+
+- **The door** is a Cloudflare Worker (`workers/assistants`). It passes on only the addresses in its `routes.mjs`, with
+  a key the app checks, and Cloudflare serves the view's files. The computer in development has the same door in
+  `scripts/local/mcp-gateway.mjs`, with the same list.
+- **The switch** is `SPECTRA_MCP_ENABLED` with `SPECTRA_MCP_ADDRESS`. In production the app answers only through that one
+  address. Every token is made for it, so moving it means everyone connects again.
+- **Who may connect** is the operators and the emails in `SPECTRA_MCP_PEOPLE`, checked when they press Connect. Someone
+  else sees that it isn't open to their account yet. Taking a person out stops new connections, not one they have.
+
+Clerk's Native API must be on in production, so a connection goes on working after someone signs out.
+The view is deployed before the app and keeps the last 30 days of builds, so chats that are already open still load.
+
+Adding it: in Claude, any personal plan takes a custom connector by its address (Free takes one). In ChatGPT it is on the
+web only, and OpenAI documents it for Business, Enterprise and Edu, so try one personal account first.
 
 ## The experience to prove
 

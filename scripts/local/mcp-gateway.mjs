@@ -6,7 +6,7 @@ import { connect } from "node:net";
 import { extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collaborationPath } from "../collaboration-proxy-path.mjs";
-import { originFor, routeFor } from "./mcp-routes.mjs";
+import { originFor, routeFor } from "../../workers/assistants/src/routes.mjs";
 import { parseEnv, portsForInstance } from "./stack-config.mjs";
 
 /*
@@ -14,10 +14,11 @@ import { parseEnv, portsForInstance } from "./stack-config.mjs";
  *
  *   node scripts/local/mcp-gateway.mjs --instance 8 [--tunnel | --tunnel-host <name>.trycloudflare.com]
  *
- * It lets through the few addresses in mcp-routes.mjs and nothing else, so a
+ * It lets through the few addresses in workers/assistants/src/routes.mjs and nothing else, so a
  * tunnel to it never exposes the app. With --tunnel it opens a temporary
  * Cloudflare address, which ends with this process. With --tunnel-host it answers
  * on one that is already open, so the gateway can restart and the address stays.
+ * In production workers/assistants does this.
  */
 
 const root = resolve(fileURLToPath(import.meta.url), "..", "..", "..");

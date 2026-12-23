@@ -1,0 +1,22 @@
+{
+  // The one public door ChatGPT and Claude reach Spectra through
+  // (docs/MCP.md, "The public address"). It passes on the few addresses in
+  // src/routes.mjs, serves the view's files, and answers 404 to the rest.
+  //
+  // Secret (wrangler secret put, or .dev.vars locally): GATEWAY_KEY, which
+  // `node key.mjs` works out from the app's SPECTRA_COLLAB_TOKEN_SECRET.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spectra-assistants",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "mcp.spectra.ink", "custom_domain": true }],
+  "assets": { "directory": "public", "binding": "ASSETS", "html_handling": "none", "not_found_handling": "none" },
+  "vars": {
+    "PUBLIC_ORIGIN": "https://mcp.spectra.ink",
+    "APP_URL": "https://spectra.ink",
+    "REALTIME_URL": "https://spectra-collaboration-gateway.fly.dev"
+  }
+}

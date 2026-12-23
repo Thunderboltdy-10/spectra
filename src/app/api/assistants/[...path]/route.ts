@@ -12,17 +12,19 @@ import {
   resourceOf,
   type GrantToken,
 } from "@/features/spectra/assistants/oauth";
+import { assistantsOn, cameThrough } from "@/features/spectra/assistants/open-to";
 import { gatewayKeyMatches, openToken } from "@/features/spectra/assistants/tokens";
 import { askSpectra, joinRoom, renewView, startView } from "@/features/spectra/assistants/view-session";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// As long as the longest of the requests it passes on (askSpectra).
+export const maxDuration = 300;
 
 /*
- * Everything ChatGPT and Claude may reach (docs/MCP.md, the first experiment).
- * Off unless SPECTRA_MCP_ENABLED=1, never on in production, and answers only
- * the narrow gateway (scripts/local/mcp-gateway.mjs), which knows the public
- * address and lets no other path through.
+ * Everything ChatGPT and Claude may reach (docs/MCP.md, "The public address").
+ * Off unless SPECTRA_MCP_ENABLED=1, and answers only the narrow door in front
+ * of it, which knows the public address and lets no other path through:
+ * workers/assistants in production, scripts/local/mcp-gateway.mjs on a computer.
  */
 
 const OPEN = {
@@ -93,10 +95,10 @@ async function handle(request: Request, path: string, origin: string): Promise<R
 
 async function route(request: Request, { params }: { params: Promise<{ path: string[] }> }) {
   const missing = () => new Response("Not found", { status: 404 });
-  if (process.env.SPECTRA_MCP_ENABLED !== "1" || process.env.NODE_ENV === "production") return missing();
+  if (!assistantsOn()) return missing();
   if (!gatewayKeyMatches(request.headers.get("x-spectra-gateway-key"))) return missing();
   const origin = request.headers.get("x-spectra-public-origin") ?? "";
-  if (!/^https?:\/\/[\w.:-]+$/.test(origin)) return missing();
+  if (!cameThrough(origin)) return missing();
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: OPEN });
   const path = (await params).path.join("/");
   try {

@@ -29,7 +29,7 @@ describe("the assistants' door into the app", () => {
     convexMutation.mockReset();
   });
 
-  it("is shut when the trial is off, in production, and to anyone but the gateway", async () => {
+  it("is shut when it is off, to anyone but the door in front, and in production on any address but its own", async () => {
     expect((await send("oauth/metadata")).status).toBe(200);
     expect((await send("oauth/metadata", { headers: { "x-spectra-gateway-key": "wrong" } })).status).toBe(404);
     vi.stubEnv("SPECTRA_MCP_ENABLED", "");
@@ -37,6 +37,10 @@ describe("the assistants' door into the app", () => {
     vi.stubEnv("SPECTRA_MCP_ENABLED", "1");
     vi.stubEnv("NODE_ENV", "production");
     expect((await send("oauth/metadata")).status).toBe(404);
+    vi.stubEnv("SPECTRA_MCP_ADDRESS", "https://other.example/mcp");
+    expect((await send("oauth/metadata")).status).toBe(404);
+    vi.stubEnv("SPECTRA_MCP_ADDRESS", `${ORIGIN}/mcp`);
+    expect((await send("oauth/metadata")).status).toBe(200);
   });
 
   it("asks for sign-in without a token, and again once the permission has ended", async () => {

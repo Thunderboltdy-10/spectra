@@ -45,7 +45,7 @@ export async function openToken<T extends object>(kind: TokenKind, audience: str
 
 export const sha256 = (value: string) => createHash("sha256").update(value).digest("base64url");
 
-/** What the narrow gateway (scripts/local/mcp-gateway.mjs) proves itself with. */
+/** What the door in front (workers/assistants, or scripts/local/mcp-gateway.mjs) proves itself with. */
 export function gatewayKeyMatches(sent: string | null) {
   const expected = secret("spectra-assistants:gateway:v1");
   const received = Buffer.from(sent ?? "", "base64url");

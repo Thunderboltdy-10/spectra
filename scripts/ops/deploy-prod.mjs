@@ -8,7 +8,8 @@ import { missing, prodEnv, ROOT, shellCommand } from "./prod-env.mjs";
  * the others (docs/RUNBOOK.md, "Deploying"). Each part only calls the ones
  * before it:
  *   1. Convex, so the new functions exist before anything calls them
- *   2. the Cloudflare workers whose folder changed (they call Convex)
+ *   2. the Cloudflare workers whose folder changed (they call Convex), and the
+ *      assistants worker with any change to the app, whose view it serves
  *   3. the Fly editing gateway, only when a file its image copies changed
  *      (it calls Convex and the blob worker)
  *   4. push main, which Vercel builds; waits for it when VERCEL_TOKEN is set
@@ -57,9 +58,11 @@ export function planFor(files, inputs) {
   const code = files.filter((file) => !/\.test\.(ts|tsx|mjs)$/.test(file) && !file.endsWith(".md"));
   // A worker is a folder under workers/; a file beside them (workers/.gitignore) is none.
   const workers = [...new Set(code.filter((file) => /^workers\/[^/]+\//.test(file) && !file.includes("/node_modules/")).map((file) => file.split("/")[1]))];
+  const web = code.some((file) => !/^(bridge|workers|deploy|docs|scripts\/ops)\//.test(file));
+  if (web && !workers.includes("assistants")) workers.push("assistants");
   return {
     convex: code.some((file) => file.startsWith("convex/") || file.startsWith("shared/")),
-    web: code.some((file) => !/^(bridge|workers|deploy|docs|scripts\/ops)\//.test(file)),
+    web,
     workers,
     gateway: code.some((file) => inputs.has(file)),
     bridge: code.some((file) => file.startsWith("bridge/")),

@@ -1,0 +1,16 @@
+{
+  "name": "spectra-workers-assistants",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "view": "node view.mjs",
+    "dev": "wrangler dev --port 8792",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "deploy": "node view.mjs && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261128.1",
+    "typescript": "^5",
+    "wrangler": "^4.169.0"
+  }
+}

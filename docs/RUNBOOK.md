@@ -65,7 +65,9 @@ there is none yet), in this order, so each part only calls parts already out:
    events worker gets production's Convex site address
    (`NEXT_PUBLIC_CONVEX_SITE_URL`) in place of the local one in its
    `wrangler.jsonc`. The telemetry worker is skipped until its D1 database
-   exists (`workers/telemetry/README.md`).
+   exists (`workers/telemetry/README.md`). The assistants worker goes with any
+   change to the app: it serves the view ChatGPT and Claude show, built from the
+   app's own code (`workers/assistants/README.md` has its first-time steps).
 3. **Gateway** when any file its Dockerfile copies changed (the script reads
    the `COPY` lines), or the Dockerfile or `fly.toml` did. Always one machine:
    `--ha=false`.

@@ -58,6 +58,20 @@ export default function PrivacyNoticePage() {
         </p>
       </LegalSection>
 
+      <LegalSection title="ChatGPT and Claude">
+        <p>
+          When you connect ChatGPT or Claude to Spectra, that assistant can look through your Library, calendar, school
+          tasks and mail in Spectra to answer you, and make changes if you let it. What it reads is sent to OpenAI or
+          Anthropic and kept in your account there, under their terms and privacy policy. Spectra doesn&apos;t receive the
+          rest of your chat, only what the assistant sends when it uses Spectra.
+        </p>
+        <p>
+          Spectra open inside a chat shows your own work, straight from Spectra. Nothing is connected until you agree
+          while signed in to Spectra, and disconnecting it in Connections ends its access. What it
+          already read stays in your chats until you delete them there.
+        </p>
+      </LegalSection>
+
       <LegalSection title="Your controls">
         <p>You can update cookie preferences anytime using the cookie settings button in the app.</p>
         <p>

@@ -11,11 +11,12 @@ import tailwind from "@tailwindcss/postcss";
 /*
  * Packs Spectra into the one view ChatGPT and Claude show:
  *
- *   node scripts/local/build-assistant-view.mjs [--plain]
+ *   node scripts/local/build-assistant-view.mjs [--plain] [--out=<folder>]
  *
  * The same source as the app, with Next.js and Clerk replaced by the small
  * stand-ins in assistants/view/shims, and the page's address by the one in
- * assistants/view/address.ts. The narrow gateway serves it. --plain keeps the
+ * assistants/view/address.ts. The narrow gateway serves it. --out is for
+ * workers/assistants/view.mjs, which serves it in production and compresses it itself. --plain keeps the
  * code readable and React's warnings in, for finding what is wrong.
  */
 
@@ -23,7 +24,8 @@ const plain = process.argv.includes("--plain");
 const MODE = JSON.stringify(plain ? "development" : "production");
 const root = resolve(fileURLToPath(import.meta.url), "..", "..", "..");
 const view = resolve(root, "src/features/spectra/assistants/view");
-const out = resolve(root, ".spectra-local/assistant-view");
+const elsewhere = process.argv.find((arg) => arg.startsWith("--out="))?.slice(6);
+const out = elsewhere ? resolve(elsewhere) : resolve(root, ".spectra-local/assistant-view");
 const assets = resolve(out, "assets");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 10);
 
@@ -167,10 +169,11 @@ const ahead = {
   work: neededBy([...first, "assistants/view/app.tsx", "pages/chat-shell.tsx", "pages/spectra-shell.tsx", "components/artifact-studio.tsx", "components/document-studio.tsx", "components/artifact-rich-text-editor.tsx"]),
 };
 
-await writeFile(resolve(out, "meta.json"), JSON.stringify(result.metafile));
+if (!elsewhere) await writeFile(resolve(out, "meta.json"), JSON.stringify(result.metafile));
 const packed = promisify(brotliCompress);
 /** Kept beside each file, for whoever serves it. */
 const squeeze = async (name) => {
+  if (elsewhere) return;
   const file = resolve(assets, name);
   if (await access(`${file}.br`).then(() => true, () => false)) return;
   await writeFile(`${file}.br`, await packed(await readFile(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }));
@@ -184,5 +187,5 @@ await writeFile(resolve(out, "manifest.json"), JSON.stringify({ version: hash(`$
 const size = async (name) => `${Math.round((await stat(resolve(assets, name))).size / 1024)} KB`;
 const parts = Object.values(result.metafile.outputs).reduce((sum, output) => sum + output.bytes, 0);
 const weight = async (names) => `${names.length} files, ${Math.round((await Promise.all(names.map(async (name) => (await stat(resolve(assets, `${name}.br`))).size))).reduce((sum, bytes) => sum + bytes, 0) / 1024)} KB`;
-console.log(`Asked for at once: a card ${await weight(ahead.card)}; Spectra ${await weight(ahead.work)}; styles ${await weight([style])}.`);
+if (!elsewhere) console.log(`Asked for at once: a card ${await weight(ahead.card)}; Spectra ${await weight(ahead.work)}; styles ${await weight([style])}.`);
 console.log(`Built ${script} (${await size(script)}), ${style} (${await size(style)}), ${Math.round(parts / 1024)} KB of script in all.`);

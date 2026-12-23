@@ -9,11 +9,17 @@ describe("production ops", () => {
 
   it("deploys only the parts whose files changed", () => {
     const gateway = new Set(["scripts/collaboration-gateway.mjs", "shared/edit-clashes.mjs"]);
-    expect(planFor(["convex/ops.ts"], gateway)).toMatchObject({ convex: true, web: true, workers: [], gateway: false });
+    expect(planFor(["convex/ops.ts"], gateway)).toMatchObject({ convex: true, web: true, workers: ["assistants"], gateway: false });
     expect(planFor(["workers/blobs/src/index.ts", "docs/RUNBOOK.md"], gateway)).toMatchObject({ convex: false, web: false, workers: ["blobs"] });
     expect(planFor(["workers/.gitignore", "workers/events/src/index.ts"], gateway)).toMatchObject({ workers: ["events"] });
     expect(planFor(["shared/edit-clashes.mjs"], gateway)).toMatchObject({ convex: true, gateway: true });
     expect(planFor(["convex/ops.test.ts", "bridge/bridge-app/src/main.rs"], gateway)).toMatchObject({ convex: false, web: false, bridge: true });
+  });
+
+  it("deploys the view ChatGPT and Claude show with any change to the app", () => {
+    expect(planFor(["src/features/spectra/pages/spectra-shell.tsx"], new Set())).toMatchObject({ web: true, workers: ["assistants"] });
+    expect(planFor(["workers/assistants/src/index.ts", "src/app/page.tsx"], new Set())).toMatchObject({ workers: ["assistants"] });
+    expect(planFor(["docs/MCP.md", "workers/blobs/src/index.ts"], new Set())).toMatchObject({ workers: ["blobs"] });
   });
 
   it("deploys each worker with production's values, and skips one whose Cloudflare side isn't made", () => {

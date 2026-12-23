@@ -56,7 +56,25 @@ const VIEW_DIRECTORY = resolve(/*turbopackIgnore: true*/ process.cwd(), ".spectr
 type ViewKind = "work" | "card";
 type Manifest = { version: string; script: string; style: string; /** What each kind of view is about to need, fetched at once. */ ahead?: Record<ViewKind, string[]> };
 
-const readManifest = async () => JSON.parse(await readFile(resolve(VIEW_DIRECTORY, "manifest.json"), "utf8")) as Manifest;
+/** The door serves the view in production, and says which build is current. */
+const MANIFEST_MS = 60_000;
+let known: { origin: string; at: number; manifest: Manifest } | undefined;
+
+async function readManifest(origin: string): Promise<Manifest> {
+  if (process.env.NODE_ENV !== "production") return JSON.parse(await readFile(resolve(VIEW_DIRECTORY, "manifest.json"), "utf8")) as Manifest;
+  if (known?.origin === origin && Date.now() - known.at < MANIFEST_MS) return known.manifest;
+  try {
+    const answer = await fetch(`${origin}/view/manifest.json`, { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+    if (!answer.ok) throw new Error(`The view's manifest answered ${answer.status}.`);
+    const { version, script, style, ahead } = (await answer.json()) as Manifest;
+    known = { origin, at: Date.now(), manifest: { version, script, style, ahead } };
+  } catch (error) {
+    // Earlier builds are still served, so the last one known goes on working.
+    if (known?.origin !== origin) throw error;
+    known.at = Date.now();
+  }
+  return known!.manifest;
+}
 
 /** Where live data is reached. On a computer in development only the gateway reaches it. */
 function liveData(origin: string) {
@@ -269,7 +287,7 @@ async function buildServer(caller: Caller) {
   const { origin } = caller;
   // Only ChatGPT hands files over. Claude does so for connectors in its directory.
   const takesFiles = caller.assistantName !== "Claude";
-  const manifest = await readManifest();
+  const manifest = await readManifest(origin);
   // Published, a view keeps one address for good: a new build then reaches everyone without being submitted again.
   // Here each build has its own, because a host may hold on to a page for as long as an hour.
   const build = process.env.NODE_ENV === "production" ? "" : `-${manifest.version}`;

@@ -126,6 +126,9 @@ Tick an entry once it has run on production.
   `orgNodeCountByWorkspace`, `orgNodeCountByParent` and `orgNodeCountByType`
   in the Convex dashboard (Data, component picker). Needs Pablo's go-ahead:
   their rows can't come back, and nothing reads them any more.
+- [ ] After the release where folders replace stacks: `orgTreeIntegrity:stacksToFolders '{}'`,
+  then again with each cursor it returns until it reports `done`. The release after it
+  can delete `convex/workStacks.ts`, `orgNodes.stackId` and its index.
 - [x] Blob mover drain: every file under the size limit is in R2.
 - [x] Notion webhook verified.
 

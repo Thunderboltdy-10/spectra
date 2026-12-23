@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownRuntimeState } from "./own-processes.mjs";
 import { probeGatewayReadiness, probeWebReadiness } from "./readiness.mjs";
 import {
   INSTANCE_SCHEMA_VERSION,
@@ -739,7 +740,7 @@ async function existingLocalBackend(paths, ports) {
 async function readRuntimeState(paths) {
   if (!existsSync(paths.runtimeState)) return null;
   try {
-    return JSON.parse(await readFile(paths.runtimeState, "utf8"));
+    return await ownRuntimeState(JSON.parse(await readFile(paths.runtimeState, "utf8")));
   } catch {
     return null;
   }
@@ -772,7 +773,8 @@ async function startInstance(instanceId, options, environment) {
     throw new Error('Local stack --mode must be "development" or "production".');
   }
   if (mode === "production") {
-    const buildId = resolve(repositoryRoot, ".next", "BUILD_ID");
+    // Where next.config.ts puts an instance's build.
+    const buildId = resolve(repositoryRoot, ".next-local", String(instanceId), "BUILD_ID");
     if (!existsSync(buildId)) {
       throw new Error(
         "Production mode needs a build. Run npm run local:build -- --instance <id> first, so the client inlines the local Convex URL.",

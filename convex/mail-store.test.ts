@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
+import { bumpMailbox } from "./mail";
 import { KEEP_MS, MAIL_TEXT_CAP, PAGE, STALE_MS } from "./mailStore";
 
 /*
@@ -98,6 +99,36 @@ describe("kept email", () => {
     }
     expect(waits.slice(0, 4).every((wait, index, all) => wait > 0 && (index === 0 || wait > all[index - 1]!))).toBe(true);
     expect(waits.slice(4)).toEqual([0, 0]);
+  });
+
+  it("pings during an outage don't start the retries over, and one that comes later is heard", async () => {
+    const { t, outlookId } = await seed();
+    const ping = () => t.run((ctx) => bumpMailbox(ctx as never, outlookId, Date.now()));
+    const started = (await reads(t)).length;
+    for (let minute = 0; minute < 60; minute += 1) {
+      await t.mutation(internal.mailStore.keepFailed, { connectionId: outlookId, code: "APP_UNAVAILABLE" });
+      await ping();
+      vi.setSystemTime(Date.now() + 60_000);
+    }
+    expect((await reads(t)).length - started).toBe(4);
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await ping();
+    expect((await reads(t)).length - started).toBe(5);
+  });
+
+  it("opening Mail keeps a mail-only account's live updates: used today, and its lapsed watch asked for again", async () => {
+    const { t, me, outlookId } = await seed();
+    const watches = () => t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect())
+      .filter((row) => (row.args[0] as { job?: { kind?: string } })?.job?.kind === "channel").length);
+    const before = await watches();
+    await me.mutation(api.mail.checkOnOpen, {});
+    expect(await watches()).toBe(before);
+    vi.setSystemTime(Date.now() + 8 * DAY);
+    await me.mutation(api.mail.checkOnOpen, {});
+    expect(await watches()).toBe(before + 1);
+    expect((await t.run((ctx) => ctx.db.get(outlookId)))!.lastUsedAt).toBe(Date.now());
+    await me.mutation(api.mail.checkOnOpen, {});
+    expect(await watches()).toBe(before + 1);
   });
 
   it("reads the newest page first, goes on from its cursor, and starts again from the newest after a week away", async () => {

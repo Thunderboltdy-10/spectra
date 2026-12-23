@@ -4,6 +4,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import { canarySubject, renderCanaryEmail, type CanaryDigest } from "./canaryEmail";
+import { jobsSince } from "./ops";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -70,9 +71,24 @@ it("builds the digest from a stored report", async () => {
   expect(await t.query(internal.costCanary.digest, { day: "2026-12-04" })).toBeNull();
 });
 
+it("counts a day of background jobs a page at a time, however many ran", async () => {
+  const calls: number[] = [];
+  const total = 3_400;
+  const { tallies, truncated } = await jobsSince({
+    runQuery: (async (_query: unknown, { after }: { after: number }) => {
+      calls.push(after);
+      const rows = Math.min(1_000, total - after);
+      return { tallies: [{ name: "cloudSync:claim", runs: rows, failures: after === 0 ? 2 : 0, ...(after === 0 ? { lastError: "HTTP_402" } : {}) }], next: rows === 1_000 ? after + 1_000 : null };
+    }) as never,
+  }, 0);
+  expect(calls).toEqual([0, 1_000, 2_000, 3_000]);
+  expect(tallies).toEqual([{ name: "cloudSync:claim", runs: 3_400, failures: 2, lastError: "HTTP_402" }]);
+  expect(truncated).toBe(false);
+});
+
 it("looks at production's background health without failing on an empty deployment", async () => {
   const t = setup();
-  const health = await t.query(internal.ops.health, {});
+  const health = await t.action(internal.ops.health, {});
   expect(health.jobs).toEqual({ lookingLikeLoops: [], busiest: [], truncated: false });
   expect(health.queues.nativeOutboxWaiting).toBe(0);
   expect(health.moverLeft).toBe(0);

@@ -9,6 +9,8 @@ import type { Ability, CloudProvider } from "../connectors/cloud-links";
  * Calendar, the Library ticks Files). The shell mounts it once.
  */
 
+export const ABILITY_ORDER: readonly Ability[] = ["files", "calendar", "mail", "tasks"];
+
 export type ConnectStep =
   | { step: "providers" }
   | { step: "abilities"; provider: CloudProvider }

@@ -22,6 +22,7 @@ import { IsolatedErrorBoundary } from "@/components/global-error-boundary";
 import { Input } from "@/components/ui/input";
 import { useTheme } from "@/components/theme-provider";
 import { knownCapabilityIds } from "../../capabilities/catalog";
+import { learnCommandIds } from "../known-commands";
 import { useSpectraPreferences } from "../preference-store";
 import { preferenceSaveStatus } from "../preference-save-status";
 import type { PreferenceSection, SpectraPreferences } from "../schema";
@@ -324,6 +325,7 @@ const WORKBAR_TYPES = [
 ] as const;
 
 const KNOWN_COMMAND_IDS = knownCapabilityIds();
+learnCommandIds(KNOWN_COMMAND_IDS);
 
 function workbarCommandName(commandId: string) {
   const leaf = commandId.split(".").at(-1) ?? commandId;

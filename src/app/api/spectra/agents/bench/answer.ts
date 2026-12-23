@@ -5,6 +5,7 @@ import {
 } from "@/features/spectra/agents/foundry";
 import { callSpectraModel } from "@/features/spectra/ai/harness/model";
 import type { HarnessMessage } from "@/features/spectra/ai/harness/types";
+import { countedSideWork } from "@/features/spectra/ai/side-usage";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { agentSystemPrompt, type LabAgent } from "../lab-prompt";
 import { agentRuntime } from "../background-runtime";
@@ -189,7 +190,7 @@ export async function answerOnBench(
   let streamed = "";
   let turn: Awaited<ReturnType<typeof callSpectraModel>>;
   try {
-    turn = await callSpectraModel({
+    turn = await countedSideWork(() => callSpectraModel({
       messages: prepared.messages,
       signal: options.signal,
       title: "Spectra agent bench",
@@ -202,7 +203,7 @@ export async function answerOnBench(
         streamed = "";
         options.onRetry?.();
       },
-    });
+    }));
   } catch (error) {
     if (!options.signal.aborted) throw error;
     await recordHarnessModelWork(
@@ -210,7 +211,6 @@ export async function answerOnBench(
       prepared.agentId,
       "agent_bench",
       stoppedTokens(prepared.messages, streamed.length),
-      { stopped: true },
     );
     const partial = streamed.trim().slice(0, BENCH_LIMITS.output);
     if (!partial) throw error;

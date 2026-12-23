@@ -1,5 +1,6 @@
 "use client";
 
+import "../../../styles/spectra-admin.css";
 import { AdminSkeleton } from "@/components/ui/page-skeletons";
 import { ColorField } from "@/components/ui/color-picker";
 import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes, type ReactNode } from "react";

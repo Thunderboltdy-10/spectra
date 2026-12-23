@@ -60,15 +60,7 @@ function useFront(): { page: boolean; artifact: SetWork | null } {
   return useMemo(() => ({ page: !browsing, artifact: inLibrary && open ? { id: open.id, title: open.label } : null }), [browsing, inLibrary, open]);
 }
 
-export function Tray() {
-  const count = useTray((state) => state.items.length);
-  const dragging = useTray((state) => state.dragging);
-  const tab = usePanes((state) => (state.drag?.seed.kind === "artifact" || state.drag?.seed.kind === "thread" ? state.drag.seed : null));
-  if (!count && !dragging && !tab) return null;
-  return <TrayDock dragging={dragging || Boolean(tab)} />;
-}
-
-function TrayDock({ dragging }: { dragging: boolean }) {
+export function TrayDock({ dragging }: { dragging: boolean }) {
   const { preferences } = useSpectraPreferences();
   const { rows, loading } = useTrayRows();
   const front = useFront();

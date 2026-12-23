@@ -52,6 +52,18 @@ export const DEFAULT_LOOP_BUDGETS = {
 
 export type LoopBudgets = { wallClockMs: number; maxTurns: number };
 
+/*
+ * A run going round in circles costs the same as one that gets somewhere. The
+ * model is told when a call repeats; past these it is stopped, far above what
+ * work that moves on ever reaches. A message from the user starts the count again.
+ */
+/** A call that failed this often, the same way each time, is not run again. */
+export const SAME_FAILURE_LIMIT = 5;
+/** The same call with the same result this often ends the run with an account of what is done. */
+export const SAME_RESULT_LIMIT = 15;
+/** So does this many turns in a row in which no call worked. */
+export const FAILED_TURNS_LIMIT = 15;
+
 /** Widgets a reply keeps; older ones stay in the transcript only. */
 const MAX_WIDGETS = 8;
 
@@ -82,12 +94,14 @@ function answerContext(pending: PendingInput, now: number) {
   return `\n(This answers your question "${pending.question.slice(0, 600)}". Carry on with the request it came from, using everything above; it is not a new request.${late})`;
 }
 
-export type RepeatRecord = { resultHash: string; count: number };
+export type RepeatRecord = { resultHash: string; count: number; failed?: boolean };
 
 /** Everything needed to resume a run after a pause, a reload or a restart. */
 export type LoopState = {
   /** The transcript after the system prompt. */
   messages: HarnessMessage[];
+  /** Where the environment goes among the messages: before the request that began the run. Unset is the start. */
+  environmentAt?: number;
   turns: number;
   elapsedMs: number;
   /** The reply the user has seen so far, across turns. */
@@ -110,7 +124,11 @@ export type LoopState = {
   /** Files a tool opened, waiting for the turn's results to be in. */
   opened?: HarnessContentPart[];
   repeats: Record<string, RepeatRecord>;
+  /** Turns in a row in which every call failed. */
+  failedTurns?: number;
   budgetNoticeGiven?: boolean;
+  /** Where the budget counts from, once a message from the user has renewed it. */
+  budgetFrom?: { turns: number; elapsedMs: number };
 };
 
 export function emptyLoopState(messages: HarnessMessage[]): LoopState {
@@ -123,6 +141,18 @@ export function emptyLoopState(messages: HarnessMessage[]): LoopState {
     pendingCalls: [],
     repeats: {},
   };
+}
+
+/**
+ * What one model call is sent. A provider charges a tenth for the start of a
+ * request it has just seen, so what stays the same comes first: the shared
+ * instructions, then the conversation so far, then the environment (new each
+ * run) right before the request it belongs to, then this run's own work.
+ */
+export function messagesForModel(system: HarnessMessage, environment: string | undefined, state: Pick<LoopState, "messages" | "environmentAt">): HarnessMessage[] {
+  if (!environment) return [system, ...state.messages];
+  const at = Math.max(0, Math.min(state.environmentAt ?? 0, state.messages.length));
+  return [system, ...state.messages.slice(0, at), { role: "system", content: environment }, ...state.messages.slice(at)];
 }
 
 export type ModelCaller = (input: {
@@ -198,13 +228,15 @@ export type Compactor = (input: {
 }) => Promise<{ messages: HarnessMessage[]; summary: string } | null>;
 
 export type LoopDeps = {
+  /** The instructions every run shares, word for word. */
   systemPrompt: string;
+  /** This run's own part of what the model is told: the time, the page, the person. */
+  environment?: () => string;
   /**
-   * The system prompt as it stands now, asked between the model's turns: the
-   * environment in it (connection states, the app index) is rebuilt when it
-   * changed. Null keeps the current one.
+   * What changed in the environment, asked between the model's turns: a note
+   * that joins the conversation. Null when nothing did.
    */
-  refreshSystemPrompt?: () => Promise<string | null>;
+  environmentChange?: () => Promise<string | null>;
   tools: readonly AnyHarnessTool[];
   callModel: ModelCaller;
   /** Reads only the effect, its category and its area; the user's choices are bound in. */
@@ -444,7 +476,8 @@ export async function runHarnessLoop(
   const hooks = deps.hooks ?? {};
   const tools = new Map(deps.tools.map((tool) => [tool.name, tool]));
   const providerTools = deps.tools.map(providerToolSpec);
-  let system: HarnessMessage = { role: "system", content: deps.systemPrompt };
+  const system: HarnessMessage = { role: "system", content: deps.systemPrompt };
+  let environment = deps.environment?.();
   const segmentStartedAt = now();
   const state: LoopState = {
     ...initial,
@@ -472,8 +505,15 @@ export async function runHarnessLoop(
     state.opened = undefined;
   };
 
+  /** The user has spoken: what failed before may work now. */
+  const startCountsAgain = () => {
+    state.repeats = {};
+    state.failedTurns = 0;
+  };
+
   const appendSteers = (steers: Steer[]) => {
     showOpened();
+    if (steers.length) startCountsAgain();
     for (const steer of steers) {
       const text = steer.text.trim();
       if (steer.parts?.length)
@@ -506,13 +546,25 @@ export async function runHarnessLoop(
     return false;
   };
 
+  const repeatKey = (prepared: Prepared) => hashText(`${prepared.call.name}:${canonicalArguments(prepared.call.arguments)}`);
+
+  /** The answer to a call that has only ever failed the same way, without running it once more. */
+  const failsEveryTime = (prepared: Prepared): ToolOutcome | null => {
+    const record = state.repeats[repeatKey(prepared)];
+    if (!record?.failed || record.count < SAME_FAILURE_LIMIT) return null;
+    record.count += 1;
+    return {
+      ok: false,
+      content: `Not run: this exact call has failed ${SAME_FAILURE_LIMIT} times with the same error, so it will fail again. Change the arguments, take another way, or tell the user plainly what could not be done.`,
+    };
+  };
+
   const noteRepeat = (prepared: Prepared, outcome: ToolOutcome): ToolOutcome => {
-    const signature = `${prepared.call.name}:${canonicalArguments(prepared.call.arguments)}`;
-    const key = hashText(signature);
+    const key = repeatKey(prepared);
     const resultHash = hashText(outcome.content);
     const previous = state.repeats[key];
     const count = previous && previous.resultHash === resultHash ? previous.count + 1 : 1;
-    state.repeats[key] = { resultHash, count };
+    state.repeats[key] = { resultHash, count, ...(outcome.ok ? {} : { failed: true }) };
     const keys = Object.keys(state.repeats);
     if (keys.length > 64) delete state.repeats[keys[0]!];
     if (count < 3) return outcome;
@@ -522,7 +574,11 @@ export async function runHarnessLoop(
     };
   };
 
+  /** Whether any call of the turn did what it was asked to. */
+  let turnWorked = false;
+
   const finishStep = (prepared: Prepared, outcome: ToolOutcome, startedAt: number) => {
+    if (outcome.ok) turnWorked = true;
     const step: ToolStepInfo = {
       call: prepared.call,
       tool: prepared.tool,
@@ -566,7 +622,10 @@ export async function runHarnessLoop(
     };
     hooks.onToolStart?.(step);
     let outcome: ToolOutcome;
-    if (prepared.error || !prepared.tool || !prepared.args) {
+    const hopeless = failsEveryTime(prepared);
+    if (hopeless) {
+      outcome = hopeless;
+    } else if (prepared.error || !prepared.tool || !prepared.args) {
       outcome = { ok: false, content: prepared.error ?? "This call could not run." };
     } else if (deps.signal.aborted) {
       outcome = { ok: false, content: STOPPED_RESULT };
@@ -635,7 +694,7 @@ export async function runHarnessLoop(
       }
     }
     if (!outcome.pause) {
-      outcome = noteRepeat(prepared, outcome);
+      if (!hopeless) outcome = noteRepeat(prepared, outcome);
       finishStep(prepared, outcome, startedAt);
     }
     return outcome;
@@ -821,6 +880,7 @@ export async function runHarnessLoop(
 
   // Resume: answer the open question, then finish the turn's other calls.
   if (state.pendingCalls.length) {
+    if (resumeAnswer) startCountsAgain();
     const pending = await drainDeferred(resumeAnswer);
     if (pending) return pause(pending);
     appendSteers(await checkpoint());
@@ -838,19 +898,24 @@ export async function runHarnessLoop(
       await checkpoint();
       return { status: "yielded", state };
     }
+    const circling =
+      (state.failedTurns ?? 0) >= FAILED_TURNS_LIMIT || Object.values(state.repeats).some((record) => record.count >= SAME_RESULT_LIMIT);
     const budgetSpent =
-      state.turns >= budgets.maxTurns || elapsed() >= budgets.wallClockMs;
+      circling ||
+      state.turns - (state.budgetFrom?.turns ?? 0) >= budgets.maxTurns ||
+      elapsed() - (state.budgetFrom?.elapsedMs ?? 0) >= budgets.wallClockMs;
     if (budgetSpent && !state.budgetNoticeGiven) {
       state.budgetNoticeGiven = true;
       state.messages.push({
         role: "user",
-        content:
-          "[Spectra] This run has used its time and step budget. Do not call any more tools. Tell the user plainly what is done and what is still left, so they can continue in a new message.",
+        content: circling
+          ? "[Spectra] The same steps keep giving the same result, so this run stops here. Do not call any more tools. Tell the user plainly what is done, what did not work and why, and what they could try, so they can continue in a new message."
+          : "[Spectra] This run has used its time and step budget. Do not call any more tools. Tell the user plainly what is done and what is still left, so they can continue in a new message.",
       });
     }
-    if (state.turns > turnsAtStart && deps.refreshSystemPrompt) {
-      const next = await deps.refreshSystemPrompt().catch(() => null);
-      if (next && next !== system.content) system = { role: "system", content: next };
+    if (state.turns > turnsAtStart && deps.environmentChange) {
+      const note = await deps.environmentChange().catch(() => null);
+      if (note) state.messages.push({ role: "user", content: note });
     }
     if (deps.compact) {
       try {
@@ -861,6 +926,9 @@ export async function runHarnessLoop(
         });
         if (compacted) {
           state.messages = compacted.messages;
+          // The notes about what changed may be in the summary now, so the environment is told afresh.
+          state.environmentAt = 0;
+          environment = deps.environment?.();
           hooks.onCompacted?.(compacted.summary);
         }
       } catch {
@@ -891,7 +959,7 @@ export async function runHarnessLoop(
     alive();
     try {
       turn = await deps.callModel({
-        messages: [system, ...state.messages],
+        messages: messagesForModel(system, environment, state),
         tools: providerTools,
         toolChoice: budgetSpent ? "none" : "auto",
         signal: turnControl.signal,
@@ -988,16 +1056,22 @@ export async function runHarnessLoop(
         : {}),
     });
     if (!calls.length) {
-      const steers = budgetSpent ? [] : await checkpoint(true);
+      const steers = await checkpoint(true);
       if (steers.length) {
         appendSteers(steers);
+        // What the user sent during the last turn is answered, with a budget of its own.
+        if (budgetSpent) {
+          state.budgetFrom = { turns: state.turns, elapsedMs: elapsed() };
+          state.budgetNoticeGiven = false;
+        }
         continue;
       }
-      if (budgetSpent) await checkpoint();
       return { status: "completed", state };
     }
+    turnWorked = false;
     const pending = await runCalls(calls);
     if (pending) return pause(pending);
+    state.failedTurns = turnWorked ? 0 : (state.failedTurns ?? 0) + 1;
     if (deps.signal.aborted) {
       await checkpoint();
       return { status: "stopped", state };

@@ -1,4 +1,4 @@
-import { isArtifactTypeKey, requireArtifactTypeManifest } from "../artifacts/registry";
+import { ARTIFACT_IDENTITY, isArtifactTypeKey } from "../artifacts/identity";
 import { isGeneratedArtifactSummary } from "../operations/hollow-content";
 
 /**
@@ -11,5 +11,5 @@ export function summaryWorthShowing(summary: string, blueprintKey: string) {
   const clean = summary.trim();
   if (!clean) return false;
   if (!isArtifactTypeKey(blueprintKey)) return true;
-  return !isGeneratedArtifactSummary(clean, blueprintKey) && clean !== requireArtifactTypeManifest(blueprintKey).identity.description;
+  return !isGeneratedArtifactSummary(clean, blueprintKey) && clean !== ARTIFACT_IDENTITY[blueprintKey][1];
 }

@@ -1,6 +1,6 @@
 import { Document } from "@ariadng/office/docx";
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import type { Id } from "../../../../../../../convex/_generated/dataModel";
 import {
   fetchVerifiedNativePayload,

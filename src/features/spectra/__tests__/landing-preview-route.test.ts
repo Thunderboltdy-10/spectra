@@ -9,7 +9,7 @@ describe("Landing preview for signed-in users", () => {
       resolve(__dirname, "../../../app/landing/page.tsx"),
       "utf8",
     );
-    expect(home).toContain('redirect(`/workspace');
+    expect(home).toContain('<SignedInContinue to="/workspace" keepQuery />');
     expect(landing).toContain("LandingClient");
     expect(landing).not.toContain('redirect("/")');
   });

@@ -1,11 +1,20 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
+import { v } from "convex/values";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { internalMutation as triggeredMutation } from "./orgNodeMutation";
 
 const modules = import.meta.glob("./**/*.ts");
+
+/* Through the triggered db, as every save does. */
+const rename = triggeredMutation({
+  args: { id: v.id("spectraArtifacts"), title: v.string() },
+  handler: (ctx, { id, title }) => ctx.db.patch(id, { title, updatedAt: Date.now() + 1 }),
+}) as unknown as { _handler: (ctx: MutationCtx, args: { id: Id<"spectraArtifacts">; title: string }) => Promise<void> };
 
 type Fixture = {
   owner: typeof ownerIdentity;
@@ -365,6 +374,33 @@ describe("ordinary student and peer authority boundaries", () => {
     expect(foreignPublic?.artifact).not.toHaveProperty("deviceId");
     expect(foreignPublic?.artifact).not.toHaveProperty("mountId");
     expect(foreignPublic?.artifact).not.toHaveProperty("relativePath");
+  });
+
+  it("sends an open page the work again only when it changed", async () => {
+    const t = setupTest();
+    const fixture = await seedFixture(t);
+    const tokenHash = "q".repeat(64);
+    const owner = t.withIdentity(fixture.owner);
+    await owner.mutation(api.authority.createPublicLink, { resourceType: "artifact", resourceId: fixture.artifactId, tokenHash });
+    const look = async (known?: string) =>
+      (await t.query(api.authority.publicProjection, { tokenHash, ...(known === undefined ? {} : { known }) })) as { access?: string; tag?: string; artifact?: { title: string } } | null;
+
+    expect(await look()).not.toHaveProperty("tag");
+    const first = await look("");
+    expect(first).toMatchObject({ tag: expect.any(String), artifact: { title: "Authority fixture" } });
+    expect(await look(first!.tag)).toEqual({ access: "unchanged" });
+
+    await t.run((ctx) => rename._handler(ctx as unknown as MutationCtx, { id: fixture.artifactId, title: "Renamed" }));
+    const second = await look(first!.tag);
+    expect(second).toMatchObject({ artifact: { title: "Renamed" } });
+    expect(second!.tag).not.toBe(first!.tag);
+
+    // Knowing the tag opens nothing: a link that closed stays closed.
+    await t.run(async (ctx) => {
+      const membership = await ctx.db.query("schoolMemberships").withIndex("by_account_status", (q) => q.eq("accountId", fixture.ownerAccountId).eq("status", "active")).unique();
+      await ctx.db.patch(membership!._id, { status: "ended" });
+    });
+    expect(await look(second!.tag)).toBeNull();
   });
 
   it("closes anonymous public links when the creator leaves or the school is suspended", async () => {

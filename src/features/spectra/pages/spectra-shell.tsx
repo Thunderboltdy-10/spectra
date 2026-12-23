@@ -15,11 +15,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
-import { whenSettled } from "../shell/ready-part";
+import { readyPart, whenSettled } from "../shell/ready-part";
 import { ArtifactStudio, prepareStudio } from "../components/artifact-studio-part";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
@@ -34,8 +35,8 @@ import { useSpectraContextStore, type SpectraOpenObject } from "@/stores/spectra
 import { useSpectraRun } from "../ai/use-spectra-run";
 import { useSpectraContext } from "../hooks/use-spectra-context";
 import {
-  createDefaultArtifactPayload,
-} from "../components/artifact-blueprint-sheet";
+  newArtifactPayload,
+} from "../components/blueprint-choices";
 import { presentArtifact } from "../artifacts/presentation";
 import {
   CreationPanel,
@@ -50,7 +51,7 @@ import { mergeShellArtifactContent } from "../components/shell-artifact-content"
 import { createShellArtifactAccess } from "../components/shell-artifact-access";
 import { InvitationStrip } from "../components/invitation-strip";
 import { WorkbenchInspectorTabs } from "../components/workbench-inspector-tabs";
-import { RunDetailPanel } from "../components/run-detail-panel";
+import type { RunDetailPanel as RunPanel } from "../components/run-detail-panel";
 import { usePanes } from "../panes/pane-store";
 import { reportLibrarySets, setAnswered, tilesMade, useLibrarySets, type SetWork } from "../panes/library-sets";
 import { useTilesReady } from "../components/use-tiles-ready";
@@ -86,7 +87,7 @@ import {
   disengageFollow,
   isProgrammaticFollowOpen,
 } from "../collaboration/follow";
-import { ShareDialog } from "../components/share-dialog";
+import { ShareDialog } from "../components/share-dialog-part";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import {
@@ -151,8 +152,7 @@ import {
   type SpectraWorkspaceItem,
 } from "../data/api";
 import type { ArtifactTypeKey } from "../artifacts/types";
-import { isArtifactTypeKey } from "../artifacts/registry";
-import { openSpectraPackage } from "../lenses/spectra-package";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import {
   LIBRARY_IMPORT_ACCEPT,
   classifyLibraryImport,
@@ -162,7 +162,7 @@ import {
   projectOfficeImportWithLens,
   projectLibraryImportContent,
 } from "../organization/library-import";
-import { getWorkDefinition } from "../work/registry";
+import { responsiveContract } from "../work/registry/responsive";
 import {
   allocateWorkbenchPanes,
   resolveSidebarRail,
@@ -210,6 +210,9 @@ type Selection =
  */
 /** The tabs of what is open beside, on top of its panel. */
 const SECOND_ROW = { row: <SideTabRow /> };
+
+/** A run's own pane: a whole conversation, read once the page has settled. */
+const RunDetailPanel = readyPart<ComponentProps<typeof RunPanel>>(() => import("../components/run-detail-panel").then((module) => module.RunDetailPanel), StudioSplitPlaceholder);
 
 type ShellNavEntry = {
   kind: "hub" | "artifact-split" | "artifact-tab";
@@ -895,7 +898,15 @@ export function SpectraShell({
   const requestedThreadId = searchParams.get("threadId") ?? undefined;
   const requestedHome = searchParams.get("home") === "1";
   const openObjects = useSpectraContextStore((state) => state.openObjects);
-  useEffect(() => whenSettled(() => void prepareStudio()), []);
+  useEffect(
+    () =>
+      whenSettled(() => {
+        void prepareStudio();
+        void RunDetailPanel.prepare();
+        void ShareDialog.prepare();
+      }),
+    [],
+  );
   const [artifactAccess] = useState(createShellArtifactAccess);
   const {
     pending: pendingArtifactOpen,
@@ -1661,7 +1672,7 @@ export function SpectraShell({
   const studioPaneFloor = useMemo(() => {
     const key = studio.activeArtifact?.blueprintKey;
     return key && isArtifactTypeKey(key)
-      ? getWorkDefinition(key).responsive.minInlineSize
+      ? responsiveContract(key).minInlineSize
       : 560;
   }, [studio.activeArtifact?.blueprintKey]);
 
@@ -3773,12 +3784,12 @@ export function SpectraShell({
       const originalBuffer = await file.arrayBuffer();
       const portable =
         classification.kind === "portable"
-          ? await openSpectraPackage(new Uint8Array(originalBuffer))
+          ? await (await import("../lenses/spectra-package")).openSpectraPackage(new Uint8Array(originalBuffer))
           : null;
       const blueprintKey: ArtifactTypeKey = portable
         ? portable.manifest.artifactType
         : classification.blueprintKey ?? "document";
-      const fallback = createDefaultArtifactPayload(blueprintKey);
+      const fallback = await newArtifactPayload(blueprintKey);
       // Office lens only for OOXML natives. Text/md share the document
       // blueprint but must keep projectLibraryImportContent. Lens failures
       // must toast and abort — never hollow createArtifact fallback.

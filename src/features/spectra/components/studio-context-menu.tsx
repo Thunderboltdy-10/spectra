@@ -24,7 +24,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { CONTEXT_MENU_ESCAPED, formatBarClicks } from "../editor/format-menu";
+import { CONTEXT_MENU_ESCAPED, formatBarClicks } from "../editor/format-bar-clicks";
 import type { GlyphIcon } from "@/components/icons/glyph-icons";
 import { cleanOfficeHtml } from "../rich-content/clipboard";
 

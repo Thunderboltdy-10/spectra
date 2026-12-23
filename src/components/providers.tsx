@@ -9,6 +9,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { DynamicFavicon } from "@/components/spectra-logo";
 import { GlobalErrorBoundary } from "@/components/global-error-boundary";
 import { useRecoverableClerkAuth } from "./use-recoverable-clerk-auth";
+import { DirectReadsSource } from "./direct-reads-source";
 import { ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { LocalComputeCacheController } from "@/features/spectra/compute/cache/local-compute-cache-controller";
@@ -31,7 +32,7 @@ setKeptQueryClient(convexClient);
 function LiveDataProvider({ children }: { children: React.ReactNode }) {
   const { ownWindow } = useLayoutProfile();
   if (!convexClient) throw new Error("NEXT_PUBLIC_CONVEX_URL is required.");
-  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><AccountStorageBoundary>{ownWindow ? <SchoolLoginSync /> : null}<LibraryIndexOpener /><AiAllowanceNotice />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
+  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><DirectReadsSource url={convexUrl!} /><AccountStorageBoundary>{ownWindow ? <SchoolLoginSync /> : null}<LibraryIndexOpener /><AiAllowanceNotice />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
 }
 
 /** The life field under and over every page, except the landing page, which has its own. */

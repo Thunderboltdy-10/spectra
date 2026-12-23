@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GhostLines } from "@/components/ui/skeleton";
-import { SpectraRichContent } from "../components/spectra-rich-content";
+import { SpectraRichContent } from "../components/conversation-part";
 import { formatRelativeTime } from "../components/spectra-view-model";
 import { getSpectraThreadMessages, type SpectraThread } from "../data/api";
 

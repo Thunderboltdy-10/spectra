@@ -22,7 +22,7 @@ import {
   type WorkbenchInspectorTab,
 } from "../workbench/inspector/inspector-model";
 import { formatRelativeTime } from "./spectra-view-model";
-import { SpectraRichContent } from "./spectra-rich-content";
+import { SpectraRichContent } from "./conversation-part";
 import { LocalAutocompleteTextarea } from "../compute/autocomplete";
 
 type HistoryFilter = "all" | "changes" | "ai" | "access";

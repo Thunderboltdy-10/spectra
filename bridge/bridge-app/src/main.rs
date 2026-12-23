@@ -10,12 +10,14 @@ mod overlay;
 mod page_bridge;
 mod pairing_work;
 mod polling;
+mod watch_pace;
 
 use sha2::Digest;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use pairing_work::PairingWork;
+use watch_pace::{Pacing, TICK};
 use polling::{PollResult, PollScheduler, PollWake, WaitResult};
 use spectra_bridge_core::edition;
 use spectra_bridge_core::folder_rules::KeptAsIsGate;
@@ -33,16 +35,17 @@ use spectra_bridge_core::retry::bridge_mount_repair_delay_ms;
 use spectra_bridge_core::server::{BroughtIn, FilesSelected, LocalBridgeControl, ServerState, serve};
 use spectra_bridge_core::sync::{
     Backoff, ClaimPrecondition, ClaimedFsRequest, ClaimedPayloadUpload, ClaimedWrite, CloudRefused,
+    SignalNow, UploadHeld, WorkClaims,
     DeliveredChange, DeviceHealthReport, DiscoveredRegistration, DiscoveredResource,
     MAX_NATIVE_PAYLOAD_BYTES, QueuedChangeEnvelope, ReplicaMigrationPage, ReportedChange,
-    ClaimedFolderOp, ReportedFolder, WriteCompletion, claim_fs_request, claim_folder_op,
-    claim_pending_payload_upload, claim_write, complete_folder_op, report_folders,
+    ClaimedFolderOp, ReportedFolder, WriteCompletion, complete_folder_op, report_folders,
     complete_fs_request_with_claim, complete_write_with_claim, detach_mount,
     disconnect_self, discover_resources_page, drain_cloud_queue_holding, exchange_pairing, inspect_write_target,
     migrate_cloud_replica_page, refresh_structure_claim, refresh_write_claim, register_mount,
     report_health, report_missing_resources, resume_pairing, set_mount_availability,
-    upload_resource_payload,
+    upload_is_over, upload_resource_payload,
 };
+use spectra_bridge_core::{cloud_gate, uploads};
 use spectra_bridge_core::watcher::{
     MountWatcher, ScanEntry, StabilityTracker, WatcherConfig, file_held_by_office,
     is_held_back_conflict_copy, is_office_lock_file, is_online_only, is_provider_conflict_copy,
@@ -71,6 +74,22 @@ struct MountSyncs {
 
 type ActiveMountSyncs = Arc<MountSyncs>;
 
+impl MountSyncs {
+    /// A pass over this folder runs now.
+    fn running(&self, grant_id: &str) -> bool {
+        self.mounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(grant_id)
+    }
+}
+
+/// Reading and hashing a folder takes as long as it takes: the other work of
+/// this thread moves over meanwhile.
+fn heavy<T>(work: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(work),
+        _ => work(),
+    }
+}
+
 /// A page that timed out or was too big for one transaction is safely
 /// replayable because resource discovery resolves by stable device/resource
 /// identity. Split it in halves, at most twice (100 → 25), so each part can
@@ -81,7 +100,50 @@ async fn discover_resources_page_with_timeout_split(
     mount_id: &str,
     resources: &[DiscoveredResource],
 ) -> anyhow::Result<Vec<DiscoveredRegistration>> {
-    discover_split(deployment, credential, mount_id, resources, 2).await
+    discover_split(deployment, credential, mount_id, resources, 2, &RefusedAlone::default()).await
+}
+
+/// Files refused each by itself in one pass over a folder. One that Spectra
+/// can't take is set aside so the others go on; when it refuses anything it is
+/// given, the pass stops instead of asking file by file.
+#[derive(Default)]
+struct RefusedAlone {
+    in_a_row: std::sync::atomic::AtomicU32,
+    in_all: std::sync::atomic::AtomicU32,
+}
+
+const REFUSED_IN_A_ROW: u32 = 3;
+const REFUSED_IN_A_PASS: u32 = 20;
+const REFUSED_ALONE: &str = "refused-alone";
+
+impl RefusedAlone {
+    fn accepts(&self) {
+        self.in_a_row.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether what was refused may be about one file, and is worth finding.
+    fn may_be_one_file(&self, error: &anyhow::Error) -> bool {
+        use std::sync::atomic::Ordering;
+        error.downcast_ref::<CloudRefused>().is_some_and(|CloudRefused(message)| {
+            !uploads::refused_for_now(message) && !message.contains("MOUNT_") && !message.contains("DISCOVERY_")
+        }) && self.in_a_row.load(Ordering::Relaxed) < REFUSED_IN_A_ROW
+            && self.in_all.load(Ordering::Relaxed) < REFUSED_IN_A_PASS
+    }
+
+    fn set_aside(&self) -> DiscoveredRegistration {
+        use std::sync::atomic::Ordering;
+        self.in_a_row.fetch_add(1, Ordering::Relaxed);
+        self.in_all.fetch_add(1, Ordering::Relaxed);
+        DiscoveredRegistration {
+            work_id: None,
+            replica_id: None,
+            revision: None,
+            payload_hash: None,
+            needs_payload: false,
+            skipped: true,
+            reason: Some(REFUSED_ALONE.into()),
+        }
+    }
 }
 
 fn too_big_for_one_page(error: &anyhow::Error) -> bool {
@@ -95,14 +157,28 @@ fn discover_split<'a>(
     mount_id: &'a str,
     resources: &'a [DiscoveredResource],
     splits_left: u8,
+    refused: &'a RefusedAlone,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Vec<DiscoveredRegistration>>> + Send + 'a>> {
     Box::pin(async move {
         match discover_resources_page(deployment, credential, mount_id, resources).await {
-            Ok(registrations) => Ok(registrations),
+            Ok(registrations) => {
+                refused.accepts();
+                Ok(registrations)
+            }
             Err(error) if resources.len() > 1 && splits_left > 0 && too_big_for_one_page(&error) => {
                 let middle = resources.len() / 2;
-                let mut registrations = discover_split(deployment, credential, mount_id, &resources[..middle], splits_left - 1).await?;
-                registrations.extend(discover_split(deployment, credential, mount_id, &resources[middle..], splits_left - 1).await?);
+                let mut registrations = discover_split(deployment, credential, mount_id, &resources[..middle], splits_left - 1, refused).await?;
+                registrations.extend(discover_split(deployment, credential, mount_id, &resources[middle..], splits_left - 1, refused).await?);
+                Ok(registrations)
+            }
+            Err(error) if refused.may_be_one_file(&error) => {
+                if resources.len() == 1 {
+                    eprintln!("[sync] Spectra can't take one file as it is: {error:#}");
+                    return Ok(vec![refused.set_aside()]);
+                }
+                let middle = resources.len() / 2;
+                let mut registrations = discover_split(deployment, credential, mount_id, &resources[..middle], splits_left, refused).await?;
+                registrations.extend(discover_split(deployment, credential, mount_id, &resources[middle..], splits_left, refused).await?);
                 Ok(registrations)
             }
             Err(error) => Err(error),
@@ -224,6 +300,15 @@ struct SpectraLocalControl {
 }
 
 impl SpectraLocalControl {
+    /// Syncing that starts again starts now; stopping it only needs a look.
+    fn resumed_or_paused(&self, paused: bool) {
+        if paused {
+            self.wake.wake();
+        } else {
+            person_asked(&self.journal, &self.wake);
+        }
+    }
+
     fn office_target(&self, handle: &str) -> Result<OfficeTarget, String> {
         self.office_handles
             .lock()
@@ -422,14 +507,14 @@ impl LocalBridgeControl for SpectraLocalControl {
 
     async fn set_mount_paused(&self, grant_id: &str, paused: bool) -> Result<(), String> {
         set_mount_paused(&self.grants, &self.journal, grant_id, paused)?;
-        self.wake.wake();
+        self.resumed_or_paused(paused);
         refresh_tray(&self.app);
         Ok(())
     }
 
     async fn set_sync_paused(&self, paused: bool) -> Result<(), String> {
         set_sync_paused(&self.journal, paused)?;
-        self.wake.wake();
+        self.resumed_or_paused(paused);
         refresh_tray(&self.app);
         Ok(())
     }
@@ -957,12 +1042,15 @@ fn forget_mount_config(journal: &Journal, grant_id: &str) -> Result<(), String> 
         "mount_waiting:",
         "mount_repair_retry:",
         "mount_quick_recheck:",
+        "mount_pass:",
     ] {
         journal
             .delete_config(&format!("{prefix}{grant_id}"))
             .map_err(|error| error.to_string())?;
     }
-    Ok(())
+    journal
+        .end_pass(grant_id, true)
+        .map_err(|error| error.to_string())
 }
 
 /// Unpairing forgets this computer's key, its folders and the browser
@@ -1388,6 +1476,10 @@ fn desktop_site(app: &tauri::AppHandle) -> Option<desktop::DesktopSite> {
 fn open_spectra(app: &tauri::AppHandle, path: Option<&str>) {
     let Some(runtime) = app.try_state::<BridgeRuntime>() else { return };
     let journal = runtime.journal.clone();
+    // Someone is here: a Spectra that could not be used is tried again now.
+    if let Ok(Some(deployment)) = journal.config("deployment_url") {
+        cloud_gate::reopen(&deployment);
+    }
     match desktop_site(app) {
         Some(site) => desktop::open(app, journal, site, path),
         None => record_runtime_error(
@@ -1739,7 +1831,13 @@ fn set_mount_status(
     synced: usize,
     total: usize,
 ) -> Result<(), String> {
-    journal.set_config(&format!("mount_status:{grant_id}"), &serde_json::json!({ "state": state, "detail": detail, "synced": synced, "total": total }).to_string()).map_err(|error| error.to_string())
+    let key = format!("mount_status:{grant_id}");
+    let status = serde_json::json!({ "state": state, "detail": detail, "synced": synced, "total": total }).to_string();
+    // Asked every moment by the watchers, written only when it is news.
+    if journal.config(&key).ok().flatten().as_deref() == Some(status.as_str()) {
+        return Ok(());
+    }
+    journal.set_config(&key, &status).map_err(|error| error.to_string())
 }
 
 /// Names a file that is behind without taking the folder out of service: the
@@ -1772,10 +1870,31 @@ fn set_mount_file_note(journal: &Journal, grant_id: &str, detail: &str) -> Resul
 struct MountRepairRetry {
     attempts: u32,
     retry_at_ms: u64,
+    /// When the wait was chosen, to notice a clock set back since.
+    #[serde(default)]
+    scheduled_at_ms: u64,
 }
 
+/// Passes in a row that left something undone before the next one waits
+/// longer than a quarter of an hour: about two hours of trying.
+const REPAIRS_CLOSE_TOGETHER: u32 = 12;
+const LONGEST_REPAIR_WAIT_MS: u64 = 6 * 60 * 60 * 1_000;
+
+/// A file that can't be read for days has its whole folder looked through a
+/// few times a day, not every quarter of an hour. The file changing, Spectra
+/// coming back or a person asking starts a pass at once, as before.
+fn mount_repair_delay_ms(attempts: u32, grant_id: &str) -> u64 {
+    let usual = bridge_mount_repair_delay_ms(attempts, grant_id);
+    match attempts.checked_sub(REPAIRS_CLOSE_TOGETHER) {
+        None | Some(0) => usual,
+        Some(more) => usual.saturating_mul(1 << more.min(10)).min(LONGEST_REPAIR_WAIT_MS),
+    }
+}
+
+const MOUNT_REPAIR_RETRY: &str = "mount_repair_retry:";
+
 fn mount_repair_retry_key(grant_id: &str) -> String {
-    format!("mount_repair_retry:{grant_id}")
+    format!("{MOUNT_REPAIR_RETRY}{grant_id}")
 }
 
 fn current_time_ms() -> u64 {
@@ -1834,10 +1953,8 @@ fn recheck_when_waiting_file_frees(journal: &Journal, grant_id: &str, relative: 
         .and_then(|value| serde_json::from_str::<MountRepairRetry>(&value).ok())
         .map(|retry| retry.attempts)
         .unwrap_or_default();
-    let retry = MountRepairRetry {
-        attempts,
-        retry_at_ms: current_time_ms().saturating_add(2_000),
-    };
+    let now = current_time_ms();
+    let retry = MountRepairRetry { attempts, retry_at_ms: now.saturating_add(2_000), scheduled_at_ms: now };
     serde_json::to_string(&retry)
         .ok()
         .is_some_and(|value| journal.set_config(&retry_key, &value).is_ok())
@@ -1883,6 +2000,11 @@ fn mount_repair_retry_due(journal: &Journal, grant_id: &str) -> bool {
             let now = current_time_ms();
             // A due time beyond any repair delay was scheduled before the wall
             // clock was set back; do not wait out the size of the jump.
+            if retry.scheduled_at_ms > 0 {
+                return retry.retry_at_ms <= now
+                    || retry.scheduled_at_ms > now.saturating_add(60_000)
+                    || retry.retry_at_ms > now.saturating_add(LONGEST_REPAIR_WAIT_MS);
+            }
             retry.retry_at_ms <= now
                 || retry.retry_at_ms
                     > now.saturating_add(
@@ -1895,6 +2017,8 @@ fn display_retry_delay(delay_ms: u64) -> String {
     if delay_ms < 60_000 {
         let seconds = delay_ms.saturating_add(999) / 1_000;
         format!("{seconds} seconds")
+    } else if delay_ms > 90 * 60_000 {
+        format!("{} hours", delay_ms.saturating_add(30 * 60_000) / (60 * 60_000))
     } else {
         let minutes = delay_ms.saturating_add(59_999) / 60_000;
         format!("{minutes} minutes")
@@ -1930,11 +2054,9 @@ fn record_mount_repair_retry(journal: &Journal, grant_id: &str) -> Result<u64, S
         .map(|retry| retry.attempts)
         .unwrap_or_default()
         .saturating_add(1);
-    let delay_ms = bridge_mount_repair_delay_ms(attempts, grant_id);
-    let retry = MountRepairRetry {
-        attempts,
-        retry_at_ms: current_time_ms().saturating_add(delay_ms),
-    };
+    let delay_ms = mount_repair_delay_ms(attempts, grant_id);
+    let now = current_time_ms();
+    let retry = MountRepairRetry { attempts, retry_at_ms: now.saturating_add(delay_ms), scheduled_at_ms: now };
     let value = serde_json::to_string(&retry).map_err(|error| error.to_string())?;
     journal
         .set_config(&key, &value)
@@ -2184,35 +2306,11 @@ fn record_identity(resource: &ResourceRecord) -> Option<OsFileIdentity> {
     }
 }
 
-fn adoption_candidates(
-    journal: &Journal,
-    grant_id: &str,
-) -> anyhow::Result<Vec<AdoptionCandidate>> {
-    Ok(journal
-        .resources_for_grant(grant_id)?
-        .iter()
-        .map(adoption_candidate)
-        .collect())
-}
-
-/// Keeps a scan's in-memory candidates in step with the journal, so each
-/// file adopts against every earlier file of the same scan without the scan
-/// reloading the whole mount per file.
-fn remember_candidate(candidates: &mut Vec<AdoptionCandidate>, resource: &ResourceRecord) {
-    let candidate = adoption_candidate(resource);
-    match candidates
-        .iter_mut()
-        .find(|existing| existing.local_resource_id == candidate.local_resource_id)
-    {
-        Some(existing) => *existing = candidate,
-        None => candidates.push(candidate),
-    }
-}
-
+/// The journal is written per file, so each file of a scan adopts against
+/// every earlier one of the same scan.
 fn adopt_resource_record(
     grant: &Grant,
     journal: &Journal,
-    candidates: &[AdoptionCandidate],
     path: &std::path::Path,
     hash: &str,
     os_identity: &OsFileIdentity,
@@ -2220,8 +2318,18 @@ fn adopt_resource_record(
 ) -> anyhow::Result<(ResourceRecord, Option<ResourceRecord>)> {
     let relative_path = relative_key(grant.device_root(), path);
     anyhow::ensure!(!relative_path.is_empty(), "changed path is the mount root");
+    let candidates = journal
+        .adoption_records(
+            &grant.id,
+            Some((os_identity.volume, os_identity.file_index)),
+            &relative_path,
+            hash,
+        )?
+        .iter()
+        .map(adoption_candidate)
+        .collect::<Vec<_>>();
     let adopted_id = adopt(
-        candidates,
+        &candidates,
         Some(os_identity),
         &relative_path,
         hash,
@@ -2265,11 +2373,9 @@ fn enqueue_stable_change(
         snapshot.fingerprint == hash,
         "file changed after its quiescence proof"
     );
-    let candidates = adoption_candidates(journal, &grant.id)?;
     let (resource, previous) = adopt_resource_record(
         grant,
         journal,
-        &candidates,
         path,
         hash,
         &snapshot.os_identity,
@@ -2387,16 +2493,19 @@ fn enqueue_missing_path(
             None,
             "unavailable",
         );
-        let operation = journal.begin_intent(
-            &key,
-            "cloud.report-change",
-            Some(&resource.local_resource_id),
-            resource
-                .content_hash
-                .as_deref()
-                .or(resource.revision.as_deref()),
-            None,
-        )?;
+        let before = resource.content_hash.as_deref().or(resource.revision.as_deref());
+        let mut operation =
+            journal.begin_intent(&key, "cloud.report-change", Some(&resource.local_resource_id), before, None)?;
+        if operation.state == OpState::Verified {
+            // Deleted, put back and deleted again: this one is news too.
+            operation = journal.begin_intent(
+                &format!("{key}:{generation}"),
+                "cloud.report-change",
+                Some(&resource.local_resource_id),
+                before,
+                None,
+            )?;
+        }
         if operation.state != OpState::Verified {
             let envelope = QueuedChangeEnvelope {
                 grant_id: grant.id.clone(),
@@ -2579,6 +2688,12 @@ async fn upload_discovered_resource(
         grant.permits_path(&canonical),
         "payload path escaped its selected folder"
     );
+    // One that waits, or that nobody can take now, isn't read for nothing.
+    if resource.content_hash.as_deref().is_some_and(|hash| uploads::held(hash, resource.size).is_some()) {
+        return Err(UploadHeld.into());
+    }
+    anyhow::ensure!(cloud_can_be_used(deployment), "Spectra can't be reached just now");
+    let _room = room_for(&BULK_ROOM, BULK_STEP, resource.size).await;
     let mut snapshot = stable_file_snapshot(&canonical)?
         .ok_or_else(|| anyhow::anyhow!("file writer is still active"))?;
     let bytes = snapshot.read_bytes()?;
@@ -2592,13 +2707,61 @@ async fn upload_discovered_resource(
         deployment,
         credential,
         replica_id,
-        &bytes,
+        bytes,
         &hash,
         media_type(&resource.native_format),
     )
     .await?;
     Ok(())
 }
+
+/// Files being read and sent at once, over all folders: many small ones or a
+/// few large ones, so an import never fills the computer's memory. The
+/// person's own changes have room of their own and never wait for a bulk import.
+static BULK_ROOM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(BULK_PERMITS as usize);
+const BULK_PERMITS: u32 = 16;
+const BULK_STEP: u64 = 8 * 1024 * 1024;
+static CHANGE_ROOM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(CHANGE_PERMITS as usize);
+const CHANGE_PERMITS: u32 = 8;
+const CHANGE_STEP: u64 = 16 * 1024 * 1024;
+
+/// How much of the room a file of this size takes: the largest leaves some for a small one.
+fn share_of_room(step: u64, size: u64) -> u32 {
+    1 + (size.min(MAX_NATIVE_PAYLOAD_BYTES) / step) as u32
+}
+
+async fn room_for(room: &'static tokio::sync::Semaphore, step: u64, size: u64) -> Option<tokio::sync::SemaphorePermit<'static>> {
+    room.acquire_many(share_of_room(step, size)).await.ok()
+}
+
+/// False while calls to Spectra aren't let through (`cloud_gate`).
+fn cloud_can_be_used(deployment: &str) -> bool {
+    cloud_gate::closed_for(deployment).is_none_or(|wait| wait.is_zero())
+}
+
+/// Keeps a change whose bytes did not go. A cloud that can't be used, or a
+/// file that waits its turn, says nothing against the change itself.
+fn keep_for_later(
+    journal: &Journal,
+    deployment: &str,
+    item: &spectra_bridge_core::journal::QueueItem,
+    hash: &str,
+    size: u64,
+    unavailable: bool,
+) -> anyhow::Result<()> {
+    if unavailable {
+        let wait = cloud_gate::closed_for(deployment).unwrap_or_default();
+        return journal.postpone_queue(item.id, wait.clamp(OUTAGE_RETRY, HELD_RETRY));
+    }
+    if let Some(wait) = uploads::held(hash, size) {
+        return journal.postpone_queue(item.id, wait.min(HELD_RETRY));
+    }
+    journal.retry_queue(item.id, Backoff::delay_for_attempt(item.attempts, &item.op_id))
+}
+
+const OUTAGE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+/// A queued change is never put further ahead than this (`retry_schedule_horizon`).
+const HELD_RETRY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 async fn finish_delivered_change(
     grants: &Arc<GrantRegistry>,
@@ -2685,6 +2848,14 @@ async fn finish_delivered_change(
         tell("error", relative_path, &format!("Couldn't send {relative_path}: {OVERSIZED_FILE_DETAIL}"));
         return journal.fail_queue(&delivery.item, "payload-too-large", OVERSIZED_FILE_DETAIL);
     }
+    let size = delivery.envelope.change.size.unwrap_or_default();
+    let unavailable = !cloud_can_be_used(deployment);
+    if let Some(hash) = post_hash
+        && (unavailable || uploads::held(hash, size).is_some())
+    {
+        return keep_for_later(journal, deployment, &delivery.item, hash, size, unavailable);
+    }
+    let _room = room_for(&CHANGE_ROOM, CHANGE_STEP, size).await;
     let mut snapshot = match stable_file_snapshot(&target) {
         Ok(Some(snapshot)) => snapshot,
         Ok(None) => {
@@ -2725,11 +2896,12 @@ async fn finish_delivered_change(
         .as_deref()
         .unwrap_or("file");
     let _moving = moving(grant_id, &folder, relative_path, Way::ToSpectra);
+    let unreadable = !spectra_bridge_core::sync::bytes_open_as(media_type(format), &bytes);
     match upload_resource_payload(
         deployment,
         credential,
         replica_id,
-        &bytes,
+        bytes,
         &hash,
         media_type(format),
     )
@@ -2747,8 +2919,7 @@ async fn finish_delivered_change(
         }
         // The cloud said no to these exact bytes; asking again gets the same
         // answer. The file stays on disk and its next change is a new upload.
-        Err(error) if error.downcast_ref::<CloudRefused>().is_some() => {
-            let unreadable = !spectra_bridge_core::sync::bytes_open_as(media_type(format), &bytes);
+        Err(error) if upload_is_over(&error) => {
             if unreadable {
                 tell("error", relative_path, &format!("{relative_path} can't be opened any more, so Spectra kept the last version that opens."));
             } else {
@@ -2760,10 +2931,16 @@ async fn finish_delivered_change(
                 "Spectra did not accept this version of the file, so it is no longer being sent. Saving the file again sends the new version.",
             )
         }
-        Err(_) => journal.retry_queue(
-            delivery.item.id,
-            Backoff::delay_for_attempt(delivery.item.attempts, &delivery.item.op_id),
-        ),
+        Err(error) => {
+            // Full storage or the day's room: said once, by the file that asked.
+            if let Some(CloudRefused(message)) = error.downcast_ref()
+                && let Some((code, sentence)) = message.split_once(": ")
+                && (code.contains("UPLOAD_BUDGET") || code.contains("STORAGE_LIMIT_REACHED"))
+            {
+                tell("error", relative_path, &format!("{relative_path} waits on this computer. {sentence}"));
+            }
+            keep_for_later(journal, deployment, &delivery.item, &hash, size, cloud_gate::is_unavailable(&error))
+        }
     }
 }
 
@@ -2916,7 +3093,6 @@ fn scan_local_files(
     let records = journal
         .resources_for_grant(&grant.id)
         .map_err(|error| error.to_string())?;
-    let mut candidates = records.iter().map(adoption_candidate).collect::<Vec<_>>();
     // New PDFs and pictures pass the folder rules; what Spectra already has keeps syncing.
     let mut kept_as_is = (grant.selected_file().is_none())
         .then(|| KeptAsIsGate::new(grant.device_root(), kept_as_is_count(&records)));
@@ -2925,6 +3101,7 @@ fn scan_local_files(
         .filter(|record| record.available)
         .map(|record| (record.path_key.clone(), record))
         .collect::<HashMap<_, _>>();
+    let mut seen = Vec::new();
     for entry in scan.entries {
         if entry.is_directory {
             if local.folders.len() < MAX_REPORTED_FOLDERS {
@@ -2971,9 +3148,9 @@ fn scan_local_files(
         let reused = by_path.get(&path_key).and_then(|record| {
             unchanged_hash(journal, record, &entry).map(|hash| (record.clone(), hash))
         });
+        let as_it_was = reused.is_some();
         let (record, size, content_hash, stat) = match reused {
-            Some((mut record, hash)) => {
-                record.last_seen_generation = generation;
+            Some((record, hash)) => {
                 if record.revision.as_deref() == Some(hash.as_str()) {
                     local.reported.insert(record.local_resource_id.clone());
                 }
@@ -2997,7 +3174,6 @@ fn scan_local_files(
                 let record = match adopt_resource_record(
                     grant,
                     journal,
-                    &candidates,
                     &entry_path,
                     &snapshot.fingerprint,
                     &snapshot.os_identity,
@@ -3014,7 +3190,9 @@ fn scan_local_files(
                 (record, snapshot.size, snapshot.fingerprint.clone(), stat)
             }
         };
-        if journal.upsert_resource(&record).is_err() {
+        if as_it_was {
+            seen.push(record.local_resource_id.clone());
+        } else if journal.upsert_resource(&record).is_err() {
             local.failed.push(entry.relative_path);
             local.complete = false;
             continue;
@@ -3022,7 +3200,6 @@ fn scan_local_files(
         if let Some(stat) = stat {
             let _ = journal.record_verified_stat(&record.local_resource_id, &stat);
         }
-        remember_candidate(&mut candidates, &record);
         local.files.push(DiscoveredResource {
             local_resource_id: record.local_resource_id,
             relative_path: entry.relative_path,
@@ -3031,13 +3208,45 @@ fn scan_local_files(
             native_format,
         });
     }
+    journal.mark_resources_seen(&seen, generation).map_err(|error| error.to_string())?;
     Ok(local)
+}
+
+/// Whether the watcher took a file over since the scan of `generation` read it:
+/// what it is now travels as a change of its own, ahead of the bulk.
+fn taken_over(journal: &Journal, file: &DiscoveredResource, generation: u64) -> Option<ResourceRecord> {
+    journal
+        .resource_by_id(&file.local_resource_id)
+        .ok()
+        .flatten()
+        .filter(|record| record.last_seen_generation > generation)
+}
+
+/// A file changed or went away while Spectra was being told how the scan had
+/// found it, so Spectra may now hold the older of the two. Says it again.
+/// `false` when that could not be queued and needs another pass.
+fn tell_again(grant: &Grant, journal: &Journal, file: &DiscoveredResource, now: ResourceRecord) -> bool {
+    let told = ResourceRecord { content_hash: file.content_hash.clone(), available: true, ..now.clone() };
+    let path = grant.device_root().join(std::path::Path::new(&now.path_key));
+    let queued = || -> anyhow::Result<()> {
+        journal.upsert_resource(&told)?;
+        journal.mark_resource_reported(&told.local_resource_id, told.content_hash.as_deref())?;
+        let generation = journal.next_generation(&grant.id)?;
+        if !now.available {
+            enqueue_missing_path(grant, journal, &path, generation)?;
+        } else if let Some(hash) = now.content_hash.as_deref() {
+            enqueue_stable_change(grant, journal, &path, hash, generation)?;
+        }
+        Ok(())
+    };
+    queued().is_ok()
 }
 
 /// Files of one folder uploaded side by side.
 const UPLOADS_AT_ONCE: usize = 4;
-/// Changed files whose bytes are read and sent side by side.
-const CHANGES_AT_ONCE: usize = 4;
+/// Progress is written to disk this often at most.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+const MAKING_AVAILABLE: &str = "Making files available in Spectra…";
 /// Up to this many files a pass sent are named in the log one by one.
 const SENT_LISTED: usize = 12;
 
@@ -3188,6 +3397,7 @@ fn apply_folder_op(grants: &GrantRegistry, root: &std::path::Path, op: &ClaimedF
 }
 
 async fn drain_folder_ops(
+    claims: &mut WorkClaims<'_>,
     grants: &Arc<GrantRegistry>,
     deployment: &str,
     credential: &str,
@@ -3195,13 +3405,7 @@ async fn drain_folder_ops(
 ) -> anyhow::Result<usize> {
     let mut handled = 0;
     for _ in 0..20 {
-        let op = match claim_folder_op(deployment, credential).await {
-            Ok(Some(op)) => op,
-            Ok(None) => break,
-            // A server from before this has no folder changes to hand out.
-            Err(error) if error.to_string().contains("Could not find") => break,
-            Err(error) => return Err(error),
-        };
+        let Some(op) = claims.folder().await? else { break };
         let grant = grants.device_grants().into_iter().find(|grant| grant.id == op.grant_id);
         let result = match grant {
             _ if paused_grants.contains(&op.grant_id) => FolderOpResult::Waiting("This folder is paused on this computer.".into()),
@@ -3247,7 +3451,7 @@ fn classify_discovery_skip(reason: Option<&str>) -> DiscoverySkip {
             | "artifact-access-revoked",
         ) => DiscoverySkip::Policy,
         Some("office-lock") => DiscoverySkip::Held,
-        Some("resource-metadata-invalid") => DiscoverySkip::Unsyncable,
+        Some("resource-metadata-invalid" | REFUSED_ALONE) => DiscoverySkip::Unsyncable,
         _ => DiscoverySkip::Retry,
     }
 }
@@ -3434,7 +3638,7 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         conflict_copies,
         folders,
         ..
-    } = scan_local_files(grant, journal, generation)?;
+    } = heavy(|| scan_local_files(grant, journal, generation))?;
     let mut pass = MountPass {
         conflict_copies,
         scanned: files.len(),
@@ -3489,11 +3693,36 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         .is_some_and(|at| current_time_ms().saturating_sub(at) < FULL_VERIFY_EVERY_MS);
     let trust_reported = same_mount && verified_recently;
     let total = files.len();
-    let to_report = files
-        .iter()
-        .filter(|file| !trust_reported || !reported.contains(&file.local_resource_id))
-        .cloned()
-        .collect::<Vec<_>>();
+    // A first import or weekly check cut short (the app closed, Spectra away,
+    // one failed step) carries on after what it already sent.
+    let pass_key = format!("mount_pass:{}", grant.id);
+    let unfinished = journal
+        .config(&pass_key)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str::<(String, u64)>(&value).ok())
+        .is_some_and(|(mount, started)| mount == mount_id && current_time_ms().saturating_sub(started) < FULL_VERIFY_EVERY_MS);
+    if !trust_reported && !unfinished {
+        journal.end_pass(&grant.id, true).map_err(|error| error.to_string())?;
+        journal
+            .set_config(&pass_key, &serde_json::json!([mount_id, current_time_ms()]).to_string())
+            .map_err(|error| error.to_string())?;
+    }
+    let in_pass = journal.reported_in_pass(&grant.id).map_err(|error| error.to_string())?;
+    let mut to_report = Vec::new();
+    for file in &files {
+        match in_pass.get(&file.local_resource_id) {
+            // Spectra can't take it as it is, and it is as it was.
+            Some(Some(hash)) if Some(hash.as_str()) == file.content_hash.as_deref() => {
+                pass.unsynced += 1;
+                pass.unsyncable.push(file.relative_path.clone());
+                pass.left_out.push((file.relative_path.clone(), "unsupported"));
+            }
+            Some(None) if reported.contains(&file.local_resource_id) => {}
+            _ if trust_reported && reported.contains(&file.local_resource_id) => {}
+            _ => to_report.push(file.clone()),
+        }
+    }
     let mut processed = total - to_report.len();
     // A pass with nothing to send is only a check, and is never shown as syncing.
     if !to_report.is_empty() && (trust_reported || !same_mount) {
@@ -3501,21 +3730,38 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
             journal,
             &grant.id,
             "syncing",
-            "Making files available in Spectra…",
+            MAKING_AVAILABLE,
             processed,
             total,
         )?;
     }
     let mut sent = Vec::new();
+    let refused_alone = RefusedAlone::default();
+    let mut progress_shown = std::time::Instant::now();
     for page in to_report.chunks(100) {
-        let registrations =
-            discover_resources_page_with_timeout_split(&deployment, &credential, &mount_id, page)
-                .await
-                .map_err(|error| error.to_string())?;
+        // What changed since it was read goes as a change of its own.
+        let still = page.iter().filter(|file| taken_over(journal, file, generation).is_none()).cloned().collect::<Vec<_>>();
+        processed += page.len() - still.len();
+        if still.is_empty() {
+            continue;
+        }
+        let page = still.as_slice();
+        let registrations = discover_split(&deployment, &credential, &mount_id, page, 2, &refused_alone)
+            .await
+            .map_err(|error| if cloud_gate::is_unavailable(&error) { CLOUD_AWAY_DETAIL.into() } else { error.to_string() })?;
         let mut uploads = Vec::new();
+        let mut there = Vec::new();
         for (resource, registration) in page.iter().zip(registrations.iter()) {
             let name = || resource.relative_path.clone();
-            if registration.skipped {
+            if let Some(now) = taken_over(journal, resource, generation) {
+                if !tell_again(grant, journal, resource, now) {
+                    pass.unsynced += 1;
+                    pass.failed.push(name());
+                }
+            } else if registration.skipped {
+                if registration.reason.as_deref() == Some(REFUSED_ALONE) {
+                    let _ = journal.note_refused_in_pass(&grant.id, &resource.local_resource_id, resource.content_hash.as_deref());
+                }
                 if let Some(reason) = left_out_reason(registration.reason.as_deref()) {
                     pass.left_out.push((name(), reason));
                 }
@@ -3542,16 +3788,19 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
                 // of re-reading it on every repair scan.
                 pass.oversized += 1;
                 pass.left_out.push((name(), "too-large"));
-                let _ = journal.mark_resource_reported(
-                    &resource.local_resource_id,
-                    resource.content_hash.as_deref(),
-                );
-            } else {
+                there.push((resource.local_resource_id.as_str(), resource.content_hash.as_deref()));
+            } else if registration.needs_payload && travels_to_spectra(&resource.native_format) {
                 uploads.push((resource, registration));
                 continue;
+            } else {
+                // Spectra has these bytes already.
+                there.push((resource.local_resource_id.as_str(), resource.content_hash.as_deref()));
             }
             processed += 1;
         }
+        journal
+            .mark_resources_reported(&grant.id, &there, !trust_reported)
+            .map_err(|error| error.to_string())?;
         // A few at once: one slow or large file never holds the others back.
         let mut waiting = uploads.into_iter();
         let mut uploading = futures_util::stream::FuturesUnordered::new();
@@ -3564,6 +3813,10 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
             }
             processed += 1;
             let name = || resource.relative_path.clone();
+            if outcome.is_err() && !cloud_can_be_used(&deployment) {
+                // The rest would fail too. The next pass carries on from here.
+                return Err(CLOUD_AWAY_DETAIL.into());
+            }
             if outcome.is_err() {
                 // One file's upload must not hold the folder back: it retries
                 // on its own schedule, and only a file that cannot be queued
@@ -3581,22 +3834,23 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
                     pass.failed.push(name());
                 }
             } else {
-                let _ = journal.mark_resource_reported(
-                    &resource.local_resource_id,
-                    resource.content_hash.as_deref(),
+                let _ = journal.mark_resources_reported(
+                    &grant.id,
+                    &[(resource.local_resource_id.as_str(), resource.content_hash.as_deref())],
+                    !trust_reported,
                 );
                 if carried {
                     sent.push(name());
                 }
             }
-            set_mount_status(
-                journal,
-                &grant.id,
-                "syncing",
-                "Making files available in Spectra…",
-                processed,
-                total,
-            )?;
+            if progress_shown.elapsed() >= PROGRESS_EVERY {
+                progress_shown = std::time::Instant::now();
+                set_mount_status(journal, &grant.id, "syncing", MAKING_AVAILABLE, processed, total)?;
+            }
+        }
+        if !to_report.is_empty() && progress_shown.elapsed() >= PROGRESS_EVERY && total > page.len() {
+            progress_shown = std::time::Instant::now();
+            set_mount_status(journal, &grant.id, "syncing", MAKING_AVAILABLE, processed, total)?;
         }
     }
     if sent.len() <= SENT_LISTED {
@@ -3633,6 +3887,8 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
     // them. Files it couldn't read were never marked reported and still go.
     if !trust_reported {
         let _ = journal.set_config(&verified_key, &current_time_ms().to_string());
+        let _ = journal.end_pass(&grant.id, false);
+        let _ = journal.delete_config(&pass_key);
     }
     let repair_delay_ms = if pass.needs_repair() {
         Some(record_mount_repair_retry(journal, &grant.id)?)
@@ -3668,7 +3924,7 @@ fn left_out_reason(reason: Option<&str>) -> Option<&'static str> {
         "filtered" => Some("excluded"),
         "ignored-by-user" => Some("ignored"),
         "explicit-only" => Some("waiting"),
-        "resource-metadata-invalid" => Some("unsupported"),
+        "resource-metadata-invalid" | REFUSED_ALONE => Some("unsupported"),
         _ => None,
     }
 }
@@ -3742,15 +3998,24 @@ fn read_left_out(journal: &Journal, grant_id: &str) -> Vec<NotIncludedFile> {
 
 const OVERSIZED_FILE_DETAIL: &str = "Files over 100 MB stay on this computer only; compress their pictures and videos to sync them.";
 
+/// One client for every download, so a run of them shares its connection.
+fn download_client() -> reqwest::Result<reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(3))
+        .build()?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
 /// Downloads a queued native package. The headers must arrive within the
 /// ordinary request budget; the body then gets a budget sized to the package,
 /// so a large deck on a slow school network finishes instead of timing out
 /// and being re-downloaded forever.
 async fn download_write_payload(url: &str) -> Result<Vec<u8>, (&'static str, String)> {
-    let client = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(3))
-        .build()
-        .map_err(|error| ("request", error.to_string()))?;
+    let client = download_client().map_err(|error| ("request", error.to_string()))?;
     let response = tokio::time::timeout(
         spectra_bridge_core::retry::bridge_payload_timeout(),
         client.get(url).send(),
@@ -3886,8 +4151,11 @@ async fn process_write_request(
             return Ok(false);
         }
     };
-    record_write_progress(journal, "downloading-payload", Some(&request), None);
-    let payload = match download_write_payload(&request.payload_url).await {
+    // The file already holds exactly this (an acknowledgement was lost, or the
+    // same content was saved here): nothing to bring down, only to confirm.
+    let already_here = actual_revision == request.content_hash;
+    record_write_progress(journal, if already_here { "already-here" } else { "downloading-payload" }, Some(&request), None);
+    let payload = match if already_here { Ok(Vec::new()) } else { download_write_payload(&request.payload_url).await } {
         Ok(bytes) => {
             record_write_progress(journal, "payload-downloaded", Some(&request), None);
             bytes
@@ -3913,7 +4181,7 @@ async fn process_write_request(
         }
     };
     let payload_hash = hex::encode(sha2::Sha256::digest(&payload));
-    if payload_hash != request.content_hash {
+    if !already_here && payload_hash != request.content_hash {
         record_write_progress(journal, "payload-hash-mismatch", Some(&request), None);
         complete_claimed_write(
             deployment,
@@ -3950,7 +4218,7 @@ async fn process_write_request(
         Ok(write_result) => {
             record_write_progress(journal, "safe-writer-verified", Some(&request), None);
             log_sync_in(journal, Some(&request.grant_id), Some(&request.relative_path), &grant_label(grants, &request.grant_id), "fromSpectra", &format!("Saved Spectra's changes to {}", request.relative_path));
-            complete_claimed_write(
+            let completion = complete_claimed_write(
                 deployment,
                 credential,
                 journal,
@@ -3960,6 +4228,11 @@ async fn process_write_request(
                 None,
             )
             .await?;
+            if completion.is_some_and(|completion| !completion.ignored && completion.state == "verified")
+                && let Err(error) = remember_written(grants, journal, &request)
+            {
+                eprintln!("[write] {} is told to Spectra once more: {error:#}", request.relative_path);
+            }
             Ok(true)
         }
         Err(FsError::FileLocked) => {
@@ -3994,6 +4267,12 @@ async fn process_write_request(
             .await?;
             Ok(true)
         }
+        // It changed in the moment since it was looked at: looked at again on the next try.
+        Err(error) if already_here => {
+            record_write_progress(journal, "source-changed", Some(&request), None);
+            complete_claimed_write(deployment, credential, journal, &request, "waiting", None, Some(("file-read-failed", &error.to_string()))).await?;
+            Ok(false)
+        }
         Err(error) => {
             record_write_progress(journal, "safe-writer-failed", Some(&request), None);
             log_sync_in(journal, Some(&request.grant_id), Some(&request.relative_path), &grant_label(grants, &request.grant_id), "error", &format!("Couldn't save {}: {error}", request.relative_path));
@@ -4012,7 +4291,39 @@ async fn process_write_request(
     }
 }
 
+/// Spectra has just been told that this file holds what it sent. Noted here
+/// too, so the watcher seeing the file change has nothing to send back. A file
+/// this computer didn't know yet is still told, which ties it to its work.
+fn remember_written(grants: &GrantRegistry, journal: &Journal, request: &ClaimedWrite) -> anyhow::Result<()> {
+    let Some(known) = journal.resource_by_id(&request.local_resource_id)?.filter(|known| known.available) else {
+        return Ok(());
+    };
+    let path = resolve_write_target(
+        grants,
+        journal,
+        &request.grant_id,
+        &request.local_resource_id,
+        std::path::Path::new(&request.relative_path),
+    )?;
+    // Saved again here in the meantime: that is a change of its own.
+    let Some(snapshot) = stable_file_snapshot(&path)?.filter(|snapshot| snapshot.fingerprint == request.content_hash) else {
+        return Ok(());
+    };
+    journal.upsert_resource(&ResourceRecord {
+        volume: Some(snapshot.os_identity.volume),
+        file_index: Some(snapshot.os_identity.file_index),
+        content_hash: Some(request.content_hash.clone()),
+        ..known
+    })?;
+    journal.mark_resource_reported(&request.local_resource_id, Some(&request.content_hash))?;
+    if let Some(stat) = snapshot.verified_stat() {
+        journal.record_verified_stat(&request.local_resource_id, &stat)?;
+    }
+    Ok(())
+}
+
 async fn drain_pending_payload_uploads(
+    claims: &mut WorkClaims<'_>,
     grants: &Arc<GrantRegistry>,
     journal: &Arc<Journal>,
     deployment: &str,
@@ -4026,7 +4337,7 @@ async fn drain_pending_payload_uploads(
         if notebook_pages >= 3 {
             break;
         }
-        let page = claim_pending_payload_upload(deployment, credential).await?;
+        let page = claims.payload().await?;
         let Some(request) = page.request else {
             if page.has_more {
                 continue;
@@ -4093,22 +4404,36 @@ async fn finish_pending_payload_upload(
     if !travels_to_spectra(&request.native_format) || snapshot.size > MAX_NATIVE_PAYLOAD_BYTES {
         return Ok(false);
     }
-    let bytes = snapshot.read_bytes()?;
+    if uploads::held(&snapshot.fingerprint, snapshot.size).is_some() {
+        return Ok(false);
+    }
+    let _room = room_for(&BULK_ROOM, BULK_STEP, snapshot.size).await;
+    let Ok(bytes) = snapshot.read_bytes() else { return Ok(false) };
     let hash = hex::encode(sha2::Sha256::digest(&bytes));
     drop(snapshot);
-    upload_resource_payload(
+    match upload_resource_payload(
         deployment,
         credential,
         &request.replica_id,
-        &bytes,
+        bytes,
         &hash,
         media_type(&request.native_format),
     )
-    .await?;
-    Ok(true)
+    .await
+    {
+        Ok(_) => Ok(true),
+        // The way to Spectra failed: the ones after it would too.
+        Err(error) if cloud_gate::is_unavailable(&error) || should_repair_pairing(&error.to_string()) => Err(error),
+        // Spectra asks for this one again later.
+        Err(error) => {
+            eprintln!("[sync] a file Spectra asked for was not taken: {error:#}");
+            Ok(false)
+        }
+    }
 }
 
 async fn drain_write_requests(
+    claims: &mut WorkClaims<'_>,
     grants: &Arc<GrantRegistry>,
     journal: &Arc<Journal>,
     deployment: &str,
@@ -4118,7 +4443,7 @@ async fn drain_write_requests(
     let mut by_replica = BTreeMap::<String, Vec<ClaimedWrite>>::new();
     // Bound simultaneous payload memory and time spent prefetching leases.
     for _ in 0..4 {
-        let request = match claim_write(deployment, credential).await {
+        let request = match claims.write().await {
             Ok(Some(request)) => request,
             Ok(None) => break,
             Err(error) => {
@@ -4219,6 +4544,7 @@ fn collision_path(root: &std::path::Path, requested: &std::path::Path) -> std::p
 }
 
 async fn drain_structure_requests(
+    claims: &mut WorkClaims<'_>,
     grants: &Arc<GrantRegistry>,
     journal: &Arc<Journal>,
     deployment: &str,
@@ -4227,7 +4553,7 @@ async fn drain_structure_requests(
 ) -> anyhow::Result<usize> {
     let mut handled = 0;
     for _ in 0..20 {
-        let Some(request) = claim_fs_request(deployment, credential).await? else {
+        let Some(request) = claims.structure().await? else {
             break;
         };
         if paused_grants.contains(&request.grant_id) {
@@ -4382,7 +4708,7 @@ async fn complete_claimed_write(
     outcome: &str,
     actual_revision: Option<&str>,
     error: Option<(&str, &str)>,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Option<spectra_bridge_core::sync::WriteCompletion>> {
     record_write_progress(journal, "ack-enqueue", Some(request), Some(outcome));
     journal.enqueue_native_ack(
         &request.request_id,
@@ -4401,7 +4727,7 @@ async fn complete_claimed_write(
     });
     let Some(ack) = ack else {
         record_write_progress(journal, "ack-not-due", Some(request), None);
-        return Ok(false);
+        return Ok(None);
     };
     let readback = (ack.outcome == "verified")
         .then(|| onenote_sync::readback_for(journal, &ack.request_id))
@@ -4438,7 +4764,7 @@ async fn complete_claimed_write(
             );
             journal.acknowledge_native_ack(ack.id)?;
             onenote_sync::acknowledged(journal, &ack.request_id, &completion);
-            Ok(true)
+            Ok(Some(completion))
         }
         Err(error) => {
             record_write_progress(
@@ -4456,11 +4782,13 @@ async fn complete_claimed_write(
                 .retry_native_ack(ack.id, Backoff::delay_for_attempt(ack.attempts, &retry_key))?;
             // The file operation has already reached its local durable state;
             // only the cloud acknowledgement remains to be retried.
-            let _ = error;
-            Ok(false)
+            Ok(None)
         }
     }
 }
+
+/// Times an answer about finished work may be refused: about four hours.
+const REFUSED_ACKS: u32 = 20;
 
 async fn drain_native_ack_queue(
     journal: &Journal,
@@ -4477,6 +4805,14 @@ async fn drain_native_ack_queue(
                     onenote_sync::acknowledged(journal, &ack.request_id, &completion);
                 }
                 handled += 1;
+            }
+            // None of the others would arrive either; they go once Spectra answers.
+            Err(error) if cloud_gate::is_unavailable(&error) => return Err(error),
+            // Refused for hours: Spectra has settled that request some other way,
+            // or hands it out again and is answered afresh.
+            Err(error) if ack.attempts >= REFUSED_ACKS && error.is::<CloudRefused>() => {
+                eprintln!("[sync] an answer Spectra keeps refusing is no longer sent: {error:#}");
+                journal.acknowledge_native_ack(ack.id)?;
             }
             Err(_) => {
                 let retry_key = ack.id.to_string();
@@ -4571,6 +4907,99 @@ async fn complete_claimed_structure(
     Ok(())
 }
 
+/// The watcher's step while nothing is pending. A change is heard at once.
+const IDLE_STEP: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long after the last change a folder counts as in use.
+const IN_USE_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+const HOLD_LOOK: std::time::Duration = std::time::Duration::from_secs(2);
+const HOLD_LOOK_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Files last seen open in Office: the ones closed since are free again.
+fn release_closed_files(grant: &Grant, journal: &Journal) -> bool {
+    let prefix = lock_hold_key(&grant.id, "");
+    let mut queued = false;
+    for (key, _) in journal.config_prefix(&prefix).unwrap_or_default() {
+        let Some(resource) = key.strip_prefix(&prefix).and_then(|id| journal.resource_by_id(id).ok().flatten()) else {
+            continue;
+        };
+        let path = grant.device_root().join(std::path::Path::new(&resource.path_key));
+        if resource.available && !file_held_by_office(&path) {
+            queued |= enqueue_unlocked_path(grant, journal, &path).is_ok_and(|queued| queued > 0);
+        }
+    }
+    queued
+}
+
+/// What Spectra was told about a folder being there. A drive or network share
+/// that comes and goes is told about less often, and only once it stays.
+struct Availability {
+    told_away: bool,
+    away_since: Option<std::time::Instant>,
+    /// Times it went away in the last hour or so.
+    times_away: u32,
+    last_away: Option<std::time::Instant>,
+    failures: u32,
+    next_try: Option<std::time::Instant>,
+}
+
+impl Availability {
+    fn key(grant_id: &str) -> String {
+        format!("mount_availability:{grant_id}")
+    }
+
+    fn new(journal: &Journal, grant_id: &str) -> Self {
+        Self {
+            told_away: journal.config(&Self::key(grant_id)).ok().flatten().as_deref() == Some("unavailable"),
+            away_since: None,
+            times_away: 0,
+            last_away: None,
+            failures: 0,
+            next_try: None,
+        }
+    }
+
+    /// A folder that keeps coming and going is given longer to settle: 0 s for
+    /// the first times, then from half a minute up to a quarter of an hour.
+    fn settle_first(&self) -> std::time::Duration {
+        match self.times_away.checked_sub(3) {
+            None | Some(0) => std::time::Duration::ZERO,
+            Some(more) => std::time::Duration::from_secs(30 * (1 << (more - 1).min(5))).min(HELD_RETRY),
+        }
+    }
+
+    /// `Some` when Spectra should be told now that the folder is there or not.
+    fn news_now(&mut self, available: bool, now: std::time::Instant) -> Option<bool> {
+        if available {
+            self.away_since = None;
+        } else if self.away_since.is_none() {
+            if self.last_away.is_some_and(|at| now.saturating_duration_since(at) > std::time::Duration::from_secs(3_600)) {
+                self.times_away = 0;
+            }
+            self.away_since = Some(now);
+            self.last_away = Some(now);
+            self.times_away = self.times_away.saturating_add(1);
+        }
+        let news = self.told_away == available;
+        let settled = self.away_since.is_none_or(|at| now.saturating_duration_since(at) >= self.settle_first());
+        (news && settled && self.next_try.is_none_or(|at| at <= now)).then_some(available)
+    }
+
+    fn told(&mut self, journal: &Journal, grant_id: &str, there: bool, heard: bool, now: std::time::Instant) {
+        if !heard {
+            self.failures = self.failures.saturating_add(1);
+            let wait = bridge_mount_repair_delay_ms(self.failures, grant_id);
+            self.next_try = Some(now + std::time::Duration::from_millis(wait));
+            return;
+        }
+        (self.failures, self.next_try, self.told_away) = (0, None, !there);
+        let _ = if there {
+            journal.delete_config(&Self::key(grant_id))
+        } else {
+            journal.set_config(&Self::key(grant_id), "unavailable")
+        };
+    }
+}
+
 fn spawn_grant_watcher(
     grant: Grant,
     grants: Arc<GrantRegistry>,
@@ -4592,17 +5021,39 @@ fn spawn_grant_watcher(
         // Starting with `Some` would leave a new mount at the initial
         // `scanning` status forever because no filesystem event is guaranteed
         // after selection.
-        let mut watcher = None;
+        let mut watcher: Option<MountWatcher> = None;
         let mut stability = StabilityTracker::new(config.stability_window);
+        let mut pacing = Pacing::default();
         let mut pending_files = HashSet::<std::path::PathBuf>::new();
         let mut pending_missing = HashMap::<std::path::PathBuf, std::time::Instant>::new();
         let mut last_reconciliation = std::time::Instant::now();
         let mut last_hold_scan = std::time::Instant::now();
         let mut hold_scan_cursor: Option<String> = None;
+        let mut last_heard = std::time::Instant::now();
         let mut watcher_start_attempts = 0u32;
         let mut next_watcher_start = std::time::Instant::now();
+        let mut availability = Availability::new(&journal, &grant.id);
+        // A pass over the whole folder can take hours the first time. It runs
+        // beside this loop, so what the person saves meanwhile goes first.
+        let mut pass: Option<tauri::async_runtime::JoinHandle<()>> = None;
+        let mut pass_due: Option<std::time::Instant> = None;
+        let mut step = TICK;
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            match watcher.as_ref().map(MountWatcher::heard) {
+                Some(heard) => {
+                    tokio::select! {
+                        // One save is several events, a copied folder thousands,
+                        // and some programs never stop writing.
+                        () = heard.notified() => {
+                            let first = pending_files.is_empty() && last_heard.elapsed() > IDLE_STEP;
+                            tokio::time::sleep(if first { TICK / 3 } else { TICK }).await;
+                        }
+                        () = tokio::time::sleep(step) => {}
+                    }
+                }
+                None => tokio::time::sleep(step).await,
+            }
+            step = IDLE_STEP;
             if wake.is_shutdown() {
                 break;
             }
@@ -4613,21 +5064,20 @@ fn spawn_grant_watcher(
             {
                 break;
             }
-            if !grant.is_available() {
+            let now = std::time::Instant::now();
+            let available = grant.is_available();
+            if let Some(there) = availability.news_now(available, now) {
+                let told = match (deployment_url(&journal), grant_device_id(&journal, &grant)) {
+                    (Ok(url), Ok(device_id)) if cloud_can_be_used(&url) => match HostPlatform.read_credential(&device_id) {
+                        Ok(Some(credential)) => set_mount_availability(&url, &credential, &grant.id, there).await.is_ok(),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                availability.told(&journal, &grant.id, there, told, now);
+            }
+            if !available {
                 watcher = None;
-                let marker_key = format!("mount_availability:{}", grant.id);
-                let already_reported =
-                    journal.config(&marker_key).ok().flatten().as_deref() == Some("unavailable");
-                if !already_reported
-                    && let (Ok(url), Ok(device_id)) =
-                        (deployment_url(&journal), grant_device_id(&journal, &grant))
-                        && let Ok(Some(credential)) = HostPlatform.read_credential(&device_id)
-                            && set_mount_availability(&url, &credential, &grant.id, false)
-                                .await
-                                .is_ok()
-                            {
-                                let _ = journal.set_config(&marker_key, "unavailable");
-                            }
                 let _ = set_mount_status(
                     &journal,
                     &grant.id,
@@ -4638,7 +5088,7 @@ fn spawn_grant_watcher(
                 );
                 continue;
             }
-            if watcher.is_none() && std::time::Instant::now() >= next_watcher_start {
+            if watcher.is_none() && now >= next_watcher_start {
                 watcher = MountWatcher::start_selection(
                     grant.device_root(),
                     grant.selected_file(),
@@ -4651,8 +5101,7 @@ fn spawn_grant_watcher(
                         watcher_start_attempts,
                         &format!("watcher:{}", grant.id),
                     );
-                    next_watcher_start =
-                        std::time::Instant::now() + std::time::Duration::from_millis(delay_ms);
+                    next_watcher_start = now + std::time::Duration::from_millis(delay_ms);
                     let _ = set_mount_status(
                         &journal,
                         &grant.id,
@@ -4666,45 +5115,39 @@ fn spawn_grant_watcher(
                     );
                 } else {
                     watcher_start_attempts = 0;
-                    next_watcher_start = std::time::Instant::now();
+                    next_watcher_start = now;
                     // Back first: each file stands where it stood, then the
                     // pass reports what changed while the drive was away.
-                    let marker_key = format!("mount_availability:{}", grant.id);
-                    let was_unavailable = journal.config(&marker_key).ok().flatten().as_deref()
-                        == Some("unavailable");
-                    if was_unavailable
-                        && let (Ok(url), Ok(device_id)) =
-                            (deployment_url(&journal), grant_device_id(&journal, &grant))
-                            && let Ok(Some(credential)) = HostPlatform.read_credential(&device_id)
-                                && set_mount_availability(&url, &credential, &grant.id, true)
-                                    .await
-                                    .is_ok()
-                                {
-                                    let _ = journal.delete_config(&marker_key);
-                                }
-                    let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
-                    // A file the pass could not send waits in the queue now.
-                    wake.wake();
+                    pass_due = Some(now + availability.settle_first());
                     stability = StabilityTracker::new(config.stability_window);
                     pending_files.clear();
                     pending_missing.clear();
-                    last_reconciliation = std::time::Instant::now();
                 }
             }
+            let pass_running = pass.as_ref().is_some_and(|pass| !pass.inner().is_finished())
+                || active_mount_syncs.running(&grant.id);
+            if !pass_running
+                && (pass_due.is_some_and(|at| at <= now)
+                    || last_reconciliation.elapsed() >= config.reconciliation_interval
+                    || (pass_due.is_none() && !folder_paused(&journal, &grant.id) && mount_repair_retry_due(&journal, &grant.id)))
+            {
+                pass_due = None;
+                last_reconciliation = now;
+                let (grant, journal, active_mount_syncs, wake) = (grant.clone(), journal.clone(), active_mount_syncs.clone(), wake.clone());
+                pass = Some(tauri::async_runtime::spawn(async move {
+                    let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
+                    // A file the pass could not send waits in the queue now.
+                    wake.wake();
+                }));
+            }
+            // While a pass runs, the folder's status is the pass's to tell.
+            let note = |detail: &str| {
+                if !active_mount_syncs.running(&grant.id) {
+                    let _ = set_mount_file_note(&journal, &grant.id, detail);
+                }
+            };
             if watcher.is_none() {
-                if mount_repair_retry_due(&journal, &grant.id) {
-                    let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
-                    last_reconciliation = std::time::Instant::now();
-                }
-                if last_reconciliation.elapsed() >= config.reconciliation_interval {
-                    let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
-                    last_reconciliation = std::time::Instant::now();
-                }
                 continue;
-            }
-            if mount_repair_retry_due(&journal, &grant.id) {
-                let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
-                last_reconciliation = std::time::Instant::now();
             }
             let batch = watcher
                 .as_ref()
@@ -4712,10 +5155,14 @@ fn spawn_grant_watcher(
                 .unwrap_or_default();
             let mut local_work_queued = false;
             let observed_at = std::time::Instant::now();
+            if batch != Default::default() {
+                last_heard = observed_at;
+            }
             // `classify_changed_paths` already maps Office owner files to the
             // documents they lock, so neither list contains a `~$` path.
             for path in batch.existing_files {
                 stability.mark_changed(&path);
+                pacing.changed(&path, observed_at);
                 pending_missing.remove(&path);
                 pending_files.insert(path);
             }
@@ -4724,23 +5171,27 @@ fn spawn_grant_watcher(
                 pending_missing.entry(path).or_insert(observed_at);
             }
             if let Some(failure) = batch.failures.first() {
-                let _ = set_mount_file_note(
-                    &journal,
-                    &grant.id,
-                    &format!(
-                        "{} could not be read yet; other files continue syncing.",
-                        name_files(std::slice::from_ref(&failure.relative_path)),
-                    ),
-                );
+                note(&format!(
+                    "{} could not be read yet; other files continue syncing.",
+                    name_files(std::slice::from_ref(&failure.relative_path)),
+                ));
+            }
+            // Spectra must know the folder before it can be told about a file.
+            if pass_running && journal.config(&format!("cloud_mount:{}", grant.id)).is_ok_and(|mount| mount.is_none()) {
+                continue;
             }
 
             let mut generation = None;
             let mut failed_paths: Vec<std::path::PathBuf> = Vec::new();
             let mut kept_as_is: Option<KeptAsIsGate> = None;
             for path in pending_files.clone() {
+                if !pacing.ready(&path, observed_at) {
+                    continue;
+                }
                 let format = native_format(&path);
                 if !travels_to_spectra(&format) {
                     pending_files.remove(&path);
+                    pacing.settled(&path);
                     continue;
                 }
                 // A new PDF or picture passes the folder rules (folder_rules.rs).
@@ -4786,14 +5237,10 @@ fn spawn_grant_watcher(
                         .is_ok_and(|record| record.is_none())
                 {
                     pending_files.remove(&path);
-                    let _ = set_mount_file_note(
-                        &journal,
-                        &grant.id,
-                        &format!(
-                            "{} looks like a copy your cloud drive made when two edits met, so Spectra left it out. Rename it to add it.",
-                            name_files(&[relative_key(grant.device_root(), &path)]),
-                        ),
-                    );
+                    note(&format!(
+                        "{} looks like a copy your cloud drive made when two edits met, so Spectra left it out. Rename it to add it.",
+                        name_files(&[relative_key(grant.device_root(), &path)]),
+                    ));
                     continue;
                 }
                 if is_online_only(&path) {
@@ -4809,15 +5256,12 @@ fn spawn_grant_watcher(
                         .unwrap_or(false)
                     {
                         local_work_queued = true;
-                        let _ = set_mount_file_note(
-                            &journal,
-                            &grant.id,
-                            &format!(
-                                "{} is open in Office. Spectra will sync it after Office finishes saving.",
-                                name_files(&[relative_key(grant.device_root(), &path)]),
-                            ),
-                        );
+                        note(&format!(
+                            "{} is open in Office. Spectra will sync it after Office finishes saving.",
+                            name_files(&[relative_key(grant.device_root(), &path)]),
+                        ));
                     }
+                    pacing.held(&path, observed_at);
                     continue;
                 }
                 if recheck_when_waiting_file_frees(
@@ -4833,7 +5277,7 @@ fn spawn_grant_watcher(
                 {
                     local_work_queued = true;
                 }
-                match stability.observe(&path, observed_at) {
+                match heavy(|| stability.observe(&path, observed_at)) {
                     Ok(Some(hash)) => {
                         let current_generation = match generation {
                             Some(value) => value,
@@ -4848,16 +5292,22 @@ fn spawn_grant_watcher(
                                 }
                             },
                         };
-                        match enqueue_stable_change(
+                        match heavy(|| enqueue_stable_change(
                             &grant,
                             &journal,
                             &path,
                             &hash,
                             current_generation,
-                        ) {
+                        )) {
                             Ok(changed) => {
                                 local_work_queued |= changed;
                                 pending_files.remove(&path);
+                                if changed {
+                                    let size = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
+                                    pacing.sent(&path, size, observed_at);
+                                } else {
+                                    pacing.settled(&path);
+                                }
                             }
                             Err(_) => failed_paths.push(path.clone()),
                         }
@@ -4902,25 +5352,28 @@ fn spawn_grant_watcher(
                 }
             }
             if !failed_paths.is_empty() {
-                // The file stays pending and is retried on the next tick; the
-                // folder itself is not stuck, so it stays active.
+                // The file stays pending and is tried again, less often each
+                // time; the folder itself is not stuck, so it stays active.
+                for path in &failed_paths {
+                    pacing.failed(path, observed_at);
+                }
                 let names = failed_paths
                     .iter()
                     .map(|path| relative_key(grant.device_root(), path))
                     .collect::<Vec<_>>();
-                let _ = set_mount_file_note(
-                    &journal,
-                    &grant.id,
-                    &format!(
-                        "{} could not be synced yet; Spectra keeps retrying and other files continue.",
-                        name_files(&names),
-                    ),
-                );
+                note(&format!(
+                    "{} could not be synced yet; Spectra keeps retrying and other files continue.",
+                    name_files(&names),
+                ));
             } else if generation.is_some() {
-                let _ = set_mount_file_note(&journal, &grant.id, "Changes queued safely");
+                note("Changes queued safely");
             }
-            if last_hold_scan.elapsed() >= std::time::Duration::from_secs(2) {
+            // Opening a document in Office is heard, so the folder is only gone
+            // through file by file while something happens in it, and now and then.
+            let in_use = last_heard.elapsed() < IN_USE_FOR;
+            if last_hold_scan.elapsed() >= if in_use { HOLD_LOOK } else { HOLD_LOOK_IDLE } {
                 last_hold_scan = std::time::Instant::now();
+                local_work_queued |= heavy(|| release_closed_files(&grant, &journal));
                 if let Ok(resources) =
                     journal.resource_probe_page(&grant.id, hold_scan_cursor.as_deref(), 100)
                 {
@@ -4954,9 +5407,11 @@ fn spawn_grant_watcher(
                     }
                 }
             }
-            if last_reconciliation.elapsed() >= config.reconciliation_interval {
-                let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
-                last_reconciliation = std::time::Instant::now();
+            pacing.forget_calm(observed_at);
+            if !pending_missing.is_empty() {
+                step = TICK;
+            } else if let Some(wait) = pacing.next_look(&pending_files, observed_at) {
+                step = wait.min(IDLE_STEP);
             }
             if local_work_queued {
                 // The journal is the idempotent side-effect boundary. This is
@@ -5015,6 +5470,32 @@ fn settle_interrupted_passes(journal: &Journal) {
     }
 }
 
+const CLOUD_AWAY_DETAIL: &str = "Spectra can't be reached just now. Your files are safe here and sync once it can.";
+
+/// The pass goes on once Spectra can be used, which makes it due at once. That
+/// is nothing wrong with the folder, so it doesn't count as a failed try.
+fn pass_waits_for_cloud(journal: &Journal, grant_id: &str) -> Result<MountSyncOutcome, String> {
+    let key = mount_repair_retry_key(grant_id);
+    let attempts = journal
+        .config(&key)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str::<MountRepairRetry>(&value).ok())
+        .map_or(0, |retry| retry.attempts);
+    let now = current_time_ms();
+    let wait = deployment_url(journal)
+        .ok()
+        .and_then(|url| cloud_gate::closed_for(&url))
+        .unwrap_or_default()
+        .clamp(OUTAGE_RETRY, HELD_RETRY);
+    let retry = MountRepairRetry { attempts, retry_at_ms: now + wait.as_millis() as u64, scheduled_at_ms: now };
+    serde_json::to_string(&retry)
+        .map_err(|error| error.to_string())
+        .and_then(|value| journal.set_config(&key, &value).map_err(|error| error.to_string()))?;
+    set_mount_status(journal, grant_id, "waiting", CLOUD_AWAY_DETAIL, 0, 0)?;
+    Ok(MountSyncOutcome::RetryScheduled)
+}
+
 async fn sync_grant(
     grant: &Grant,
     journal: &Journal,
@@ -5043,11 +5524,16 @@ async fn sync_grant(
         )?;
         return Ok(MountSyncOutcome::Completed);
     }
+    // Reading the whole folder for a Spectra that can't be told is for nothing.
+    if deployment_url(journal).is_ok_and(|url| !cloud_can_be_used(&url)) {
+        return pass_waits_for_cloud(journal, &grant.id);
+    }
     // A pass cut short (paused, unpaired, quitting) leaves no "syncing" behind.
     let _status = PassStatus::watch(journal, &grant.id);
     match lease.run(run_sync(grant, journal)).await {
         None => Ok(MountSyncOutcome::Paused),
         Some(Ok(())) => Ok(MountSyncOutcome::Completed),
+        Some(Err(error)) if error == CLOUD_AWAY_DETAIL => pass_waits_for_cloud(journal, &grant.id),
         Some(Err(error)) => {
             record_runtime_error(journal, "Mount repair scan failed", &error);
             log_sync_in(journal, Some(&grant.id), None, &grant.label, "error", &format!("Sync stopped: {error}"));
@@ -5339,6 +5825,49 @@ const UPDATE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(1
 /// A window coming to the front checks early, at most this often.
 const UPDATE_NUDGE_SPACING: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+const UPDATE_TRIES_KEY: &str = "update_tries";
+/// The longest a version that keeps failing to download or install waits before it is tried again.
+const UPDATE_TRY_LONGEST_MS: u64 = 24 * 60 * 60 * 1_000;
+
+/// How often one version failed here. Kept across starts: an installer that
+/// ends without replacing this app starts the old one again.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct UpdateTries {
+    version: String,
+    tries: u32,
+    last_ms: u64,
+}
+
+fn update_tries(journal: &Journal, version: &str) -> UpdateTries {
+    journal
+        .config(UPDATE_TRIES_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str::<UpdateTries>(&value).ok())
+        .filter(|tried| tried.version == version)
+        .unwrap_or_else(|| UpdateTries { version: version.to_owned(), ..UpdateTries::default() })
+}
+
+/// Counted when a download fails and just before an install: one that works ends this version.
+fn count_update_try(journal: &Journal, version: &str, now_ms: u64) {
+    let mut tried = update_tries(journal, version);
+    (tried.tries, tried.last_ms) = (tried.tries.saturating_add(1), now_ms);
+    if let Ok(value) = serde_json::to_string(&tried) {
+        let _ = journal.set_config(UPDATE_TRIES_KEY, &value);
+    }
+}
+
+/// An update is a whole download each time, so one that keeps failing is tried
+/// after half an hour, two hours, eight, then once a day. A person asking skips this.
+fn update_is_due(tried: &UpdateTries, now_ms: u64) -> bool {
+    let Some(before) = tried.tries.checked_sub(1) else {
+        return true;
+    };
+    let wait = (UPDATE_CHECK_EVERY.as_millis() as u64).saturating_mul(4_u64.saturating_pow(before)).min(UPDATE_TRY_LONGEST_MS);
+    // A check a few seconds early still counts; a clock set back never holds it.
+    now_ms < tried.last_ms || now_ms - tried.last_ms + 60_000 >= wait
+}
+
 /// A run or a sync is never interrupted. Open works are waited for, then saved.
 fn update_gate(activity: BridgeActivity, waited: std::time::Duration) -> UpdateGate {
     if activity.runs > 0 || activity.syncs > 0 {
@@ -5464,6 +5993,9 @@ async fn install_when_idle(app: tauri::AppHandle, update: tauri_plugin_updater::
         Ok(bytes) => bytes,
         Err(error) => {
             eprintln!("[update] download failed: {error}");
+            if let Some(runtime) = app.try_state::<BridgeRuntime>() {
+                count_update_try(&runtime.journal, &version, current_time_ms());
+            }
             UPDATE_RESTART_NOW.store(false, Ordering::Release);
             UPDATE_INSTALLING.store(false, Ordering::Release);
             return;
@@ -5504,6 +6036,9 @@ async fn install_when_idle(app: tauri::AppHandle, update: tauri_plugin_updater::
                     }
                 }
                 note_update(&app, Some(format!("Installing Spectra {version}…")));
+                if let Some(runtime) = app.try_state::<BridgeRuntime>() {
+                    count_update_try(&runtime.journal, &version, current_time_ms());
+                }
                 match update.install(&bytes) {
                     // Windows' installer restarts the app itself. Elsewhere the
                     // new app is in place but this process is still the old
@@ -5604,7 +6139,12 @@ fn start_update_checks(app: tauri::AppHandle) {
                     // Updates install by themselves, once nothing would be cut
                     // off by the restart; there is nothing to ask the person.
                     Ok(Some(update)) => {
-                        tauri::async_runtime::spawn(install_when_idle(app.clone(), update));
+                        let due = app.try_state::<BridgeRuntime>().is_none_or(|runtime| {
+                            update_is_due(&update_tries(&runtime.journal, &update.version), current_time_ms())
+                        });
+                        if due {
+                            tauri::async_runtime::spawn(install_when_idle(app.clone(), update));
+                        }
                         true
                     }
                     Ok(None) => {
@@ -6410,6 +6950,7 @@ async fn retry_mount_impl(
     if already_running {
         return Ok(());
     }
+    person_asked(journal, wake);
     clear_mount_repair_retry(journal, &grant.id)?;
     set_mount_status(
         journal,
@@ -6638,12 +7179,12 @@ async fn run_sync_iteration(
     state: &Arc<ServerState>,
     active_mount_syncs: &ActiveMountSyncs,
     restored_grants_reconciled: &mut HashSet<String>,
-    last_compaction: &mut std::time::Instant,
+    last_compaction: &mut Option<std::time::Instant>,
     deployment: &mut Option<String>,
     configuration_dirty: &mut bool,
     health: &mut HealthReporter,
     wake: &PollWake,
-    outbound_only: bool,
+    looks: Looks,
 ) -> PollResult {
     if *configuration_dirty || deployment.is_none() {
         match deployment_url(journal) {
@@ -6766,23 +7307,20 @@ async fn run_sync_iteration(
             0
         }
     };
-    match drain_cloud_queue_holding(journal, deployment, &credential, &paused_grants).await {
+    let changes_wait = match drain_cloud_queue_holding(journal, deployment, &credential, &paused_grants).await {
         Ok(drained) => {
-            cloud_request_succeeded = true;
+            cloud_request_succeeded |= !drained.delivered.is_empty() || !drained.declined.is_empty();
             for (envelope, code) in &drained.declined {
                 note_declined_change(grants, journal, envelope, code);
             }
             let mut delivery_failed = false;
             let mut delivery_tasks = tokio::task::JoinSet::new();
-            let room = Arc::new(tokio::sync::Semaphore::new(CHANGES_AT_ONCE));
             for delivery in drained.delivered {
-                let room = room.clone();
                 let grants = grants.clone();
                 let journal = journal.clone();
                 let deployment = deployment.to_owned();
                 let device_credential = credential.clone();
                 delivery_tasks.spawn(async move {
-                    let _room = room.acquire_owned().await;
                     finish_delivered_change(
                         &grants,
                         &journal,
@@ -6804,46 +7342,45 @@ async fn run_sync_iteration(
                     "outbound_queue_error",
                     "One file change will retry; unrelated files continued.",
                 );
-            } else {
+            } else if drained.waiting.is_none() {
                 let _ = journal.delete_config("outbound_queue_error");
             }
+            drained.waiting
         }
-        Err(error) => {
-            failed = true;
-            let message = error.to_string();
-            let _ = journal.set_config("outbound_queue_error", &message);
-            // Re-registering means a full pass over every folder, so it runs
-            // at most every few minutes: a folder Spectra keeps refusing
-            // would otherwise rescan them all on every retry of the queue.
-            let resync_due = journal
-                .config("mount_not_active_resync_at")
-                .ok()
-                .flatten()
-                .and_then(|value| value.parse::<u64>().ok())
-                .is_none_or(|at| {
-                    let now = current_time_ms();
-                    at > now || now - at >= MOUNT_NOT_ACTIVE_RESYNC_GAP_MS
-                });
-            if message.contains("MOUNT_NOT_ACTIVE") && resync_due {
-                let _ = journal.set_config("mount_not_active_resync_at", &current_time_ms().to_string());
-                // Re-register cloud mounts for local grants so
-                // LibreOffice/Office disk edits can upload again.
-                restored_grants_reconciled.clear();
-                for grant in grants.device_grants() {
-                    if matches!(
-                        sync_grant(&grant, journal, active_mount_syncs).await,
-                        Ok(MountSyncOutcome::Completed
-                            | MountSyncOutcome::RetryScheduled
-                            | MountSyncOutcome::AlreadyRunning)
-                    ) {
-                        restored_grants_reconciled.insert(grant.id);
-                    }
+        Err(error) => Some(error.to_string()),
+    };
+    if let Some(message) = changes_wait {
+        failed = true;
+        let _ = journal.set_config("outbound_queue_error", &message);
+        // Re-registering means a full pass over every folder, so it runs
+        // at most every few minutes: a folder Spectra keeps refusing
+        // would otherwise rescan them all on every retry of the queue.
+        let resync_due = journal
+            .config("mount_not_active_resync_at")
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_none_or(|at| {
+                let now = current_time_ms();
+                at > now || now - at >= MOUNT_NOT_ACTIVE_RESYNC_GAP_MS
+            });
+        if message.contains("MOUNT_NOT_ACTIVE") && resync_due {
+            let _ = journal.set_config("mount_not_active_resync_at", &current_time_ms().to_string());
+            // Re-register cloud mounts for local grants so
+            // LibreOffice/Office disk edits can upload again.
+            let folders = grants.device_grants();
+            restored_grants_reconciled.extend(folders.iter().map(|grant| grant.id.clone()));
+            let (journal, active_mount_syncs, wake) = (journal.clone(), active_mount_syncs.clone(), wake.clone());
+            tauri::async_runtime::spawn(async move {
+                for grant in folders {
+                    let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
                 }
-            }
+                wake.wake();
+            });
         }
     }
 
-    if outbound_only {
+    if looks == Looks::OnlyOutbound {
         // A file was due another try; nothing new is asked of Spectra for it.
         if cloud_request_succeeded && journal.config("health_report_error").ok().flatten().is_none() {
             state.mark_cloud_seen();
@@ -6877,8 +7414,24 @@ async fn run_sync_iteration(
         });
     }
 
+    if looks == Looks::WithoutClaims {
+        // Spectra says at once when it has something for this computer, and
+        // it has nothing: this pass only sent what changed here.
+        if !failed {
+            record_clean_pass(grants, journal, &paused_grants, current_time_ms());
+        }
+        return if failed {
+            PollResult::FailedRequest
+        } else if native_ack_handled > 0 {
+            PollResult::WorkCompleted
+        } else {
+            PollResult::SuccessfulIdle
+        };
+    }
+
+    let mut claims = WorkClaims::new(deployment, &credential);
     let structure_handled =
-        match drain_structure_requests(grants, journal, deployment, &credential, &paused_grants)
+        match drain_structure_requests(&mut claims, grants, journal, deployment, &credential, &paused_grants)
             .await
         {
             Ok(handled) => {
@@ -6892,7 +7445,7 @@ async fn run_sync_iteration(
                 0
             }
         };
-    let folders_handled = match drain_folder_ops(grants, deployment, &credential, &paused_grants).await {
+    let folders_handled = match drain_folder_ops(&mut claims, grants, deployment, &credential, &paused_grants).await {
         Ok(handled) => {
             cloud_request_succeeded |= handled > 0;
             handled
@@ -6900,6 +7453,7 @@ async fn run_sync_iteration(
         Err(_) => 0,
     };
     let payload_handled = match drain_pending_payload_uploads(
+        &mut claims,
         grants,
         journal,
         deployment,
@@ -6920,6 +7474,7 @@ async fn run_sync_iteration(
         }
     };
     let write_handled = match drain_write_requests(
+        &mut claims,
         grants,
         journal,
         deployment,
@@ -6945,7 +7500,9 @@ async fn run_sync_iteration(
         // request returned successfully, not merely that local config exists.
         state.mark_cloud_seen();
     }
-    if last_compaction.elapsed() >= std::time::Duration::from_secs(6 * 60 * 60) {
+    // Also soon after a start: a computer switched off every evening may never
+    // run for six hours.
+    if last_compaction.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(6 * 60 * 60)) {
         let older_than = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -6959,7 +7516,7 @@ async fn run_sync_iteration(
                 let _ = journal.set_config("journal_compaction_error", &error.to_string());
             }
         }
-        *last_compaction = std::time::Instant::now();
+        *last_compaction = Some(std::time::Instant::now());
     }
 
     if !failed {
@@ -7032,10 +7589,22 @@ fn hold_from(code: u8) -> spectra_bridge_core::sync::Hold {
     }
 }
 
+/// How much of a pass there is reason for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Looks {
+    Everything,
+    /// The work signal stands and says nothing waits in Spectra: not asked.
+    WithoutClaims,
+    /// Something here was due another try, and nothing else.
+    OnlyOutbound,
+}
+
 #[derive(Default)]
 struct WorkSignal {
     live: std::sync::atomic::AtomicBool,
     busy: std::sync::atomic::AtomicBool,
+    /// Spectra has something for this computer to claim.
+    claims: std::sync::atomic::AtomicBool,
     /// When Spectra's first waiting save may be tried again (Unix ms); 0 for none.
     retry_at: std::sync::atomic::AtomicU64,
 }
@@ -7050,6 +7619,80 @@ const OUTBOUND_RETRY_FLOOR: std::time::Duration = std::time::Duration::from_secs
 const MOUNT_NOT_ACTIVE_RESYNC_GAP_MS: u64 = 10 * 60 * 1_000;
 
 const CLOUD_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+/// A signal that can't be had (a network that blocks its connection, Spectra
+/// refusing) is tried again after this long, then twice as long each time.
+const SIGNAL_AGAIN_FIRST: std::time::Duration = CLOUD_CHECK_EVERY;
+const SIGNAL_AGAIN_LONGEST: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Cuts short the wait for the next try at the work signal.
+static SIGNAL_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn signal_again_after(failures: u32) -> std::time::Duration {
+    let nominal = SIGNAL_AGAIN_FIRST.saturating_mul(1 << failures.saturating_sub(1).min(8)).min(SIGNAL_AGAIN_LONGEST);
+    nominal + nominal.mul_f64((uuid::Uuid::new_v4().as_u128() % 200) as f64 / 1_000.0)
+}
+
+/// The person did something here that needs Spectra: waits chosen while it
+/// could not be used are over, for the calls as for the files.
+fn person_asked(journal: &Journal, wake: &PollWake) {
+    if let Ok(Some(deployment)) = journal.config("deployment_url") {
+        cloud_gate::reopen(&deployment);
+    }
+    uploads::try_now();
+    let _ = journal.retry_waiting_now();
+    make_mount_repairs_due(journal);
+    SIGNAL_NOW.notify_one();
+    wake.wake();
+}
+
+/// Spectra can be used again after it could not: what waited goes now.
+async fn resume_when_cloud_is_back(journal: Arc<Journal>, wake: PollWake) {
+    let mut openings = cloud_gate::openings();
+    while openings.changed().await.is_ok() {
+        if wake.is_shutdown() {
+            break;
+        }
+        uploads::cloud_back();
+        let _ = journal.retry_waiting_now();
+        make_mount_repairs_due(&journal);
+        SIGNAL_NOW.notify_one();
+        wake.wake();
+    }
+}
+
+/// Folder passes put off while Spectra could not be reached are due now. How
+/// often each was tried stays known, so one that keeps failing still waits longer.
+fn make_mount_repairs_due(journal: &Journal) {
+    let now = current_time_ms();
+    for (key, value) in journal.config_prefix(MOUNT_REPAIR_RETRY).unwrap_or_default() {
+        if let Ok(mut retry) = serde_json::from_str::<MountRepairRetry>(&value)
+            && retry.retry_at_ms > now
+        {
+            (retry.retry_at_ms, retry.scheduled_at_ms) = (now, now);
+            let _ = journal.set_config(&key, &serde_json::to_string(&retry).unwrap_or(value));
+        }
+    }
+}
+
+/// Whether Spectra can be reached, asked without running any function. A
+/// signal that stands proves it. True the moment it can again.
+async fn look_for_cloud(journal: &Journal, state: &ServerState, deployment: &str, connected: bool, reached: &mut bool) -> bool {
+    // Turned away is not reached, whatever its front door answers.
+    let reaches = connected
+        || (cloud_gate::outage(deployment) != Some(cloud_gate::Outage::Refused)
+            && spectra_bridge_core::sync::cloud_reachable(deployment).await);
+    // Reaching Spectra is not being heard by it: while this computer's reports
+    // are refused, Devices lists it offline, so the tray must not say it is connected.
+    if reaches && journal.config("health_report_error").ok().flatten().is_none() {
+        state.mark_cloud_seen();
+    }
+    let back = reaches && !*reached;
+    *reached = reaches;
+    if back {
+        cloud_gate::network_back(deployment);
+    }
+    back
+}
 
 /// Subscribes to this computer's work signal, which replaces asking Spectra for
 /// work on a timer, and keeps "connected" true without running any function.
@@ -7060,11 +7703,15 @@ async fn run_work_signal(
     signal: Arc<WorkSignal>,
     works: tokio::sync::watch::Sender<spectra_bridge_core::work_keeper::WorksSignal>,
 ) {
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let mut failures = 0_u32;
+    let mut reached = true;
+    let asked_at = AtomicU64::new(u64::MAX);
     loop {
         if wake.is_shutdown() {
             break;
         }
+        let mut again = CLOUD_CHECK_EVERY;
         let device_id = journal.config("device_id").ok().flatten();
         let deployment = journal.config("deployment_url").ok().flatten();
         let credential = device_id
@@ -7073,13 +7720,27 @@ async fn run_work_signal(
         if let (Some(device_id), Some(deployment), Some(credential)) =
             (device_id, deployment, credential)
         {
+            let connected = AtomicBool::new(false);
+            let mut stood = false;
             let watched = spectra_bridge_core::sync::watch_work_signal(
                 &deployment,
                 &credential,
-                |busy, changed, exports, retry_at, hold| {
+                |now| {
+                    let SignalNow { busy, claims, changed, exports, retry_at, hold, .. } = now;
                     signal.retry_at.store(retry_at.unwrap_or(0), Ordering::Relaxed);
+                    signal.claims.store(claims, Ordering::Relaxed);
                     let was_live = signal.live.swap(true, Ordering::Relaxed);
                     signal.busy.store(busy, Ordering::Relaxed);
+                    if !was_live {
+                        // It answers this computer, so calls go through again.
+                        cloud_gate::heard(&deployment);
+                    }
+                    // "Sync now" was pressed in Spectra since the last word.
+                    let asked = now.asked_at.unwrap_or(0);
+                    let before = asked_at.swap(asked, Ordering::Relaxed);
+                    if before != u64::MAX && asked > before {
+                        person_asked(&journal, &wake);
+                    }
                     let held_before = set_spectra_hold(hold);
                     if hold == spectra_bridge_core::sync::Hold::Update
                         && held_before != spectra_bridge_core::sync::Hold::Update
@@ -7106,17 +7767,11 @@ async fn run_work_signal(
                         changed
                     });
                 },
+                |up| connected.store(up, Ordering::Relaxed),
             );
             let watching = async {
                 loop {
-                    // Reaching Spectra is not being heard by it: while this
-                    // computer's reports are refused, Devices lists it offline,
-                    // so the tray must not say it is connected.
-                    if spectra_bridge_core::sync::cloud_reachable(&deployment).await
-                        && journal.config("health_report_error").ok().flatten().is_none()
-                    {
-                        state.mark_cloud_seen();
-                    }
+                    look_for_cloud(&journal, &state, &deployment, connected.load(Ordering::Relaxed), &mut reached).await;
                     tokio::time::sleep(CLOUD_CHECK_EVERY).await;
                     if wake.is_shutdown()
                         || journal.config("device_id").ok().flatten().as_deref()
@@ -7130,12 +7785,41 @@ async fn run_work_signal(
                 _ = watched => {}
                 _ = watching => {}
             }
-            signal.live.store(false, Ordering::Relaxed);
+            stood |= signal.live.swap(false, Ordering::Relaxed);
             // Nothing is moved on what was last heard.
             works.send_replace(Default::default());
-            wake.wake();
+            if stood {
+                failures = 0;
+                // Without the signal the worker asks for itself, starting now.
+                wake.wake();
+            }
+            failures += 1;
+            again = signal_again_after(failures);
+            // Until then Spectra is looked for as before, and one that comes
+            // back is subscribed to at once.
+            let looking = async {
+                loop {
+                    if look_for_cloud(&journal, &state, &deployment, false, &mut reached).await
+                        || wake.is_shutdown()
+                        || journal.config("device_id").ok().flatten().as_deref() != Some(device_id.as_str())
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(CLOUD_CHECK_EVERY).await;
+                }
+            };
+            tokio::select! {
+                _ = looking => {}
+                _ = tokio::time::sleep(again) => {}
+                _ = SIGNAL_NOW.notified() => {}
+            }
+            // Never in a tight circle, whatever says to hurry.
+            again = std::time::Duration::from_secs(2);
         }
-        tokio::time::sleep(CLOUD_CHECK_EVERY).await;
+        tokio::select! {
+            _ = tokio::time::sleep(again) => {}
+            _ = SIGNAL_NOW.notified(), if again > SIGNAL_AGAIN_FIRST / 2 => {}
+        }
     }
 }
 
@@ -7153,7 +7837,7 @@ async fn run_sync_worker(
     let mut scheduler = PollScheduler::new(process_seed);
     let mut device_id = None;
     let mut restored_grants_reconciled = HashSet::new();
-    let mut last_compaction = std::time::Instant::now();
+    let mut last_compaction = None;
     let mut deployment = None;
     let mut configuration_dirty = true;
     let mut health = HealthReporter::default();
@@ -7163,20 +7847,42 @@ async fn run_sync_worker(
     let startup_claim_check = std::time::Instant::now()
         + spectra_bridge_core::retry::bridge_claim_lease()
         + std::time::Duration::from_secs(1);
+    let mut last_claim: Option<std::time::Instant> = None;
 
     loop {
         if wake.is_shutdown() {
             break;
         }
         let before_startup_claim_check = std::time::Instant::now() < startup_claim_check;
+        // Spectra can't be used now. What changes here is kept in the journal
+        // by the folders' watchers; a pass would find nothing it can do.
+        if !configuration_dirty
+            && let Some(wait) = deployment.as_deref().and_then(cloud_gate::closed_for).filter(|wait| !wait.is_zero())
+            && journal.config("device_id").is_ok_and(|current| current == device_id)
+        {
+            match wake.wait(wait).await {
+                WaitResult::Shutdown => break,
+                WaitResult::Woken => configuration_dirty |= wake.take_configuration_changed(),
+                WaitResult::TimedOut => {}
+            }
+            continue;
+        }
         if let Ok(current_device_id) = journal.config("device_id")
             && device_id != current_device_id {
                 scheduler.set_device_id(current_device_id.as_deref());
                 device_id = current_device_id;
+                last_claim = None;
                 health = HealthReporter::default();
                 restored_grants_reconciled.clear();
                 configuration_dirty = true;
             }
+        let looks = if outbound_only {
+            Looks::OnlyOutbound
+        } else if claims_are_due(&signal, last_claim, startup_claim_check, std::time::Instant::now()) {
+            Looks::Everything
+        } else {
+            Looks::WithoutClaims
+        };
         let result = if let Some(lease) = active_mount_syncs.pairing.lease() {
             lease
                 .run(run_sync_iteration(
@@ -7190,7 +7896,7 @@ async fn run_sync_worker(
                     &mut configuration_dirty,
                     &mut health,
                     &wake,
-                    outbound_only,
+                    looks,
                 ))
                 .await
                 .unwrap_or(PollResult::Disconnected)
@@ -7199,6 +7905,9 @@ async fn run_sync_worker(
         };
         if result == PollResult::Disconnected || result == PollResult::Unauthenticated {
             restored_grants_reconciled.clear();
+        }
+        if looks == Looks::Everything && matches!(result, PollResult::SuccessfulIdle | PollResult::WorkCompleted) {
+            last_claim = Some(std::time::Instant::now());
         }
         scheduler.record(result);
         outbound_only = false;
@@ -7236,11 +7945,30 @@ async fn run_sync_worker(
                 // deployment config; repeated signals are coalesced by PollWake.
                 if wake.take_configuration_changed() {
                     configuration_dirty = true;
+                    SIGNAL_NOW.notify_one();
                 }
             }
             WaitResult::TimedOut => {}
         }
     }
+}
+
+/// Whether Spectra is asked for work in this pass. While the signal stands and
+/// says there is none, only once an hour, and once after a start.
+fn claims_are_due(
+    signal: &WorkSignal,
+    last_claim: Option<std::time::Instant>,
+    startup_claim_check: std::time::Instant,
+    now: std::time::Instant,
+) -> bool {
+    use std::sync::atomic::Ordering;
+    let said_nothing_waits = signal.live.load(Ordering::Relaxed)
+        && !signal.busy.load(Ordering::Relaxed)
+        && !signal.claims.load(Ordering::Relaxed);
+    !said_nothing_waits
+        || last_claim.is_none_or(|at| {
+            now.saturating_duration_since(at) >= polling::SIGNALLED_IDLE_DELAY.mul_f64(0.9) || (at < startup_claim_check && now >= startup_claim_check)
+        })
 }
 
 /// A person started Spectra (not the login task, not an updater restart into the tray).
@@ -7445,6 +8173,7 @@ fn main() {
                 });
             }
             let (works_signal, works_asked) = tokio::sync::watch::channel(Default::default());
+            tauri::async_runtime::spawn(resume_when_cloud_is_back(journal.clone(), sync_wake.clone()));
             tauri::async_runtime::spawn(run_work_signal(
                 sync_journal.clone(),
                 sync_state.clone(),
@@ -7563,7 +8292,11 @@ fn main() {
                         if let Err(error) = set_sync_paused(&tray_journal, paused) {
                             record_runtime_error(&tray_journal, "Could not change syncing", &error);
                         }
-                        tray_wake.wake();
+                        if paused {
+                            tray_wake.wake();
+                        } else {
+                            person_asked(&tray_journal, &tray_wake);
+                        }
                         refresh_tray(app);
                     }
                     "disconnect" => {
@@ -8441,6 +9174,7 @@ mod tests {
         let due = MountRepairRetry {
             attempts: first.attempts,
             retry_at_ms: 0,
+            scheduled_at_ms: 0,
         };
         journal
             .set_config(&retry_key, &serde_json::to_string(&due).unwrap())
@@ -8457,6 +9191,7 @@ mod tests {
         let skewed = MountRepairRetry {
             attempts: second.attempts,
             retry_at_ms: current_time_ms() + 24 * 60 * 60 * 1_000,
+            scheduled_at_ms: 0,
         };
         journal
             .set_config(&retry_key, &serde_json::to_string(&skewed).unwrap())
@@ -8947,5 +9682,389 @@ mod folder_op_tests {
         let gone = apply_folder_op(&grants, &root, &op(&grant.id, "trash", "Nowhere", None));
         assert!(matches!(gone, FolderOpResult::Done { .. }));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// What keeps a computer quiet: nothing here may repeat for ever.
+#[cfg(test)]
+mod steady_tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("spectra-bridge-steady-{}", uuid::Uuid::new_v4().simple()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        /// A file last written an hour ago, so its size and time vouch for it.
+        fn settled(&self, name: &str, bytes: &[u8]) {
+            let path = self.0.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3_600)).unwrap();
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A folder whose files Spectra has as they are.
+    fn synced(folder: &Folder) -> (Arc<GrantRegistry>, Grant, Journal, Vec<DiscoveredResource>) {
+        let grants = Arc::new(GrantRegistry::default());
+        let grant = grants.add_native_selection("Coursework".into(), &folder.0).unwrap();
+        let journal = Journal::in_memory().unwrap();
+        journal.set_config(&format!("cloud_mount:{}", grant.id), "mount-1").unwrap();
+        let generation = journal.next_generation(&grant.id).unwrap();
+        let files = scan_local_files(&grant, &journal, generation).unwrap().files;
+        for file in &files {
+            journal.mark_resource_reported(&file.local_resource_id, file.content_hash.as_deref()).unwrap();
+        }
+        (grants, grant, journal, files)
+    }
+
+    /// Delivers everything queued, and says what each change was.
+    fn delivered(journal: &Journal) -> Vec<ReportedChange> {
+        journal
+            .due_queue(100)
+            .unwrap()
+            .into_iter()
+            .map(|item| {
+                let change = serde_json::from_str::<QueuedChangeEnvelope>(&item.payload).unwrap().change;
+                journal.acknowledge_change(&item, &change.resource_id, change.hash.as_deref()).unwrap();
+                change
+            })
+            .collect()
+    }
+
+    fn hash(bytes: &[u8]) -> String {
+        hex::encode(sha2::Sha256::digest(bytes))
+    }
+
+    /// A cloud on this computer that answers each function with what `answer`
+    /// says, a refusal when that is an error. Also how many files each call held.
+    fn cloud(answer: impl Fn(&serde_json::Value) -> Result<serde_json::Value, String> + Send + 'static) -> (String, Arc<std::sync::Mutex<Vec<usize>>>) {
+        use std::io::{BufRead, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                if reader.read_exact(&mut body).is_err() {
+                    continue;
+                }
+                let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                heard.lock().unwrap().push(request["args"]["resources"].as_array().map_or(0, Vec::len));
+                let reply = match answer(&request["args"]) {
+                    Ok(value) => serde_json::json!({ "status": "success", "value": value }),
+                    Err(message) => serde_json::json!({ "status": "error", "errorMessage": message }),
+                }
+                .to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+            }
+        });
+        (address, asked)
+    }
+
+    fn found(names: impl Iterator<Item = String>) -> Vec<DiscoveredResource> {
+        names
+            .map(|name| DiscoveredResource {
+                local_resource_id: format!("lr_{}", hash(name.as_bytes())),
+                relative_path: name,
+                size: 1,
+                content_hash: Some(hash(b"x")),
+                native_format: "docx".into(),
+            })
+            .collect()
+    }
+
+    fn takes(args: &serde_json::Value) -> serde_json::Value {
+        let there = args["resources"].as_array().unwrap().iter().map(|_| serde_json::json!({ "needsPayload": false })).collect::<Vec<_>>();
+        serde_json::json!({ "registrations": there })
+    }
+
+    #[tokio::test]
+    async fn one_file_spectra_cannot_take_is_set_aside_and_the_rest_go() {
+        let (deployment, asked) = cloud(|args| {
+            if args.to_string().contains("poison") { Err("ArgumentValidationError: bad file".into()) } else { Ok(takes(args)) }
+        });
+        let files = found((0..100).map(|n| if n == 37 { "poison.docx".into() } else { format!("{n}.docx") }));
+        let refused = RefusedAlone::default();
+        let told = discover_split(&deployment, "dummy", "mount-1", &files, 2, &refused).await.unwrap();
+        assert_eq!(told.len(), 100);
+        let aside = told.iter().enumerate().filter(|(_, told)| told.reason.as_deref() == Some(REFUSED_ALONE)).map(|(at, _)| at).collect::<Vec<_>>();
+        assert_eq!(aside, [37]);
+        assert!(asked.lock().unwrap().len() <= 16, "found by halving: {:?}", asked.lock().unwrap());
+        assert_eq!(left_out_reason(Some(REFUSED_ALONE)), Some("unsupported"));
+        assert_eq!(classify_discovery_skip(Some(REFUSED_ALONE)), DiscoverySkip::Unsyncable);
+    }
+
+    #[tokio::test]
+    async fn a_cloud_refusing_every_file_ends_the_pass_early() {
+        let (deployment, asked) = cloud(|_| Err("ArgumentValidationError: bad everything".into()));
+        let files = found((0..100).map(|n| format!("{n}.docx")));
+        assert!(discover_split(&deployment, "dummy", "mount-1", &files, 2, &RefusedAlone::default()).await.is_err());
+        assert!(asked.lock().unwrap().len() <= 16, "{:?}", asked.lock().unwrap());
+        // A folder Spectra doesn't know is about the folder, never about a file.
+        let (deployment, asked) = cloud(|_| Err("MOUNT_NOT_ACTIVE".into()));
+        assert!(discover_split(&deployment, "dummy", "mount-1", &files, 2, &RefusedAlone::default()).await.is_err());
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_save_from_spectra_is_not_sent_back_to_it() {
+        let folder = Folder::new();
+        folder.settled("essay.docx", b"draft");
+        let (grants, grant, journal, files) = synced(&folder);
+        let path = grant.device_root().join("essay.docx");
+        let request = |bytes: &[u8]| {
+            serde_json::from_value::<ClaimedWrite>(serde_json::json!({
+                "requestId": "write-1", "replicaId": "replica-1", "grantId": grant.id,
+                "localResourceId": files[0].local_resource_id, "relativePath": "essay.docx",
+                "baseRevision": hash(b"draft"), "targetRevision": hash(bytes), "contentHash": hash(bytes),
+                "idempotencyKey": "key-1", "payloadUrl": "http://127.0.0.1:1/",
+            }))
+            .unwrap()
+        };
+        folder.settled("essay.docx", b"written by Spectra");
+        remember_written(&grants, &journal, &request(b"written by Spectra")).unwrap();
+        let generation = journal.next_generation(&grant.id).unwrap();
+        assert!(!enqueue_stable_change(&grant, &journal, &path, &hash(b"written by Spectra"), generation).unwrap());
+        assert!(delivered(&journal).is_empty());
+
+        // The person's own save goes, and starts from what Spectra wrote.
+        folder.settled("essay.docx", b"edited in Word");
+        remember_written(&grants, &journal, &request(b"written by Spectra")).unwrap();
+        assert!(enqueue_stable_change(&grant, &journal, &path, &hash(b"edited in Word"), generation + 1).unwrap());
+        let sent = delivered(&journal);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].revision_before, Some(hash(b"written by Spectra")));
+    }
+
+    #[test]
+    fn a_file_deleted_put_back_and_deleted_again_is_reported_each_time() {
+        let folder = Folder::new();
+        folder.settled("essay.docx", b"draft");
+        let (_, grant, journal, _) = synced(&folder);
+        let path = grant.device_root().join("essay.docx");
+        for _ in 0..3 {
+            std::fs::remove_file(&path).unwrap();
+            let generation = journal.next_generation(&grant.id).unwrap();
+            assert_eq!(enqueue_missing_path(&grant, &journal, &path, generation).unwrap(), 1);
+            assert_eq!(enqueue_missing_path(&grant, &journal, &path, generation).unwrap(), 0);
+            assert_eq!(delivered(&journal)[0].op, "unavailable");
+            folder.settled("essay.docx", b"draft");
+            let generation = journal.next_generation(&grant.id).unwrap();
+            assert!(enqueue_stable_change(&grant, &journal, &path, &hash(b"draft"), generation).unwrap());
+            assert_eq!(delivered(&journal)[0].op, "upsert");
+        }
+    }
+
+    #[test]
+    fn a_file_saved_while_its_folder_is_being_sent_ends_with_the_newer_bytes() {
+        let folder = Folder::new();
+        folder.settled("essay.docx", b"as the scan read it");
+        folder.settled("notes.docx", b"left alone");
+        let (_, grant, journal, files) = synced(&folder);
+        let scanned = journal.resource_by_id(&files[0].local_resource_id).unwrap().unwrap().last_seen_generation;
+        assert!(files.iter().all(|file| taken_over(&journal, file, scanned).is_none()));
+
+        let path = grant.device_root().join("essay.docx");
+        folder.settled("essay.docx", b"saved since");
+        let generation = journal.next_generation(&grant.id).unwrap();
+        assert!(enqueue_stable_change(&grant, &journal, &path, &hash(b"saved since"), generation).unwrap());
+        delivered(&journal);
+        let essay = files.iter().find(|file| file.relative_path == "essay.docx").unwrap();
+        let now = taken_over(&journal, essay, scanned).expect("the watcher has it");
+        assert!(tell_again(&grant, &journal, essay, now));
+        let sent = delivered(&journal);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].hash, Some(hash(b"saved since")));
+        let notes = files.iter().find(|file| file.relative_path == "notes.docx").unwrap();
+        assert!(taken_over(&journal, notes, scanned).is_none());
+    }
+
+    #[test]
+    fn spectra_is_asked_for_work_only_when_it_may_have_some() {
+        let signal = WorkSignal::default();
+        let start = Instant::now();
+        let startup_check = start + Duration::from_secs(150);
+        let soon = start + Duration::from_secs(5);
+        assert!(claims_are_due(&signal, Some(start), startup_check, soon), "no signal: ask, as before");
+        signal.live.store(true, Ordering::Relaxed);
+        assert!(claims_are_due(&signal, None, startup_check, soon), "once after a start");
+        assert!(!claims_are_due(&signal, Some(start), startup_check, soon));
+        assert!(claims_are_due(&signal, Some(start), startup_check, startup_check), "what an earlier run had claimed is free by now");
+        assert!(!claims_are_due(&signal, Some(startup_check), startup_check, startup_check + Duration::from_secs(600)));
+        assert!(claims_are_due(&signal, Some(startup_check), startup_check, startup_check + Duration::from_secs(3_600)), "a safety net");
+        signal.claims.store(true, Ordering::Relaxed);
+        assert!(claims_are_due(&signal, Some(start), startup_check, soon));
+    }
+
+    #[test]
+    fn a_signal_that_cannot_be_had_is_tried_less_and_less() {
+        let mut waited = Duration::ZERO;
+        let mut tries = 0;
+        while waited < Duration::from_secs(24 * 3_600) {
+            tries += 1;
+            let wait = signal_again_after(tries);
+            assert!(wait >= SIGNAL_AGAIN_FIRST && wait <= SIGNAL_AGAIN_LONGEST.mul_f64(1.2));
+            waited += wait;
+        }
+        assert!(tries < 110, "{tries} tries in a day");
+        assert!(signal_again_after(u32::MAX) >= SIGNAL_AGAIN_LONGEST);
+    }
+
+    #[test]
+    fn a_folder_that_never_gets_whole_is_looked_through_a_few_times_a_day() {
+        let (mut waited, mut passes) = (0, 0);
+        while waited < 7 * 24 * 60 * 60 * 1_000 {
+            passes += 1;
+            let wait = mount_repair_delay_ms(passes, "grant-1");
+            assert!(wait <= LONGEST_REPAIR_WAIT_MS);
+            waited += wait;
+        }
+        assert!(passes < 50, "{passes} passes in a week");
+        assert!(mount_repair_delay_ms(1, "grant-1") < 10_000, "the first one still comes at once");
+    }
+
+    #[test]
+    fn a_long_wait_ends_when_spectra_is_back_and_the_count_stays() {
+        let journal = Journal::in_memory().unwrap();
+        for _ in 0..20 {
+            record_mount_repair_retry(&journal, "grant-1").unwrap();
+        }
+        assert!(!mount_repair_retry_due(&journal, "grant-1"), "hours are a real wait, not a clock set back");
+        make_mount_repairs_due(&journal);
+        assert!(mount_repair_retry_due(&journal, "grant-1"));
+        record_mount_repair_retry(&journal, "grant-1").unwrap();
+        let kept: MountRepairRetry = serde_json::from_str(&journal.config(&mount_repair_retry_key("grant-1")).unwrap().unwrap()).unwrap();
+        assert_eq!(kept.attempts, 21);
+        journal
+            .set_config(
+                &mount_repair_retry_key("grant-1"),
+                &serde_json::to_string(&MountRepairRetry { scheduled_at_ms: current_time_ms() + 3_600_000, ..kept }).unwrap(),
+            )
+            .unwrap();
+        assert!(mount_repair_retry_due(&journal, "grant-1"), "chosen before the clock was set back");
+    }
+
+    #[test]
+    fn a_drive_that_comes_and_goes_is_told_about_less_often() {
+        let journal = Journal::in_memory().unwrap();
+        let mut drive = Availability::new(&journal, "grant-1");
+        let mut now = Instant::now();
+        assert_eq!(drive.news_now(true, now), None, "there, as Spectra thinks");
+        let mut told = 0;
+        // Ten hours of a loose cable: away for ten seconds, back for ten.
+        for _ in 0..1_800 {
+            for available in [false, true] {
+                if let Some(there) = drive.news_now(available, now) {
+                    drive.told(&journal, "grant-1", there, true, now);
+                    told += 1;
+                }
+                now += Duration::from_secs(10);
+            }
+        }
+        assert!((1..=8).contains(&told), "told {told} times");
+        // Gone for good is said, and known after a restart.
+        let mut there = None;
+        for _ in 0..200 {
+            there = there.or(drive.news_now(false, now));
+            now += Duration::from_secs(10);
+        }
+        assert_eq!(there, Some(false));
+        drive.told(&journal, "grant-1", false, true, now);
+        assert_eq!(Availability::new(&journal, "grant-1").news_now(true, now), Some(true));
+    }
+
+    #[test]
+    fn news_about_a_folder_that_did_not_arrive_is_told_again_later() {
+        let journal = Journal::in_memory().unwrap();
+        journal.set_config(&Availability::key("grant-1"), "unavailable").unwrap();
+        let mut folder = Availability::new(&journal, "grant-1");
+        let now = Instant::now();
+        assert_eq!(folder.news_now(true, now), Some(true));
+        folder.told(&journal, "grant-1", true, false, now);
+        assert_eq!(folder.news_now(true, now), None, "not at every step");
+        let later = now + Duration::from_secs(60);
+        assert_eq!(folder.news_now(true, later), Some(true));
+        folder.told(&journal, "grant-1", true, true, later);
+        assert_eq!(folder.news_now(true, later + Duration::from_secs(60)), None);
+    }
+
+    #[tokio::test]
+    async fn an_answer_spectra_keeps_refusing_is_dropped_but_never_for_an_outage() {
+        let journal = Journal::in_memory().unwrap();
+        journal.enqueue_native_ack("write-1", Some(1), Some("token"), "failed", None, Some(("write-failed", "no"))).unwrap();
+        let (deployment, asked) = cloud(|_| Err("ArgumentValidationError: old answer".into()));
+        for _ in 0..60 {
+            drain_native_ack_queue(&journal, &deployment, "dummy").await.unwrap();
+            journal.retry_waiting_now().unwrap();
+        }
+        assert_eq!(asked.lock().unwrap().len(), REFUSED_ACKS as usize + 1);
+
+        journal.enqueue_native_ack("write-2", Some(1), Some("token"), "failed", None, Some(("write-failed", "no"))).unwrap();
+        for _ in 0..60 {
+            // Nothing listens there.
+            let _ = drain_native_ack_queue(&journal, "http://127.0.0.1:1", "dummy").await;
+            journal.retry_waiting_now().unwrap();
+        }
+        assert_eq!(journal.due_native_acks(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_removed_folder_leaves_no_half_finished_pass_behind() {
+        let folder = Folder::new();
+        folder.settled("essay.docx", b"draft");
+        let (_, grant, journal, files) = synced(&folder);
+        journal.set_config(&format!("mount_pass:{}", grant.id), "[\"mount-1\",1]").unwrap();
+        journal.note_refused_in_pass(&grant.id, &files[0].local_resource_id, files[0].content_hash.as_deref()).unwrap();
+        forget_mount_config(&journal, &grant.id).unwrap();
+        assert!(journal.config(&format!("mount_pass:{}", grant.id)).unwrap().is_none());
+        assert!(journal.reported_in_pass(&grant.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_version_that_never_installs_is_downloaded_a_few_times_not_every_half_hour() {
+        let journal = Journal::in_memory().unwrap();
+        let day = 24 * 60 * 60 * 1_000_u64;
+        let (mut now, mut downloads) = (day, 0);
+        // A look every half hour for a week.
+        for _ in 0..7 * 48 {
+            if update_is_due(&update_tries(&journal, "9.9.9"), now) {
+                downloads += 1;
+                count_update_try(&journal, "9.9.9", now);
+            }
+            now += UPDATE_CHECK_EVERY.as_millis() as u64;
+        }
+        assert!((7..=11).contains(&downloads), "{downloads} downloads");
+        assert!(update_is_due(&update_tries(&journal, "9.9.10"), now), "a newer version starts afresh");
+        assert!(update_is_due(&update_tries(&journal, "9.9.9"), 0), "a clock set back never holds it");
     }
 }

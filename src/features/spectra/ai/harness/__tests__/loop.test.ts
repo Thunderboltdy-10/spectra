@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ALREADY_READ_RESULT,
+  FAILED_TURNS_LIMIT,
+  SAME_FAILURE_LIMIT,
   emptyLoopState,
   runHarnessLoop,
   type LoopDeps,
@@ -117,21 +119,147 @@ describe("the stall watch", () => {
 });
 
 describe("the environment between turns", () => {
-  it("rebuilds the system prompt only when the environment changed, and never before the first turn", async () => {
+  it("adds what changed as a note, so every turn starts with exactly what the last one sent", async () => {
     const model = scripted([
       { text: "", toolCalls: [call("c1", "look")] },
       { text: "", toolCalls: [call("c2", "look")] },
       { text: "Done.", toolCalls: [] },
     ]);
-    const answers = ["You are Spectra. Bridge: online.", null];
-    const refreshSystemPrompt = vi.fn(async () => answers.shift() ?? null);
-    await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: model.caller, tools: [tool({ name: "look" })], refreshSystemPrompt }));
-    expect(refreshSystemPrompt).toHaveBeenCalledTimes(2);
-    expect(model.seen.map((messages) => messages[0]?.content)).toEqual([
-      "You are Spectra.",
-      "You are Spectra. Bridge: online.",
-      "You are Spectra. Bridge: online.",
+    const answers = ["[Spectra] Bridge: online.", null];
+    const environmentChange = vi.fn(async () => answers.shift() ?? null);
+    await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: model.caller, tools: [tool({ name: "look" })], environmentChange, environment: () => "Bridge: offline." }));
+    // Never before the first turn.
+    expect(environmentChange).toHaveBeenCalledTimes(2);
+    expect(model.seen[1]!.slice(0, model.seen[0]!.length)).toEqual(model.seen[0]);
+    expect(model.seen[2]!.slice(0, model.seen[1]!.length)).toEqual(model.seen[1]);
+    expect(model.seen[1]!.at(-1)).toEqual(user("[Spectra] Bridge: online."));
+  });
+
+  it("puts the environment after the conversation so far, right before the request", async () => {
+    const model = scripted([{ text: "Hello again.", toolCalls: [] }]);
+    const state = { ...emptyLoopState([user("first"), { role: "assistant", content: "reply" }, user("second")]), environmentAt: 2 };
+    await runHarnessLoop(state, deps({ callModel: model.caller, tools: [], environment: () => "Now: Monday" }));
+    expect(model.seen[0]!.map((message) => [message.role, message.content])).toEqual([
+      ["system", "You are Spectra."],
+      ["user", "first"],
+      ["assistant", "reply"],
+      ["system", "Now: Monday"],
+      ["user", "second"],
     ]);
+  });
+
+  it("tells the environment afresh once the conversation was summarised", async () => {
+    const model = scripted([
+      { text: "", toolCalls: [call("c1", "look")] },
+      { text: "Done.", toolCalls: [] },
+    ]);
+    let now = "Now: Monday";
+    let checks = 0;
+    const state = { ...emptyLoopState([user("first"), { role: "assistant", content: "reply" }, user("second")]), environmentAt: 2 };
+    await runHarnessLoop(state, deps({
+      callModel: model.caller, tools: [tool({ name: "look" })], environment: () => now,
+      compact: async ({ messages }) => {
+        checks += 1;
+        if (checks < 2) return null;
+        now = "Now: Tuesday";
+        return { summary: "notes", messages: [user("notes"), ...messages.slice(2)] };
+      },
+    }));
+    expect(model.seen[1]!.slice(0, 3).map((message) => message.content)).toEqual(["You are Spectra.", "Now: Tuesday", "notes"]);
+  });
+});
+
+describe("a run that goes round in circles", () => {
+  const failing = (execute: () => Promise<{ ok: boolean; content: string }>) => tool({ name: "save", effect: "write", execute });
+
+  it("stops running a call that keeps failing the same way, then ends with an account of it", async () => {
+    const execute = vi.fn(async () => ({ ok: false, content: "The file is locked." }));
+    const seen: Array<{ choice: string; last: unknown }> = [];
+    const outcome = await runHarnessLoop(emptyLoopState([user("save it")]), deps({
+      tools: [failing(execute)],
+      callModel: async ({ messages, toolChoice }) => {
+        seen.push({ choice: toolChoice, last: messages.at(-1) });
+        return toolChoice === "none" ? { text: "It couldn't be saved.", toolCalls: [] } : { text: "", toolCalls: [call(`c${seen.length}`, "save", { id: "a" })] };
+      },
+    }));
+    expect(outcome.status).toBe("completed");
+    expect(execute).toHaveBeenCalledTimes(SAME_FAILURE_LIMIT);
+    expect(seen).toHaveLength(FAILED_TURNS_LIMIT + 1);
+    expect(seen[SAME_FAILURE_LIMIT + 1]!.last).toMatchObject({ role: "tool", content: expect.stringContaining("Not run: this exact call has failed") });
+    expect(seen.at(-1)).toMatchObject({ choice: "none", last: { content: expect.stringContaining("keep giving the same result") } });
+  });
+
+  it("ends when nothing has worked for many turns, whatever the arguments", async () => {
+    let turns = 0;
+    const outcome = await runHarnessLoop(emptyLoopState([user("save it")]), deps({
+      tools: [failing(async () => ({ ok: false, content: `Refused ${turns}` }))],
+      callModel: async ({ toolChoice }) => {
+        turns += 1;
+        return toolChoice === "none" ? { text: "Nothing worked.", toolCalls: [] } : { text: "", toolCalls: [call(`c${turns}`, "save", { try: turns })] };
+      },
+    }));
+    expect(outcome.status).toBe("completed");
+    expect(turns).toBe(FAILED_TURNS_LIMIT + 1);
+  });
+
+  it("lets long work go on when steps succeed between failures", async () => {
+    let turns = 0;
+    const outcome = await runHarnessLoop(emptyLoopState([user("many edits")]), deps({
+      tools: [tool({ name: "save", effect: "write", execute: async () => (turns % 10 === 0 ? { ok: true, content: `Saved ${turns}` } : { ok: false, content: `Refused ${turns}` }) })],
+      callModel: async ({ toolChoice }) => {
+        turns += 1;
+        expect(toolChoice).toBe("auto");
+        return turns > 60 ? { text: "Done.", toolCalls: [] } : { text: "", toolCalls: [call(`c${turns}`, "save", { try: turns })] };
+      },
+    }));
+    expect(outcome.status).toBe("completed");
+    expect(turns).toBe(61);
+  });
+
+  it("tries again once the user has said something", async () => {
+    const execute = vi.fn(async () => ({ ok: false, content: "The file is locked." }));
+    let turns = 0;
+    let told = false;
+    await runHarnessLoop(emptyLoopState([user("save it")]), deps({
+      tools: [failing(execute)],
+      callModel: async () => {
+        turns += 1;
+        return turns > SAME_FAILURE_LIMIT + 1 ? { text: "Done.", toolCalls: [] } : { text: "", toolCalls: [call(`c${turns}`, "save", { id: "a" })] };
+      },
+      hooks: {
+        checkpoint: async () => {
+          if (turns !== SAME_FAILURE_LIMIT || told) return;
+          told = true;
+          return { steers: [{ text: "I closed it, try again" }] };
+        },
+      },
+    }));
+    expect(execute).toHaveBeenCalledTimes(SAME_FAILURE_LIMIT + 1);
+  });
+
+  it("answers a message sent while the last turn of a spent budget was written", async () => {
+    let turns = 0;
+    let sent = false;
+    const choices: string[] = [];
+    const outcome = await runHarnessLoop(emptyLoopState([user("go")]), deps({
+      tools: [tool({ name: "look" })],
+      budgets: { maxTurns: 1, wallClockMs: 60_000 },
+      callModel: async ({ toolChoice }) => {
+        turns += 1;
+        choices.push(toolChoice);
+        return turns === 1 ? { text: "", toolCalls: [call("c1", "look")] } : { text: `Answer ${turns}`, toolCalls: [] };
+      },
+      hooks: {
+        checkpoint: async () => {
+          if (turns !== 2 || sent) return;
+          sent = true;
+          return { steers: [{ text: "One more thing" }] };
+        },
+      },
+    }));
+    expect(outcome.status).toBe("completed");
+    expect(outcome.state.messages.filter((message) => message.content === "One more thing")).toHaveLength(1);
+    expect(choices).toEqual(["auto", "none", "auto"]);
   });
 });
 

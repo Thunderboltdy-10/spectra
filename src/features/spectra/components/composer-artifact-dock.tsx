@@ -14,7 +14,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
 import type { ResultCardStreamView } from "../ai/stream-events";
 import type { SpectraArtifact } from "../data/api";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import { suggestedEmbedInteraction } from "../capabilities";
 import { presentArtifact } from "../artifacts/presentation";
 import { useArtifactEmbedContainer } from "./artifact-embed-host";

@@ -44,6 +44,17 @@ describe("sign-up is by invitation", () => {
     expect(await t.withIdentity(person("Invited@Example.test")).mutation(api.identity.registerSelf, {})).toBeTruthy();
   });
 
+  it("keeps a picture's address, never a picture sent as one", async () => {
+    const t = convexTest(schema, modules);
+    const pictureOf = async (email: string, avatarUrl: string) => {
+      await invitation(t, email);
+      const id = await t.withIdentity(person(email)).mutation(api.identity.registerSelf, { avatarUrl });
+      return t.run(async (ctx) => (await ctx.db.query("accounts").withIndex("by_email", (q) => q.eq("email", email)).first())?._id === id && (await ctx.db.get(id))?.avatarUrl);
+    };
+    expect(await pictureOf("one@example.test", "https://img.example.test/one.png")).toBe("https://img.example.test/one.png");
+    expect(await pictureOf("two@example.test", `data:image/png;base64,${"A".repeat(500_000)}`)).toBeFalsy();
+  });
+
   it("lets a platform operator in without an invitation", async () => {
     vi.stubEnv("SUPER_ADMIN_EMAILS", "operator@example.test");
     const t = convexTest(schema, modules);

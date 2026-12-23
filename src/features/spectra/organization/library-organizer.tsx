@@ -57,8 +57,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   blueprintChoices,
-  createDefaultArtifactPayload,
-} from "../components/artifact-blueprint-sheet";
+  newArtifactPayload,
+} from "../components/blueprint-choices";
 import {
   useShelfFolders,
   useTreeActions,
@@ -135,7 +135,8 @@ import type { WorkPicking } from "./library-note";
 import { useClassBook } from "../school/use-class-book";
 import { reach } from "../onboarding/first-run";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { AddSheet, type AddSheetRequest, type Place } from "./add-sheet";
+import { AddSheet } from "./add-sheet-part";
+import type { AddSheetRequest, Place } from "./add-sheet";
 import { useLibraryIndexCatchUp } from "../library-index/library-index";
 import { ShelfSelectionProvider, type ShelfSelection } from "./shelf-selection";
 import { onFolderSpring } from "./folder-spring";
@@ -1136,18 +1137,18 @@ function LibraryOrganizerBody({
   const createWorkAt = useCallback(
     (blueprintKey: BlueprintChoiceKey, parentId: string | null, title?: string) =>
       run("The artifact was not created.", async () => {
-        const payload = createDefaultArtifactPayload(blueprintKey);
-        if (title) payload.title = title;
         // Its editor's skeleton stands where it opens until it does.
         const creation = beginCreation({ type: blueprintKey });
-        const created = await actions
-          .createWorkHere({
-            blueprintKey,
-            title: payload.title,
-            summary: payload.summary,
-            content: payload.content,
-            parentId,
-          })
+        const created = await newArtifactPayload(blueprintKey)
+          .then((payload) =>
+            actions.createWorkHere({
+              blueprintKey,
+              title: title || payload.title,
+              summary: payload.summary,
+              content: payload.content,
+              parentId,
+            }),
+          )
           .catch((error: unknown) => {
             creation.cancel();
             throw error;
@@ -2264,7 +2265,7 @@ function NodeMenu({
   onDuplicateTo: (nodes: TreeNode[], to: Destination) => void;
   onColour: (nodes: TreeNode[]) => void;
   onNewFolder: () => void;
-  onNewWork: (key: Parameters<typeof createDefaultArtifactPayload>[0]) => void;
+  onNewWork: (key: BlueprintChoiceKey) => void;
   onReveal: (node: TreeNode) => void;
   onAddHere?: (node: TreeNode) => void;
   onSyncSettings?: (node: TreeNode) => void;

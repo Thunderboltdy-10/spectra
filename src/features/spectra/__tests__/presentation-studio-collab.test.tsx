@@ -5,10 +5,7 @@ import type { Editor } from "@tiptap/core";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PresentationStudio } from "../components/presentation-studio";
-import {
-  StudioContractProvider,
-  type StudioContract,
-} from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { normalizePresentationContent } from "../presentation/model";
 
 const editors = vi.hoisted(() => [] as Editor[]);

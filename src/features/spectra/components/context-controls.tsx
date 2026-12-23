@@ -7,7 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { presentById } from "../artifacts/presentation";
 import { searchSpectra, type SpectraWorkspace } from "../data/api";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import { SEMANTIC_DEBOUNCE_MS, useSemanticSearch } from "../semantic/use-semantic";
 import { expectLanding } from "../anchors/open-anchor";
 import { regionOfResult } from "../anchors/locate";

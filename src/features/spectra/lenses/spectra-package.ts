@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, zipSync } from "fflate";
-import { z } from "zod";
+import * as z from "zod";
 import { validateArtifactContent } from "../artifacts/registry";
 import { readBoundedArchive } from "../../../../shared/parser-limits";
 

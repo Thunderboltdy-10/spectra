@@ -2,7 +2,7 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createMcpHandler, fromJsonSchema, McpServer, ResourceTemplate, type CallToolResult } from "@modelcontextprotocol/server";
-import { z } from "zod";
+import * as z from "zod";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { readMemoryHead, validTimeZone } from "@/app/api/spectra/run/harness/environment";
 import { proposedResult, type ProposalOfferAnswer } from "@/app/api/spectra/run/harness/proposals";

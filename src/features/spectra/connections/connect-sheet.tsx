@@ -1,7 +1,7 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { PROVIDER_ABILITIES } from "../../../../convex/connectionsShared";
@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { PROVIDER_NAME, type Ability, type CloudProvider, type ConnectionColour } from "../connectors/cloud-links";
 import { clearPendingSignIn, startConnect, usePendingSignIn } from "../connectors/start-connect";
-import { bringFrom, closeConnectSheet, openConnectSheet, showConnected, useBringing, useConnectSheet, type ConnectSheetState } from "./connect-sheet-store";
+import { ABILITY_ORDER, bringFrom, closeConnectSheet, openConnectSheet, useBringing, useConnectSheet, type ConnectSheetState } from "./connect-sheet-store";
 import { AddSheet } from "../organization/add-sheet";
 import { ABILITY_LOOK, PROVIDER_GLYPH, abilityPermission, abilityWord, hueOf, type AccountOverview } from "./model";
 import { ColourSwatches, GlyphTile } from "./parts";
@@ -30,8 +30,6 @@ import { useSetupDue } from "../onboarding/setup-state";
  * the account takes a nickname and a colour. The same sheet on every page.
  */
 
-const ORDER: readonly Ability[] = ["files", "calendar", "mail", "tasks"];
-
 type Tile = { id: CloudProvider | "computer" | "ics"; name: string; glyph: IconName; brings: string; soon?: boolean };
 
 const TILES: readonly Tile[] = [
@@ -44,95 +42,13 @@ const TILES: readonly Tile[] = [
 
 /** What a page asked for, else Files: the one thing every provider brings today. */
 function startingTicks(provider: CloudProvider, asked: readonly Ability[] | undefined) {
-  const ready = ORDER.filter((ability) => PROVIDER_ABILITIES[provider][ability] === "ready");
+  const ready = ABILITY_ORDER.filter((ability) => PROVIDER_ABILITIES[provider][ability] === "ready");
   const wanted = (asked ?? []).filter((ability) => ready.includes(ability));
   return new Set<Ability>(wanted.length ? wanted : ready.slice(0, 1));
 }
 
-const RETURNS: Record<string, { tone: "error" | "info"; text: string; retry?: boolean }> = {
-  cancelled: { tone: "info", text: "Nothing was connected.", retry: true },
-  failed: { tone: "error", text: "That didn't connect. Try again.", retry: true },
-  expired: { tone: "error", text: "That sign-in took too long.", retry: true },
-  unavailable: { tone: "info", text: "This isn't set up on this Spectra yet. Ask whoever runs it to add the keys." },
-  scope: { tone: "error", text: "Spectra wasn't given access to your files. Connect again and leave that box ticked.", retry: true },
-  school: { tone: "error", text: "Your school's account doesn't allow outside apps yet. Ask your school's IT, or connect a personal account.", retry: true },
-};
-
-/**
- * Mounted once by the shell. Opens on `?add=1` (any page's "Connect"),
- * shows the provider's answer on `?connector=…`, and otherwise waits for
- * `openConnectSheet`.
- */
-export function ConnectSheetMount() {
-  return (
-    <Suspense fallback={null}>
-      <ConnectSheetAddress />
-      <SignInWatch />
-      <ConnectSheetHost />
-    </Suspense>
-  );
-}
-
-function ConnectSheetAddress() {
-  const params = useSearchParams();
-  const pathname = usePathname();
-  const router = useRouter();
-  useEffect(() => {
-    const outcome = params.get("connector");
-    const add = params.get("add") === "1" && pathname.startsWith("/connections");
-    if (!outcome && !add) return;
-    const url = new URL(window.location.href);
-    const again = params.get("again") === "1";
-    for (const key of ["connector", "connection", "add", "provider", "use", "again"]) url.searchParams.delete(key);
-    router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
-    if (add) {
-      const provider = params.get("provider");
-      openConnectSheet({
-        ...(provider === "google" || provider === "microsoft" || provider === "notion" ? { provider } : {}),
-        ticked: (params.get("use") ?? "").split(",").filter((entry): entry is Ability => (ORDER as readonly string[]).includes(entry)),
-      });
-      return;
-    }
-    const [provider, result] = (outcome ?? "").split("-") as [CloudProvider, string];
-    settleSignIn(provider, result, params.get("connection"), again);
-  }, [params, pathname, router]);
-  return null;
-}
-
-/** How a provider's sign-in ended, said once: the Connected step, or a toast. */
-function settleSignIn(provider: CloudProvider, result: string, connectionId: string | null, again: boolean) {
-  if (!(provider in PROVIDER_NAME)) return;
-  if (result === "connected" && connectionId) {
-    if (again) setTimeout(() => toast.success(`${PROVIDER_NAME[provider]} is connected again.`), 0);
-    else showConnected(provider, connectionId);
-    return;
-  }
-  const said = RETURNS[result];
-  if (!said) return;
-  // The toaster mounts after the page, so this waits a tick.
-  setTimeout(
-    () =>
-      toast[said.tone](`${PROVIDER_NAME[provider]}: ${said.text}`, said.retry ? { action: { label: "Try again", onClick: () => openConnectSheet({ provider }) } } : undefined),
-    0,
-  );
-}
-
-/**
- * In the desktop app the provider's sign-in ends in the person's own browser;
- * this window learns how it ended from the sign-in's record, live.
- */
-function SignInWatch() {
-  const pending = usePendingSignIn();
-  const ended = useQuery(api.connectorSignIns.outcome, pending ? { watch: pending.watch } : "skip");
-  useEffect(() => {
-    if (!pending || !ended) return;
-    clearPendingSignIn();
-    settleSignIn(ended.provider as CloudProvider, ended.outcome, ended.connectionId, pending.again);
-  }, [pending, ended]);
-  return null;
-}
-
-function ConnectSheetHost() {
+/** The sheet itself, and the Add sheet for a page without its own. */
+export function ConnectSheet() {
   const state = useConnectSheet();
   const bringing = useBringing();
   const router = useRouter();
@@ -257,7 +173,7 @@ function Abilities({ state, provider, onChanged }: { state: NonNullable<ConnectS
     setWaited(false);
     setLeaving(false);
   }
-  const offered = ORDER.filter((ability) => PROVIDER_ABILITIES[provider][ability]);
+  const offered = ABILITY_ORDER.filter((ability) => PROVIDER_ABILITIES[provider][ability]);
   const go = () => {
     setLeaving(true);
     const back = state.returnTo ?? `${window.location.pathname}${window.location.search}`;
@@ -345,7 +261,7 @@ function Connected({ provider, connectionId }: { provider: CloudProvider; connec
   const [colour, setLocalColour] = useState<ConnectionColour | undefined>();
   const shownColour = colour ?? account?.colour;
   const tint = hueOf(shownColour, "var(--accent)");
-  const next = useMemo(() => ORDER.filter((ability) => account?.abilities[ability] === "on"), [account]);
+  const next = useMemo(() => ABILITY_ORDER.filter((ability) => account?.abilities[ability] === "on"), [account]);
 
   const save = async () => {
     const name = (nickname ?? "").trim();

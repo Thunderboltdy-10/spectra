@@ -21,7 +21,7 @@ vi.mock("@/features/spectra/components/catalog-progress", () => ({ CatalogProgre
 vi.mock("@/components/spectra-prism-optic", () => ({ PrismLoader: () => null }));
 vi.mock("@/components/signed-in-continue", () => ({ SignedInContinue: () => null }));
 vi.mock("@/components/keyboard-shortcuts", () => ({ KeyboardShortcutsRegistrar: () => null, KeyboardShortcutsHelp: () => null }));
-vi.mock("@/features/spectra/components/universal-kbar", () => ({ UniversalKBar: () => null }));
+vi.mock("@/features/spectra/components/universal-kbar-mount", () => ({ UniversalKBarMount: () => null }));
 vi.mock("@/features/spectra/components/viewport-readiness-mount", () => ({ ViewportReadinessMount: () => null }));
 vi.mock("@/features/spectra/components/route-side-panel-host", () => ({ RouteSidePanelHost: () => null }));
 vi.mock("@/features/spectra/components/viewport-reference-picker", () => ({ ViewportReferencePicker: () => null }));

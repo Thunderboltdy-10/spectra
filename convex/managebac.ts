@@ -37,7 +37,7 @@ import {
 } from "./managebacProjectionJobs";
 import { vSchoolSyncKind } from "./schoolSyncSchema";
 import {
-  CLASS_IDENTITY_TYPES, failureRetryAt, hiddenByPreferences, isArchived, loadSyncPreferences, queueSyncJob, syncStateFor, SCHOOL_REFUSAL_CODES,
+  CLASS_IDENTITY_TYPES, failureRetryAt, refusalRetryAt, hiddenByPreferences, isArchived, loadSyncPreferences, queueSyncJob, syncStateFor, SCHOOL_REFUSAL_CODES,
   syncTargets, writeSyncState, settleStudentSyncState, schoolSetupForAccount, LOGIN_SYNC_SETUP_VERSION, scheduleManageBacDispatch,
   type SyncPreferences, type SyncTargets, type SyncTrigger, type PastTaskWindow,
 } from "./schoolSyncShared";
@@ -499,13 +499,16 @@ export const resumeRestedSyncs = internalMutation({
 
 /** Whether wakeOverdueSyncs has work (heartbeat.ts); never narrower than what it reads. */
 export async function overdueSyncsDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  if (((await ctx.db.query("managebacDispatcher").first())?.retryAt ?? 0) > now) return false;
   return Boolean(await ctx.db.query("schoolSyncStates").withIndex("by_due", (q) => q.gte("dueAt", 0).lte("dueAt", now - 5 * 60_000)).first());
 }
 
 /**
  * A safety net for Auto syncs: each due job wakes the worker at its time, but a wake-up that
  * failed (the worker was down, a deploy) would leave the job waiting for the student's next
- * visit. Jobs overdue by a few minutes wake their school's worker again, once per school.
+ * visit. Jobs overdue by a few minutes wake the worker again, more than one when many wait.
+ * While the app itself refuses (an unpaid or broken deployment), one wake-up per run asks
+ * whether it is back, up to an hour apart; the first that works brings the rest along.
  */
 export const wakeOverdueSyncs = internalMutation({
   args: {},
@@ -515,9 +518,12 @@ export const wakeOverdueSyncs = internalMutation({
       .query("schoolSyncStates")
       .withIndex("by_due", (q) => q.gte("dueAt", 0).lte("dueAt", now - 5 * 60_000))
       .take(200);
-    const integrations = new Set(overdue.map((state) => state.integrationId));
-    for (const integrationId of integrations) await scheduleSync(ctx, integrationId, now);
-    return { woken: integrations.size };
+    const marker = await ctx.db.query("managebacDispatcher").first();
+    if ((marker?.retryAt ?? 0) > now) return { woken: 0 };
+    // Any worker claims any school's jobs, up to eight each, and goes on while there are more.
+    const wakes = marker?.refusals ? Math.min(1, overdue.length) : Math.min(5, Math.ceil(overdue.length / 8));
+    for (const state of overdue.slice(0, wakes)) await scheduleSync(ctx, state.integrationId, now);
+    return { woken: wakes };
   },
 });
 
@@ -605,15 +611,25 @@ const DISPATCH_RECENT_MS = 5 * 60_000;
 /**
  * After each worker wake-up: the next one, for the earliest work still waiting. A job left
  * due (its school's slots were busy, or the worker ran out of time) is looked at again
- * shortly. A failed wake-up schedules nothing: the wake cron retries overdue work.
+ * shortly, and at once while the worker keeps filling up, however long the queue has
+ * waited. A failed wake-up schedules nothing: the wake cron retries overdue work, each time
+ * later while the app keeps refusing.
  */
 export const scheduleNextDispatch = internalMutation({
   args: { integrationId: v.id("schoolIntegrations"), failed: v.optional(v.boolean()), full: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
-    if (args.failed) return { next: null };
     const now = Date.now();
+    const marker = await ctx.db.query("managebacDispatcher").first();
+    if (args.failed) {
+      if (!marker) return { next: null };
+      const refusals = (marker.refusals ?? 0) + 1;
+      await ctx.db.patch(marker._id, { refusals, retryAt: now + Math.min(60, 15 * 2 ** (refusals - 1)) * 60_000 });
+      return { next: null };
+    }
+    if (marker?.refusals) await ctx.db.patch(marker._id, { refusals: undefined, retryAt: undefined });
+    const since = args.full ? 0 : now - DISPATCH_RECENT_MS;
     const [state, ...schools] = await Promise.all([
-      ctx.db.query("schoolSyncStates").withIndex("by_due", (q) => q.gt("dueAt", now - DISPATCH_RECENT_MS)).first(),
+      ctx.db.query("schoolSyncStates").withIndex("by_due", (q) => q.gt("dueAt", since)).first(),
       ...(["connected", "degraded"] as const).map((status) =>
         ctx.db.query("schoolIntegrations")
           .withIndex("by_status_next_sync", (q) => q.eq("status", status).gt("nextSyncAt", now - DISPATCH_RECENT_MS))
@@ -1342,6 +1358,15 @@ export const disconnect = mutation({
   },
 });
 
+/** The routes were read again, maybe with new rights: every kind ManageBac had refused is tried now. */
+async function retryRefusedKinds(ctx: MutationCtx, integration: Doc<"schoolIntegrations">, now: number) {
+  const states = await ctx.db.query("schoolSyncStates").withIndex("by_school", (q) => q.eq("schoolId", integration.schoolId)).take(4_000);
+  const refused = states.filter((state) =>
+    state.integrationId === integration._id && state.dueAt !== undefined && state.dueAt > now && state.errorCode && SCHOOL_REFUSAL_CODES.has(state.errorCode));
+  for (const state of refused) await ctx.db.patch(state._id, { dueAt: now, failureStreak: undefined, updatedAt: now });
+  if (refused.length) await scheduleSync(ctx, integration._id, now);
+}
+
 export const replaceCapabilityManifest = mutation({
   args: {
     integrationId: v.id("schoolIntegrations"),
@@ -1384,6 +1409,7 @@ export const replaceCapabilityManifest = mutation({
       .collect();
     for (const item of existing) await ctx.db.delete(item._id);
     const now = Date.now();
+    await retryRefusedKinds(ctx, integration, now);
     const inserted: Array<Id<"integrationCapabilities">> = [];
     for (const item of args.capabilities) {
       inserted.push(
@@ -4910,7 +4936,9 @@ export const failSync = mutation({
         syncRun.counts.updated +
         syncRun.counts.unchanged >
       0;
-    if (!selectionChanged) {
+    // The failure before this one marked them, and nothing came back since: no need to read them all again.
+    const marked = !partial && (failureStreak ?? 1) > 1;
+    if (!selectionChanged && !marked) {
       // A student's job marks only its own kind unavailable.
       const sources = jobScope
         ? await ctx.db
@@ -4975,7 +5003,9 @@ export const failSync = mutation({
       await writeSyncState(ctx, jobScope, {
         state: blocked ? "blocked" : "failed",
         dueAt: blocked
-          ? preferences.hasAuto(jobScope.kind) ? now + 24 * 60 * 60_000 : undefined
+          ? preferences.hasAuto(jobScope.kind)
+            ? SCHOOL_REFUSAL_CODES.has(args.errorCode) ? refusalRetryAt(failureStreak ?? 1, now) : now + 24 * 60 * 60_000
+            : undefined
           : retryAt,
         dueTrigger: blocked ? (preferences.hasAuto(jobScope.kind) ? "schedule" : undefined) : triggerOfRun(syncRun),
         errorCode: text(args.errorCode, 200),
@@ -5072,11 +5102,18 @@ export const suspendSync = mutation({
       signature: args.signature,
     });
     const now = Date.now();
+    // A pass that stops again where it stopped before waits longer each time;
+    // one that moves on, however slowly, goes on at once.
+    const stopped = syncPass(syncRun);
+    const place = JSON.stringify([stopped?.completedCapabilityIds.length ?? 0, stopped?.position ?? null, syncRun.counts]).slice(0, 2_000);
+    const stalls = syncRun.stalled?.place === place ? syncRun.stalled.times + 1 : 0;
     const resumeAt = Math.max(
       now + SYNC_RESUME_DELAY_MS,
+      stalls ? now + Math.min(30, 2 ** stalls) * 60_000 : 0,
       Math.min(now + 30 * 60_000, args.resumeAfterAt ?? 0),
     );
     await ctx.db.patch(syncRun._id, {
+      stalled: { place, times: stalls },
       status: "partial",
       stage: "suspended",
       cursorState: syncPass(syncRun) ?? newPass(

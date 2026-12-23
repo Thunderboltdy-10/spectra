@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from "react";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { cleanCopy } from "../rich-content/clean-copy";
 import { autocorrect, difference, endsWord, ignoredAfterUndo } from "./autocorrect";
 import { autocorrectChoices, ignoreWord, setAutocorrect, writersLanguage } from "./autocorrect-state";
 import { loadWordList, wordList } from "./spelling";
@@ -84,15 +83,6 @@ export function AutocorrectMount() {
   const { preferences, update } = useSpectraPreferences();
   const { autocorrect: words, autocorrectCapitals: capitals, autocorrectPunctuation: punctuation, autocorrectIgnored: ignored } = preferences.writing;
   const latest = useRef({ ignored, update });
-  // For every page: what is copied leaves without blank lines or the app's look.
-  useEffect(() => {
-    window.addEventListener("copy", cleanCopy);
-    window.addEventListener("cut", cleanCopy);
-    return () => {
-      window.removeEventListener("copy", cleanCopy);
-      window.removeEventListener("cut", cleanCopy);
-    };
-  }, []);
 
   useEffect(() => {
     latest.current = { ignored, update };
@@ -134,6 +124,8 @@ export function AutocorrectMount() {
       if (undone.word) ignoreWord(undone.word);
     };
     document.addEventListener("focusin", onFocus, true);
+    // The field that was entered first is what brought this code here.
+    if (proseField(document.activeElement)) void loadWordList();
     document.addEventListener("input", onInput, true);
     window.addEventListener("keydown", onKeyDown, true);
     return () => {

@@ -1,6 +1,6 @@
 import { withStagedBody } from "@/lib/staged-body";
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import type { Id } from "../../../../../convex/_generated/dataModel";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { sha256Payload } from "@/features/spectra/lenses/docx-lens";
@@ -119,6 +119,14 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const workId = artifactId(z.string().min(1).parse(url.searchParams.get("artifactId")));
+    // What the browser holds, and the most a card will draw, are both answered before any bytes are brought here.
+    const held = request.headers.get("if-none-match");
+    const atMost = Number(url.searchParams.get("atMost")) || 0;
+    if (held || atMost) {
+      const truth = await convexQuery<{ workId: Id<"spectraArtifacts">; prefer: "cloud"; withBase: false }, { hash: string; bytes: number } | null>("replicas:payloadForWork", { workId, prefer: "cloud", withBase: false });
+      if (truth && held?.includes(`"${truth.hash}"`)) return new NextResponse(null, { status: 304, headers: { ETag: `"${truth.hash}"`, "Cache-Control": "private, no-cache" } });
+      if (truth && atMost && truth.bytes > atMost) return NextResponse.json({ error: "NATIVE_FILE_LARGE" }, { status: 413 });
+    }
     const artifactPromise = convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>("spectraArtifacts:get", { artifactId: workId });
     const [artifact, retained] = await Promise.all([
       artifactPromise,
@@ -126,7 +134,7 @@ export async function GET(request: Request) {
     ]);
     const extension = retained.truth.nativeFormat;
     const fileName = `${safeBaseName(artifact.title.replace(/\.[^.]+$/, ""))}.${extension}`;
-    return new NextResponse(Buffer.from(retained.payload), { headers: { "Content-Type": retained.truth.mediaType || mediaTypes[extension] || "application/octet-stream", "Content-Length": String(retained.payload.byteLength), "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`, "X-Content-Type-Options": "nosniff" } });
+    return new NextResponse(Buffer.from(retained.payload), { headers: { "Content-Type": retained.truth.mediaType || mediaTypes[extension] || "application/octet-stream", "Content-Length": String(retained.payload.byteLength), "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`, "X-Content-Type-Options": "nosniff", ETag: `"${retained.truth.hash}"`, "Cache-Control": "private, no-cache" } });
   } catch (error) {
     return NextResponse.json({ error: "NATIVE_DOWNLOAD_FAILED", message: error instanceof Error ? error.message : "The retained native file is unavailable." }, { status: 400 });
   }

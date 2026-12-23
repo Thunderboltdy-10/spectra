@@ -35,6 +35,8 @@ export const STALE_MS = 7 * DAY;
 export const MAIL_TEXT_CAP = 12_000;
 /** Pings within this of a queued read ride on it. */
 const QUEUE_GAP_MS = 20_000;
+/** A ping, or Mail opening, after a failed read waits this long before asking again. */
+const FAILED_GAP_MS = 5 * 60_000;
 /** After each failed read in a row; then it waits for the next ping. */
 const RETRY_AFTER_MS = [60_000, 5 * 60_000, 30 * 60_000, 3 * 60 * 60_000] as const;
 /** Reads in a row when much arrived at once, each picking up where the last stopped. */
@@ -56,7 +58,8 @@ const keeping = (box: Doc<"mailboxes">) => box.keep !== false && box.state === "
 export async function queueKeep(ctx: MutationCtx, box: Doc<"mailboxes">, at: number, delayMs = 2_000, older?: number) {
   if (!keeping(box)) return false;
   if (box.keepQueuedAt && at - box.keepQueuedAt < QUEUE_GAP_MS) return false;
-  if ((box.keepFailures ?? 0) > RETRY_AFTER_MS.length) return false;
+  // Reads that fail are asked for again only now and then: the count stays until one works, so pings can't start the retries over.
+  if (box.keepFailures && box.keepFailedAt && at - box.keepFailedAt < FAILED_GAP_MS) return false;
   await ctx.db.patch(box._id, { keepQueuedAt: at });
   await ctx.scheduler.runAfter(delayMs, internal.cloudSync.send, {
     job: { kind: "mailStore", connectionId: box.connectionId, provider: box.provider, ...(older ? { older } : {}) },
@@ -186,7 +189,7 @@ export const keepFailed = internalMutation({
     const failures = (box.keepFailures ?? 0) + 1;
     // The provider forgot where Spectra stopped: start again from the newest PAGE.
     const restart = /CURSOR_EXPIRED/.test(code);
-    await ctx.db.patch(box._id, { keepFailures: failures, keepQueuedAt: undefined, ...(restart ? { keepCursor: undefined } : {}) });
+    await ctx.db.patch(box._id, { keepFailures: failures, keepFailedAt: Date.now(), keepQueuedAt: undefined, ...(restart ? { keepCursor: undefined } : {}) });
     // A lost permission is for the person to fix; trying again can't.
     if (/CONNECTION_REVOKED|NO_ACCESS|RECONNECT/.test(code)) return;
     const wait = RETRY_AFTER_MS[failures - 1];

@@ -39,7 +39,8 @@ import {
   collaborationNeedsSignIn,
 } from "./auth-session";
 import { requestSpectra } from "../data/request";
-import { base64ToBytes, deviceProjectionOf, type DeviceSeed } from "./device-work";
+import { base64ToBytes, type DeviceSeed } from "./device-bytes";
+import { deviceProjectionOf } from "./device-work";
 import { enterDeviceRoom } from "../bridge/device-works";
 import { RelaySocket } from "../bridge/device-relay";
 import { accountStorageMatches, accountStorageRevision, assertAccountStorageRevision } from "@/lib/account-storage-scope";

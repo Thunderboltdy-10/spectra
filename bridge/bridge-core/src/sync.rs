@@ -1,41 +1,101 @@
+use crate::cloud_gate::{self, CloudUnavailable, Outage};
 use crate::journal::{Journal, QueueItem, ResourceRecord};
 use crate::platform::Platform;
 use crate::protocol::PairingOffer;
 use crate::retry::bridge_queue_retry_delay_ms;
+use crate::uploads;
 use crate::watcher::office_lock_exists_with;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Whether Spectra's cloud answers at all. It runs no function, so it costs nothing.
 pub async fn cloud_reachable(deployment_url: &str) -> bool {
     let Ok(client) = cloud_client() else { return false };
     client
         .get(format!("{}/version", deployment_url.trim_end_matches('/')))
+        .timeout(CLOUD_REQUEST_TIMEOUT)
         .send()
         .await
         .is_ok_and(|response| response.status().is_success())
 }
 
+/// What the work signal says now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignalNow {
+    /// Queued work is waiting here.
+    pub busy: bool,
+    /// There is something to claim: a save, a move, a file to send.
+    pub claims: bool,
+    /// Something new to claim since the last word.
+    pub changed: bool,
+    /// Someone waits for a OneNote family's content.
+    pub exports: bool,
+    /// When Spectra's first waiting save may be tried again (Unix ms).
+    pub retry_at: Option<u64>,
+    /// When the person last asked for a sync now (Unix ms).
+    pub asked_at: Option<u64>,
+    pub hold: Hold,
+}
+
+/// How long the signal's first word may take. A network that blocks the
+/// connection it needs would otherwise be dialled every few seconds all day.
+const SIGNAL_FIRST_WORD: Duration = Duration::from_secs(30);
+/// A lost connection comes back by itself within this long, or is given up on.
+const SIGNAL_LOST_AFTER: Duration = Duration::from_secs(90);
+/// A connection made this often in ten minutes is cut each time by something on the way.
+const SIGNAL_CONNECTS: u32 = 20;
+const SIGNAL_CONNECTS_WITHIN: Duration = Duration::from_secs(10 * 60);
+
 /// Waits on this computer's work signal for as long as the subscription lasts,
-/// calling back with each change. `on_signal(busy, changed, exports)`: `busy`
-/// says queued work is waiting here, `changed` that there is something new to
-/// claim, `exports` that someone is waiting for a OneNote family's content.
-/// `on_works` hears of works to move between this computer and online.
+/// calling back with each change. `on_works` hears of works to move between
+/// this computer and online, `on_connected` whether the connection stands.
 pub async fn watch_work_signal(
     deployment_url: &str,
     credential: &str,
-    mut on_signal: impl FnMut(bool, bool, bool, Option<u64>, Hold),
+    mut on_signal: impl FnMut(SignalNow),
     mut on_works: impl FnMut(crate::work_keeper::WorksSignal),
+    mut on_connected: impl FnMut(bool),
 ) -> anyhow::Result<()> {
     use futures_util::StreamExt;
-    let mut client = convex::ConvexClient::new(deployment_url).await?;
+    let first_word_by = tokio::time::Instant::now() + SIGNAL_FIRST_WORD;
+    let (state_sender, mut states) = tokio::sync::mpsc::channel(32);
+    let mut client = convex::ConvexClientBuilder::new(deployment_url).with_on_state_change(state_sender).build().await?;
     let args = BTreeMap::from([("credential".to_string(), convex::Value::from(credential.to_string()))]);
-    let mut subscription = client.subscribe("bridgeSync:workSignal", args).await?;
+    let mut subscription = tokio::time::timeout_at(first_word_by, client.subscribe("bridgeSync:workSignal", args))
+        .await
+        .map_err(|_| anyhow::anyhow!("the work signal did not connect"))??;
     let mut last: Option<convex::Value> = None;
-    while let Some(result) = subscription.next().await {
+    let mut give_up_at = Some(first_word_by);
+    let (mut connects, mut connects_since) = (0_u32, Instant::now());
+    loop {
+        let result = tokio::select! {
+            result = subscription.next() => match result {
+                Some(result) => result,
+                None => return Ok(()),
+            },
+            Some(state) = states.recv() => {
+                let connected = matches!(state, convex::WebSocketState::Connected);
+                if connected {
+                    if connects_since.elapsed() > SIGNAL_CONNECTS_WITHIN {
+                        (connects, connects_since) = (0, Instant::now());
+                    }
+                    connects += 1;
+                    anyhow::ensure!(connects <= SIGNAL_CONNECTS, "the work signal's connection keeps dropping");
+                }
+                // Before the first word, being connected proves nothing yet.
+                if last.is_some() {
+                    give_up_at = (!connected).then(|| tokio::time::Instant::now() + SIGNAL_LOST_AFTER);
+                    on_connected(connected);
+                }
+                continue;
+            }
+            _ = tokio::time::sleep_until(give_up_at.unwrap_or(first_word_by)), if give_up_at.is_some() => {
+                anyhow::bail!("the work signal went quiet");
+            }
+        };
         let value = match result {
             convex::FunctionResult::Value(value) => value,
             convex::FunctionResult::ErrorMessage(message) => anyhow::bail!(message),
@@ -46,7 +106,7 @@ pub async fn watch_work_signal(
             _ => convex::Value::Null,
         };
         let busy = matches!(field("busy"), convex::Value::Boolean(true));
-        let has_work = ["write", "fs", "transition", "export"].iter().any(|name| field(name) != convex::Value::Null);
+        let claims = ["write", "fs", "transition"].iter().any(|name| field(name) != convex::Value::Null);
         let exports = field("export") != convex::Value::Null;
         let hold = match field("hold") {
             convex::Value::String(reason) if reason == "update" => Hold::Update,
@@ -54,12 +114,13 @@ pub async fn watch_work_signal(
             // A server from before this never holds.
             _ => Hold::None,
         };
-        let changed = has_work && last.as_ref() != Some(&value);
-        // A server from before this says nothing, and retries wait their usual turn.
-        let retry_at = match field("retryAt") {
+        let changed = (claims || exports) && last.as_ref() != Some(&value);
+        // A server from before these says nothing, and retries wait their usual turn.
+        let time = |name: &str| match field(name) {
             convex::Value::Float64(at) if at > 0.0 => Some(at as u64),
             _ => None,
         };
+        let (retry_at, asked_at) = (time("retryAt"), time("askedAt"));
         // A server from before this says nothing of works, which reads as none.
         on_works(crate::work_keeper::WorksSignal {
             going: move_signal(&field("move")),
@@ -68,10 +129,12 @@ pub async fn watch_work_signal(
                 _ => None,
             },
         });
-        last = Some(value);
-        on_signal(busy, changed, exports, retry_at, hold);
+        if last.replace(value).is_none() {
+            give_up_at = None;
+            on_connected(true);
+        }
+        on_signal(SignalNow { busy, claims, changed, exports, retry_at, asked_at, hold });
     }
-    Ok(())
 }
 
 /// Spectra asks this computer to hold its syncing: everything stopped for a
@@ -264,11 +327,36 @@ impl std::error::Error for CloudRefused {}
 
 const CONVEX_FUNCTION_FAILED: u16 = 560;
 
-/// A 4xx other than a timeout or a rate limit names the request, not the moment.
+/// Whether an answer is about the cloud as a whole rather than the request:
+/// out of quota, too many requests, switched off, broken. `None` when it names
+/// the request.
+fn outage_in(status: reqwest::StatusCode, body: &str) -> Option<Outage> {
+    if cloud_gate::says_switched_off(body) {
+        return Some(Outage::Refused);
+    }
+    match status.as_u16() {
+        401 | 402 | 403 | 429 => Some(Outage::Refused),
+        404 | 408 | 425 => Some(Outage::Down),
+        CONVEX_FUNCTION_FAILED => None,
+        code if code >= 500 => Some(Outage::Down),
+        _ => None,
+    }
+}
+
+/// Seconds the answer asks callers to stay away for.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let seconds = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim().parse::<u64>().ok()?;
+    Some(Duration::from_secs(seconds))
+}
+
+/// A 4xx other than those about the moment (`outage_in`) names the request.
 fn status_refuses(status: reqwest::StatusCode) -> bool {
-    status.is_client_error()
-        && status != reqwest::StatusCode::REQUEST_TIMEOUT
-        && status != reqwest::StatusCode::TOO_MANY_REQUESTS
+    status.is_client_error() && outage_in(status, "").is_none()
+}
+
+/// Pairing is a person waiting at the screen, so it always goes through.
+fn always_asked(path: &str) -> bool {
+    matches!(path, "bridge:confirmPairing" | "bridge:resumePairing")
 }
 
 async fn mutation<T: for<'de> Deserialize<'de>>(
@@ -295,10 +383,18 @@ pub(crate) async fn cloud_request_within<T: for<'de> Deserialize<'de>>(
     args: serde_json::Value,
     timeout: Duration,
 ) -> anyhow::Result<T> {
+    let leave = if always_asked(path) { None } else { Some(cloud_gate::admit(deployment_url)?) };
     CLOUD_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     count_call(path);
     let work = work_units(path, &args);
-    let value = cloud_request_inner(deployment_url, kind, path, args, timeout).await?;
+    let answer = cloud_request_inner(deployment_url, kind, path, args, timeout).await;
+    match (answer.as_ref().err().and_then(|error| error.downcast_ref::<CloudUnavailable>()), leave) {
+        (Some(why), Some(leave)) => leave.failed(why),
+        (None, Some(leave)) => leave.answered(),
+        (None, None) => cloud_gate::heard(deployment_url),
+        (Some(_), None) => {}
+    }
+    let value = answer?;
     if work > 0 {
         CLOUD_WORK.fetch_add(work, std::sync::atomic::Ordering::Relaxed);
     }
@@ -348,21 +444,23 @@ async fn cloud_request_inner<T: for<'de> Deserialize<'de>>(
             } else {
                 "failed"
             };
-            anyhow::anyhow!("{path} request {phase}: {error}")
+            CloudUnavailable { outage: Outage::Down, message: format!("{path} request {phase}: {error}"), retry_after: None }
         })?;
     // Convex answers a function that threw with 560 and the usual error body.
-    let function_failed = response.status().as_u16() == CONVEX_FUNCTION_FAILED;
-    let response = if function_failed {
-        response
-    } else {
-        response
-            .error_for_status()
-            .map_err(|error| anyhow::anyhow!("{path} returned an HTTP error: {error}"))?
-    };
-    let body = response
-        .text()
-        .await
-        .map_err(|error| anyhow::anyhow!("{path} response could not be read: {error}"))?;
+    let status = response.status();
+    let function_failed = status.as_u16() == CONVEX_FUNCTION_FAILED;
+    let asked_to_wait = retry_after(response.headers());
+    let body = response.text().await.map_err(|error| CloudUnavailable {
+        outage: Outage::Down,
+        message: format!("{path} response could not be read: {error}"),
+        retry_after: None,
+    })?;
+    if !status.is_success() {
+        if let Some(outage) = outage_in(status, &body) {
+            return Err(CloudUnavailable { outage, message: format!("{path} returned an HTTP error: {status}"), retry_after: asked_to_wait }.into());
+        }
+        anyhow::ensure!(function_failed, "{path} returned an HTTP error: {status}");
+    }
     if function_failed {
         let message = serde_json::from_str::<ConvexResponse<serde_json::Value>>(&body)
             .ok()
@@ -370,10 +468,14 @@ async fn cloud_request_inner<T: for<'de> Deserialize<'de>>(
             .unwrap_or_else(|| format!("{path} failed"));
         return Err(CloudRefused(message).into());
     }
-    let response = serde_json::from_str::<ConvexResponse<T>>(&body).map_err(|error| {
-        anyhow::anyhow!("{path} returned an invalid response: {error}")
-    })?;
+    // Not the cloud's own answer at all: a network's sign-in page, or a proxy's.
+    let Ok(response) = serde_json::from_str::<ConvexResponse<serde_json::Value>>(&body) else {
+        return Err(CloudUnavailable { outage: Outage::Down, message: format!("{path} was answered by something other than Spectra"), retry_after: None }.into());
+    };
     if response.status != "success" {
+        if let Some(message) = response.error_message.as_deref().filter(|message| cloud_gate::says_switched_off(message)) {
+            return Err(CloudUnavailable { outage: Outage::Refused, message: message.to_owned(), retry_after: None }.into());
+        }
         return Err(CloudRefused(
             response
                 .error_message
@@ -381,9 +483,10 @@ async fn cloud_request_inner<T: for<'de> Deserialize<'de>>(
         )
         .into());
     }
-    response
+    let value = response
         .value
-        .ok_or_else(|| anyhow::anyhow!("{path} returned no value"))
+        .ok_or_else(|| anyhow::anyhow!("{path} returned no value"))?;
+    serde_json::from_value(value).map_err(|error| anyhow::anyhow!("{path} returned an invalid response: {error}"))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -879,15 +982,19 @@ pub async fn stage_payload(
     deployment_url: &str,
     credential: &str,
     replica_id: &str,
-    bytes: &[u8],
+    bytes: Vec<u8>,
     hash: &str,
     media_type: &str,
 ) -> anyhow::Result<StagedPayload> {
+    let size = bytes.len() as u64;
     anyhow::ensure!(
-        bytes.len() as u64 <= MAX_NATIVE_PAYLOAD_BYTES,
+        size <= MAX_NATIVE_PAYLOAD_BYTES,
         "payload exceeds the 100 MB safety ceiling"
     );
-    let intent: PayloadUploadIntent = mutation_with_blobs(
+    if uploads::held(hash, size).is_some() {
+        return Err(UploadHeld.into());
+    }
+    let asked: anyhow::Result<PayloadUploadIntent> = mutation_with_blobs(
         deployment_url,
         "bridgeSync:beginPayloadUpload",
         serde_json::json!({
@@ -898,10 +1005,19 @@ pub async fn stage_payload(
             "mediaType": media_type,
         }),
     )
-    .await?;
+    .await;
+    let intent = match asked {
+        Ok(intent) => intent,
+        Err(error) => {
+            if let Some(CloudRefused(message)) = error.downcast_ref() {
+                uploads::turned_away(hash, size, message);
+            }
+            return Err(error);
+        }
+    };
     let mut staged = StagedPayload {
         hash: hash.to_owned(),
-        bytes: bytes.len() as u64,
+        bytes: size,
         media_type: media_type.to_owned(),
         storage_id: None,
         receipt: None,
@@ -918,13 +1034,23 @@ pub async fn stage_payload(
     let upload_url = intent
         .upload_url
         .ok_or_else(|| anyhow::anyhow!("payload upload URL missing"))?;
+    match send_bytes(&upload_url, bytes, media_type).await {
+        Ok(StoredUpload::Convex(id)) => staged.storage_id = Some(id),
+        Ok(StoredUpload::Blob(receipt)) => staged.receipt = Some(receipt),
+        Err(error) => {
+            uploads::sent_in_vain(hash);
+            return Err(error);
+        }
+    }
+    Ok(staged)
+}
+
+async fn send_bytes(upload_url: &str, bytes: Vec<u8>, media_type: &str) -> anyhow::Result<StoredUpload> {
     let response = cloud_client()?
         .post(upload_url)
-        .timeout(crate::retry::bridge_payload_transfer_timeout(
-            bytes.len() as u64
-        ))
+        .timeout(crate::retry::bridge_payload_transfer_timeout(bytes.len() as u64))
         .header(reqwest::header::CONTENT_TYPE, media_type)
-        .body(bytes.to_vec())
+        .body(bytes)
         .send()
         .await?;
     if status_refuses(response.status()) {
@@ -934,13 +1060,26 @@ pub async fn stage_payload(
         ))
         .into());
     }
-    let response = response.error_for_status()?;
-    let stored: serde_json::Value = response.json().await?;
-    match StoredUpload::from_answer(&stored)? {
-        StoredUpload::Convex(id) => staged.storage_id = Some(id),
-        StoredUpload::Blob(receipt) => staged.receipt = Some(receipt),
+    let stored: serde_json::Value = response.error_for_status()?.json().await?;
+    StoredUpload::from_answer(&stored)
+}
+
+/// These bytes wait (`uploads`): nothing was asked of the cloud.
+#[derive(Debug)]
+pub struct UploadHeld;
+
+impl std::fmt::Display for UploadHeld {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("this file waits before its bytes are sent again")
     }
-    Ok(staged)
+}
+
+impl std::error::Error for UploadHeld {}
+
+/// Whether a failed upload is over for this version of the file: Spectra
+/// said no to these exact bytes, not to the moment or the account.
+pub fn upload_is_over(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<CloudRefused>().is_some_and(|CloudRefused(message)| !uploads::refused_for_now(message))
 }
 
 /// Whether bytes can be what their media type says. Office files and Spectra
@@ -957,11 +1096,11 @@ pub async fn upload_resource_payload(
     deployment_url: &str,
     credential: &str,
     replica_id: &str,
-    bytes: &[u8],
+    bytes: Vec<u8>,
     hash: &str,
     media_type: &str,
 ) -> anyhow::Result<String> {
-    if !bytes_open_as(media_type, bytes) {
+    if !bytes_open_as(media_type, &bytes) {
         // Spectra keeps the version that opens; telling it lets many at once be
         // held and said. A server from before this simply isn't told.
         let _ = mutation::<serde_json::Value>(
@@ -975,31 +1114,45 @@ pub async fn upload_resource_payload(
         )
         .into());
     }
-    let staged = stage_payload(deployment_url, credential, replica_id, bytes, hash, media_type).await?;
+    let size = bytes.len();
+    // Stored by the last try, which then couldn't tell Spectra: only that is left.
+    let staged = match uploads::staged(replica_id, hash) {
+        Some(staged) => staged,
+        None => stage_payload(deployment_url, credential, replica_id, bytes, hash, media_type).await?,
+    };
     let mut args = serde_json::json!({
         "credential": credential,
         "replicaId": replica_id,
         "hash": hash,
-        "bytes": bytes.len(),
+        "bytes": size,
         "mediaType": media_type,
     });
-    if let Some(storage_id) = staged.storage_id {
-        args["storageId"] = storage_id.into();
+    if let Some(storage_id) = &staged.storage_id {
+        args["storageId"] = storage_id.as_str().into();
     }
-    if let Some(receipt) = staged.receipt {
-        args["receipt"] = receipt.into();
+    if let Some(receipt) = &staged.receipt {
+        args["receipt"] = receipt.as_str().into();
     }
-    if let Some(payload_ref) = staged.payload_ref {
-        args["payloadRef"] = payload_ref.into();
+    if let Some(payload_ref) = &staged.payload_ref {
+        args["payloadRef"] = payload_ref.as_str().into();
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct CommittedPayload {
         payload_ref: String,
     }
-    let committed: CommittedPayload =
-        mutation(deployment_url, "bridgeSync:commitPayloadUpload", args).await?;
-    Ok(committed.payload_ref)
+    match mutation::<CommittedPayload>(deployment_url, "bridgeSync:commitPayloadUpload", args).await {
+        Ok(committed) => {
+            uploads::arrived(hash);
+            Ok(committed.payload_ref)
+        }
+        Err(error) => {
+            if cloud_gate::is_unavailable(&error) {
+                uploads::keep_staged(replica_id, staged);
+            }
+            Err(error)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1018,6 +1171,139 @@ pub struct PayloadUploadPage {
     pub request: Option<ClaimedPayloadUpload>,
     #[serde(default)]
     pub has_more: bool,
+}
+
+/// What Spectra has for this computer, asked for in one call instead of one
+/// for each kind of work. The kinds are taken in the order the methods stand
+/// here; what the answer brings is handed to the one it belongs to, and the
+/// ones before it learn that nothing waits for them. A Spectra from before
+/// `claimWork` is asked for each kind on its own, as before.
+pub struct WorkClaims<'a> {
+    deployment: &'a str,
+    credential: &'a str,
+    next: Option<ClaimedWork>,
+    /// Nothing waits from this kind on.
+    none_from: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum ClaimedWork {
+    Structure { request: ClaimedFsRequest },
+    Folder { request: ClaimedFolderOp },
+    Payload(PayloadUploadPage),
+    Write { request: Box<ClaimedWrite> },
+}
+
+impl ClaimedWork {
+    fn place(&self) -> usize {
+        match self {
+            Self::Structure { .. } => 0,
+            Self::Folder { .. } => 1,
+            Self::Payload(_) => 2,
+            Self::Write { .. } => 3,
+        }
+    }
+}
+
+const WORK_KINDS: [&str; 4] = ["structure", "folder", "payload", "write"];
+/// How long a Spectra without `claimWork` is believed to be without it.
+const CLAIM_WORK_MISSING_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+static CLAIM_WORK_MISSING: std::sync::Mutex<BTreeMap<String, Instant>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Spectra's own words start with a CODE; in production a function that isn't
+/// there, or an argument it doesn't know, reads only "Server Error".
+fn may_be_missing(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<CloudRefused>().is_some_and(|CloudRefused(message)| {
+        let code = message.split(':').next().unwrap_or_default().trim();
+        code.is_empty() || !code.chars().all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit() || letter == '_')
+    })
+}
+
+impl<'a> WorkClaims<'a> {
+    pub fn new(deployment: &'a str, credential: &'a str) -> Self {
+        Self { deployment, credential, next: None, none_from: WORK_KINDS.len() }
+    }
+
+    /// Claims the next work of this kind or a later one. False when this kind
+    /// must be asked for on its own.
+    async fn look(&mut self, place: usize) -> anyhow::Result<bool> {
+        let missing = || CLAIM_WORK_MISSING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if missing().get(self.deployment).is_some_and(|since| since.elapsed() < CLAIM_WORK_MISSING_FOR) {
+            return Ok(false);
+        }
+        if self.next.is_some() || place >= self.none_from {
+            return Ok(true);
+        }
+        let answer: serde_json::Value = match mutation(
+            self.deployment,
+            "bridgeSync:claimWork",
+            serde_json::json!({ "credential": self.credential, "want": &WORK_KINDS[place..] }),
+        )
+        .await
+        {
+            Ok(answer) => answer,
+            Err(error) if may_be_missing(&error) => {
+                missing().insert(self.deployment.to_owned(), Instant::now());
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        if answer["kind"].is_null() {
+            self.none_from = place;
+        } else {
+            self.next = Some(serde_json::from_value(answer).map_err(|error| anyhow::anyhow!("bridgeSync:claimWork returned an invalid response: {error}"))?);
+        }
+        Ok(true)
+    }
+
+    fn take(&mut self, place: usize) -> Option<ClaimedWork> {
+        self.next.take_if(|work| work.place() == place)
+    }
+
+    pub async fn structure(&mut self) -> anyhow::Result<Option<ClaimedFsRequest>> {
+        if !self.look(0).await? {
+            return claim_fs_request(self.deployment, self.credential).await;
+        }
+        Ok(self.take(0).and_then(|work| match work {
+            ClaimedWork::Structure { request } => Some(request),
+            _ => None,
+        }))
+    }
+
+    pub async fn folder(&mut self) -> anyhow::Result<Option<ClaimedFolderOp>> {
+        if !self.look(1).await? {
+            return match claim_folder_op(self.deployment, self.credential).await {
+                // A Spectra from before folder changes has none to hand out.
+                Err(error) if may_be_missing(&error) => Ok(None),
+                other => other,
+            };
+        }
+        Ok(self.take(1).and_then(|work| match work {
+            ClaimedWork::Folder { request } => Some(request),
+            _ => None,
+        }))
+    }
+
+    pub async fn payload(&mut self) -> anyhow::Result<PayloadUploadPage> {
+        if !self.look(2).await? {
+            return claim_pending_payload_upload(self.deployment, self.credential).await;
+        }
+        Ok(match self.take(2) {
+            Some(ClaimedWork::Payload(page)) => page,
+            _ => PayloadUploadPage { request: None, has_more: false },
+        })
+    }
+
+    pub async fn write(&mut self) -> anyhow::Result<Option<ClaimedWrite>> {
+        if !self.look(3).await? {
+            return claim_write(self.deployment, self.credential).await;
+        }
+        Ok(self.take(3).and_then(|work| match work {
+            ClaimedWork::Write { request } => Some(*request),
+            _ => None,
+        }))
+    }
 }
 
 pub async fn claim_pending_payload_upload(
@@ -1326,13 +1612,21 @@ static CLOUD_WORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// The same calls by function, so a computer asking too much says what it asks.
 static CLOUD_CALLS_BY_PATH: std::sync::Mutex<BTreeMap<String, u64>> = std::sync::Mutex::new(BTreeMap::new());
 
-/// The most-called functions since the last report, most first.
+/// The most-called functions since the last report, most first. The others
+/// stay counted, and go once they are among the most called.
 fn take_calls_by_path() -> Vec<(String, u64)> {
     let taken = std::mem::take(&mut *CLOUD_CALLS_BY_PATH.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     let mut calls: Vec<(String, u64)> = taken.into_iter().collect();
     calls.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    calls.truncate(HEALTH_CALL_PATHS);
+    put_back_calls_by_path(&calls.split_off(calls.len().min(HEALTH_CALL_PATHS)));
     calls
+}
+
+fn put_back_calls_by_path(calls: &[(String, u64)]) {
+    let mut counted = CLOUD_CALLS_BY_PATH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (path, times) in calls {
+        *counted.entry(path.clone()).or_insert(0) += times;
+    }
 }
 
 const HEALTH_CALL_PATHS: usize = 8;
@@ -1368,6 +1662,7 @@ pub async fn report_health(
     if sent.is_err() {
         CLOUD_CALLS.fetch_add(calls, Ordering::Relaxed);
         CLOUD_WORK.fetch_add(work, Ordering::Relaxed);
+        put_back_calls_by_path(&by_path);
     }
     sent
 }
@@ -1408,7 +1703,7 @@ pub async fn owned_stored_works(
 /// Convex refusing an argument it has no validator for.
 pub(crate) fn refuses_field(error: &anyhow::Error) -> bool {
     let message = error.to_string();
-    message.contains("extra field") || message.contains("calls") || message.contains("ArgumentValidationError")
+    message.contains("extra field") || message.contains("ArgumentValidationError")
 }
 
 fn health_args(credential: &str, report: &DeviceHealthReport) -> serde_json::Value {
@@ -1469,6 +1764,20 @@ pub async fn drain_cloud_queue(
     Ok(drain_cloud_queue_holding(journal, deployment_url, credential, &HashSet::new()).await?.delivered)
 }
 
+/// How long a change whose bytes wait, or that met a cloud that can't be used,
+/// goes before it is looked at again. Waits are cut short when the cloud is back.
+const UPLOAD_RECHECK: Duration = Duration::from_secs(15 * 60);
+const OUTAGE_RECHECK: Duration = Duration::from_secs(5);
+/// Tries at a change Spectra refuses by itself before it is set aside: about an hour.
+const REFUSED_TRIES: u32 = 12;
+/// This many changes refused one after another is Spectra refusing anything, so the rest just wait.
+const REFUSES_ANYTHING: u32 = 3;
+
+/// Whether the cloud refused what a change says, rather than this computer or its folder.
+fn names_a_change(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<CloudRefused>().is_some_and(|CloudRefused(message)| !uploads::refused_for_now(message))
+}
+
 /// How long a change from a paused folder waits before it is looked at again.
 pub const PAUSED_FOLDER_RECHECK: Duration = Duration::from_secs(15);
 
@@ -1479,6 +1788,9 @@ pub struct DrainedChanges {
     pub delivered: Vec<DeliveredChange>,
     /// Declined by the cloud, each with why.
     pub declined: Vec<(QueuedChangeEnvelope, String)>,
+    /// Why some changes could not be told and wait: `MOUNT_NOT_ACTIVE` when
+    /// Spectra no longer knows their folder.
+    pub waiting: Option<String>,
 }
 
 /// Drains outbound changes, keeping those of paused folders (by local grant)
@@ -1496,6 +1808,15 @@ pub async fn drain_cloud_queue_holding(
                 .is_ok_and(|envelope| paused_grants.contains(&envelope.grant_id))
         {
             journal.defer_queue(item.id, PAUSED_FOLDER_RECHECK)?;
+            continue;
+        }
+        // Spectra knows of this change, and its bytes wait: nothing to ask yet.
+        if item.attempts > 0
+            && let Ok(envelope) = serde_json::from_str::<QueuedChangeEnvelope>(&item.payload)
+            && let Some(hash) = envelope.change.hash.as_deref()
+            && let Some(wait) = uploads::held(hash, envelope.change.size.unwrap_or_default())
+        {
+            journal.defer_queue(item.id, wait.min(UPLOAD_RECHECK))?;
             continue;
         }
         if item.direction != "outbound-change" {
@@ -1531,15 +1852,47 @@ pub async fn drain_cloud_queue_holding(
         }
     }
     let mut drained = DrainedChanges::default();
-    for (mount_id, batch) in grouped {
+    let mut batches = grouped.into_iter().collect::<std::collections::VecDeque<_>>();
+    // Changes refused on their own with none taken yet: then it isn't about them.
+    let mut refused_alone = 0;
+    while let Some((mount_id, mut batch)) = batches.pop_front() {
         let changes = batch
             .iter()
             .map(|(_, envelope)| envelope.change.clone())
             .collect::<Vec<_>>();
         let results = match report_changes(deployment_url, credential, &mount_id, &changes).await {
             Ok(results) => results,
+            // The cloud can't be used: every change stays as it is, and
+            // nothing is said against any of them.
+            Err(error) if cloud_gate::is_unavailable(&error) => {
+                let wait = cloud_gate::closed_for(deployment_url).unwrap_or_default().clamp(OUTAGE_RECHECK, UPLOAD_RECHECK);
+                for (item, _) in batches.iter().flat_map(|(_, batch)| batch).chain(&batch) {
+                    journal.postpone_queue(item.id, wait)?;
+                }
+                drained.waiting = Some(error.to_string());
+                break;
+            }
+            // One change Spectra can't take doesn't hold up the others: halve
+            // until it stands alone.
+            Err(error) if batch.len() > 1 && refused_alone < REFUSES_ANYTHING && names_a_change(&error) => {
+                let rest = batch.split_off(batch.len() / 2);
+                batches.push_front((mount_id.clone(), rest));
+                batches.push_front((mount_id, batch));
+                continue;
+            }
             Err(error) => {
                 let message = error.to_string();
+                if batch.len() == 1 && names_a_change(&error) {
+                    refused_alone += 1;
+                }
+                // Set aside, not lost: the next look at the whole folder finds
+                // the file unsent. A deletion has no such second chance and waits on.
+                if batch.len() == 1 && names_a_change(&error) && batch[0].0.attempts >= REFUSED_TRIES && batch[0].1.change.op != "unavailable" {
+                    let (item, envelope) = batch.remove(0);
+                    journal.fail_queue(&item, "change-refused", &message.chars().take(500).collect::<String>())?;
+                    drained.declined.push((envelope, "change-refused".into()));
+                    continue;
+                }
                 for (item, _) in &batch {
                     journal.retry_queue(
                         item.id,
@@ -1550,11 +1903,14 @@ pub async fn drain_cloud_queue_holding(
                 // Surface so the app loop can re-run registerMount via sync_grant
                 // instead of silently backing off forever under "Changes queued safely".
                 if message.contains("MOUNT_NOT_ACTIVE") {
-                    anyhow::bail!("MOUNT_NOT_ACTIVE");
+                    drained.waiting = Some("MOUNT_NOT_ACTIVE".into());
+                } else {
+                    drained.waiting.get_or_insert(message);
                 }
                 continue;
             }
         };
+        refused_alone = 0;
         let by_journal = results
             .into_iter()
             .map(|result| (result.journal_id.clone(), result))
@@ -1676,7 +2032,7 @@ mod tests {
     }
 
     async fn refusal_of(deployment: &str) -> anyhow::Error {
-        upload_resource_payload(deployment, "credential", "replica", b"x", "h", "text/plain")
+        upload_resource_payload(deployment, "credential", "replica", b"x".to_vec(), "h", "text/plain")
             .await
             .unwrap_err()
     }
@@ -1704,8 +2060,11 @@ mod tests {
 
     #[test]
     fn only_request_shaped_client_errors_refuse() {
-        assert!(status_refuses(reqwest::StatusCode::FORBIDDEN));
         assert!(status_refuses(reqwest::StatusCode::PAYLOAD_TOO_LARGE));
+        assert!(status_refuses(reqwest::StatusCode::BAD_REQUEST));
+        // About the moment or the address, which is new each time: the file still goes.
+        assert!(!status_refuses(reqwest::StatusCode::FORBIDDEN));
+        assert!(!status_refuses(reqwest::StatusCode::PAYMENT_REQUIRED));
         assert!(!status_refuses(reqwest::StatusCode::TOO_MANY_REQUESTS));
         assert!(!status_refuses(reqwest::StatusCode::REQUEST_TIMEOUT));
         assert!(!status_refuses(reqwest::StatusCode::BAD_GATEWAY));
@@ -1916,6 +2275,309 @@ mod tests {
             ..locked.clone()
         };
         assert!(!queued_change_still_current(&upsert, Some(&resource)));
+    }
+
+    type Asked = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+
+    /// A cloud that answers each function, and each upload (`/up`), with what `answer` says.
+    async fn cloud(answer: impl Fn(&str, &serde_json::Value) -> (u16, serde_json::Value) + Clone + Send + Sync + 'static) -> (String, Asked) {
+        let asked: Asked = Default::default();
+        let heard = asked.clone();
+        let router = axum::Router::new().fallback(move |uri: axum::http::Uri, body: axum::body::Bytes| {
+            let (answer, heard) = (answer.clone(), heard.clone());
+            async move {
+                let request = if uri.path() == "/up" { serde_json::json!({ "path": "/up" }) } else { serde_json::from_slice(&body).unwrap() };
+                let path = request["path"].as_str().unwrap().to_owned();
+                heard.lock().unwrap().push((path.clone(), request["args"].clone()));
+                let (status, value) = answer(&path, &request["args"]);
+                let body = match value["refuse"].as_str() {
+                    Some(message) => serde_json::json!({ "status": "error", "errorMessage": message }),
+                    None if path == "/up" => value,
+                    None => serde_json::json!({ "status": "success", "value": value }),
+                };
+                (axum::http::StatusCode::from_u16(status).unwrap(), axum::Json(body))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (endpoint, asked)
+    }
+
+    fn times(asked: &Asked, path: &str) -> usize {
+        asked.lock().unwrap().iter().filter(|(called, _)| called == path).count()
+    }
+
+    #[tokio::test]
+    async fn a_cloud_out_of_quota_is_asked_once_and_then_left_alone() {
+        let (endpoint, asked) = cloud(|_, _| (402, serde_json::json!({}))).await;
+        for _ in 0..50 {
+            let error = claim_write(&endpoint, "dummy").await.unwrap_err();
+            assert!(cloud_gate::is_unavailable(&error));
+            assert!(error.downcast_ref::<CloudRefused>().is_none(), "nothing queued is given up on");
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_switched_off_deployment_is_an_outage_however_it_says_so() {
+        for status in [200, 403, 560] {
+            let (endpoint, _) = cloud(move |_, _| (status, serde_json::json!({ "refuse": "Your deployments have been disabled: free plan limits exceeded." }))).await;
+            let error = claim_write(&endpoint, "dummy").await.unwrap_err();
+            assert!(cloud_gate::is_unavailable(&error), "{status}");
+            assert_eq!(cloud_gate::outage(&endpoint), Some(Outage::Refused), "{status}");
+        }
+        // Someone else answering in the cloud's place says nothing of what was sent.
+        let page = answer_once("200 OK", "<html>Sign in to the school network</html>").await;
+        assert!(cloud_gate::is_unavailable(&claim_write(&page, "dummy").await.unwrap_err()));
+    }
+
+    #[tokio::test]
+    async fn a_refused_call_does_not_close_the_cloud_for_the_others() {
+        let (endpoint, asked) = cloud(|_, _| (560, serde_json::json!({ "refuse": "WORK_NOT_FOUND" }))).await;
+        for _ in 0..10 {
+            assert!(claim_write(&endpoint, "dummy").await.unwrap_err().downcast_ref::<CloudRefused>().is_some());
+        }
+        assert_eq!(asked.lock().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn calls_not_told_are_counted_in_the_next_report() {
+        // The counters are shared by every test here, so only these names are looked at.
+        let names: Vec<String> = (0..12).map(|n| format!("test:told{n:02}")).collect();
+        for name in &names {
+            for _ in 0..1_000 {
+                count_call(name);
+            }
+        }
+        let mut told = BTreeMap::<String, u64>::new();
+        let first = take_calls_by_path();
+        assert_eq!(first.len(), HEALTH_CALL_PATHS);
+        put_back_calls_by_path(&first);
+        for _ in 0..4 {
+            for (path, calls) in take_calls_by_path() {
+                *told.entry(path).or_insert(0) += calls;
+            }
+        }
+        for name in names {
+            assert_eq!(told.get(&name), Some(&1_000), "{name}");
+        }
+    }
+
+    fn a_write() -> serde_json::Value {
+        serde_json::json!({
+            "requestId": "w", "replicaId": "r", "grantId": "g", "localResourceId": "l", "relativePath": "a.docx",
+            "baseRevision": "b", "targetRevision": "t", "contentHash": "h", "idempotencyKey": "k",
+            "claimGeneration": 3.0, "claimToken": "token", "payloadUrl": "http://fixture",
+        })
+    }
+
+    #[tokio::test]
+    async fn one_call_claims_whatever_waits_and_a_quiet_pass_asks_once() {
+        let left = std::sync::Arc::new(std::sync::Mutex::new(vec![
+            serde_json::json!({ "kind": "write", "request": a_write() }),
+            serde_json::json!({ "kind": "folder", "request": { "opId": "o", "grantId": "g", "kind": "create", "path": "New", "claimToken": "t" } }),
+        ]));
+        let (endpoint, asked) = cloud(move |_, _| (200, left.lock().unwrap().pop().unwrap_or(serde_json::json!({ "kind": null })))).await;
+        let mut claims = WorkClaims::new(&endpoint, "dummy");
+        assert!(claims.structure().await.unwrap().is_none());
+        assert_eq!(claims.folder().await.unwrap().unwrap().op_id, "o");
+        assert!(claims.folder().await.unwrap().is_none());
+        assert!(claims.payload().await.unwrap().request.is_none());
+        assert_eq!(claims.write().await.unwrap().unwrap().claim_generation, Some(3));
+        assert!(claims.write().await.unwrap().is_none());
+        assert_eq!(times(&asked, "bridgeSync:claimWork"), 3);
+        let wanted: Vec<_> = asked.lock().unwrap().iter().map(|(_, args)| args["want"].as_array().unwrap().len()).collect();
+        assert_eq!(wanted, vec![4, 3, 1], "only kinds not passed yet are asked for");
+        let mut quiet = WorkClaims::new(&endpoint, "dummy");
+        assert!(quiet.structure().await.unwrap().is_none() && quiet.folder().await.unwrap().is_none());
+        assert!(quiet.payload().await.unwrap().request.is_none() && quiet.write().await.unwrap().is_none());
+        assert_eq!(asked.lock().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn an_older_cloud_is_asked_for_each_kind_and_not_for_the_new_call_again() {
+        for missing in ["[Request ID: 1a2b] Server Error", "Could not find public function for 'bridgeSync:claimWork'."] {
+            let (endpoint, asked) = cloud(move |path, _| match path {
+                "bridgeSync:claimWork" | "bridgeFolders:claim" => (560, serde_json::json!({ "refuse": missing })),
+                "bridgeSync:claimWrite" => (200, serde_json::json!({ "request": a_write() })),
+                "bridgeSync:claimPendingPayloadUpload" => (200, serde_json::json!({ "request": null, "hasMore": false })),
+                _ => (200, serde_json::json!({ "request": null })),
+            })
+            .await;
+            for _ in 0..3 {
+                let mut claims = WorkClaims::new(&endpoint, "dummy");
+                assert!(claims.structure().await.unwrap().is_none());
+                assert!(claims.folder().await.unwrap().is_none());
+                assert!(claims.payload().await.unwrap().request.is_none());
+                assert_eq!(claims.write().await.unwrap().unwrap().request_id, "w");
+            }
+            assert_eq!(times(&asked, "bridgeSync:claimWork"), 1, "{missing}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_in_spectras_own_words_is_not_taken_for_a_missing_call() {
+        let (endpoint, asked) = cloud(|_, _| (560, serde_json::json!({ "refuse": "BRIDGE_CREDENTIAL_INVALID" }))).await;
+        let error = WorkClaims::new(&endpoint, "dummy").structure().await.unwrap_err();
+        assert!(error.to_string().contains("BRIDGE_CREDENTIAL_INVALID"));
+        assert_eq!(times(&asked, "bridgeStructure:claim"), 0);
+    }
+
+    fn upload_answers(path: &str) -> (u16, serde_json::Value) {
+        match path {
+            "bridgeSync:beginPayloadUpload" => (200, serde_json::json!({ "deduplicated": false, "uploadUrl": "" })),
+            "/up" => (200, serde_json::json!({ "storageId": "kept" })),
+            other => panic!("{other}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn bytes_that_arrived_are_not_sent_again_when_only_telling_spectra_failed() {
+        let commits = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let up = answer_upload().await;
+        let (endpoint, asked) = cloud(move |path, args| match path {
+            "bridgeSync:commitPayloadUpload" if commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => (503, serde_json::json!({})),
+            "bridgeSync:commitPayloadUpload" => {
+                assert_eq!(args["storageId"], "kept");
+                (200, serde_json::json!({ "payloadRef": "p" }))
+            }
+            "bridgeSync:beginPayloadUpload" => (200, serde_json::json!({ "deduplicated": false, "uploadUrl": up.0 })),
+            other => upload_answers(other),
+        })
+        .await;
+        let send = || upload_resource_payload(&endpoint, "dummy", "replica", b"x".to_vec(), "hash-commit-lost", "text/plain");
+        assert!(cloud_gate::is_unavailable(&send().await.unwrap_err()));
+        assert_eq!(send().await.unwrap(), "p");
+        assert_eq!(times(&asked, "bridgeSync:beginPayloadUpload"), 1);
+    }
+
+    /// An upload address that keeps what it is sent.
+    async fn answer_upload() -> (String, Asked) {
+        let (endpoint, asked) = cloud(|path, _| upload_answers(path)).await;
+        (format!("{endpoint}/up"), asked)
+    }
+
+    #[tokio::test]
+    async fn a_file_turned_away_for_the_day_is_neither_dropped_nor_asked_about_again() {
+        let (endpoint, asked) = cloud(|_, _| (560, serde_json::json!({ "refuse": "UPLOAD_BUDGET: This computer sent 2 GB today." }))).await;
+        let send = || upload_resource_payload(&endpoint, "dummy", "replica", b"x".to_vec(), "hash-budget", "text/plain");
+        assert!(!upload_is_over(&send().await.unwrap_err()));
+        for _ in 0..20 {
+            let error = send().await.unwrap_err();
+            assert!(error.is::<UploadHeld>() && !upload_is_over(&error));
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    /// Queues one changed file per name, and returns the journal.
+    fn queued(names: &[&str]) -> Journal {
+        let journal = Journal::in_memory().unwrap();
+        for name in names {
+            journal
+                .upsert_resource(&crate::journal::ResourceRecord {
+                    local_resource_id: (*name).into(),
+                    grant_id: "g".into(),
+                    path_key: format!("{name}.docx"),
+                    volume: None,
+                    file_index: None,
+                    content_hash: Some((*name).into()),
+                    revision: None,
+                    available: true,
+                    unavailable_reason: None,
+                    last_seen_generation: 1,
+                })
+                .unwrap();
+            let operation = journal.begin_intent(name, "cloud.report-change", Some(name), None, Some(name)).unwrap();
+            let envelope = QueuedChangeEnvelope {
+                grant_id: "g".into(),
+                mount_id: "m".into(),
+                change: ReportedChange {
+                    journal_id: operation.op_id.clone(),
+                    resource_id: (*name).into(),
+                    op: "upsert".into(),
+                    relative_path: Some(format!("{name}.docx")),
+                    previous_relative_path: None,
+                    hash: Some((*name).into()),
+                    revision_before: None,
+                    size: Some(1),
+                    native_format: Some("docx".into()),
+                },
+            };
+            journal.enqueue(&operation.op_id, "outbound-change", &serde_json::to_string(&envelope).unwrap()).unwrap();
+        }
+        journal
+    }
+
+    /// Takes every change except those of files named `poison`.
+    fn takes_all_but_poison(args: &serde_json::Value) -> (u16, serde_json::Value) {
+        let changes = args["changes"].as_array().unwrap();
+        if changes.iter().any(|change| change["resourceId"].as_str().unwrap().starts_with("poison")) {
+            return (560, serde_json::json!({ "refuse": "[Request ID: 1] Server Error" }));
+        }
+        let results: Vec<_> = changes.iter().map(|change| serde_json::json!({ "journalId": change["journalId"], "state": "applied", "needsPayload": false })).collect();
+        (200, serde_json::json!({ "results": results }))
+    }
+
+    #[tokio::test]
+    async fn one_change_spectra_cannot_take_does_not_hold_up_the_others() {
+        let journal = queued(&["a", "b", "c", "poison", "d", "e", "f", "g"]);
+        let (endpoint, asked) = cloud(|_, args| takes_all_but_poison(args)).await;
+        let drained = drain_cloud_queue_holding(&journal, &endpoint, "dummy", &HashSet::new()).await.unwrap();
+        assert_eq!(drained.delivered.len(), 7);
+        assert!(drained.waiting.is_some());
+        assert_eq!(asked.lock().unwrap().len(), 7, "halved until it stood alone");
+        let waiting = journal.queue_ahead(10).unwrap().into_iter().filter(|item| item.attempts > 0).collect::<Vec<_>>();
+        assert_eq!(waiting.len(), 1);
+        // Refused for an hour, it is set aside; the look at the whole folder tries it again.
+        for _ in 0..REFUSED_TRIES {
+            journal.retry_queue(waiting[0].id, Duration::ZERO).unwrap();
+        }
+        for delivery in &drained.delivered {
+            journal.acknowledge_change(&delivery.item, &delivery.envelope.change.resource_id, None).unwrap();
+        }
+        let drained = drain_cloud_queue_holding(&journal, &endpoint, "dummy", &HashSet::new()).await.unwrap();
+        assert_eq!(drained.declined.len(), 1);
+        assert!(journal.queue_ahead(10).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_cloud_refusing_every_change_is_not_asked_about_each() {
+        let names: Vec<String> = (0..64).map(|n| format!("poison{n}")).collect();
+        let journal = queued(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        let (endpoint, asked) = cloud(|_, args| takes_all_but_poison(args)).await;
+        drain_cloud_queue_holding(&journal, &endpoint, "dummy", &HashSet::new()).await.unwrap();
+        assert!(asked.lock().unwrap().len() < 16, "asked {} times", asked.lock().unwrap().len());
+        assert_eq!(journal.queue_ahead(100).unwrap().len(), 64);
+    }
+
+    #[tokio::test]
+    async fn an_outage_costs_one_call_and_no_change_its_tries() {
+        let journal = queued(&["a", "b", "c"]);
+        let (endpoint, asked) = cloud(|_, _| (402, serde_json::json!({}))).await;
+        for _ in 0..30 {
+            let drained = drain_cloud_queue_holding(&journal, &endpoint, "dummy", &HashSet::new()).await.unwrap();
+            assert!(drained.waiting.is_some() || journal.due_queue(10).unwrap().is_empty());
+            journal.retry_waiting_now().unwrap();
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        let items = journal.queue_ahead(10).unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().all(|item| item.attempts == 1));
+    }
+
+    #[tokio::test]
+    async fn a_change_whose_bytes_wait_is_not_told_to_spectra_over_and_over() {
+        let journal = queued(&["held-in-queue"]);
+        let item = journal.due_queue(1).unwrap().remove(0);
+        journal.retry_queue(item.id, Duration::ZERO).unwrap();
+        uploads::turned_away("held-in-queue", 1, "UPLOAD_BUDGET: This computer sent 2 GB today.");
+        let (endpoint, asked) = cloud(|_, args| takes_all_but_poison(args)).await;
+        let drained = drain_cloud_queue_holding(&journal, &endpoint, "dummy", &HashSet::new()).await.unwrap();
+        assert!(drained.delivered.is_empty() && asked.lock().unwrap().is_empty());
+        uploads::arrived("held-in-queue");
+        journal.retry_waiting_now().unwrap();
+        assert_eq!(drain_cloud_queue_holding(&journal, &endpoint, "dummy", &HashSet::new()).await.unwrap().delivered.len(), 1);
     }
 
     #[tokio::test]

@@ -1,9 +1,9 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, query } from "./functions";
+import { internalAction, internalMutation, internalQuery, mutation, query } from "./functions";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { getAuthenticatedAccount } from "./identityShared";
+import { getAuthenticatedAccount, getAuthenticatedActor } from "./identityShared";
 import { vTokenKinds } from "./aiCostSchema";
 import { logAiUsage } from "./usageLog";
 import { effectiveLimit } from "./limitsShared";
@@ -32,12 +32,28 @@ const TRACK_DAYS = 30;
 
 export type TokenKinds = { input: number; cachedInput: number; output: number; reasoning: number };
 export type UsageSource = "spectra" | "own_subscription";
-export type ModelUsageEntry = TokenKinds & { source: UsageSource; model: string; calls: number; reportedCostMicros?: number };
+export type ModelUsageEntry = TokenKinds & {
+  source: UsageSource;
+  model: string;
+  calls: number;
+  /** Part of `input` that the provider also kept for later requests. */
+  cacheWrite?: number;
+  reportedCostMicros?: number;
+  /** The calls also paid for a web search, which has no tokens: the reported cost is the bill. */
+  billedAsReported?: boolean;
+};
 
 /** Dollars per million tokens of each kind. */
 export type ModelPrice = { input: number; cachedInput?: number; output: number; reasoning?: number };
 
 const ZERO: TokenKinds = { input: 0, cachedInput: 0, output: 0, reasoning: 0 };
+
+/**
+ * Keeping input for later requests costs a quarter more than reading it, at
+ * both makers that charge for it (OpenAI from GPT-5.6, Anthropic).
+ * https://openrouter.ai/docs/guides/best-practices/prompt-caching
+ */
+const CACHE_WRITE_EXTRA = 0.25;
 
 export const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 export const month = (at: number) => new Date(at).toISOString().slice(0, 7);
@@ -76,6 +92,8 @@ export function usageEntries(usage: unknown): ModelUsageEntry[] {
       output: count(row.output),
       reasoning: count(row.reasoning),
       calls: count(row.calls),
+      ...(count(row.cacheWrite) ? { cacheWrite: Math.min(count(row.cacheWrite), count(row.input)) } : {}),
+      ...(row.billedAsReported === true ? { billedAsReported: true } : {}),
       ...(typeof row.reportedCostMicros === "number" ? { reportedCostMicros: count(row.reportedCostMicros) } : {}),
     }];
   });
@@ -86,11 +104,12 @@ export function usageEntries(usage: unknown): ModelUsageEntry[] {
  * reasoning price only where a provider prices it apart. Cached input without
  * its own price is billed as input: never cheaper than the bill.
  */
-export function costMicros(tokens: TokenKinds, price: ModelPrice) {
+export function costMicros(tokens: TokenKinds & { cacheWrite?: number }, price: ModelPrice) {
   const reasoningApart = price.reasoning !== undefined && price.reasoning !== price.output;
   const output = reasoningApart ? tokens.output - tokens.reasoning : tokens.output;
   return Math.round(
     tokens.input * price.input +
+      (tokens.cacheWrite ?? 0) * price.input * CACHE_WRITE_EXTRA +
       tokens.cachedInput * (price.cachedInput ?? price.input) +
       output * price.output +
       (reasoningApart ? tokens.reasoning * price.reasoning! : 0),
@@ -145,7 +164,8 @@ async function pricedTotals(ctx: QueryCtx, entries: ModelUsageEntry[], at: numbe
   const unpriced: ModelUsageEntry[] = [];
   for (const entry of entries) {
     const price = prices.get(priceKey(entry.model));
-    const cost = price ? costMicros(entry, price) : 0;
+    const priced = price ? costMicros(entry, price) : 0;
+    const cost = entry.billedAsReported ? Math.max(priced, entry.reportedCostMicros ?? 0) : priced;
     if (!price && anyTokens(entry) && entry.model !== "unknown") unpriced.push(entry);
     if (entry.source === "own_subscription") {
       totals.ownTokens = addKinds(totals.ownTokens, entry);
@@ -223,8 +243,8 @@ export async function recordRunCost(
     before?: MeteredCost;
     newRun: boolean;
     now: number;
-    /** The worker whose report this is, so a late price lands on its count. */
-    run: { runId: Id<"spectraAiRuns">; executionId: string; workerId: string };
+    /** The worker whose report this is, so a late price lands on its count. None for work outside a run. */
+    run?: { runId: Id<"spectraAiRuns">; executionId: string; workerId: string };
   },
 ): Promise<MeteredCost | undefined> {
   const entries = usageEntries(input.usage);
@@ -247,10 +267,11 @@ export async function recordRunCost(
       accountId: input.accountId,
       month: month(input.now),
       ...input.run,
-      entries: late.map(({ source, model, input: tokensIn, cachedInput, output, reasoning }) => ({
+      entries: late.map(({ source, model, input: tokensIn, cachedInput, output, reasoning, cacheWrite }) => ({
         source,
         model,
         tokens: { input: tokensIn, cachedInput, output, reasoning },
+        ...(cacheWrite ? { cacheWrite } : {}),
       })),
     });
   const lateKeys = [...sent, ...late.map((entry) => priceKey(entry.model))];
@@ -263,6 +284,58 @@ export async function recordRunCost(
     reportedCostMicros: Math.max(totals.reportedCostMicros, before?.reportedCostMicros ?? 0),
   };
 }
+
+/**
+ * Model work outside a run (the brief, sorting mail, marking a quiz, building
+ * and testing an agent, a note told to Memory): one report per job, added to
+ * the same month as the person's runs.
+ */
+export const recordSideWork = mutation({
+  args: { usage: v.any() },
+  handler: async (ctx, args): Promise<null> => {
+    const actor = await getAuthenticatedActor(ctx);
+    const accountId = actor?.accountId ?? (await getAuthenticatedAccount(ctx))?._id;
+    if (!accountId) return null;
+    await recordRunCost(ctx, {
+      accountId,
+      ...(actor ? { schoolId: actor.schoolId } : {}),
+      usage: args.usage,
+      newRun: false,
+      now: Date.now(),
+    });
+    return null;
+  },
+});
+
+/** Side work one account may begin in an hour: one every six seconds all hour long, so only a script gets there. */
+export const SIDE_WORK_PER_HOUR = 600;
+const HOUR_MS = 60 * 60_000;
+
+/**
+ * Lets model work outside a run begin. Its cost is known only when it ends, so
+ * what begins is counted too: a script sending hundreds of requests at once
+ * would otherwise all pass before the first one is paid for.
+ */
+export async function admitSideWork(ctx: MutationCtx, accountId: Id<"accounts">, now: number) {
+  await assertAiAllowance(ctx, accountId, now);
+  const row = await ctx.db.query("spectraRunAdmissions").withIndex("by_account", (q) => q.eq("accountId", accountId)).unique();
+  const hourStart = Math.floor(now / HOUR_MS) * HOUR_MS;
+  const count = row?.side?.hourStart === hourStart ? row.side.count : 0;
+  if (count >= SIDE_WORK_PER_HOUR) throw new Error("AI_SIDE_WORK_BUSY: That was a lot of AI requests in one hour. Wait a little, then try again.");
+  const side = { hourStart, count: count + 1 };
+  if (row) await ctx.db.patch(row._id, { side });
+  else await ctx.db.insert("spectraRunAdmissions", { accountId, hourStart, count: 0, previous: 0, side });
+}
+
+/** The same for work that has a plain way to go on without AI: whether it may use it. */
+export const beginSideWork = mutation({
+  args: {},
+  handler: async (ctx): Promise<boolean> => {
+    const account = await getAuthenticatedAccount(ctx);
+    if (!account) return false;
+    return admitSideWork(ctx, account._id, Date.now()).then(() => true, () => false);
+  },
+});
 
 /** The model that used the most tokens of a source: the line's model. */
 function leadingModel(entries: ModelUsageEntry[], source: UsageSource) {
@@ -552,13 +625,14 @@ const vLateEntry = v.object({
   source: v.union(v.literal("spectra"), v.literal("own_subscription")),
   model: v.string(),
   tokens: vTokenKinds,
+  cacheWrite: v.optional(v.number()),
 });
 
 /** A run used a model with no price yet: price it now and add its cost to the month it was used in. */
 const vLateRun = {
-  runId: v.id("spectraAiRuns"),
-  executionId: v.string(),
-  workerId: v.string(),
+  runId: v.optional(v.id("spectraAiRuns")),
+  executionId: v.optional(v.string()),
+  workerId: v.optional(v.string()),
 };
 
 export const priceLate = internalAction({
@@ -573,9 +647,7 @@ export const priceLate = internalAction({
       month: args.month,
       entries: args.entries,
       prices,
-      runId: args.runId,
-      executionId: args.executionId,
-      workerId: args.workerId,
+      ...(args.runId ? { runId: args.runId, executionId: args.executionId, workerId: args.workerId } : {}),
     });
     return { priced: prices.length };
   },
@@ -599,8 +671,9 @@ export const addLateCost = internalMutation({
     for (const entry of args.entries) {
       const price = byKey.get(priceKey(entry.model));
       if (!price) continue;
-      if (entry.source === "own_subscription") own += costMicros(entry.tokens, price);
-      else cost += costMicros(entry.tokens, price);
+      const priced = costMicros({ ...entry.tokens, cacheWrite: entry.cacheWrite }, price);
+      if (entry.source === "own_subscription") own += priced;
+      else cost += priced;
     }
     if (!cost && !own) return;
     await ctx.db.patch(row._id, { costMicros: row.costMicros + cost, ownCostMicros: row.ownCostMicros + own, updatedAt: Date.now() });
@@ -609,7 +682,7 @@ export const addLateCost = internalMutation({
     const model = args.entries[0]?.model ?? "unknown";
     if (cost) logAiUsage({ ...base, source: "spectra", model, micros: cost });
     if (own) logAiUsage({ ...base, source: "own_subscription", model, micros: own });
-    const run = await ctx.db.get(args.runId);
+    const run = args.runId ? await ctx.db.get(args.runId) : null;
     const metered = run?.meteredUsage;
     if (!run || !metered || metered.executionId !== args.executionId) return;
     await ctx.db.patch(run._id, {

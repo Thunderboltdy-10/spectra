@@ -14,12 +14,12 @@ const APP_HOME = "/workspace";
  * signed-out RSC payload for `/`. A full document load carries the session
  * cookies, so the workspace actually mounts. This is that load.
  */
-export function SignedInContinue({ to }: { to?: string }) {
+export function SignedInContinue({ to, keepQuery = false }: { to?: string; /** Takes the address's own query along. */ keepQuery?: boolean }) {
   const { isLoaded, isSignedIn } = useAuth();
   useEffect(() => {
     if (!isLoaded || !isSignedIn) return;
     const explicitTarget =
-      to?.startsWith("/") && !to.startsWith("//") ? to : "";
+      to?.startsWith("/") && !to.startsWith("//") ? `${to}${keepQuery ? window.location.search : ""}` : "";
     const joinToken = readJoinTokenCookie(document.cookie);
     const recoveredJoin = joinToken ? joinHrefForToken(joinToken) : "";
     const here = `${window.location.pathname}${window.location.search}`;
@@ -43,6 +43,6 @@ export function SignedInContinue({ to }: { to?: string }) {
     ) {
       window.location.replace(target);
     }
-  }, [isLoaded, isSignedIn, to]);
+  }, [isLoaded, isSignedIn, keepQuery, to]);
   return null;
 }

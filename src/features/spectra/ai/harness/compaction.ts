@@ -8,6 +8,14 @@ import type { HarnessMessage } from "./types";
  */
 
 export const COMPACTION_THRESHOLD = 0.8;
+/**
+ * The most of a window Spectra fills, whatever the model takes. OpenAI charges
+ * double for a request past 272,000 tokens, and every later turn sends it all
+ * again; 80% of this is 260,000 by the estimate below, which counts high.
+ */
+export const COMPACTION_WINDOW_LIMIT = 325_000;
+/** Under this a transcript fits every model Spectra runs on, so the window isn't looked up. */
+const FITS_ANY_WINDOW = 60_000;
 export const SUMMARY_MARKER = "[Earlier messages summarised]";
 
 /** A cheap, conservative token estimate (about 3.5 characters per token). */
@@ -125,6 +133,39 @@ export function compactionCut(messages: readonly HarnessMessage[], keepTokens: n
   return cut;
 }
 
+/**
+ * What is summarised and what stays. A long run is mostly its own work on one
+ * request: the request stays word for word, and the older part of the work
+ * after it is summarised with what came before it.
+ */
+export function compactionParts(messages: readonly HarnessMessage[], keepTokens: number) {
+  const request = messages.findLastIndex((message) => message.role === "user" && !isHarnessNote(message));
+  let tail = messages.length;
+  for (let kept = 0, index = messages.length - 1; index > request; index -= 1) {
+    kept += estimateTokens([messages[index]!]);
+    if (kept > keepTokens) break;
+    tail = index;
+  }
+  while (tail < messages.length && messages[tail]!.role === "tool") tail += 1;
+  // The last turn stays whole, however much it read.
+  if (tail === messages.length) tail = messages.findLastIndex((message) => message.role === "assistant");
+  // The work since the request fits: only what came before it is summarised.
+  if (request < 0 || tail <= request + 1) {
+    const cut = compactionCut(messages, keepTokens);
+    return { older: messages.slice(0, cut), kept: messages.slice(cut) };
+  }
+  return {
+    older: [...messages.slice(0, request), ...messages.slice(request + 1, tail)],
+    kept: [messages[request]!, ...messages.slice(tail)],
+  };
+}
+
+/** A note Spectra itself put among the messages: never what the user asked for. */
+function isHarnessNote(message: HarnessMessage) {
+  const text = typeof message.content === "string" ? message.content : (message.content.find((part) => part.type === "text") as { text?: string } | undefined)?.text ?? "";
+  return text.startsWith("[Spectra]") || text.startsWith(SUMMARY_MARKER);
+}
+
 /*
  * A thread keeps its whole past across runs, weeks apart or not: once enough
  * messages have built up, the oldest are folded into the thread's running
@@ -163,18 +204,28 @@ export function createCompactor(options: {
 }): Compactor {
   const threshold = options.threshold ?? COMPACTION_THRESHOLD;
   const keepShare = options.keepShare ?? 0.25;
+  // A summary that failed isn't paid for again before the transcript has grown by a tenth.
+  let failedAt = 0;
   return async ({ system, messages, signal }) => {
-    const window =
-      typeof options.contextWindow === "number" ? options.contextWindow : await options.contextWindow();
-    if (estimateTokens([system, ...messages]) < window * threshold) return null;
-    const cut = compactionCut(messages, Math.floor(window * keepShare));
-    if (cut <= 1) return null;
-    const older = messages.slice(0, cut);
-    const summary = (await options.summarise({ transcript: transcriptForSummary(older), signal })).trim();
+    const size = estimateTokens([system, ...messages]);
+    if (typeof options.contextWindow !== "number" && size < FITS_ANY_WINDOW) return null;
+    const window = Math.min(
+      COMPACTION_WINDOW_LIMIT,
+      typeof options.contextWindow === "number" ? options.contextWindow : await options.contextWindow(),
+    );
+    if (size < window * threshold || size < failedAt * 1.1) return null;
+    const { older, kept } = compactionParts(messages, Math.floor(window * keepShare));
+    if (older.length <= 1) return null;
+    let summary = "";
+    try {
+      summary = (await options.summarise({ transcript: transcriptForSummary(older), signal })).trim();
+    } finally {
+      failedAt = summary ? 0 : size;
+    }
     if (!summary) return null;
     return {
       summary,
-      messages: [{ role: "user", content: `${SUMMARY_MARKER}\n${summaryWithFiles(summary, older)}` }, ...messages.slice(cut)],
+      messages: [{ role: "user", content: `${SUMMARY_MARKER}\n${summaryWithFiles(summary, older)}` }, ...kept],
     };
   };
 }

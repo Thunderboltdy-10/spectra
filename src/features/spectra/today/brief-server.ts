@@ -1,5 +1,7 @@
 import "server-only";
 import { callSpectraModel } from "../ai/harness/model";
+import { ProviderUnavailableError } from "../ai/harness/types";
+import { countedSideWork } from "../ai/side-usage";
 import { calendarItemFromWire, type CalendarItem } from "../calendar/domain/model";
 import { plainTextFromStored } from "../rich-content/adapters";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
@@ -240,9 +242,10 @@ async function composeBrief(context: BriefContext, signal: AbortSignal) {
         suggestions,
         ...(written.settled ? { settled: written.settled } : {}),
       };
-    } catch {
+    } catch (error) {
       // A failed attempt falls through to the next, then to the plain brief.
-      if (signal.aborted) break;
+      // A model out of reach was already tried on every route.
+      if (signal.aborted || error instanceof ProviderUnavailableError) break;
     }
   }
   return plain;
@@ -254,7 +257,7 @@ export async function writeMorningBrief({ day, timeZone, signal }: { day: string
   if (!claimed) return false;
   try {
     const context = await gatherBriefContext(day, timeZone);
-    await convexMutation("dailyBriefs:save", { day, ...(await composeBrief(context, signal)) });
+    await convexMutation("dailyBriefs:save", { day, ...(await countedSideWork(() => composeBrief(context, signal))) });
     return true;
   } catch (error) {
     await convexMutation("dailyBriefs:save", { day, failed: true }).catch(() => undefined);

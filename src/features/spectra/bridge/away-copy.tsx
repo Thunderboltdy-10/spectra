@@ -9,7 +9,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { AwayCopyContext, AwayCopyTransport, type AwayCopyScope } from "../collaboration/away-copy-transport";
 import { deviceProjectionOf } from "../collaboration/device-work";
-import { isArtifactTypeKey, requireArtifactTypeManifest } from "../artifacts/registry";
+import { artifactSchemaVersion, isArtifactTypeKey } from "../artifacts/identity";
 import { timeAgo } from "../devices/devices-model";
 import { readBundleEntry, writeBundle, type BundleEntry } from "./away-copy-bundle";
 import { storedBytes } from "./device-backup";
@@ -116,7 +116,7 @@ export function useAwayCopy(artifact: Placed, away: string | null): AwayCopy {
     const document = state.document;
     if (!kept || !document || document.isDestroyed || !pending(artifact._id)) return;
     if (state.sending) return state.sending;
-    const schemaVersion = isArtifactTypeKey(artifact.blueprintKey) ? requireArtifactTypeManifest(artifact.blueprintKey).schemas.currentVersion : 1;
+    const schemaVersion = isArtifactTypeKey(artifact.blueprintKey) ? artifactSchemaVersion(artifact.blueprintKey) : 1;
     state.sending = (async () => {
       setSend("sending");
       try {

@@ -449,7 +449,7 @@ cost canary (06) is told. The superadmin can change every number for everyone, a
 | One link | 30 automatic syncs an hour, 240 a day (as today) | Waiting until the window opens |
 | One connection | 2,000 automatic syncs a day | Waiting, with the reason on the connection |
 | One person | 5,000 automatic syncs a day | Waiting |
-| One computer | 2 GB uploaded a day | Waiting until tomorrow; the person can lift it for today |
+| One computer | 2 GB of newer versions uploaded a day; first copies don't count | Waiting until tomorrow; the person can lift it for today |
 | Provider spacing | Notion 340 ms between calls (about 3 a second), Google 120 ms, Microsoft 100 ms; every Retry-After is honoured | Calls queue |
 | Retries | 30 s, 2 min, 10 min, 1 h, 6 h | Then Needs you (or No access for lost access) |
 | Flap breaker | A link that changes back and forth more than 10 times in 10 minutes with nobody typing | Paused, with "This kept changing on both sides" and Resume |
@@ -457,7 +457,7 @@ cost canary (06) is told. The superadmin can change every number for everyone, a
 
 Built (Phase 3): every row above except Microsoft's spacing, which comes with OneDrive in Phase 4. Cloud links count their own, their connection's and their person's syncs
 (`cloudBindings`, `cloudConnections.daySends`, `connectorDailySends`); Sync now, a restore, a delete's last read and a
-cut's last copy never wait. The computer's bytes are counted in `bridgeDailyCalls.uploadBytes`; past 2 GB new uploads
+cut's last copy never wait. The computer's bytes are counted in `bridgeDailyCalls.uploadBytes` (first copies in `newFileBytes`, stopped only at 200 GB a day); past 2 GB new uploads
 wait and the computer card shows "Send the rest today", which is Sync now. Sync now is also Resume for a paused link.
 
 ## Idle content leaves the database

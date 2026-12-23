@@ -305,6 +305,28 @@ it("a deletion that arrives before registration leaves an erased tombstone", asy
   expect(fresh).not.toBe(account?._id);
 });
 
+it("leaves nothing of theirs in the small tables kept per person", async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  const ids = await seed(t);
+  await t.run(async (ctx) => {
+    const now = Date.now();
+    for (const accountId of [ids.erased, ids.bystander]) {
+      await ctx.db.insert("spectraMemoryChanges", { accountId, runId: "run", file: "about", before: "", after: "Likes chess", at: now });
+      await ctx.db.insert("passportDrafts", { accountId, runId: "run", app: "claude", state: "open", changes: [{ file: "about", add: "Likes chess" }], createdAt: now, updatedAt: now });
+      await ctx.db.insert("orgNodeTallies", { accountId, workspaceKey: "root", typeKey: "document", count: 1 });
+      await ctx.db.insert("calendarStamps", { accountId, stamp: now });
+      await ctx.db.insert("searchAdmissions", { accountId, hourStart: now, count: 1 });
+    }
+  });
+  await t.mutation(internal.accountErasure.requestForDeletedIdentity, { clerkId: "erase-me" });
+  await finishErasure(t);
+  const owners = await t.run(async (ctx) => Object.fromEntries(await Promise.all(
+    (["spectraMemoryChanges", "passportDrafts", "calendarStamps", "searchAdmissions"] as const).map(async (table) => [table, (await ctx.db.query(table).collect()).map((row) => row.accountId)]))));
+  for (const [table, left] of Object.entries(owners)) expect([table, left]).toEqual([table, [ids.bystander]]);
+  expect((await t.run((ctx) => ctx.db.query("orgNodeTallies").collect())).filter((row) => row.accountId === ids.erased)).toEqual([]);
+}, 60_000);
+
 it("waits for a live AI run's lease before deleting it", async () => {
   vi.useFakeTimers();
   const t = setup();

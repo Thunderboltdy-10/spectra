@@ -44,6 +44,9 @@ import {
   syncPlannerTaskSourceProjection,
   upsertCalendarItemReadModel,
   deleteCalendarItemReadModel,
+  stampCalendar,
+  stampForClassChoice,
+  stampForSchoolRecord,
 } from "./calendarReadModels";
 import { applySemanticTrigger, SEMANTIC_TRIGGERS } from "./semanticSources";
 import { syncSchoolRecordSummary } from "./schoolRecordSummaries";
@@ -57,6 +60,15 @@ const triggers = new Triggers<DataModel>();
 triggers.register("externalRecords", async (ctx, change) => {
   await syncSchoolRecordSummary({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
   await syncExternalRecordHead(ctx.innerDb, change.id, change.oldDoc, change.newDoc);
+  await stampForSchoolRecord({ db: ctx.innerDb }, change.oldDoc, change.newDoc);
+});
+triggers.register("managebacClassSelections", async (ctx, change) => {
+  await stampForClassChoice({ db: ctx.innerDb }, change.oldDoc, change.newDoc);
+});
+// What someone attached to a lesson shows on the lesson.
+triggers.register("outsideItemLinks", async (ctx, change) => {
+  const link = change.newDoc ?? change.oldDoc;
+  if (link?.key.startsWith("lesson:")) await stampCalendar({ db: ctx.innerDb }, link.accountId);
 });
 triggers.register("externalProjections", async (ctx, change) => {
   await unsettleForProjection(ctx.innerDb, change.oldDoc, change.newDoc);

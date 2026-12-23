@@ -4,6 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ownRuntimeState } from "./own-processes.mjs";
 import { probeBridgeReadiness } from "./readiness.mjs";
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
@@ -182,7 +183,7 @@ async function fetchJson(url, timeoutMs = 4_000) {
 
 async function readRuntimeState(instance) {
   try {
-    return JSON.parse(await readFile(instance.runtimeStatePath, "utf8"));
+    return await ownRuntimeState(JSON.parse(await readFile(instance.runtimeStatePath, "utf8")));
   } catch {
     return null;
   }

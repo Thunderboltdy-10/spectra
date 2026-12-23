@@ -2,6 +2,8 @@
 
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { useConvex, type ConvexReactClient } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
@@ -187,10 +189,41 @@ export function useRunningThreads() {
   return useMemo(() => new Set(runs.filter((run) => isActiveRunStatus(run.run.status)).map((run) => run.threadId)), [runs]);
 }
 
+/**
+ * The names of these tabs, in one question that reads no work's content. What
+ * isn't in the person's own Library (shared with them, say) is read itself.
+ */
+export async function nameTabs(convex: Pick<ConvexReactClient, "query">, tabs: readonly PaneTab[]) {
+  const name = usePanes.getState().retitle;
+  const found = await convex
+    .query(api.orgTree.liveIdentities, {
+      sources: tabs.slice(0, 64).map((tab) => ({ kind: tab.kind === "thread" ? ("thread" as const) : ("work" as const), sourceId: tab.ref })),
+    })
+    .then(({ identities }) => new Map(identities.map((row) => [`${row.kind}:${row.sourceId}`, row])))
+    .catch(() => null);
+  for (const tab of tabs) {
+    if (tab.kind === "thread") {
+      const row = found?.get(`thread:${tab.ref}`);
+      if (row) name("thread", tab.ref, threadName({ title: row.name, summaryShort: row.summary ?? undefined }));
+      else void getSpectraThread(tab.ref).then(({ thread }) => name("thread", tab.ref, threadName(thread))).catch(() => undefined);
+      continue;
+    }
+    const row = found?.get(`work:${tab.ref}`);
+    if (row?.blueprintKey)
+      name("artifact", tab.ref, row.name || "Untitled", presentArtifact({ _id: tab.ref, blueprintKey: row.blueprintKey, title: row.name, nativeFormat: row.nativeFormat }).glyph);
+    else
+      void getSpectraArtifact(tab.ref)
+        .then(({ artifact }) => name("artifact", tab.ref, artifact.title || "Untitled", presentArtifact(artifact).glyph))
+        .catch(() => undefined);
+  }
+}
+
 /** Names artifact and thread tabs once, from what is kept, else from the server. */
 function useTitles(tabs: readonly PaneTab[]) {
+  const convex = useConvex();
   const asked = useRef(new Set<string>());
   useEffect(() => {
+    const unnamed: PaneTab[] = [];
     // A tab that closed is named again if it comes back.
     const here = new Set(tabs.map((tab) => `${tab.kind}:${tab.ref}`));
     for (const key of asked.current) if (!here.has(key)) asked.current.delete(key);
@@ -202,14 +235,11 @@ function useTitles(tabs: readonly PaneTab[]) {
       if (tab.kind === "thread") {
         const kept = keptSpectraThreads({ brief: true })?.threads.find((thread) => thread._id === tab.ref);
         if (kept) name("thread", tab.ref, threadName(kept));
-        else void getSpectraThread(tab.ref).then(({ thread }) => name("thread", tab.ref, threadName(thread))).catch(() => undefined);
-      } else {
-        void getSpectraArtifact(tab.ref)
-          .then(({ artifact }) => name("artifact", tab.ref, artifact.title || "Untitled", presentArtifact(artifact).glyph))
-          .catch(() => undefined);
-      }
+        else unnamed.push(tab);
+      } else unnamed.push(tab);
     }
-  }, [tabs]);
+    if (unnamed.length) void nameTabs(convex, unnamed);
+  }, [convex, tabs]);
   useEffect(() => spectraBus.on("thread.named", ({ threadId, title }) => usePanes.getState().retitle("thread", threadId, title)), []);
 }
 

@@ -138,6 +138,21 @@ describe("the native outbox brings Word and Spectra together with no studio open
     expect(await row(t, refused.workId)).toMatchObject({ state: "waiting", attempts: 0 });
   });
 
+  it("waits while Spectra's own server is out, without using up its tries", async () => {
+    const t = make();
+    const { workId } = await seed(t);
+    await enqueue(t, workId, "materialize");
+    later(OUTBOX_IDLE_MS + 1);
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await t.mutation(internal.nativeOutbox.claim, { workId });
+      const generation = (await row(t, workId))!.generation;
+      expect(await t.mutation(internal.nativeOutbox.finish, { workId, action: "materialize", generation, ok: false, error: "APP_UNAVAILABLE: Scheduled callback failed (402)." }))
+        .toMatchObject({ state: "retrying" });
+      later(60 * 60_000 + 1);
+    }
+    expect(await row(t, workId)).toMatchObject({ state: "waiting", attempts: 0 });
+  });
+
   it("OneNote edits wait for their computer, and go when it is back", async () => {
     const t = make();
     const { accountId, workId, replicaId } = await seed(t, { nativeFormat: "onepage" });

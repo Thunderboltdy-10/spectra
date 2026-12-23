@@ -24,7 +24,7 @@ import {
   type PlanViewKind,
 } from "../plan/projections";
 import { downloadDocumentText } from "./artifact-studio-file-utils";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import { ArtifactWorkbar, contentHistoryBindings } from "./artifact-workbar";
 import { PlanBoard } from "./planner/plan-board";
 import { PlanBulkBar } from "./planner/plan-bulk-bar";

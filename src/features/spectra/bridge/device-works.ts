@@ -7,7 +7,7 @@ import {
   loadBridgeSession,
 } from "./client";
 import { bridgeAvailability, bridgeIsAway } from "./availability";
-import { deviceBaseline, wordsOf, type DeviceSeed } from "../collaboration/device-work";
+import { wordsOf, type DeviceSeed } from "../collaboration/device-bytes";
 import { requestSpectra } from "../data/request";
 import { spectraBus } from "../events";
 import { accountStorageRevision, assertAccountStorageRevision } from "@/lib/account-storage-scope";
@@ -251,6 +251,9 @@ export function deviceStoreSummary(options: { evenIfAway?: boolean } = {}) {
   return callWorks<DeviceStoreSummary>("summary", {}, undefined, options);
 }
 
+/** A work's first version, built by the document model, which is read when it is first needed. */
+const firstVersion = async (seed: DeviceSeed) => (await import("../collaboration/device-work")).deviceBaseline(seed);
+
 /** A new work's words, into Bridge. If Bridge has gone, they go online rather than nowhere, unless the person keeps work only here. */
 export async function seedNewDeviceWork(
   created: { artifactId: string; schemaVersion?: number },
@@ -269,7 +272,8 @@ export async function seedNewDeviceWork(
     content: input.content,
   };
   try {
-    const baseline = deviceBaseline(seed);
+    const baseline = await firstVersion(seed);
+    assertAccountStorageRevision(revision);
     await callWorks("seed", { artifactId: created.artifactId, stateBase64: baseline.stateBase64, projection: baseline.projection });
     assertAccountStorageRevision(revision);
     seeded.add(created.artifactId);
@@ -352,7 +356,7 @@ export async function moveWorkToDevice(
 ): Promise<void> {
   const revision = accountStorageRevision();
   assertAccountStorageRevision(revision); deviceState();
-  const baseline = deviceBaseline({
+  const baseline = await firstVersion({
     typeKey: work.blueprintKey,
     title: work.title,
     summary: work.summary,
@@ -360,6 +364,7 @@ export async function moveWorkToDevice(
     schemaVersion: work.schemaVersion ?? 1,
     content: work.content,
   });
+  assertAccountStorageRevision(revision);
   await callWorks("import", { artifactId: work._id, stateBase64: baseline.stateBase64, projection: baseline.projection });
   assertAccountStorageRevision(revision);
   const response = await requestSpectra("/api/spectra", {
@@ -534,7 +539,8 @@ async function ensureSeeded(
   if (!held) {
     if (device.storageSeeded)
       throw new Error("COLLABORATION_DEVICE_MISSING: This artifact isn't on this computer. Bring it back from your backup.");
-    const baseline = deviceBaseline(device.seed);
+    const baseline = await firstVersion(device.seed);
+    assertAccountStorageRevision(revision);
     await call("seed", { artifactId, stateBase64: baseline.stateBase64, projection: baseline.projection });
     assertAccountStorageRevision(revision);
     void markSeeded(artifactId);

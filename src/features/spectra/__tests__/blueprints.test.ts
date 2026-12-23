@@ -5,7 +5,7 @@ import {
   requireBlueprint,
   validateBlueprintContent,
 } from "@/features/spectra/artifacts/blueprint-catalog";
-import { blueprintChoices } from "@/features/spectra/components/artifact-blueprint-sheet";
+import { blueprintChoices } from "@/features/spectra/components/blueprint-choices";
 
 describe("Spectra blueprint registry", () => {
   it("registers only creatable first-class work blueprints", () => {

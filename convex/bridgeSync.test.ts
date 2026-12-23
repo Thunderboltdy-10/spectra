@@ -10,7 +10,7 @@ import { syncRetryAt } from "../shared/sync-retry-policy";
 import { LOCKED_REST_MS, LOCKED_RETRY_MS, LOCKED_TRIES_PER_FILE, UNLOCKED_WRITE_WITHIN_MS } from "../shared/sync-protocol";
 import { nativeOperationId, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { observeDatabase } from "../scripts/perf-read-ledger";
-import { enqueueStructureRequest } from "./bridgeStructure";
+import { enqueueStructureRequest, UNANSWERED_CLAIMS_LIMIT } from "./bridgeStructure";
 import { detachGrant } from "./bridgeSync";
 import { createFolderNode, findPrimaryNode } from "./orgTreeShared";
 import { readProjectionBase } from "./replicaProjectionBase";
@@ -79,6 +79,73 @@ describe("a folder that goes away and comes back", () => {
     });
     const { registrations } = await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [resource("labs/B.docx", "b")] });
     expect(registrations[0]).toHaveProperty("replicaId");
+  });
+});
+
+describe("a drive that comes and goes", () => {
+  async function driveOf(files: number) {
+    const t = setupTest();
+    await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "USB", grantId: "grant_c9", rootKey: "9".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: files, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    const name = (index: number) => index.toString(16).padStart(4, "0");
+    for (let start = 0; start < files; start += 40)
+      await t.mutation(api.bridgeSync.discoverResourcesPage, {
+        credential, mountId,
+        resources: Array.from({ length: Math.min(40, files - start) }, (_, offset) => start + offset).map((index) => ({
+          localResourceId: "lr_" + name(index).repeat(4), relativePath: `File ${index}.docx`, size: 12, contentHash: name(index).repeat(16), nativeFormat: "docx",
+        })),
+      });
+    const say = (available: boolean) => t.mutation(api.bridgeSync.setMountAvailability, { credential, grantId: "grant_c9", available });
+    const away = () => t.run(async (ctx) => (await ctx.db.query("workReplicas").withIndex("by_mount_state", (q) => q.eq("mountId", mountId).eq("state", "unavailable")).collect()).length);
+    return { t, mountId, say, away };
+  }
+
+  it("told the same again, writes nothing and starts nothing", async () => {
+    const { t, mountId, say, away } = await driveOf(3);
+    await say(false);
+    expect(await away()).toBe(3);
+    const first = await t.run((ctx) => ctx.db.get(mountId));
+    await say(false);
+    expect(await t.run((ctx) => ctx.db.get(mountId))).toEqual(first);
+    await say(true);
+    expect(await away()).toBe(0);
+    const back = await t.run((ctx) => ctx.db.get(mountId));
+    await say(true);
+    expect(await t.run((ctx) => ctx.db.get(mountId))).toEqual(back);
+  });
+
+  it("brings its files back after a rescan brought the folder back first", async () => {
+    const { t, say, away } = await driveOf(2);
+    await say(false);
+    await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "USB", grantId: "grant_c9", rootKey: "9".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 2, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    expect(await away()).toBe(2);
+    await say(true);
+    expect(await away()).toBe(0);
+  });
+
+  it("flapping, leaves one pass over the files going, and the last word wins", async () => {
+    vi.useFakeTimers();
+    try {
+      const { t, say, away } = await driveOf(90);
+      for (let flap = 0; flap < 5; flap++) {
+        await say(false);
+        await say(true);
+      }
+      await say(false);
+      await t.finishAllScheduledFunctions(pumpTimers());
+      expect(await away()).toBe(90);
+      const pages = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+      // Every flap's own chain ends at its next page: 11 flaps, plus the last pass's two more pages.
+      expect(pages.filter((page) => page.name.includes("markMountFilesPage")).length).toBeLessThanOrEqual(13);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -491,6 +558,43 @@ describe("Bridge structure receipts", () => {
     if (!request) throw new Error("Expected a fenced structure claim");
     return { credential, requestId: request.requestId, claimGeneration: request.claimGeneration, claimToken: request.claimToken };
   }
+
+  it("spaces its tries up to an hour apart while a file stays open, and closing the file wakes it", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const t = setupTest();
+    const fixture = await seedStructure(t);
+    let tries = 0;
+    const end = Date.now() + 24 * 60 * 60_000;
+    while (Date.now() < end) {
+      const claim = await claimStructure(t);
+      tries += 1;
+      const { retryAt } = await t.mutation(api.bridgeStructure.complete, { ...claim, outcome: "waiting", errorCode: "office-locked" }) as { retryAt: number };
+      clock.mockReturnValue(retryAt);
+    }
+    // Once a minute was 1,440 tries a day.
+    expect(tries).toBeLessThan(45);
+    const claim = await claimStructure(t);
+    await t.mutation(api.bridgeStructure.complete, { ...claim, outcome: "waiting", errorCode: "office-locked" });
+    expect((await t.query(api.bridgeSync.workSignal, { credential }))!.retryAt).toBeGreaterThan(Date.now() + 30 * 60_000);
+    await t.mutation(api.bridgeSync.reportChanges, {
+      credential, mountId: fixture.mountId, changes: [{ journalId: "op_" + "d".repeat(32), op: "unlocked", resourceId: "lr_0000000000000000", relativePath: "candidate-0.docx" }],
+    });
+    const woken = await t.run(ctx => ctx.db.get(fixture.requestId));
+    expect(woken!.retryAt).toBeLessThan(Date.now() + 5_000);
+  });
+
+  it("stops handing out a move the computer never answers", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const t = setupTest();
+    const fixture = await seedStructure(t);
+    let taken = 0;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      if ((await t.mutation(api.bridgeStructure.claim, { credential, supportsFencing: true })).request) taken += 1;
+      clock.mockReturnValue(Date.now() + BRIDGE_CLAIM_REDRIVE_MS + 1);
+    }
+    expect(taken).toBe(UNANSWERED_CLAIMS_LIMIT);
+    expect(await t.run(ctx => ctx.db.get(fixture.requestId))).toMatchObject({ state: "failed", errorCode: "claim-unanswered" });
+  });
 
   it("withholds structural mutations from workers without fencing support", async () => {
     const t = setupTest();
@@ -1035,6 +1139,60 @@ describe("Bridge write acknowledgement after native observation", () => {
     expect(await asUser.mutation(api.sourceDeletes.settleHeld, { needsYouId: entry!._id, choice: "retry" })).toEqual({ settled: true });
     expect(await f.t.run(ctx => ctx.db.get(f.requestId))).toMatchObject({ state: "pending", attemptCount: 0 });
     expect(await f.t.run(ctx => ctx.db.query("needsYou").filter(q => q.eq(q.field("causeKey"), `write:${f.replicaId}`)).first())).toBeNull();
+  });
+
+  it("doesn't count tries while the file was open in Office as failures", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const f = await seedWrite("upload");
+    let claim = f.firstClaim;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await f.t.mutation(api.bridgeSync.completeWrite, { ...claim, outcome: "waiting", errorCode: "office-locked" });
+      clock.mockReturnValue(Date.now() + 7 * 60 * 60_000);
+      await f.t.run(ctx => ctx.db.patch(f.requestId, { expiresAt: Date.now() + 86_400_000 }));
+      claim = await f.claim();
+    }
+    expect(await f.t.mutation(api.bridgeSync.completeWrite, { ...claim, outcome: "waiting", errorCode: "access-denied" })).toMatchObject({ state: "pending" });
+  });
+
+  it("stops handing out a save the computer never answers, and Try again starts afresh", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const f = await seedWrite("upload");
+    let taken = 1;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      clock.mockReturnValue(Date.now() + BRIDGE_CLAIM_REDRIVE_MS + 1);
+      if ((await f.t.mutation(api.bridgeSync.claimWrite, { credential })).request) taken += 1;
+    }
+    expect(taken).toBe(UNANSWERED_CLAIMS_LIMIT);
+    expect(await f.t.run(ctx => ctx.db.get(f.requestId))).toMatchObject({ state: "failed", errorCode: "writer-stopped" });
+    const entry = await f.t.run(ctx => ctx.db.query("needsYou").filter(q => q.eq(q.field("causeKey"), `write:${f.replicaId}`)).first());
+    const account = await f.t.run(ctx => ctx.db.get(f.accountId));
+    const asUser = f.t.withIdentity({ subject: account!.clerkId, email: account!.email, emailVerified: true });
+    await asUser.mutation(api.sourceDeletes.settleHeld, { needsYouId: entry!._id, choice: "retry" });
+    expect((await f.t.mutation(api.bridgeSync.claimWrite, { credential })).request).toMatchObject({ requestId: f.requestId });
+  });
+
+  it("answers one question for everything there is to do, one thing at a time", async () => {
+    const f = await seedWrite("upload");
+    const everything = ["structure", "folder", "payload", "write"];
+    // The save is taken already: nothing else waits.
+    expect(await f.t.mutation(api.bridgeSync.claimWork, { credential, want: everything })).toEqual({ kind: null });
+    await f.t.run(async ctx => {
+      const replica = await ctx.db.get(f.replicaId);
+      await ctx.db.patch(f.requestId, { state: "pending", claimedAt: undefined, retryAt: undefined });
+      await ctx.db.insert("bridgeFsRequests", {
+        accountId: f.accountId, deviceId: f.deviceId, mountId: f.mountId, workId: f.workId, replicaId: f.replicaId,
+        localResourceId: replica!.localResourceId!, direction: "spectra-to-disk", kind: "rename", sourceRelativePath: replica!.relativePath!,
+        targetRelativePath: "Renamed.docm", idempotencyKey: "together", state: "pending", baseRevision: replica!.contentHash!,
+        explanation: "Rename", createdAt: Date.now(), updatedAt: Date.now(),
+      });
+    });
+    // What it can't do yet, it doesn't ask for; a kind it never heard of changes nothing.
+    expect(await f.t.mutation(api.bridgeSync.claimWork, { credential, want: ["folder", "something-new"] })).toEqual({ kind: null });
+    const first = await f.t.mutation(api.bridgeSync.claimWork, { credential, want: everything });
+    const second = await f.t.mutation(api.bridgeSync.claimWork, { credential, want: everything });
+    expect(first).toMatchObject({ kind: "structure", request: { kind: "rename", claimToken: expect.any(String) } });
+    expect(second).toMatchObject({ kind: "write", request: { requestId: f.requestId, claimToken: expect.any(String) } });
+    expect(await f.t.mutation(api.bridgeSync.claimWork, { credential, want: everything })).toEqual({ kind: null });
   });
 
   it("redrives a lost native receipt after observation while rejecting the expired claim", async () => {

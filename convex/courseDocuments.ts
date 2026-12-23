@@ -1,6 +1,7 @@
 import { query } from "./functions";
 import type { Id } from "./_generated/dataModel";
 import { requireSpectraActor } from "./spectraShared";
+import { artifactCard } from "./orgTreeShared";
 
 /*
  * The course documents a person's classes carry: each class workspace's
@@ -32,16 +33,17 @@ export const mine = query({
     for (const workspace of workspaces) {
       const syllabus = workspace.syllabus;
       if (!syllabus?.artifactId) continue;
-      const ids = [syllabus.artifactId, syllabus.parts?.assessment, syllabus.parts?.reference];
-      for (const id of ids) {
+      const parts = [["syllabus", syllabus.artifactId], ["assessment", syllabus.parts?.assessment], ["reference", syllabus.parts?.reference]] as const;
+      for (const [part, id] of parts) {
         if (!id || seen.has(id)) continue;
         seen.add(id);
-        const artifact = await ctx.db.get(id);
+        // A guide is a long document: its card names it without reading it.
+        const artifact = await artifactCard(ctx, id);
         if (!artifact?.syllabus || artifact.status !== "active" || artifact.ownerAccountId !== actor._id) continue;
         rows.push({
           artifactId: artifact._id,
           title: artifact.title,
-          part: artifact.syllabus.part ?? "syllabus",
+          part,
           courseId: artifact.syllabus.id,
           ...(artifact.syllabus.level ? { level: artifact.syllabus.level } : {}),
           workspaceTitle: workspace.title,

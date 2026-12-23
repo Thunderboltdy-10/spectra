@@ -262,3 +262,76 @@ it("hands an update that arrives during shutdown to the next gateway instead of 
   expect(document.getText("body").toString()).toBe("");
   document.destroy(); writer.destroy();
 });
+
+function compactor(bridge) {
+  const deps = { bridge, durableHeadKey: () => "room", openDocuments: new Map(), catchUpCanonicalRoom: vi.fn(),
+    shouldCompactRoom: () => true, encodeStoredRoomSnapshot: () => ({ update: new Uint8Array(1), stateVector: new Uint8Array(1) }),
+    compactionSnapshotDecision: () => ({ action: "defer", reason: "state_vector" }), compactionDeferredHealthRecord: () => ({}),
+    MAX_DURABLE_UPDATE_BYTES: 1, MAX_COMPACTION_STATE_VECTOR_BYTES: 1, Y };
+  const code = source.slice(source.indexOf("const compactionState ="), source.indexOf("function forceCanonicalReconnect("));
+  return new Function(...Object.keys(deps), `let lastCompactionDeferred = null; ${code}; return compactStoredRoom;`)(...Object.values(deps));
+}
+const compacting = { artifactId: "a", partitionKey: "root" };
+
+it("reads a room that can't be compacted again only after many more edits, not on each one", async () => {
+  const bridge = vi.fn(async () => ({ roomId: "room", nextSequence: 500, updates: [] }));
+  const compact = compactor(bridge);
+  for (let edit = 0; edit < 207; edit++) await compact(compacting);
+  expect(bridge).toHaveBeenCalledOnce();
+  await compact(compacting);
+  expect(bridge).toHaveBeenCalledTimes(2);
+});
+
+it("tries a failed compaction again fifty edits on", async () => {
+  const bridge = vi.fn(async () => { throw new Error("fetch failed"); });
+  const compact = compactor(bridge);
+  for (let edit = 0; edit < 57; edit++) await compact(compacting).catch(() => undefined);
+  expect(bridge).toHaveBeenCalledOnce();
+  await compact(compacting).catch(() => undefined);
+  expect(bridge).toHaveBeenCalledTimes(2);
+});
+
+function lastPersonLeaves({ connections, pending = null }) {
+  const document = { getConnectionsCount: () => connections };
+  const scheduler = { flush: vi.fn(async () => undefined), pending: () => pending, dispose: vi.fn() };
+  const session = { dispose: vi.fn(async () => undefined) };
+  const deps = { flushPersistence: vi.fn(async () => undefined), documentCheckpointSchedulers: new Map([[document, scheduler]]),
+    checkpointSchedulers: new Set([scheduler]), settlePersistenceDocument: vi.fn(), openDocuments: new Map([["room", { document }]]),
+    canonicalRooms: new Map([[document, { session }]]), collaborationFailureMessage: String, process: { stderr: { write: vi.fn() } } };
+  const code = source.slice(source.indexOf("  async onDisconnect({"), source.indexOf("/** The artifact ids in a signed, recent notice"));
+  const leave = new Function(...Object.keys(deps), `return ({${code.slice(0, code.lastIndexOf("});"))}}).onDisconnect;`)(...Object.values(deps));
+  return { leave: () => leave({ document, clientsCount: 0 }), scheduler, session, ...deps };
+}
+
+it("lets go of everything a room held once the last person has left", async () => {
+  const room = lastPersonLeaves({ connections: 0 });
+  await room.leave();
+  expect(room.scheduler.flush).toHaveBeenCalledOnce();
+  expect(room.scheduler.dispose).toHaveBeenCalledOnce();
+  expect(room.checkpointSchedulers.size + room.openDocuments.size + room.canonicalRooms.size).toBe(0);
+  // A checkpoint that failed is kept for the shutdown to try.
+  const failed = lastPersonLeaves({ connections: 0, pending: {} });
+  await failed.leave();
+  expect(failed.checkpointSchedulers.size).toBe(1);
+});
+
+it("leaves the room to someone who came back while it was being saved", async () => {
+  const room = lastPersonLeaves({ connections: 1 });
+  await room.leave();
+  expect(room.openDocuments.size).toBe(1);
+  expect(room.canonicalRooms.size).toBe(1);
+  expect(room.session.dispose).not.toHaveBeenCalled();
+});
+
+it("asks about a saved batch only when an outside assistant wrote it: storing it checks everyone else", async () => {
+  const bridge = vi.fn(async () => ({ allowed: true, canModify: true }));
+  const code = source.slice(source.indexOf("async function reauthorizePersistenceEntries("), source.indexOf("const server = new Server({"));
+  const reauthorize = new Function("bridge", `${code}; return reauthorizePersistenceEntries;`)(bridge);
+  const person = { artifactId: "a", partitionKey: "root", accountId: "ana", policyVersion: 1 };
+  await reauthorize([{ context: person }, { context: person }]);
+  expect(bridge).not.toHaveBeenCalled();
+  await reauthorize([{ context: { ...person, grantId: "grant" } }]);
+  expect(bridge).toHaveBeenCalledExactlyOnceWith("authorize", expect.objectContaining({ grantId: "grant" }), { retryAttempts: 1 });
+  bridge.mockResolvedValue({ allowed: false });
+  await expect(reauthorize([{ context: { ...person, grantId: "grant" } }])).rejects.toThrow("COLLABORATION_ACCESS_REVOKED");
+});

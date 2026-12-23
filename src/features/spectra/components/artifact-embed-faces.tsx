@@ -11,7 +11,7 @@ import { normalizeCodeContent } from "../code/model";
 import { LiveCodeRuntime } from "./live-code-runtime";
 import { PublishedCodeRuntime } from "./published-code-runtime";
 import { ViewOnlyCover } from "./view-only-cover";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import { embedCapabilityEnabled } from "../capabilities";
 import { ArtifactEmbedQuiz } from "./artifact-embed-quiz";
 import { plainTextFromStored } from "../rich-content";

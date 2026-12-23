@@ -21,7 +21,7 @@ export async function GET(
     return new NextResponse(data, {
       headers: {
         "Content-Type": "application/wasm",
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable",
         "Cross-Origin-Resource-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff",
       },

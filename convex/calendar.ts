@@ -1,7 +1,7 @@
 import { query } from "./functions";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./orgNodeMutation";
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthenticatedActor } from "./identityShared";
 import { createTaskWork, isTaskProjection, patchTaskWork, taskTimePatch, trashTaskWork } from "./calendarTaskWork";
@@ -10,6 +10,7 @@ import { lessonWiresBetween } from "./lessons";
 import { taskPlanName } from "../shared/planner-provider-refresh";
 import { copiedKey } from "./calendarShared";
 import {
+  CALENDAR_READ_MODEL_VERSION,
   CALENDAR_RANGE_BUCKET_MS,
   CALENDAR_RANGE_BUCKET_LIMIT,
   calendarBucketKey,
@@ -603,239 +604,278 @@ export const plannerFacts = query({
   },
 });
 
+const overviewArgs = {
+  from: v.number(),
+  to: v.number(),
+  targetItemId: v.optional(v.id("calendarItems")),
+  targetTitle: v.optional(v.string()),
+  cursor: v.optional(v.string()),
+  unscheduledCursor: v.optional(v.string()),
+  partialCursor: v.optional(v.string()),
+  migrationCursor: v.optional(v.string()),
+  plannerCursor: v.optional(v.string()),
+  targetCursor: v.optional(v.string()),
+  limit: v.optional(v.number()),
+  debug: v.optional(v.boolean()),
+  phaseOnly: v.optional(v.boolean()),
+};
+
+type CalendarActor = NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>>;
+
+const outsideFreshness = (integration: Pick<Doc<"schoolIntegrations">, "lastSyncAt" | "freshnessSlaMinutes"> | null) =>
+  Boolean(integration) &&
+  (!integration?.lastSyncAt || Date.now() - integration.lastSyncAt > integration.freshnessSlaMinutes * 60_000);
+
+/**
+ * Names the calendar a page would be given now, from a few small rows: the
+ * person's stamp, and what their school shares (period times, school days,
+ * whether its data is stale). The same tag means the same calendar.
+ */
+async function calendarTag(ctx: QueryCtx, actor: CalendarActor) {
+  const [stamp, integration, periods, years] = await Promise.all([
+    ctx.db.query("calendarStamps").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).unique(),
+    ctx.db.query("schoolIntegrations").withIndex("by_school_provider", (q) => q.eq("schoolId", actor.schoolId).eq("provider", "managebac")).unique(),
+    ctx.db.query("calendarPeriodMaps").withIndex("by_school_updated", (q) => q.eq("schoolId", actor.schoolId)).take(100),
+    ctx.db.query("schoolDays").withIndex("by_school_year", (q) => q.eq("schoolId", actor.schoolId)).order("desc").take(5),
+  ]);
+  return [
+    CALENDAR_READ_MODEL_VERSION,
+    actor.accountId,
+    actor.schoolId,
+    stamp?.stamp ?? 0,
+    integration ? (outsideFreshness(integration) ? "stale" : "fresh") : "none",
+    periods.length,
+    periods.at(-1)?.updatedAt ?? 0,
+    ...years.map((year) => year.updatedAt),
+  ].join(".");
+}
+
 export const overview = query({
-  args: {
-    from: v.number(),
-    to: v.number(),
-    targetItemId: v.optional(v.id("calendarItems")),
-    targetTitle: v.optional(v.string()),
-    cursor: v.optional(v.string()),
-    unscheduledCursor: v.optional(v.string()),
-    partialCursor: v.optional(v.string()),
-    migrationCursor: v.optional(v.string()),
-    plannerCursor: v.optional(v.string()),
-    targetCursor: v.optional(v.string()),
-    limit: v.optional(v.number()),
-    debug: v.optional(v.boolean()),
-    phaseOnly: v.optional(v.boolean()),
-  },
-  handler: async (ctx, args) => {
+  args: overviewArgs,
+  handler: async (ctx, args) => readOverview(ctx, await actorOrThrow(ctx), args),
+});
+
+/** The overview for a page that may hold it already: `overview` is null when `known` still names it. */
+export const overviewSince = query({
+  args: { ...overviewArgs, known: v.optional(v.string()) },
+  handler: async (ctx, { known, ...args }) => {
     const actor = await actorOrThrow(ctx);
-    if (
-      !Number.isFinite(args.from) ||
-      !Number.isFinite(args.to) ||
-      args.to <= args.from
-    )
-      throw new Error("CALENDAR_RANGE_INVALID: Calendar needs a valid date range.");
-    const metrics = createCalendarReadMetrics();
-    const limit = pageSize(args.limit);
-    const visiblePage = args.cursor === CALENDAR_DONE_CURSOR ? { rows: [], nextCursor: null } : await readVisibleCalendarItems(
-      ctx,
-      actor.accountId,
-      args.from,
-      args.to,
-      limit,
-      decodeCursor(args.cursor),
-      metrics,
-      args.phaseOnly === true,
-    );
-    const unscheduledPage = args.unscheduledCursor === CALENDAR_DONE_CURSOR ? { rows: [], nextCursor: null } : await readUnscheduledTasks(
-      ctx,
-      actor.accountId,
-      limit,
-      args.unscheduledCursor,
-      metrics,
-    );
-    const plannerPage = args.plannerCursor === CALENDAR_DONE_CURSOR ? { plans: [], nextCursor: null } : await readPlannerTasks(
-      ctx,
-      actor.accountId,
-      limit,
-      args.plannerCursor,
-      metrics,
-    );
-    const partialPage = args.partialCursor === CALENDAR_DONE_CURSOR ? { rows: [], nextCursor: null } : await readPartialTimeItems(
-      ctx,
-      actor.accountId,
-      limit,
-      decodeCursor(args.partialCursor),
-      metrics,
-    );
-    const migrationKeyset = decodeKeysetCursor(args.migrationCursor);
-    const migrationRows: Doc<"calendarMigrationReadModels">[] = [];
-    const migrationId = migrationKeyset && ctx.db.normalizeId("spectraArtifacts", migrationKeyset.key);
-    if (args.migrationCursor !== CALENDAR_DONE_CURSOR && migrationKeyset && migrationId) {
-      metrics.compactQueries += 1;
-      migrationRows.push(...await ctx.db.query("calendarMigrationReadModels")
-        .withIndex("by_account_artifact_status_updated_legacy", q =>
-          q.eq("ownerAccountId", actor.accountId).eq("artifactStatus", "active")
-            .eq("updatedAt", migrationKeyset.updatedAt).gt("legacyArtifactId", migrationId))
-        .take(limit + 1));
-    }
-    if (args.migrationCursor !== CALENDAR_DONE_CURSOR && migrationRows.length <= limit) {
-      metrics.compactQueries += 1;
-      migrationRows.push(...await ctx.db
-      .query("calendarMigrationReadModels")
-      .withIndex("by_account_artifact_status_updated_legacy", (q) => {
-        const scoped = q
-          .eq("ownerAccountId", actor.accountId)
-          .eq("artifactStatus", "active");
-        return migrationKeyset
-          ? scoped.gt("updatedAt", migrationKeyset.updatedAt)
-          : scoped;
-      })
-      .take(limit + 1 - migrationRows.length));
-    }
-    const migrationPage = migrationRows.slice(0, limit);
-    const migrationCursorRow = migrationRows.length > limit ? migrationPage.at(-1) : undefined;
-    const nextMigrationCursor = migrationCursorRow
-      ? encodeCursor(
-          rowKeyset(
-            migrationCursorRow.updatedAt,
-            String(migrationCursorRow.legacyArtifactId),
-          ),
-        )
-      : null;
-    metrics.compactQueries += 1;
-    const integration = await ctx.db
-      .query("schoolIntegrations")
-      .withIndex("by_school_provider", (q) =>
-        q.eq("schoolId", actor.schoolId).eq("provider", "managebac"),
-      )
-      .unique();
-    const targetItems: Array<ReturnType<typeof calendarItemWire>> = [];
-    if (args.targetItemId) {
-      const target = await calendarItemReadModelFor(
-        ctx,
-        args.targetItemId,
-        metrics,
-      );
-      // Exact identity is a safe, bounded compatibility fallback while the
-      // one-time item backfill is still in progress. Never scan canonical rows
-      // for ordinary range discovery.
-      if (target?.ownerAccountId === actor.accountId) {
-        const wire = calendarReadModelWire(target);
-        if (wire) targetItems.push(wire);
-      } else if (!target) {
-        metrics.canonicalGets += 1;
-        const canonical = await ctx.db.get(args.targetItemId);
-        if (canonical?.ownerAccountId === actor.accountId)
-          targetItems.push(calendarItemWire(canonical));
-      }
-    }
-    const targetTitle = args.targetTitle?.trim();
-    let targetTitleCursor: string | null = null;
-    if (targetTitle) {
-      const titleKeyset = decodeKeysetCursor(args.targetCursor);
-      metrics.compactQueries += 1;
-      const titleRows = await ctx.db
-        .query("calendarItemReadModels")
-        .withIndex("by_account_status_title_item", (q) => {
-          const scoped = q
-            .eq("ownerAccountId", actor.accountId)
-            .eq("status", "active")
-            .eq("title", targetTitle);
-          const itemId = titleKeyset && ctx.db.normalizeId("calendarItems", titleKeyset.key);
-          return itemId ? scoped.gt("itemId", itemId) : scoped;
-        })
-        .take(limit + 1);
-      const matches = titleRows.slice(0, limit);
-      for (const row of matches) {
-        const wire = calendarReadModelWire(row);
-        if (wire && !targetItems.some((item) => item.id === wire.id))
-          targetItems.push(wire);
-      }
-      const titleCursorRow = titleRows.length > limit ? matches.at(-1) : undefined;
-      targetTitleCursor = titleCursorRow
-        ? encodeCursor(rowKeyset(0, String(titleCursorRow.itemId)))
-        : null;
-    }
-    const visibleItems = visiblePage.rows.flatMap((row) => {
-      const wire = calendarReadModelWire(row);
-      // Lessons stored per date before the expander are left to retire; the expander's come below.
-      return wire && !wire.seriesId?.startsWith("lessons:") ? [wire] : [];
-    });
-    // Lessons are worked out from the timetable for the range, once, with the
-    // first page of the range phase (convex/lessons.ts), however it was asked for.
-    const visibleCursor = decodeCursor(args.cursor);
-    const firstRangePage = !visibleCursor || (visibleCursor.kind === "visible" && (visibleCursor.phase ?? "range") === "range" && !visibleCursor.cursor);
-    if (firstRangePage)
-      visibleItems.push(...((await lessonWiresBetween(ctx, actor.schoolId, actor.accountId, args.from, args.to)) as unknown as typeof visibleItems));
-    const unscheduledTasks = unscheduledPage.rows.flatMap((row) => {
-      const wire = calendarReadModelWire(row);
-      return wire ? [wire] : [];
-    });
-    const timezone =
-      visiblePage.rows.find((item) => item.timezone && item.timezone !== "UTC")
-        ?.timezone ?? "UTC";
-    const lastUpdatedAt = visiblePage.rows.reduce(
-      (latest, item) => Math.max(latest, item.updatedAt),
-      integration?.lastSyncAt ?? 0,
-    );
-    const stale =
-      Boolean(integration) &&
-      (!integration?.lastSyncAt ||
-        Date.now() - integration.lastSyncAt >
-          integration.freshnessSlaMinutes * 60_000);
-    return {
-      timezone,
-      range: { from: args.from, to: args.to },
-      items: visibleItems,
-      scheduledWorkBlocks: visibleItems.filter(
-        (item) => item.kind === "scheduled_work_block",
-      ),
-      // A school task with a plan comes once, with its plan.
-      unscheduledTasks: [
-        ...unscheduledTasks.filter((task) => !plannerPage.plans.some((plan) => plan.id === task.id)),
-        ...plannerPage.plans,
-      ],
-      partialTimeItems: partialPage.rows.flatMap((row) => {
-        const wire = calendarReadModelWire(row);
-        return wire ? [wire] : [];
-      }),
-      targetedItems: targetItems,
-      pagination: {
-        visible: visiblePage.nextCursor,
-        unscheduled: unscheduledPage.nextCursor,
-        planner: plannerPage.nextCursor,
-        partial: partialPage.nextCursor,
-        migration: nextMigrationCursor,
-        targetTitle: targetTitleCursor,
-      },
-      sourceState: !integration
-        ? { kind: "not_connected" as const }
-        : stale
-          ? {
-              kind: "stale" as const,
-              updatedAt: integration.lastSyncAt ?? 0,
-              reason: "School data is outside its freshness window.",
-            }
-          : { kind: "available" as const, updatedAt: integration.lastSyncAt },
-      lastUpdatedAt: lastUpdatedAt || undefined,
-      migration: {
-        pageComplete: migrationPage.every(migration => migration.migrationStatus === "completed"),
-        complete:
-          nextMigrationCursor === null &&
-          migrationPage.every(
-            (migration) => migration.migrationStatus === "completed",
-          ),
-        completeKnown: nextMigrationCursor === null,
-        partial: migrationPage.some(
-          (migration) => migration.migrationStatus === "partial",
-        ),
-        migratedArtifacts: migrationPage.length,
-        migratedEvents: migrationPage.reduce(
-          (sum, item) => sum + item.migratedCount,
-          0,
-        ),
-        skippedEvents: migrationPage.reduce(
-          (sum, item) => sum + item.skippedCount,
-          0,
-        ),
-      },
-      ...(args.debug ? { readMetrics: metrics } : {}),
-    };
+    const tag = await calendarTag(ctx, actor);
+    return { tag, overview: known === tag ? null : await readOverview(ctx, actor, args) };
   },
 });
+
+async function readOverview(ctx: QueryCtx, actor: CalendarActor, args: ObjectType<typeof overviewArgs>) {
+  if (
+    !Number.isFinite(args.from) ||
+    !Number.isFinite(args.to) ||
+    args.to <= args.from
+  )
+    throw new Error("CALENDAR_RANGE_INVALID: Calendar needs a valid date range.");
+  const metrics = createCalendarReadMetrics();
+  const limit = pageSize(args.limit);
+  const visiblePage = args.cursor === CALENDAR_DONE_CURSOR ? { rows: [], nextCursor: null } : await readVisibleCalendarItems(
+    ctx,
+    actor.accountId,
+    args.from,
+    args.to,
+    limit,
+    decodeCursor(args.cursor),
+    metrics,
+    args.phaseOnly === true,
+  );
+  const unscheduledPage = args.unscheduledCursor === CALENDAR_DONE_CURSOR ? { rows: [], nextCursor: null } : await readUnscheduledTasks(
+    ctx,
+    actor.accountId,
+    limit,
+    args.unscheduledCursor,
+    metrics,
+  );
+  const plannerPage = args.plannerCursor === CALENDAR_DONE_CURSOR ? { plans: [], nextCursor: null } : await readPlannerTasks(
+    ctx,
+    actor.accountId,
+    limit,
+    args.plannerCursor,
+    metrics,
+  );
+  const partialPage = args.partialCursor === CALENDAR_DONE_CURSOR ? { rows: [], nextCursor: null } : await readPartialTimeItems(
+    ctx,
+    actor.accountId,
+    limit,
+    decodeCursor(args.partialCursor),
+    metrics,
+  );
+  const migrationKeyset = decodeKeysetCursor(args.migrationCursor);
+  const migrationRows: Doc<"calendarMigrationReadModels">[] = [];
+  const migrationId = migrationKeyset && ctx.db.normalizeId("spectraArtifacts", migrationKeyset.key);
+  if (args.migrationCursor !== CALENDAR_DONE_CURSOR && migrationKeyset && migrationId) {
+    metrics.compactQueries += 1;
+    migrationRows.push(...await ctx.db.query("calendarMigrationReadModels")
+      .withIndex("by_account_artifact_status_updated_legacy", q =>
+        q.eq("ownerAccountId", actor.accountId).eq("artifactStatus", "active")
+          .eq("updatedAt", migrationKeyset.updatedAt).gt("legacyArtifactId", migrationId))
+      .take(limit + 1));
+  }
+  if (args.migrationCursor !== CALENDAR_DONE_CURSOR && migrationRows.length <= limit) {
+    metrics.compactQueries += 1;
+    migrationRows.push(...await ctx.db
+    .query("calendarMigrationReadModels")
+    .withIndex("by_account_artifact_status_updated_legacy", (q) => {
+      const scoped = q
+        .eq("ownerAccountId", actor.accountId)
+        .eq("artifactStatus", "active");
+      return migrationKeyset
+        ? scoped.gt("updatedAt", migrationKeyset.updatedAt)
+        : scoped;
+    })
+    .take(limit + 1 - migrationRows.length));
+  }
+  const migrationPage = migrationRows.slice(0, limit);
+  const migrationCursorRow = migrationRows.length > limit ? migrationPage.at(-1) : undefined;
+  const nextMigrationCursor = migrationCursorRow
+    ? encodeCursor(
+        rowKeyset(
+          migrationCursorRow.updatedAt,
+          String(migrationCursorRow.legacyArtifactId),
+        ),
+      )
+    : null;
+  metrics.compactQueries += 1;
+  const integration = await ctx.db
+    .query("schoolIntegrations")
+    .withIndex("by_school_provider", (q) =>
+      q.eq("schoolId", actor.schoolId).eq("provider", "managebac"),
+    )
+    .unique();
+  const targetItems: Array<ReturnType<typeof calendarItemWire>> = [];
+  if (args.targetItemId) {
+    const target = await calendarItemReadModelFor(
+      ctx,
+      args.targetItemId,
+      metrics,
+    );
+    // Exact identity is a safe, bounded compatibility fallback while the
+    // one-time item backfill is still in progress. Never scan canonical rows
+    // for ordinary range discovery.
+    if (target?.ownerAccountId === actor.accountId) {
+      const wire = calendarReadModelWire(target);
+      if (wire) targetItems.push(wire);
+    } else if (!target) {
+      metrics.canonicalGets += 1;
+      const canonical = await ctx.db.get(args.targetItemId);
+      if (canonical?.ownerAccountId === actor.accountId)
+        targetItems.push(calendarItemWire(canonical));
+    }
+  }
+  const targetTitle = args.targetTitle?.trim();
+  let targetTitleCursor: string | null = null;
+  if (targetTitle) {
+    const titleKeyset = decodeKeysetCursor(args.targetCursor);
+    metrics.compactQueries += 1;
+    const titleRows = await ctx.db
+      .query("calendarItemReadModels")
+      .withIndex("by_account_status_title_item", (q) => {
+        const scoped = q
+          .eq("ownerAccountId", actor.accountId)
+          .eq("status", "active")
+          .eq("title", targetTitle);
+        const itemId = titleKeyset && ctx.db.normalizeId("calendarItems", titleKeyset.key);
+        return itemId ? scoped.gt("itemId", itemId) : scoped;
+      })
+      .take(limit + 1);
+    const matches = titleRows.slice(0, limit);
+    for (const row of matches) {
+      const wire = calendarReadModelWire(row);
+      if (wire && !targetItems.some((item) => item.id === wire.id))
+        targetItems.push(wire);
+    }
+    const titleCursorRow = titleRows.length > limit ? matches.at(-1) : undefined;
+    targetTitleCursor = titleCursorRow
+      ? encodeCursor(rowKeyset(0, String(titleCursorRow.itemId)))
+      : null;
+  }
+  const visibleItems = visiblePage.rows.flatMap((row) => {
+    const wire = calendarReadModelWire(row);
+    // Lessons stored per date before the expander are left to retire; the expander's come below.
+    return wire && !wire.seriesId?.startsWith("lessons:") ? [wire] : [];
+  });
+  // Lessons are worked out from the timetable for the range, once, with the
+  // first page of the range phase (convex/lessons.ts), however it was asked for.
+  const visibleCursor = decodeCursor(args.cursor);
+  const firstRangePage = !visibleCursor || (visibleCursor.kind === "visible" && (visibleCursor.phase ?? "range") === "range" && !visibleCursor.cursor);
+  if (firstRangePage)
+    visibleItems.push(...((await lessonWiresBetween(ctx, actor.schoolId, actor.accountId, args.from, args.to)) as unknown as typeof visibleItems));
+  const unscheduledTasks = unscheduledPage.rows.flatMap((row) => {
+    const wire = calendarReadModelWire(row);
+    return wire ? [wire] : [];
+  });
+  const timezone =
+    visiblePage.rows.find((item) => item.timezone && item.timezone !== "UTC")
+      ?.timezone ?? "UTC";
+  const lastUpdatedAt = visiblePage.rows.reduce(
+    (latest, item) => Math.max(latest, item.updatedAt),
+    integration?.lastSyncAt ?? 0,
+  );
+  const stale = outsideFreshness(integration);
+  return {
+    timezone,
+    range: { from: args.from, to: args.to },
+    items: visibleItems,
+    scheduledWorkBlocks: visibleItems.filter(
+      (item) => item.kind === "scheduled_work_block",
+    ),
+    // A school task with a plan comes once, with its plan.
+    unscheduledTasks: [
+      ...unscheduledTasks.filter((task) => !plannerPage.plans.some((plan) => plan.id === task.id)),
+      ...plannerPage.plans,
+    ],
+    partialTimeItems: partialPage.rows.flatMap((row) => {
+      const wire = calendarReadModelWire(row);
+      return wire ? [wire] : [];
+    }),
+    targetedItems: targetItems,
+    pagination: {
+      visible: visiblePage.nextCursor,
+      unscheduled: unscheduledPage.nextCursor,
+      planner: plannerPage.nextCursor,
+      partial: partialPage.nextCursor,
+      migration: nextMigrationCursor,
+      targetTitle: targetTitleCursor,
+    },
+    sourceState: !integration
+      ? { kind: "not_connected" as const }
+      : stale
+        ? {
+            kind: "stale" as const,
+            updatedAt: integration.lastSyncAt ?? 0,
+            reason: "School data is outside its freshness window.",
+          }
+        : { kind: "available" as const, updatedAt: integration.lastSyncAt },
+    lastUpdatedAt: lastUpdatedAt || undefined,
+    migration: {
+      pageComplete: migrationPage.every(migration => migration.migrationStatus === "completed"),
+      complete:
+        nextMigrationCursor === null &&
+        migrationPage.every(
+          (migration) => migration.migrationStatus === "completed",
+        ),
+      completeKnown: nextMigrationCursor === null,
+      partial: migrationPage.some(
+        (migration) => migration.migrationStatus === "partial",
+      ),
+      migratedArtifacts: migrationPage.length,
+      migratedEvents: migrationPage.reduce(
+        (sum, item) => sum + item.migratedCount,
+        0,
+      ),
+      skippedEvents: migrationPage.reduce(
+        (sum, item) => sum + item.skippedCount,
+        0,
+      ),
+    },
+    ...(args.debug ? { readMetrics: metrics } : {}),
+  };
+}
 
 export const createPersonalItem = mutation({
   args: {

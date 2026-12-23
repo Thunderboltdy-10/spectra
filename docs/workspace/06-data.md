@@ -132,6 +132,21 @@ Added in December 2026, from production's numbers:
     every try, and every page subscribed to that row ran again: about 700 extra runs a day of each.
 17. **Counts are rows.** A count a page shows is a counter row kept by the write that changes it (`orgNodeTallies`),
     not an aggregate component: the three node-count components cost about 15% of all database I/O in one week.
+18. **The browser reads Convex itself.** A read that needs only the person's own session goes from the page straight to
+    Convex (`data/reads.ts`, the same functions the `/api/spectra` route uses). The route stays for callers without a
+    session in the browser and as the way back when the direct read fails. A read through Vercel is two server calls
+    (the proxy and the route) before Convex is even asked.
+19. **A page is a file.** Every page inside the app is static and reads its data in the browser, so opening one costs
+    no server call and moving between two costs none either. The proxy runs only where the session decides something.
+20. **Say what you already have.** A large answer carries a tag (calendar, original files, public pages, blobs), the
+    browser sends it back, and an unchanged answer is a 304 worked out without reading the content. Its address must
+    stay the same for that: never put the current time in one.
+21. **Watching slows down.** A page that follows something still running looks every few seconds at first, then up to
+    30 seconds apart, only while it is on screen, and at once when the person comes back (`data/follow.ts`). A
+    browser runs a hidden tab's timers about once a minute, so a late timer there never means the computer slept.
+22. **The host refusing isn't a failed try.** When Vercel turns a call away before the app sees it (402, a paused
+    deployment, a throttle), the work waits from 30 seconds up to an hour, keeps its tries and carries on by itself.
+    One such refusal lasted from December 12 to 23.
 
 ## The hot spots to fix first
 
@@ -205,6 +220,11 @@ the PDF. They count toward the person's storage.
   everywhere.
 - **The lag today** is measured before it is fixed: sampled page timings (below) and a profile of the Library,
   Calendar and an open artifact on a low-end laptop; each fix is checked against the same numbers.
+- **What a page downloads first** (production build, brotli, December 23, 2026): Home 1,351 KB of code before and
+  1,028 KB after, the Library 1,450 and 1,032, the Calendar 1,363 and 779, the other app pages 1,308 to 1,349 and 715
+  to 875, the landing page 933 and 643, a shared public page 826 and 651, sign-in 467 and 388. Whatever only some
+  pages or some people need is a part of its own (`shell/ready-part.tsx`): it is read once the page has settled, so it
+  is there before it is asked for and no page waits for it.
 
 ## What everything costs, measured
 
@@ -234,7 +254,9 @@ them, so a price change can be re-applied to past months and every dashboard can
 ### AI
 
 - **Raw**: every model call records its model, provider and tokens by kind (input, cached input, output, reasoning).
-  Today the harness keeps tokens; it starts keeping them by kind and per model.
+  Today the harness keeps tokens; it starts keeping them by kind and per model. Input the provider stores for later
+  requests costs a quarter more and is priced so. A stopped answer is billed but never reports its tokens, so it is
+  counted by an estimate. A web search is counted at what OpenRouter billed, since the search fee is not in the tokens.
 - **Prices** come from Artificial Analysis. A daily Convex job fetches its model list with prices
   (`ARTIFICIAL_ANALYSIS_API_KEY`, set in production, in `.env.local` and passed to local instances by the stack) and
   caches it in `modelPrices`, one row per model and day, kept 13 months. A model Artificial Analysis doesn't list, or
@@ -248,6 +270,10 @@ them, so a price change can be re-applied to past months and every dashboard can
 - Each run adds its Spectra cost to the person's `aiUsageMonth` row (one row per person per month, one write per run),
   with own-subscription use in separate fields. That row is what the allowance check reads; the same numbers go to
   Analytics Engine for the dashboards.
+- **Side work** outside a run (the morning brief, sorting mail, marking a quiz, building, testing and checking an
+  agent, a note told to Memory) adds its cost to the same row when it ends (`countedSideWork`,
+  `src/features/spectra/ai/side-usage.ts`). It begins through `admitSideWork`, which also holds a script that starts
+  more than 600 in an hour. The brief is always written: once a day, and plain when the model can't be reached.
 
 ### Everything else
 
@@ -322,7 +348,24 @@ half gigabyte. Calls stay inside the included million.
 **What is left**, largest first: `calendar.overview` (about 21 MB a day, read on navigation, about 300 KB a call), the
 nightly sweeper (about 21 MB), Bridge folder reports (about 12 MB, bounded by the Bridge's 6-hour reconciliation),
 semantic finishes and the Library's changes-since query (5 to 7 MB each). These are the person's own reads; they grow
-with people, not with idle time. A generation check before `calendar.overview` is the next cut worth making.
+with people, not with idle time. `calendar.overview` has its check since December 23: one row per person says when
+their calendar last changed (`calendarStamps`), and an unchanged calendar answers 304 without being read.
+
+**The second December pass (December 23)** went after server calls, loops and AI. Between November 14 and December 6
+the browser's own reads made about 81,000 calls through Vercel (`identity:me` 29,000, open tabs 18,000, whole works
+13,000, notifications 8,000), each one a proxy call and a route call; those now go to Convex directly (rule 18). The
+savings below are worked out from the code and the counts, not yet measured in production:
+
+| Flow | Before | Now |
+| --- | --- | --- |
+| Opening or changing a page in the app | A proxy call and a rendered page | A file from the edge, and the proxy only for the first document (rule 19) |
+| A computer whose Spectra can't be reached | 1,400 to 2,800 failed calls a day | About 50 (`bridge-core/src/cloud_gate.rs`) |
+| A quiet pass of the Bridge | Four claims | One (`bridgeSync.claimWork`) |
+| A partial school sync that stops at the same place | Up to 288 tries a day | About 4 |
+| Drive or OneDrive pings with no linked file | Up to 1,440 scans a day | 1 |
+| The Calendar's undated lists, unchanged since the last visit | Six answers, about 600 KB on a full account | Six 304s: they are asked for at one fixed address |
+| A tab left hidden in an app with a composer | A runtime check a minute, all day | None until the person comes back |
+| The first model call of a run | 3 to 4% of its input from the provider's cache | The shared prompt and tools come first, so most of it can be (HARNESS, "The environment block") |
 
 **Growth.** A workspace grows by its rows and versions; what bounds it is the retention above: traces after 7 days,
 sync runs after 14, versions thinned, caches leaving Convex when idle (02's 30 days), bytes in R2 at $0.015 per GB.
@@ -340,7 +383,7 @@ automation budget (02) that slows automatic work and never blocks what the perso
 | Storage per person | 5 GB (artifacts, files, snapshots, sent copies) | Hard for new bytes: when full, new synced files come in listed only (02); nothing is deleted, everything stays editable | Superadmin |
 | One file | 100 MB; larger files are listed, not brought in (02) | Fixed | Nobody |
 | Synced folder | 10,000 items (02) | Fixed | Nobody |
-| Uploads from one computer | 2 GB a day (02) | Budget | The person, for today |
+| Uploads from one computer | 2 GB of newer versions a day; first copies don't count (02) | Budget | The person, for today |
 | Connections | 20 (03) | Fixed | Nobody |
 | AI runs at once | 4 at once, 120 an hour (today) | Guard against runaway loops | Superadmin |
 | Automatic syncs | 02's budgets | Budget | Superadmin |

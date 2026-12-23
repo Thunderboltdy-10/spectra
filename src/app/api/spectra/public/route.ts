@@ -27,7 +27,7 @@ function isFunctionPathNotFound(error: unknown) {
   return message.includes("FunctionPathNotFound") || message.includes("Could not find public function");
 }
 
-async function readProjection(tokenHash: string) {
+async function readProjection(args: { tokenHash: string; known?: string }) {
   // A restricted link is authorized from the identity carried by the
   // authenticated Convex JWT. Never fall back to an anonymous query after a
   // signed-in request: doing so would hide an auth failure and weaken the
@@ -35,25 +35,29 @@ async function readProjection(tokenHash: string) {
   const authState = hasClerkServerConfig() ? await auth() : null;
   const read = authState?.userId ? convexQuery : convexPublicQuery;
   try {
-    return await read("authority:publicProjection", { tokenHash });
+    return await read("authority:publicProjection", args);
   } catch (error) {
     if (!isFunctionPathNotFound(error)) throw error;
-    return read("authority.js:publicProjection", { tokenHash });
+    return read("authority.js:publicProjection", args);
   }
 }
 
 export async function POST(request: NextRequest) {
   return withRouteErrorHandling(async () => {
-    const body = await request.json().catch(() => null) as { token?: unknown } | null;
+    const body = await request.json().catch(() => null) as { token?: unknown; known?: unknown } | null;
     const token = typeof body?.token === "string" ? body.token.trim() : "";
     if (!TOKEN_PATTERN.test(token)) {
       return NextResponse.json({ error: "This public view is unavailable." }, { status: 404 });
     }
     const tokenHash = createHash("sha256").update(token).digest("hex");
-    const projection = await readProjection(tokenHash);
+    // What the page already shows: the work is only read and sent again when it changed.
+    const known = typeof body?.known === "string" && body.known.length <= 64 ? body.known : undefined;
+    const projection = await readProjection({ tokenHash, ...(known !== undefined ? { known } : {}) });
     if (!projection) {
       return NextResponse.json({ error: "This public view is unavailable or has expired." }, { status: 404 });
     }
+    if ((projection as { access?: unknown }).access === "unchanged")
+      return NextResponse.json({ unchanged: true }, { headers: { "Cache-Control": "private, no-store, max-age=0" } });
     if (isAccessDeniedProjection(projection)) {
       if (projection.access === "sign_in_required") {
         return NextResponse.json(

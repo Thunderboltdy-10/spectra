@@ -50,19 +50,20 @@ const FACE_CACHE_ENTRIES = 500;
 const faceUrl = (work: PreviewSource) =>
   `/__work-face/${encodeURIComponent(work._id)}${fileFace(work) === "document" ? "?format=2" : work.blueprintKey === "presentation" ? "?slides=2" : ""}`;
 
-async function keptFace(work: PreviewSource): Promise<WorkPreview | null> {
-  if (typeof caches === "undefined") return null;
+/** `null` is a file known to be too big for a face; `undefined` is one not read yet. */
+async function keptFace(work: PreviewSource): Promise<WorkPreview | null | undefined> {
+  if (typeof caches === "undefined") return undefined;
   try {
     const kept = await (await caches.open(FACE_CACHE)).match(faceUrl(work));
-    if (!kept) return null;
-    const entry = (await kept.json()) as { updatedAt: number; preview: WorkPreview };
-    return entry.updatedAt === work.updatedAt ? entry.preview : null;
+    if (!kept) return undefined;
+    const entry = (await kept.json()) as { updatedAt: number; preview: WorkPreview | null };
+    return entry.updatedAt === work.updatedAt ? entry.preview : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-async function keepFace(work: PreviewSource, preview: WorkPreview) {
+async function keepFace(work: PreviewSource, preview: WorkPreview | null) {
   if (typeof caches === "undefined") return;
   try {
     const store = await caches.open(FACE_CACHE);
@@ -75,6 +76,7 @@ async function keepFace(work: PreviewSource, preview: WorkPreview) {
 }
 /** The width a PDF's first page is drawn at, about twice a card's. */
 const PAGE_WIDTH = 480;
+class TooBigForAFace extends Error {}
 /** How many of a thread's latest messages it takes to find its last exchange. */
 const THREAD_TAIL = 6;
 
@@ -98,13 +100,14 @@ function faceBlock(block: RichBlock) {
 
 /** A file's face from its kept copy; nothing when there is no copy or it is too big. */
 async function filePreview(workId: string, face: "pdf" | "image" | "document" | "sheet" | "slides", signal: AbortSignal): Promise<WorkPreview | null> {
-  const response = await fetch(`/api/spectra/native?artifactId=${encodeURIComponent(workId)}`, { signal });
+  const response = await fetch(`/api/spectra/native?artifactId=${encodeURIComponent(workId)}&atMost=${FILE_FACE_LIMIT}`, { signal });
   if (!response.ok || Number(response.headers.get("content-length")) > FILE_FACE_LIMIT) {
     void response.body?.cancel();
+    if (response.ok || response.status === 413) throw new TooBigForAFace();
     return null;
   }
   const bytes = await response.arrayBuffer();
-  if (bytes.byteLength > FILE_FACE_LIMIT) return null;
+  if (bytes.byteLength > FILE_FACE_LIMIT) throw new TooBigForAFace();
   if (face === "pdf") return pdfFace(bytes);
   if (face === "image") return pictureFace(bytes);
   const read = await readOfficeBytes({ kind: face, bytes }, signal);
@@ -153,7 +156,7 @@ async function pictureFace(bytes: ArrayBuffer): Promise<WorkPreview | null> {
   }
 }
 
-const PARALLEL_READS = 4;
+const PARALLEL_READS = 6;
 let reading = 0;
 const waiting: Array<() => void> = [];
 
@@ -172,12 +175,14 @@ function release() {
 const askedAgain = new Map<string, number>();
 const againListeners = new Set<(key: string) => void>();
 const ASK_AGAIN_MS = [15_000, 45_000, 120_000];
+/** A file this long without a copy is one that stays on its computer: asking again would not bring it. */
+const ARRIVING_MS = 15 * 60_000;
 
 /** Lets a file whose copy had not arrived be read again later, a few times. */
 function askAgain(work: PreviewSource) {
   const key = keyOf(work);
   const times = askedAgain.get(key) ?? 0;
-  if (times >= ASK_AGAIN_MS.length) return;
+  if (times >= ASK_AGAIN_MS.length || Date.now() - work.updatedAt > ARRIVING_MS) return;
   askedAgain.set(key, times + 1);
   setTimeout(() => {
     if (cache.get(key) !== null) return;
@@ -211,10 +216,15 @@ async function readPreview(work: PreviewSource, signal: AbortSignal) {
   try {
     if (signal.aborted || cache.has(keyOf(work))) return;
     const kept = await keptFace(work);
-    const preview = kept ?? (await previewFor(work, signal));
+    let tooBig = kept === null;
+    const preview = kept !== undefined ? kept : await previewFor(work, signal).catch((error) => {
+      if (!(error instanceof TooBigForAFace)) throw error;
+      tooBig = true;
+      return null;
+    });
     // A file found a moment ago has no kept copy yet: its card asks again.
-    if (!preview && fileFace(work)) askAgain(work);
-    if (preview && !kept && !signal.aborted) void keepFace(work, preview);
+    if (!preview && !tooBig && fileFace(work)) askAgain(work);
+    if ((preview || tooBig) && kept === undefined && !signal.aborted) void keepFace(work, preview);
     if (!signal.aborted) {
       cache.set(keyOf(work), preview);
       lastFinished.set(work._id, preview);

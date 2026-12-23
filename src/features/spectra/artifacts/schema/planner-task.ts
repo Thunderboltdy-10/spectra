@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { ArtifactBlueprint } from "../../core";
 
 export const plannerTaskContentSchema = z

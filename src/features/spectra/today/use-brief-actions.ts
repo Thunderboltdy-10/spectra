@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { planWorkId } from "../calendar/ui/calendar-plans";
-import { createDefaultArtifactPayload } from "../components/artifact-blueprint-sheet";
+import { newArtifactPayload } from "../components/blueprint-choices";
 import { openWorkInSide } from "../components/side-open";
 import { taskInstant } from "../components/task/task-time";
 import { spectraBus } from "../events";
@@ -25,8 +25,8 @@ import type { TodayAgenda } from "./today-model";
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
 /** A planner task's content with the brief's draft filled in. */
-function plannerContent(draft: BriefTaskDraft) {
-  const base = createDefaultArtifactPayload("planner_task").content as Record<string, unknown>;
+async function plannerContent(draft: BriefTaskDraft) {
+  const base = (await newArtifactPayload("planner_task")).content as Record<string, unknown>;
   const timeZone = localZone();
   return {
     ...base,
@@ -88,7 +88,7 @@ export function useBriefActions(day: string, agenda: TodayAgenda | null) {
             blueprintKey: "planner_task",
             title: suggestion.task.title,
             summary: suggestion.task.notes ?? "",
-            content: plannerContent(suggestion.task),
+            content: await plannerContent(suggestion.task),
             source: "manual",
             parentNodeId: "root",
           });

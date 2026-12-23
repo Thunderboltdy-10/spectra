@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { useSpectraRun } from "../ai/use-spectra-run";
 import { spectraBus } from "../events";
 import type { SpectraCommandOutcome } from "../events/contracts";
+import { prepareConversation } from "../components/conversation-part";
+import { whenSettled } from "../shell/ready-part";
 import { useProvideIslandEngine } from "./engine";
 import { Island } from "./island";
 import { useSideThread } from "./side-thread";
@@ -28,6 +30,7 @@ function ownsEngine(pathname: string) {
  */
 export function IslandHost() {
   const pathname = usePathname();
+  useEffect(() => whenSettled(prepareConversation), []);
   const { preferences } = useSpectraPreferences();
   // Setup over Home: Home lends nothing, so this engine runs the island there.
   const inSetup = useSetupDue(preferences.integrations);

@@ -4,6 +4,7 @@ export type OpenRouterUsage = {
   promptTokens?: number;
   promptCacheHitTokens?: number;
   promptCacheMissTokens?: number;
+  promptCacheWriteTokens?: number;
   completionTokens?: number;
   reasoningTokens?: number;
   totalTokens?: number;
@@ -132,6 +133,9 @@ function normalizeUsage(value: unknown, elapsedMs: number, model?: string): Open
   const details = usage.completion_tokens_details && typeof usage.completion_tokens_details === "object"
     ? usage.completion_tokens_details as Record<string, unknown>
     : {};
+  const cacheWrite = usage.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
+    ? (usage.prompt_tokens_details as Record<string, unknown>).cache_write_tokens
+    : undefined;
   return {
     promptTokens: typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined,
     promptCacheHitTokens:
@@ -146,6 +150,7 @@ function normalizeUsage(value: unknown, elapsedMs: number, model?: string): Open
       typeof usage.prompt_cache_miss_tokens === "number"
         ? usage.prompt_cache_miss_tokens
         : undefined,
+    promptCacheWriteTokens: typeof cacheWrite === "number" ? cacheWrite : undefined,
     completionTokens: typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined,
     reasoningTokens: typeof details.reasoning_tokens === "number" ? details.reasoning_tokens : undefined,
     totalTokens: typeof usage.total_tokens === "number" ? usage.total_tokens : undefined,
@@ -193,6 +198,14 @@ export class ProviderStreamStalledError extends Error {
     this.name = "ProviderStreamStalledError";
     this.providerLabel = providerLabel;
     this.timeoutMs = timeoutMs;
+  }
+}
+
+/** The provider's own error in the middle of a stream; `metered` when its usage still arrived. */
+export class ProviderStreamError extends Error {
+  constructor(message: string, readonly metered: boolean) {
+    super(message);
+    this.name = "ProviderStreamError";
   }
 }
 
@@ -450,6 +463,8 @@ export async function readOpenRouterAgentTurn(
   onToolArguments?: (call: OpenRouterAgentToolCall) => void,
   idleTimeoutMs?: number,
   providerLabelHint = "OpenAI",
+  /** Each sign of life; `comment` when it is only the transport saying it is still there. */
+  onAlive?: (comment: boolean) => void,
 ): Promise<OpenRouterAgentTurn> {
   const startedAt = Date.now();
   const reasoningDetails: Array<Record<string, unknown>> = [];
@@ -535,6 +550,7 @@ export async function readOpenRouterAgentTurn(
     for (const line of lines) {
       if (streamEventIsMeaningful({ line })) {
         lastMeaningfulAt = Date.now();
+        onAlive?.(true);
         continue;
       }
       if (!line.startsWith("data:")) continue;
@@ -582,7 +598,10 @@ export async function readOpenRouterAgentTurn(
       const delta = choice.delta && typeof choice.delta === "object"
         ? (choice.delta as Record<string, unknown>)
         : {};
-      if (streamEventIsMeaningful({ delta, chunk })) lastMeaningfulAt = Date.now();
+      if (streamEventIsMeaningful({ delta, chunk })) {
+        lastMeaningfulAt = Date.now();
+        onAlive?.(false);
+      }
       if (typeof delta.content === "string") {
         text += delta.content;
         onText?.(delta.content);
@@ -660,7 +679,7 @@ export async function readOpenRouterAgentTurn(
   // OpenRouter reports a mid-stream failure as finish_reason "error".
   const usage = normalizeUsage(rawUsage, Date.now() - startedAt, model);
   if (trailingError && finishReason !== "stop" && finishReason !== "tool_calls")
-    throw trailingError;
+    throw new ProviderStreamError(trailingError.message, Boolean(rawUsage));
   return {
     text,
     toolCalls: [...calls.entries()]

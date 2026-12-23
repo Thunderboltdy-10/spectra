@@ -140,10 +140,7 @@ import {
   type ClipboardBlock,
   type SortKey,
 } from "../sheets/operations";
-import {
-  useStudioContract,
-  type StudioContract,
-} from "./artifact-studio-shell";
+import { useStudioContract, type StudioContract } from "./studio-contract";
 import {
   patchSheetCellRecord,
 } from "../sheets/cell-overlay";

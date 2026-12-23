@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { latestRelease } from "@/lib/desktop-releases";
 
+/** Made at most once in ten minutes, however many computers ask. */
+export const dynamic = "force-static";
+export const revalidate = 600;
+
 /**
  * The newest published Spectra for desktop version, so the Devices page can
  * say when a computer runs an older one. Kept for ten minutes.

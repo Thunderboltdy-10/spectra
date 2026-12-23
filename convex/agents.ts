@@ -9,7 +9,7 @@ import {
 } from "./spectraShared";
 import { writeAuditEvent } from "./auditShared";
 import { recordModelTokenUsage } from "./metering";
-import { assertAiAllowance } from "./aiCost";
+import { admitSideWork } from "./aiCost";
 import { commitDirectHumanChange, commitHumanCheckpoint } from "./changeGroups";
 import { syncSourceNodes } from "./orgTreeShared";
 import {
@@ -200,6 +200,9 @@ export async function verifyAgentBridge(
   });
 }
 
+/** The route that runs an agent's checks ends at 5 minutes; one still "running" after this was cut off. */
+const EVAL_RUN_ENDS_WITHIN_MS = 6 * 60_000;
+
 export const beginEvalRun = mutation({
   args: {
     agentId: v.id("spectraArtifacts"),
@@ -221,7 +224,7 @@ export const beginEvalRun = mutation({
       throw new Error("AGENT_EVAL_INVALID: This artifact is not an agent.");
     // An evaluation is model work within the person's AI allowance, like a run.
     await assertPlatformRunning(ctx, "ai");
-    await assertAiAllowance(ctx, actor.accountId, Date.now());
+    await admitSideWork(ctx, actor.accountId, Date.now());
     const content =
       artifact.content &&
       typeof artifact.content === "object" &&
@@ -244,9 +247,12 @@ export const beginEvalRun = mutation({
       .withIndex("by_agent_created", (q) => q.eq("agentId", artifact._id))
       .filter((q) => q.eq(q.field("status"), "running"))
       .collect();
+    // One at a time for each agent: a second press would pay for every check twice.
+    if (staleRuns.some((run) => run.startedAt >= now - EVAL_RUN_ENDS_WITHIN_MS))
+      throw new Error("AGENT_EVAL_RUNNING: This agent's checks are already running. Wait for them to finish.");
     await Promise.all(
       staleRuns
-        .filter((run) => run.startedAt < now - 10 * 60_000)
+        .filter((run) => run.startedAt < now - EVAL_RUN_ENDS_WITHIN_MS)
         .map((run) =>
           ctx.db.patch(run._id, {
             status: "failed",
@@ -298,7 +304,7 @@ export const admitModelWork = mutation({
     if (artifact.blueprintKey !== "agent")
       throw new Error("AGENT_INVALID: This artifact is not an agent.");
     await assertPlatformRunning(ctx, "ai");
-    await assertAiAllowance(ctx, actor.accountId, Date.now());
+    await admitSideWork(ctx, actor.accountId, Date.now());
     return { admitted: true as const };
   },
 });

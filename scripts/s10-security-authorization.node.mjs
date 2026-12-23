@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { COLLABORATION_AUTHORIZE_CACHE_MS, createCollaborationAuthorizationGuard } from "./collaboration-persist.mjs";
+import { COLLABORATION_AUTHORIZE_CACHE_MS, COLLABORATION_SWEEP_MS, createCollaborationAuthorizationGuard } from "./collaboration-persist.mjs";
 
 test("concurrent peers share one authority request only for the same actor, room and policy", async () => {
   let calls = 0;
@@ -80,6 +80,41 @@ test("an in-flight successful response cannot renew past the prior hard deadline
     assert.equal(f.context.authorizationCheckedAt, 1_000);
     assert.deepEqual(f.calls, [{ peer: f.connection, code: 1013 }]);
   } finally { f.guard.dispose(); }
+});
+
+test("a lease outlives a sweep, and renews itself when no sweep did", async t => {
+  assert.ok(COLLABORATION_AUTHORIZE_CACHE_MS > COLLABORATION_SWEEP_MS);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000 });
+  let calls = 0;
+  let answer = async () => ({ allowed: true, canModify: true });
+  const context = { authorizationCheckedAt: 1_000, canModify: true };
+  const closed = [];
+  const guard = createCollaborationAuthorizationGuard({
+    authorize: () => { calls++; return answer(); },
+    maxAgeMs: 100_000,
+    closeConnection: (_connection, code) => closed.push(code),
+  });
+  const pass = async (ms) => {
+    for (let left = ms; left > 0; left -= 1_000) {
+      t.mock.timers.tick(1_000);
+      for (let turn = 0; turn < 8; turn++) await Promise.resolve();
+    }
+  };
+  guard.watch({ context });
+  try {
+    await pass(89_000);
+    assert.equal(calls, 0);
+    // An hour without one sweep: asked for once each lease, never closed.
+    await pass(911_000);
+    assert.deepEqual(closed, []);
+    assert.ok(calls >= 10 && calls <= 12, `asked ${calls} times`);
+    // Convex stops answering: a few tries, then the deadline holds.
+    answer = async () => { throw new Error("fetch failed"); };
+    calls = 0;
+    await pass(200_000);
+    assert.deepEqual(closed, [1013]);
+    assert.ok(calls >= 2 && calls <= 4, `tried ${calls} times`);
+  } finally { guard.dispose(); }
 });
 
 test("a definitive denial closes only the affected connection", async () => {

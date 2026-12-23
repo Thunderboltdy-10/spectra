@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { QUESTION_KINDS } from "../../../../shared/questions";
 import { runItemRecordSchema } from "@/features/spectra/actions/protocol/run-item";
 import { SPECTRA_PROTOCOL_VERSIONS } from "@/features/spectra/migrations/protocol";

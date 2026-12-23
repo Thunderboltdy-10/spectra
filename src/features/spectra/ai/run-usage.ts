@@ -29,22 +29,38 @@ export type ModelTokens = {
   output: number;
   reasoning: number;
   calls: number;
+  /** Input the provider also kept for later requests, part of `input`: keeping it costs a little more. */
+  cacheWrite?: number;
   /** What OpenRouter said the calls cost, in millionths of a dollar: a check, not the price. */
   reportedCostMicros?: number;
+  /** These calls also paid for something that isn't tokens (a web search), so the reported cost is the bill. */
+  billedAsReported?: boolean;
 };
 
-const ledger = new AsyncLocalStorage<RunUsageTotals>();
+type Ledger = { kind: "run" | "side"; totals: RunUsageTotals };
+const ledger = new AsyncLocalStorage<Ledger>();
+
+const emptyTotals = (): RunUsageTotals => ({
+  promptTokens: 0,
+  completionTokens: 0,
+  reasoningTokens: 0,
+  totalTokens: 0,
+  providerCalls: 0,
+  byModel: {},
+});
 
 export function withRunUsageLedger<T>(task: () => Promise<T>) {
-  return ledger.run(
-    { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0, providerCalls: 0, byModel: {} },
-    task,
-  );
+  return ledger.run({ kind: "run", totals: emptyTotals() }, task);
+}
+
+/** The same count for model work outside a run (side-usage.ts). */
+export function withSideUsageLedger<T>(task: () => Promise<T>) {
+  return ledger.run({ kind: "side", totals: emptyTotals() }, task);
 }
 
 /** True inside a run execution, where every provider response is already counted. */
 export function insideRunUsageLedger() {
-  return ledger.getStore() !== undefined;
+  return ledger.getStore()?.kind === "run";
 }
 
 function count(value: unknown) {
@@ -65,15 +81,16 @@ export function tokenKinds(usage: unknown) {
     prompt,
     count(row.cachedTokens ?? row.promptCacheHitTokens ?? row.prompt_cache_hit_tokens ?? promptDetails.cached_tokens),
   );
+  const cacheWrite = Math.min(prompt - cached, count(row.promptCacheWriteTokens ?? promptDetails.cache_write_tokens));
   const output = count(row.completionTokens ?? row.completion_tokens);
   const reasoning = Math.min(output, count(row.reasoningTokens ?? completionDetails.reasoning_tokens));
   const cost = typeof row.cost === "number" && Number.isFinite(row.cost) && row.cost >= 0 ? Math.round(row.cost * 1_000_000) : undefined;
-  return { prompt, cached, output, reasoning, cost };
+  return { prompt, cached, cacheWrite, output, reasoning, cost };
 }
 
 /** Records one provider response's usage (normalized or raw OpenAI-style fields). */
-export function recordProviderUsage(usage: unknown, call: { model?: string; source?: UsageSource } = {}) {
-  const totals = ledger.getStore();
+export function recordProviderUsage(usage: unknown, call: { model?: string; source?: UsageSource; billedAsReported?: boolean } = {}) {
+  const totals = ledger.getStore()?.totals;
   if (!totals || !usage || typeof usage !== "object") return;
   const row = usage as Record<string, unknown>;
   const kinds = tokenKinds(usage);
@@ -84,13 +101,15 @@ export function recordProviderUsage(usage: unknown, call: { model?: string; sour
   totals.providerCalls += 1;
   const source = call.source ?? "spectra";
   const model = call.model?.trim() || "unknown";
-  const key = `${source}|${model}`;
+  const key = `${source}|${model}${call.billedAsReported ? "|billed" : ""}`;
   const entry = (totals.byModel[key] ??= { source, model, input: 0, cachedInput: 0, output: 0, reasoning: 0, calls: 0 });
   entry.input += kinds.prompt - kinds.cached;
   entry.cachedInput += kinds.cached;
   entry.output += kinds.output;
   entry.reasoning += kinds.reasoning;
   entry.calls += 1;
+  if (kinds.cacheWrite) entry.cacheWrite = (entry.cacheWrite ?? 0) + kinds.cacheWrite;
+  if (call.billedAsReported) entry.billedAsReported = true;
   if (kinds.cost !== undefined) entry.reportedCostMicros = (entry.reportedCostMicros ?? 0) + kinds.cost;
 }
 
@@ -99,14 +118,14 @@ export function recordProviderUsage(usage: unknown, call: { model?: string; sour
  * keeps timing fields). Undefined outside a run or before any provider call.
  */
 export function runUsageSnapshot<T extends object>(passUsage?: T) {
-  const totals = ledger.getStore();
+  const totals = ledger.getStore()?.totals;
   if (!totals || totals.providerCalls === 0) return passUsage;
   return { ...(passUsage ?? {}), ...totals };
 }
 
 /** The model that did most of this run's work (most calls, then most output), for the run's record. */
 export function mainRunModel(): string | undefined {
-  const totals = ledger.getStore();
+  const totals = ledger.getStore()?.totals;
   if (!totals) return undefined;
   const ranked = Object.values(totals.byModel).sort(
     (a, b) => b.calls - a.calls || b.output - a.output,

@@ -21,7 +21,9 @@ export async function GET(request: NextRequest) {
       headers: {
         "Content-Type": resolved.mediaType,
         "Content-Disposition": `inline; filename="${resolved.name.replace(/["\\\r\n]/gu, "_")}"`,
-        "Cache-Control": "private, no-store",
+        // An asset's bytes never change under its id: a page with thirty pictures downloads them once, not on every visit.
+        "Cache-Control": "private, max-age=2592000, immutable",
+        "X-Content-Type-Options": "nosniff",
         "X-Spectra-Asset-Id": assetId,
       },
     });

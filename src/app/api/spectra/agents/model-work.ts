@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { estimateTokens } from "@/features/spectra/ai/harness/compaction";
 import type { HarnessMessage } from "@/features/spectra/ai/harness/types";
-import { insideRunUsageLedger, recordProviderUsage } from "@/features/spectra/ai/run-usage";
+import { insideRunUsageLedger } from "@/features/spectra/ai/run-usage";
 import { convexMutation } from "@/lib/convex-server";
 
 /**
@@ -76,23 +76,17 @@ export function stoppedTokens(messages: readonly HarnessMessage[], streamedChars
 
 /**
  * Meters agent model work done through the harness client. Inside a Spectra
- * run, the run's ledger already counts every provider response the client
- * reads, so a finished turn is not metered twice; a stopped one reported no
- * usage, so its estimate joins the run's ledger. Outside a run it is metered
- * as agent model work, signed by the server.
+ * run, the run's ledger already counts every call the client makes, a stopped
+ * one by its own estimate, so nothing is metered twice. Outside a run it is
+ * metered as agent model work, signed by the server.
  */
 export async function recordHarnessModelWork(
   userId: string,
   agentId: string,
   purpose: AgentModelWorkPurpose,
   spent: ModelTokens,
-  options: { stopped?: boolean } = {},
 ) {
-  if (insideRunUsageLedger()) {
-    if (options.stopped)
-      recordProviderUsage({ promptTokens: spent.inputTokens, completionTokens: spent.outputTokens });
-    return;
-  }
+  if (insideRunUsageLedger()) return;
   await recordAgentModelWork(userId, agentId, purpose, spent);
 }
 

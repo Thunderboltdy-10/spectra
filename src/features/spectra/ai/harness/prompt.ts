@@ -4,8 +4,10 @@ import { skillIndexText } from "./skills";
 /*
  * The system prompt. It is written in the voice Spectra answers in, because
  * models copy the tone of their instructions. Invariants live in tool code,
- * not here. It stays byte-stable so provider prompt caching works; the
- * environment block that follows it changes per run.
+ * not here. It stays byte-stable, for every person and every run, so provider
+ * prompt caching works. What changes per run (the time, the page, the notes)
+ * is the environment, which goes to the model after the conversation so far:
+ * see `messagesForModel` in loop.ts.
  */
 
 export const SPECTRA_SYSTEM_PROMPT = `You are Spectra, the assistant inside Spectra, a study and teaching workspace. You work with students and teachers. You know their school life from the tools, not from guesses.
@@ -253,15 +255,39 @@ ${input.agents
   return lines.join("\n");
 }
 
-/** System prompt + skill index + environment, computed once per run. */
-export function buildSystemPrompt(environment: EnvironmentInput) {
+/** The instructions and the skill index: the same words for every person and every run. */
+export function sharedPrompt() {
   return `${SPECTRA_SYSTEM_PROMPT}
 
 # Skills
 
-${skillIndexText()}
+${skillIndexText()}`;
+}
 
-# Environment
+/** The environment as its own message, computed once per run. */
+export function environmentPrompt(environment: EnvironmentInput) {
+  return `# Environment
 
 ${environmentBlock(environment)}`;
+}
+
+/** Everything the model is told before the conversation, as one text. */
+export function buildSystemPrompt(environment: EnvironmentInput) {
+  return `${sharedPrompt()}
+
+${environmentPrompt(environment)}`;
+}
+
+/** Lines that move on by themselves and never matter in the middle of a run. */
+const PASSING_LINE = /^(Now|Recently worked on)\b/;
+
+/**
+ * What changed in the environment while the run worked, as a note for the
+ * model. The environment it was given stays as it was, so nothing before the
+ * note has to be read (and paid for) again. Null when nothing that matters did.
+ */
+export function environmentChange(before: string, after: string) {
+  const known = new Set(before.split("\n"));
+  const lines = after.split("\n").filter((line) => line.trim() && !known.has(line) && !PASSING_LINE.test(line));
+  return lines.length ? `[Spectra] The environment changed while you worked. This replaces what it said before:\n${lines.join("\n")}` : null;
 }

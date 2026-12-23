@@ -6,13 +6,13 @@ import {
   WORK_TYPE_KEYS,
   type ArtifactTypeKey,
 } from "../../artifacts/types";
+import { responsiveContract } from "./responsive";
 import type {
   WorkAccessibilityContract,
   WorkCapability,
   WorkDefinition,
   WorkEmptyState,
   WorkModeDefinition,
-  WorkResponsiveContract,
   WorkSharingRole,
   WorkSurface,
 } from "./types";
@@ -136,24 +136,6 @@ const modes = {
   ArtifactTypeKey,
   readonly (readonly [string, WorkCapability])[]
 >;
-
-const responsive = {
-  document: [360, 760],
-  flashcard_deck: [340, 720],
-  quiz: [360, 760],
-  planner_task: [360, 800],
-  // The Foundry's competence ledger and its authoring stream stop fitting side
-  // by side at 1020px, where the stylesheet stacks them. 840 told the studio the
-  // pane was comfortable while the layout had already broken, which is what lost
-  // the authoring surface between 840 and 1020: the preferred size has to be the
-  // width the two-column layout actually needs.
-  agent: [380, 1040],
-  timetable: [420, 920],
-  presentation: [480, 960],
-  sheets: [520, 1040],
-  code: [480, 1000],
-  whiteboard: [460, 980],
-} satisfies Record<ArtifactTypeKey, readonly [number, number]>;
 
 /**
  * The operations that must be reachable from the keyboard alone. The manifest
@@ -329,19 +311,6 @@ function accessibilityContract(
   return {
     primaryModel: manifest.quality.primaryAccessibilityModel,
     keyboardOperations: keyboardOperations[type],
-  };
-}
-
-function responsiveContract(type: ArtifactTypeKey): WorkResponsiveContract {
-  const [minInlineSize, preferredInlineSize] = responsive[type];
-  return {
-    minInlineSize,
-    preferredInlineSize,
-    supportsPanel: true,
-    supportsTile: true,
-    supportsCompact: true,
-    toolbarPriorities: ["mode", "primary", "contextual", "overflow"],
-    canvasExtent: type === "presentation" ? "bounded" : "infinite",
   };
 }
 

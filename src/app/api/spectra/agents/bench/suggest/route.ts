@@ -11,6 +11,7 @@ import {
 } from "@/features/spectra/agents/foundry";
 import { callSpectraModel } from "@/features/spectra/ai/harness/model";
 import { ProviderUnavailableError } from "@/features/spectra/ai/harness/types";
+import { countedSideWork } from "@/features/spectra/ai/side-usage";
 import { convexQuery } from "@/lib/convex-server";
 import { readConvexError } from "../../../../../../../shared/convex-error.mjs";
 import { admitAgentModelWork, recordHarnessModelWork, stoppedTokens, turnTokens } from "../../model-work";
@@ -80,7 +81,7 @@ export async function POST(request: Request) {
     let streamed = 0;
     let turn: Awaited<ReturnType<typeof callSpectraModel>>;
     try {
-      turn = await callSpectraModel({
+      turn = await countedSideWork(() => callSpectraModel({
         messages,
         signal: request.signal,
         title: "Spectra agent bench suggestions",
@@ -90,10 +91,10 @@ export async function POST(request: Request) {
         onRetry: () => {
           streamed = 0;
         },
-      });
+      }));
     } catch (error) {
       if (request.signal.aborted)
-        await recordHarnessModelWork(userId, agentId, "agent_bench", stoppedTokens(messages, streamed), { stopped: true });
+        await recordHarnessModelWork(userId, agentId, "agent_bench", stoppedTokens(messages, streamed));
       throw error;
     }
     await recordHarnessModelWork(userId, agentId, "agent_bench", turnTokens(turn.usage));

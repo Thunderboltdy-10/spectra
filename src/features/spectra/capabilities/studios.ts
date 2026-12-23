@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { WorkCapability, WorkType } from "../work/registry";
 import type { CapabilityDefinition } from "./types";
 import type { ArtifactEmbedInteraction } from "../../../../shared/artifact-embed";

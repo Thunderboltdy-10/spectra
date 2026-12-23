@@ -28,10 +28,17 @@ on:
 permissions:
   contents: read
 
+# The same candidate started again replaces the one still building.
+concurrency:
+  group: desktop-artifacts-${{ github.ref }}-${{ inputs.distribution }}-${{ inputs.convex_url }}-${{ inputs.allowed_origins }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: ${{ matrix.platform }} ${{ matrix.target }}
     runs-on: ${{ matrix.platform }}
+    # A stuck machine is let go well before GitHub's six hours.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -82,7 +89,7 @@ jobs:
 
       - name: Install the pinned Tauri CLI
         shell: bash
-        run: cargo install tauri-cli --version 2.11.5 --locked
+        run: bash .github/scripts/install-tauri-cli.sh "${{ matrix.target }}"
 
       - name: Generate bundle icons
         shell: bash

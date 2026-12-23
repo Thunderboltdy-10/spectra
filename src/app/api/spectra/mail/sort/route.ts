@@ -3,6 +3,7 @@ import { requireAccount } from "@/lib/auth-server";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { callSpectraModel } from "@/features/spectra/ai/harness/model";
+import { countedSideWork, mayUseAi } from "@/features/spectra/ai/side-usage";
 import { readLanes, sortable, sortPrompt, SNIPPET_CHARS, SORT_BATCH, type SortableEmail } from "@/features/spectra/mail/sorting";
 
 /*
@@ -11,9 +12,12 @@ import { readLanes, sortable, sortPrompt, SNIPPET_CHARS, SORT_BATCH, type Sortab
  * the person switched sorting on. Emails sorted before are skipped, and so is
  * the inbox from before sorting started past its newest few (SORT_BACKLOG);
  * the rest go to the daily model in one call, and their lanes are kept for 30 days.
+ * It counts in the person's month like their runs; once that is used, new
+ * emails stay unsorted until the 1st.
  */
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   return withRouteErrorHandling(async () => {
@@ -34,7 +38,8 @@ export async function POST(request: NextRequest) {
     if (!window.on) return NextResponse.json({ ok: true, sorted: 0 });
     const fresh = sortable(emails.filter((email) => !seen.has(email.id)), window.since, window.backlogLeft);
     if (!fresh.length) return NextResponse.json({ ok: true, sorted: 0 });
-    const turn = await callSpectraModel({
+    if (!(await mayUseAi())) return NextResponse.json({ ok: true, sorted: 0 });
+    const turn = await countedSideWork(() => callSpectraModel({
       messages: sortPrompt(fresh),
       reasoning: "none",
       purpose: "daily",
@@ -42,7 +47,7 @@ export async function POST(request: NextRequest) {
       responseFormat: { type: "json_object" },
       signal: request.signal,
       title: "Spectra inbox sorting",
-    });
+    }));
     const lanes = readLanes(turn.text, fresh.length);
     await convexMutation("mail:keepDigest", {
       mailboxId,

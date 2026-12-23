@@ -558,6 +558,8 @@ export default defineSchema({
     uploadBytes: v.optional(v.number()),
     /** The person sent the rest today anyway (Sync now). */
     uploadsLifted: v.optional(v.boolean()),
+    /** Bytes of files Spectra had never kept before (a first import): never held by the day's budget. */
+    newFileBytes: v.optional(v.number()),
   })
     .index("by_device_day", ["deviceId", "day"])
     .index("by_day", ["day"])
@@ -1615,6 +1617,8 @@ export default defineSchema({
     academicPeriodKey: v.optional(v.string()),
     attemptCount: v.number(),
     nextAttemptAt: v.number(),
+    /** Where the pass last stopped, and how often in a row it stopped there again (managebac:suspendSync). */
+    stalled: v.optional(v.object({ place: v.string(), times: v.number() })),
     errorCode: v.optional(v.string()),
     errorSummary: v.optional(v.string()),
     startedAt: v.optional(v.number()),
@@ -2377,6 +2381,12 @@ export default defineSchema({
     .index("by_layer_repeats", ["layerId", "repeats"])
     .index("by_layer_done", ["layerId", "doneAt"]),
 
+  /** Moves whenever something a person's calendar shows changes, so an unchanged calendar isn't read and sent again. */
+  calendarStamps: defineTable({
+    accountId: v.id("accounts"),
+    stamp: v.number(),
+  }).index("by_account", ["accountId"]),
+
   /*
    * What a person attaches to an outside event, task or a lesson: keyed by
    * the provider's identity (or the lesson's slot and date), so it outlives
@@ -3032,6 +3042,9 @@ export default defineSchema({
     sourceId: v.optional(v.id("sources")),
     /** New, and maybe a OneDrive folder already synced online: its files wait for Microsoft's answer until then (sourcePlaces.ts). */
     placingUntil: v.optional(v.number()),
+    /** The one pass over this folder's files that is running or was last to run, and when it started (bridgeSync.ts markMountFiles). */
+    filesPass: v.optional(v.string()),
+    filesPassAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -3532,6 +3545,10 @@ export default defineSchema({
     attemptCount: v.optional(v.number()),
     /** Tries made while Office held the file; bounded per file (shared/sync-protocol.ts). */
     lockedTries: v.optional(v.number()),
+    /** Tries that failed for any other reason. */
+    failedTries: v.optional(v.number()),
+    /** Claims in a row the computer never answered. */
+    unansweredClaims: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -3591,6 +3608,8 @@ export default defineSchema({
     claimGeneration: v.optional(v.number()),
     claimToken: v.optional(v.string()),
     attemptCount: v.optional(v.number()),
+    /** Claims in a row the computer never answered. */
+    unansweredClaims: v.optional(v.number()),
     retryAt: v.optional(v.number()),
     baseRevision: v.optional(v.string()),
     actualRelativePath: v.optional(v.string()),
@@ -3728,6 +3747,8 @@ export default defineSchema({
     changesDueAt: v.optional(v.number()),
     /** When the last scan finished; the next waits SCAN_MIN_GAP_MS after it. */
     changesScannedAt: v.optional(v.number()),
+    /** Scans that failed in a row; each is tried again later, then left for the next ping. */
+    changesFailures: v.optional(v.number()),
     /** One sync at a time refreshes the token (Notion rotates it on every refresh). */
     refreshingUntil: v.optional(v.number()),
     lastUsedAt: v.number(),
@@ -3809,6 +3830,8 @@ export default defineSchema({
     keepQueuedAt: v.optional(v.number()),
     /** Reads that failed in a row; each waits longer, and after the last it waits for the next ping. */
     keepFailures: v.optional(v.number()),
+    /** When the last failed read failed: a ping or a visit asks again only a few minutes later. */
+    keepFailedAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -5938,7 +5961,12 @@ export default defineSchema({
   // Singleton: the earliest dispatch already scheduled, so dispatch chains collapse into one.
   semanticDispatcher: defineTable({ scheduledFor: v.number() }),
   // Singleton: the earliest ManageBac worker wake-up already scheduled, so jobs due together share one.
-  managebacDispatcher: defineTable({ scheduledFor: v.number() }),
+  managebacDispatcher: defineTable({
+    scheduledFor: v.number(),
+    /** Wake-ups the app refused in a row, and when the wake cron may ask again. A person's own request never waits for it. */
+    refusals: v.optional(v.number()),
+    retryAt: v.optional(v.number()),
+  }),
 
   semanticBackfills: defineTable({
     /** A registered kind, then "sweep", "memory", "done" (convex/semanticIndex.ts). */
@@ -6499,6 +6527,16 @@ export default defineSchema({
     count: v.number(),
     /** Runs started in the hour before `hourStart`. */
     previous: v.number(),
+    /** Model work outside runs begun in an hour (aiCost.ts admitSideWork). */
+    side: v.optional(v.object({ hourStart: v.number(), count: v.number() })),
+  }).index("by_account", ["accountId"]),
+
+  /** How many searches each account made this hour: only a script gets near the ceiling (semantic.ts). */
+  searchAdmissions: defineTable({
+    accountId: v.id("accounts"),
+    /** Start of the current hour, ms. */
+    hourStart: v.number(),
+    count: v.number(),
   }).index("by_account", ["accountId"]),
 
   spectraRunJobs: defineTable({

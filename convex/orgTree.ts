@@ -375,6 +375,7 @@ export const liveIdentities = query({
         name: view.workspace?.title ?? view.source?.title ?? view.name,
         summary: view.source?.summary,
         blueprintKey: view.source?.blueprintKey,
+        nativeFormat: view.source?.nativeFormat,
         activityAt: view.source?.updatedAt ?? view.activityAt,
         workspaceContextId: view.workspaceContextId,
         workspaceTitle: workspace?.title,

@@ -4,10 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeStudio } from "../components/code-studio";
-import {
-  StudioContractProvider,
-  type StudioContract,
-} from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { normalizeCodeContent } from "../code/model";
 
 vi.mock("../settings/preference-store", () => ({

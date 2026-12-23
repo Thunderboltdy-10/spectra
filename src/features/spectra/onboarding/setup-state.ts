@@ -27,7 +27,12 @@ export function useSetupDue(integrations: SetupPreferences) {
   return preview || setupDue(integrations, user?.createdAt?.getTime());
 }
 
+/** Finished in this tab: an older answer echoing back never brings Setup back. */
+let finishedHere = false;
+export const setupFinishedHere = () => finishedHere;
+
 /** Setup finished: a preview ends with it. */
-export function endSetupPreview() {
+export function finishSetupHere() {
+  finishedHere = true;
   if (process.env.NODE_ENV === "development") window.localStorage.removeItem(SETUP_PREVIEW_KEY);
 }

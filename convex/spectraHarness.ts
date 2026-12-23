@@ -218,7 +218,8 @@ export const queueSteer = mutation({
   },
   handler: async (ctx, args) => {
     const { actor, run } = await ownedRun(ctx, args.runId);
-    const text = args.text.trim().slice(0, 8_000);
+    // As much as the thread keeps of a message, and the server's note when it was longer still.
+    const text = args.text.trim().slice(0, 64_000);
     const attachmentIds = [...new Set(args.attachmentIds ?? [])].slice(0, MAX_RUN_ATTACHMENTS);
     if (!text && !attachmentIds.length) throw new Error("HARNESS_STEER_EMPTY: Write a message first.");
     for (const id of attachmentIds) {
@@ -415,7 +416,7 @@ export const answer = projectedMutation({
       const chosen = given.choiceKey ? options.find((option) => option.key === given.choiceKey) : undefined;
       if (given.choiceKey && !chosen)
         throw new Error("HARNESS_INPUT_CHANGED: That option is no longer offered. Refresh and answer again.");
-      const text = given.text?.trim().slice(0, 8_000);
+      const text = given.text?.trim().slice(0, 64_000);
       const asked = partsOf({ question: String(pending.question ?? ""), ...(pending as { options?: QuestionChoice[]; parts?: QuestionPart[] }) });
       const parts = given.parts?.length ? answersFor(asked, given.parts) : [];
       if (!chosen && !text && !parts.length) throw new Error("HARNESS_ANSWER_EMPTY: Choose an option or write an answer.");

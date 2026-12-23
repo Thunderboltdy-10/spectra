@@ -32,6 +32,7 @@ vi.mock("../school/open-school-task", () => ({
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }), useQuery: () => undefined, useMutation: () => vi.fn() }));
 
 import { CalendarApplication } from "../calendar/ui/calendar-application";
+import { prepareConversation } from "../components/conversation-part";
 import { spectraBus } from "../events";
 
 /** A block's title leads with its time ("09:00 – 10:00: Essay draft"); match it by the event. */
@@ -98,6 +99,7 @@ function installFetch(
   );
 }
 
+beforeAll(async () => void (await prepareConversation()));
 beforeAll(() => {
   // Madrid leaves summer time on Sunday 25 October 2026 (a 25-hour day).
   process.env.TZ = "Europe/Madrid";

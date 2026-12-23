@@ -1,19 +1,16 @@
-import { redirect } from "next/navigation";
 import { ProfileFrame } from "@/features/spectra/profile/profile-frame";
 import { ProfileShell } from "@/features/spectra/profile/profile-shell";
+import { MovedTab } from "./moved-tab";
 
-export const dynamic = "force-dynamic";
+/* The page is the same file for everyone: what is in it is read in the browser, once the account is here. */
+export const dynamic = "force-static";
 
-/* Old tab addresses (`?tab=analytics`) land on their sub-pages (01, "Old addresses"). */
-const OLD_TABS: Record<string, string> = { analytics: "/profile/activity", connections: "/connections/accounts", account: "/profile/account" };
-
-export default async function ProfilePage({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
-  const tab = (await searchParams).tab;
-  const asked = Array.isArray(tab) ? tab[0] : tab;
-  if (asked && OLD_TABS[asked]) redirect(OLD_TABS[asked]);
+export default function ProfilePage() {
   return (
-    <ProfileFrame current="profile">
-      <ProfileShell />
-    </ProfileFrame>
+    <MovedTab>
+      <ProfileFrame current="profile">
+        <ProfileShell />
+      </ProfileFrame>
+    </MovedTab>
   );
 }

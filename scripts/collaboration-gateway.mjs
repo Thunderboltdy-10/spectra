@@ -54,6 +54,7 @@ import {
   chainPersistThenCompact,
   collaborationFailureMessage,
   collaborationRetryDelayMs,
+  COLLABORATION_SWEEP_MS,
   createCollaborationAuthorizationGuard,
   drainGatewayForShutdown,
   GATEWAY_RESTARTING_CLOSE,
@@ -118,7 +119,7 @@ const GATEWAY_STARTED_AT = Date.now();
 // Deployed, Convex tells the gateway about each permission change and each
 // connection's lease expires on its own, so the sweep is only a backstop. Each
 // sweep costs a policy and an authorize action per open artifact (E2).
-const POLICY_SWEEP_MS = process.env.NODE_ENV === "production" ? 5 * 60_000 : 30_000;
+const POLICY_SWEEP_MS = process.env.NODE_ENV === "production" ? COLLABORATION_SWEEP_MS : 30_000;
 const POLICY_PUSH_MAX_AGE_MS = 60_000;
 const POLICY_PUSH_MAX_BYTES = 64 * 1024;
 const roomLoads = createRoomLoadCache();
@@ -366,6 +367,7 @@ async function catchUpCanonicalRoom(document, context) {
 }
 
 const compactionState = new Map();
+const COMPACTION_STATES = 5_000;
 let compactionInFlight = false;
 
 async function compactStoredRoom(context, { countAppend = true } = {}) {
@@ -384,6 +386,12 @@ async function compactStoredRoom(context, { countAppend = true } = {}) {
     (local.lastSnapshotAt == null && local.appends >= 8);
   if (!due || compactionInFlight) return;
   compactionInFlight = true;
+  // Counted afresh from here, whatever comes of it: a room that can't be
+  // compacted was read whole again on every edit.
+  local.appends = 0;
+  local.lastSnapshotAt ??= Date.now();
+  compactionState.set(key, local);
+  while (compactionState.size > COMPACTION_STATES) compactionState.delete(compactionState.keys().next().value);
   try {
     const open = openDocuments.get(key);
     if (open) await catchUpCanonicalRoom(open.document, context);
@@ -480,9 +488,11 @@ async function compactStoredRoom(context, { countAppend = true } = {}) {
       policyVersion: context.policyVersion,
     });
     }
-    local.appends = 0;
     local.lastSnapshotAt = Date.now();
-    compactionState.set(key, local);
+  } catch (error) {
+    // Tried again fifty edits on.
+    local.appends = 150;
+    throw error;
   } finally {
     compactionInFlight = false;
   }
@@ -980,10 +990,14 @@ async function reauthorize(context) {
   return authorizationGuard.require(context);
 }
 
+/** The read before an append and the append itself check the person in Convex,
+ * the append in the transaction that stores it. Only an outside assistant's
+ * permission is asked for here: neither of them knows about it. */
 async function reauthorizePersistenceEntries(entries) {
   const contexts = new Map();
   for (const entry of entries) {
     const context = entry.context;
+    if (!context.grantId) continue;
     const key = JSON.stringify([
       context.artifactId,
       context.partitionKey,
@@ -1663,15 +1677,23 @@ const server = new Server({
   },
   async onDisconnect({ document, clientsCount }) {
     if (clientsCount === 0) {
+      const scheduler = documentCheckpointSchedulers.get(document);
       try {
         await flushPersistence(document);
-        await documentCheckpointSchedulers.get(document)?.flush();
+        await scheduler?.flush();
       } catch (error) {
         // The durable failure has already been surfaced. Hocuspocus does not
         // await close hooks, so rejecting here would crash unrelated rooms.
         process.stderr.write(`[disconnect] ${collaborationFailureMessage(error)}\n`);
       }
       settlePersistenceDocument(document);
+      // Someone came back while that was saved (a reload does): the room is theirs now.
+      if (document.getConnectionsCount() > 0) return;
+      if (scheduler && !scheduler.pending()) {
+        scheduler.dispose();
+        checkpointSchedulers.delete(scheduler);
+        documentCheckpointSchedulers.delete(document);
+      }
       for (const [key, open] of openDocuments) if (open.document === document) openDocuments.delete(key);
       await canonicalRooms.get(document)?.session.dispose();
       canonicalRooms.delete(document);

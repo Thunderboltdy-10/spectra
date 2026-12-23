@@ -20,6 +20,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { ArtifactContent } from "../pages/public-share-shell";
+import { assignmentHref } from "./assignment-href";
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
 import { workspaceInk } from "../organization/node-identity";
 import { fullTime } from "../mail/when-words";
@@ -37,8 +38,6 @@ import { MEMBER_STATE_WORDS, dueLine, errorWords, initials, personHue, rosterCsv
 type Page = NonNullable<FunctionReturnType<typeof api.assignments.page>>;
 type LeaderPage = Extract<Page, { leader: true }>;
 type MemberPage = Extract<Page, { leader: false }>;
-
-export const assignmentHref = (assignmentId: string, handInId?: string) => `/assignments/${assignmentId}${handInId ? `?handIn=${handInId}` : ""}`;
 
 export function AssignmentPage({ assignmentId, handInId }: { assignmentId: string; handInId?: string }) {
   const page = useQuery(api.assignments.page, useAuthedArgs({ assignmentId: assignmentId as Id<"assignments"> }));

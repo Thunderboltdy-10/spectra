@@ -4,10 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WhiteboardStudio } from "../components/whiteboard-studio";
-import {
-  StudioContractProvider,
-  type StudioContract,
-} from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { normalizeWhiteboardContent, whiteboardNodeText } from "../whiteboard/model";
 
 vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => ({})) }));

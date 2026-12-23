@@ -8,6 +8,7 @@ import type { Id } from "./_generated/dataModel";
 import { getAuthenticatedActor } from "./identityShared";
 import { regionDomainsIntersect } from "./regionClaims";
 import { projectTimetableSnapshot } from "./quizPrivacy";
+import { SPECTRA_RUN_LEASE_DURATION_MS } from "../src/features/spectra/ai/run-lease";
 import { artifactScopeDigest } from "./spectraArtifactWriteScope";
 import { canonicalArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
 import { isArtifactTypeKey } from "../src/features/spectra/artifacts/registry";
@@ -630,7 +631,8 @@ export const resumeAfterRegionConflict = mutation({
       status: "queued",
       phase: "applying",
       workerId: undefined,
-      leaseExpiresAt: undefined,
+      // Without one, the next heartbeat takes the queued run for a stale one.
+      leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
       heartbeatAt: now,
       updatedAt: now,
     });

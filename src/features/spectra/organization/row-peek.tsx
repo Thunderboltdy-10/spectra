@@ -4,7 +4,7 @@ import { objectIdOf } from "@/components/ui/spectra-targets";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { aiWorking } from "../artifacts/ai-working";
-import { authoredSummary } from "../artifacts/registry";
+import { authoredSummary } from "../artifacts/identity";
 import { useWorkPreview } from "../artifacts/use-work-previews";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import { nativeFormatOf, previewSource, workType } from "./library-note";

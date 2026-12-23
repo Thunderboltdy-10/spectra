@@ -6,6 +6,7 @@ import { activeDevice } from "./bridgeAuth";
 import { mutation } from "./orgNodeMutation";
 import { getActorForAccountId } from "./identityShared";
 import { ensureMountFolder, mountFolderChain, mountPathBase } from "./bridgePlacement";
+import { UNANSWERED_CLAIMS_LIMIT } from "./bridgeStructure";
 import { skipsFolderByName } from "../src/lib/connectors/folder-walk";
 import { moveNode, renameNode, trashNode } from "./orgTreeShared";
 import { computeEffectivePolicy } from "./syncPolicy";
@@ -208,41 +209,59 @@ export async function folderRestored(ctx: MutationCtx, accountId: Id<"accounts">
 
 /* ------------------------------------------------------------ the Bridge's side */
 
-/** The next folder change for this computer, or null. */
+/** The next folder change for this computer, or null. Its hold is the caller's to check. */
+export async function claimFolderOp(ctx: MutationCtx, device: Doc<"bridgeDevices">) {
+  const now = Date.now();
+  const due = await ctx.db.query("bridgeFolderOps")
+    .withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").lte("retryAt", now))
+    .take(20);
+  const stuck = (await ctx.db.query("bridgeFolderOps")
+    .withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "claimed"))
+    .take(20)).filter((op) => (op.claimedAt ?? 0) < now - CLAIM_REDRIVE_MS);
+  // Parents before children: a new folder inside a new folder needs it made first.
+  for (const op of [...due, ...stuck].sort((a, b) => a.createdAt - b.createdAt).slice(0, 20)) {
+    const taken = await takeFolderOp(ctx, device, op, now);
+    if (taken) return taken;
+  }
+  return null;
+}
+
+/** Hands out one folder change, or settles it when it can't go any more. */
+async function takeFolderOp(ctx: MutationCtx, device: Doc<"bridgeDevices">, op: Doc<"bridgeFolderOps">, now: number) {
+  const mount = await ctx.db.get(op.mountId);
+  if (!foldersSync(mount) || mount.deviceId !== device._id) {
+    await ctx.db.patch(op._id, { state: "failed", error: "The synced folder isn't on this computer any more.", updatedAt: now });
+    return null;
+  }
+  // Taken again and again and never answered: it stops and says so, instead of being handed out forever.
+  const unanswered = op.state === "claimed" ? op.attempts + 1 : op.attempts;
+  if (op.state === "claimed" && unanswered >= UNANSWERED_CLAIMS_LIMIT) {
+    await ctx.db.patch(op._id, { state: "failed", attempts: unanswered, claimToken: undefined, error: "The computer never finished this change.", updatedAt: now });
+    return null;
+  }
+  // A folder delete from a while ago that takes many files with it asks again
+  // first (the mass-change guard): the person may not remember it.
+  if (op.kind === "trash" && op.state === "pending" && now - op.createdAt > CATCH_UP_AFTER_MS) {
+    const inside = await ctx.db.query("workReplicas")
+      .withIndex("by_device_mount_path", (q) => q.eq("deviceId", device._id).eq("mountId", mount._id).gt("relativePath", `${op.path}/`).lt("relativePath", `${op.path}/\uffff`))
+      .take(HELD_FOLDER_COUNT);
+    if (massChangeHeld([{ count: inside.length, kind: "delete" }], mount.fileCount ?? 0, "catch-up")) {
+      await ctx.db.patch(op._id, { state: "approval-required", updatedAt: now });
+      return null;
+    }
+  }
+  const claimToken = crypto.randomUUID();
+  await ctx.db.patch(op._id, { state: "claimed", attempts: unanswered, claimToken, claimedAt: now, updatedAt: now });
+  return { opId: op._id, grantId: mount.grantId, kind: op.kind, path: op.path, targetPath: op.targetPath, claimToken };
+}
+
+/** The next folder change for this computer, or null. Newer Bridges ask for everything at once (bridgeSync.claimWork). */
 export const claim = mutation({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
     const { device } = await requireDevice(ctx, args.credential);
     if (await bridgeHold(ctx, device)) return { op: null };
-    const now = Date.now();
-    const due = await ctx.db.query("bridgeFolderOps")
-      .withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").lte("retryAt", now))
-      .take(20);
-    const stuck = (await ctx.db.query("bridgeFolderOps")
-      .withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "claimed"))
-      .take(20)).filter((op) => (op.claimedAt ?? 0) < now - CLAIM_REDRIVE_MS);
-    // Parents before children: a new folder inside a new folder needs it made first.
-    const op = [...due, ...stuck].sort((a, b) => a.createdAt - b.createdAt)[0];
-    if (!op) return { op: null };
-    const mount = await ctx.db.get(op.mountId);
-    if (!foldersSync(mount) || mount.deviceId !== device._id) {
-      await ctx.db.patch(op._id, { state: "failed", error: "The synced folder isn't on this computer any more.", updatedAt: now });
-      return { op: null };
-    }
-    // A folder delete from a while ago that takes many files with it asks again
-    // first (the mass-change guard): the person may not remember it.
-    if (op.kind === "trash" && op.state === "pending" && now - op.createdAt > CATCH_UP_AFTER_MS) {
-      const inside = await ctx.db.query("workReplicas")
-        .withIndex("by_device_mount_path", (q) => q.eq("deviceId", device._id).eq("mountId", mount._id).gt("relativePath", `${op.path}/`).lt("relativePath", `${op.path}/\uffff`))
-        .take(HELD_FOLDER_COUNT);
-      if (massChangeHeld([{ count: inside.length, kind: "delete" }], mount.fileCount ?? 0, "catch-up")) {
-        await ctx.db.patch(op._id, { state: "approval-required", updatedAt: now });
-        return { op: null };
-      }
-    }
-    const claimToken = crypto.randomUUID();
-    await ctx.db.patch(op._id, { state: "claimed", claimToken, claimedAt: now, updatedAt: now });
-    return { op: { opId: op._id, grantId: mount.grantId, kind: op.kind, path: op.path, targetPath: op.targetPath, claimToken } };
+    return { op: await claimFolderOp(ctx, device) };
   },
 });
 
@@ -468,7 +487,7 @@ export async function retryBridgeWrite(ctx: MutationCtx, accountId: Id<"accounts
     return true;
   }
   await ctx.db.patch(stopped._id, {
-    state: "pending", attemptCount: 0, retryAt: now, errorCode: undefined, errorMessage: undefined,
+    state: "pending", attemptCount: 0, failedTries: undefined, unansweredClaims: undefined, retryAt: now, errorCode: undefined, errorMessage: undefined,
     expiresAt: now + BRIDGE_WRITE_EXPIRES_MS, updatedAt: now,
   });
   return true;

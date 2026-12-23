@@ -51,6 +51,52 @@ describe("compaction", () => {
   });
 });
 
+describe("compaction of one long run", () => {
+  const work = (from: number, count: number, chars = 700): HarnessMessage[] =>
+    Array.from({ length: count }, (_, step) => [
+      { role: "assistant", content: "", tool_calls: [{ id: `c${from + step}`, type: "function", function: { name: "read_artifact", arguments: "{}" } }] } as HarnessMessage,
+      { role: "tool", tool_call_id: `c${from + step}`, content: "y".repeat(chars) } as HarnessMessage,
+    ]).flat();
+
+  it("summarises the older work after the request, and keeps the request word for word", async () => {
+    const request: HarnessMessage = { role: "user", content: "Read my whole passport" };
+    const note: HarnessMessage = { role: "user", content: "[Spectra] The files you opened:" };
+    const messages = [request, ...work(0, 20), note, ...work(20, 20)];
+    const summarise = vi.fn(async (_input: { transcript: string; signal: AbortSignal }) => "Read twenty parts");
+    const result = await createCompactor({ contextWindow: Math.floor(estimateTokens(messages) / 0.85), summarise })({
+      system: { role: "system", content: "s" }, messages, signal: new AbortController().signal,
+    });
+    expect(result!.messages[1]).toBe(request);
+    expect(result!.messages[2]!.role).toBe("assistant");
+    expect(result!.messages.at(-1)).toBe(messages.at(-1));
+    expect(result!.messages.length).toBeLessThan(messages.length / 2);
+    expect(summarise.mock.calls[0]![0].transcript).not.toContain("Read my whole passport");
+  });
+
+  it("doesn't pay for a failed summary again until there is more to summarise", async () => {
+    const messages: HarnessMessage[] = [{ role: "user", content: "go" }, ...work(0, 40)];
+    const summarise = vi.fn(async () => "");
+    const compact = createCompactor({ contextWindow: Math.floor(estimateTokens(messages) / 0.85), summarise });
+    const ask = (all: HarnessMessage[]) => compact({ system: { role: "system", content: "s" }, messages: all, signal: new AbortController().signal });
+    await ask(messages);
+    await ask([...messages, ...work(40, 1)]);
+    expect(summarise).toHaveBeenCalledTimes(1);
+    await ask([...messages, ...work(40, 8)]);
+    expect(summarise).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays under the length a provider charges double for, and looks a window up only when it may matter", async () => {
+    const contextWindow = vi.fn(async () => 1_050_000);
+    const summarise = vi.fn(async () => "notes");
+    const compact = createCompactor({ contextWindow, summarise });
+    const ask = (messages: HarnessMessage[]) => compact({ system: { role: "system", content: "s" }, messages, signal: new AbortController().signal });
+    expect(await ask([{ role: "user", content: "go" }, ...work(0, 3)])).toBeNull();
+    expect(contextWindow).not.toHaveBeenCalled();
+    expect(await ask([{ role: "user", content: "go" }, ...work(0, 10, 80_000)])).toBeNull();
+    expect(await ask([{ role: "user", content: "go" }, ...work(0, 12, 80_000)])).not.toBeNull();
+  });
+});
+
 describe("thread notes", () => {
   it("fold the oldest messages of a long thread and carry the notes so far forward", () => {
     const messages = Array.from({ length: THREAD_FOLD_AT }, (_, index) => ({
@@ -195,8 +241,8 @@ describe("runHarness", () => {
     });
     expect(second.status).toBe("completed");
     const opening = seen[0]!.filter((message) => message.role !== "system");
-    // The guide sits in history just before the new message.
-    expect(opening.at(-2)).toMatchObject({ role: "tool", tool_call_id: "carried-0" });
+    // The guide sits after the first message, where the next run will have it too.
+    expect(opening[2]).toMatchObject({ role: "tool", tool_call_id: "carried-0" });
     expect(opening.at(-1)).toMatchObject({ role: "user" });
     expect(seen[1]!.at(-1)).toEqual({ role: "tool", tool_call_id: "s2", content: ALREADY_READ_RESULT });
     expect(second.carriedReads).toEqual(first.carriedReads);
@@ -314,7 +360,7 @@ describe("runHarness", () => {
       },
       sink: { emit: () => undefined, checkpoint: async () => undefined },
     });
-    expect(seen.map((message) => message.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(seen.map((message) => message.role)).toEqual(["system", "user", "assistant", "system", "user"]);
     expect(seen.at(-1)).toEqual({ role: "user", content: "And now?" });
   });
 });

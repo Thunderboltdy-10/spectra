@@ -48,8 +48,9 @@ http.route({
     }
     // The one-time handshake when the subscription is made: the token is shown
     // once so the operator can paste it into Notion and into this deployment.
+    // Once it is in place nobody else's is worth writing down.
     if (typeof event.verification_token === "string" && !event.type) {
-      console.log(`[connectors] Notion verification token: ${event.verification_token}`);
+      if (!process.env.NOTION_WEBHOOK_VERIFICATION_TOKEN?.trim()) console.log(`[connectors] Notion verification token: ${event.verification_token.slice(0, 200)}`);
       return new Response(null, { status: 200 });
     }
     const secret = process.env.NOTION_WEBHOOK_VERIFICATION_TOKEN?.trim();

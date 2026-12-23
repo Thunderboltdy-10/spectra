@@ -1,8 +1,9 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ requireActor: vi.fn() }));
+const session = vi.hoisted(() => ({ now: undefined as { catalog: { schoolId: string } | null } | undefined }));
 vi.mock("next/navigation", () => ({
   redirect: (path: string) => { throw new Error(`REDIRECT:${path}`); },
 }));
@@ -38,63 +39,41 @@ vi.mock("@/features/spectra/pages/analytics-shell", () => ({
   },
 }));
 
-import { ProfileAnalytics } from "@/features/spectra/profile/profile-analytics";
-import SchoolPage from "@/app/(app)/school/page";
-import ManageBacPage from "@/app/(app)/managebac/page";
+vi.mock("@/features/spectra/data/use-session", () => ({ useSession: () => session.now }));
 
-// Resolve the server boundary before rendering client children, as Next does.
-async function renderPage(page: typeof SchoolPage) {
-  const boundary = (await page()) as ReactElement<{
-    children: ReactNode;
-  }>;
-  const resolve = boundary.type as (props: {
-    children: ReactNode;
-  }) => ReactNode | Promise<ReactNode>;
-  return renderToStaticMarkup(await resolve(boundary.props));
-}
+import { ProfileAnalytics } from "@/features/spectra/profile/profile-analytics";
+import SchoolPage, { dynamic } from "@/app/(app)/school/page";
+import ManageBacPage from "@/app/(app)/managebac/page";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  auth.requireActor.mockResolvedValue({
-    schoolId: "school",
-    schoolRole: "student",
-  });
+  session.now = { catalog: { schoolId: "school" } };
 });
 
 describe.each([
   ["/school", SchoolPage],
-  ["/profile?tab=analytics", (async () => ProfileAnalytics()) as unknown as typeof SchoolPage],
-] as const)("school membership boundary on %s", (_path, page) => {
-  it("explains missing membership before mounting school readers", async () => {
-    auth.requireActor.mockRejectedValue(
-      new Error(
-        "AUTH_NO_SCHOOL: This account does not have an active school membership.",
-      ),
-    );
-    const html = await renderPage(page);
+  ["/profile/activity", ProfileAnalytics],
+] as const)("school membership boundary on %s", (_path, Page) => {
+  it("explains missing membership instead of mounting school readers", () => {
+    session.now = { catalog: null };
+    const html = renderToStaticMarkup(<Page />);
     expect(html).toContain("Join your school to view school data");
     expect(html).toContain("Accept your school invitation");
     expect(html).toContain('href="/join"');
     expect(readers.school).not.toHaveBeenCalled();
-    expect(readers.managebac).not.toHaveBeenCalled();
     expect(readers.analytics).not.toHaveBeenCalled();
-    expect(auth.requireActor).toHaveBeenCalledWith({ fresh: true });
   });
-  it("mounts the existing surface for a current member", async () => {
-    expect(await renderPage(page)).toContain("reader mounted");
-    expect(auth.requireActor).toHaveBeenCalledWith({ fresh: true });
+
+  it("mounts the page for a current member, and at once while the session is on its way", () => {
+    expect(renderToStaticMarkup(<Page />)).toContain("reader mounted");
+    session.now = undefined;
+    expect(renderToStaticMarkup(<Page />)).toContain("reader mounted");
   });
-  it.each([
-    "AUTH_NOT_SIGNED_IN",
-    "AUTH_EMAIL_UNVERIFIED",
-    "CONVEX_UNAVAILABLE",
-  ])("preserves %s failures", async (code) => {
-    const error = new Error(code + ": request failed");
-    auth.requireActor.mockRejectedValue(error);
-    await expect(renderPage(page)).rejects.toBe(error);
-    expect(readers.school).not.toHaveBeenCalled();
-    expect(readers.managebac).not.toHaveBeenCalled();
-    expect(readers.analytics).not.toHaveBeenCalled();
+
+  it("asks nothing of the server, so the page can be one file for everyone", () => {
+    renderToStaticMarkup(<Page />);
+    expect(auth.requireActor).not.toHaveBeenCalled();
+    expect(dynamic).toBe("force-static");
   });
 });
 

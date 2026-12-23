@@ -9,7 +9,6 @@ import { api } from "../../../../convex/_generated/api";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { createKeptWork } from "../bridge/device-works";
 import { FileViewer } from "../files/file-viewer";
-import { widgetArtifactArgs } from "../widgets/widget-artifact";
 import { downloadDocumentBlob } from "./artifact-studio-file-utils";
 
 /*
@@ -214,6 +213,7 @@ function KeepFigure({ title, markup }: { title: string; markup: string }) {
   const keep = async () => {
     setState("saving");
     try {
+      const { widgetArtifactArgs } = await import("../widgets/widget-artifact");
       const args = widgetArtifactArgs({ title, html: `<div style="display:grid;place-items:center;min-height:100vh;margin:0">${markup}</div>` });
       await createKeptWork(args, (home) => create({ ...args, ...home }));
       setState("saved");

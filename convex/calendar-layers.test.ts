@@ -4,7 +4,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { eraseCalendarLayers } from "./calendarLayers";
+import { eraseCalendarLayers, readCapped, readLinkAddress } from "./calendarLayers";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 
 /*
@@ -176,6 +176,52 @@ describe("read budgets", () => {
     expect(measured.rows).toBe(5);
     expect(returned(measured.snapshot)).toBe(5);
     expect(await t.withIdentity({ subject: "nobody" }).query(api.calendar.taskList, {})).toEqual([]);
+  });
+});
+
+describe("reading outside calendars", () => {
+  it("writes nothing when a link's events say the same as before", async () => {
+    const t = setup();
+    const world = await seed(t);
+    const at = Date.now() + DAY;
+    const events = [
+      { providerId: "a", title: "Match", startAt: at, endAt: at + 3_600_000, allDay: false },
+      { providerId: "b", title: "Exam", startAt: at, endAt: at + 3_600_000, allDay: false },
+    ];
+    await t.mutation(internal.calendarLayers.replaceItems, { layerId: world.calendarId, events });
+    const rows = () => t.run(async (ctx) => (await ctx.db.query("outsideItems").collect()).map(({ title, updatedAt, startAt }) => ({ title, updatedAt, startAt })));
+    await t.run(async (ctx) => { for (const row of await ctx.db.query("outsideItems").collect()) await ctx.db.patch(row._id, { updatedAt: 1 }); });
+    await t.mutation(internal.calendarLayers.replaceItems, { layerId: world.calendarId, events: [events[0]!, { ...events[1]!, startAt: at + 60_000 }] });
+    const after = await rows();
+    expect(after.find((row) => row.title === "Match")?.updatedAt).toBe(1);
+    expect(after.find((row) => row.title === "Exam")).toMatchObject({ startAt: at + 60_000 });
+    expect(after.find((row) => row.title === "Exam")?.updatedAt).toBeGreaterThan(1);
+  });
+
+  it("stops reading an answer that goes on past the limit", async () => {
+    let sent = 0;
+    const endless = new Response(new ReadableStream({ pull(controller) { sent += 1; controller.enqueue(new Uint8Array(1_000).fill(65)); } }));
+    await expect(readCapped(endless, 10_000)).rejects.toThrow("TOO_BIG");
+    expect(sent).toBeLessThan(20);
+    expect(await readCapped(new Response("BEGIN:VCALENDAR é"), 10_000)).toBe("BEGIN:VCALENDAR é");
+  });
+
+  it("takes a link on the internet, never one inside a private network", () => {
+    expect(readLinkAddress("webcal://calendar.example.org/a.ics")).toBe("https://calendar.example.org/a.ics");
+    expect(readLinkAddress("https://100.20.1.1/a.ics")).toBe("https://100.20.1.1/a.ics");
+    for (const host of ["localhost", "10.0.0.1", "169.254.169.254", "100.64.0.1", "100.127.9.9", "[::1]", "[::ffff:10.0.0.1]", "[fd00::1]", "[fe80::1]"])
+      expect(() => readLinkAddress(`https://${host}/a.ics`), host).toThrow("isn't reachable");
+  });
+
+  it("reads a calendar again when its last read never came back", async () => {
+    const t = setup();
+    const world = await seed(t);
+    const syncing = (ago: number) => t.run((ctx) => ctx.db.patch(world.calendarId, { state: "syncing", changedAt: Date.now() - ago, checkedAt: Date.now() - DAY }));
+    await t.run(async (ctx) => { for (const id of [world.listId, world.hiddenListId, world.readOnlyListId]) await ctx.db.patch(id, { checkedAt: Date.now() }); });
+    await syncing(60_000);
+    expect(await world.me.mutation(api.calendarLayers.checkOnOpen, {})).toEqual({ checking: 0 });
+    await syncing(20 * 60_000);
+    expect(await world.me.mutation(api.calendarLayers.checkOnOpen, {})).toEqual({ checking: 1 });
   });
 });
 

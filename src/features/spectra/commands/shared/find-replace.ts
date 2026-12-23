@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { Replace, Search } from "lucide-react";
 import type { CommandBinding } from "../types";
 

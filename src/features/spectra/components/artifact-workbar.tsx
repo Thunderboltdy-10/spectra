@@ -41,10 +41,9 @@ import {
   type CommandParam,
 } from "../commands";
 import { useSpectraPreferences } from "../settings/preference-store";
-import {
-  useStudioContract,
-  type StudioContentHistory,
-} from "./artifact-studio-shell";
+import { learnCommandIds } from "../settings/known-commands";
+import { knownCapabilityIds } from "../capabilities/catalog";
+import { useStudioContract, type StudioContentHistory } from "./studio-contract";
 import {
   WorkbarCommandControl,
   WorkbarControlMenuRow,
@@ -70,6 +69,8 @@ import {
 } from "./workbar-plans";
 
 export type { CommandBinding } from "../commands";
+
+learnCommandIds(knownCapabilityIds());
 
 /**
  * Undo and Redo over the shell's content history (quiz, flashcards, plan,

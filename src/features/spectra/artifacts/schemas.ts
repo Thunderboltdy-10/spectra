@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { documentContentSchema } from "./schema/document";
 import { flashcardDeckContentSchema } from "./schema/flashcard-deck";
 import { plannerTaskContentSchema } from "./schema/planner-task";

@@ -5,7 +5,7 @@ import { Icon } from "@/components/icons";
 import { Columns3, FolderPlus, LoaderCircle, Plus } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
-import { blueprintChoices } from "../components/artifact-blueprint-sheet";
+import { blueprintChoices } from "../components/blueprint-choices";
 import { workTypeMeta } from "../artifacts/presentation";
 import type { ArtifactTypeKey } from "../artifacts/types";
 

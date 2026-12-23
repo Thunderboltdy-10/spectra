@@ -99,7 +99,7 @@ import {
   type CommandBinding,
 } from "./artifact-workbar";
 import { projectBindingsFromIr } from "../capabilities";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import { StudioItemRail } from "./studio-item-rail";
 import { QuestionSheet } from "./quiz/question-sheet";
 import { QUIZ_TYPE_LABELS, retypeQuestion } from "./quiz/question-types";

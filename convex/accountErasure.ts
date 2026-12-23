@@ -620,6 +620,16 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("bridgeDailyCalls").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("personStorage").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("limitOverrides").withIndex("by_person", (q) => q.eq("accountId", id)).take(n)),
+  // What a run changed in memory and a passport not saved yet hold the person's own words.
+  drain((ctx, id, n) => ctx.db.query("spectraMemoryChanges").withIndex("by_account_at", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("passportDrafts").withIndex("by_account_run", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("schoolSyncBootstraps").withIndex("by_account_integration", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("desktopSignIns").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("spectraRunAdmissions").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("orgNodeTallies").withIndex("by_account_workspace_type", (q) => q.eq("accountId", id)).take(n)),
+  // After every calendar row: deleting one moves the stamp.
+  drain((ctx, id, n) => ctx.db.query("calendarStamps").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("searchAdmissions").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
 ];
 
 async function accountRowsPage(ctx: MutationCtx, job: Job, account: Doc<"accounts">): Promise<Advance> {

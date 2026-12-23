@@ -1,5 +1,6 @@
 "use client";
 
+import "../../../styles/spectra-admin.css";
 import { AnalyticsSkeleton } from "@/components/ui/page-skeletons";
 import { workClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";

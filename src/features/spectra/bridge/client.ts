@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { queryPermission } from "./network-permission";
 import { humanizePublicFailure } from "./humanize";
 import { accountStorageMatches, accountStorageRevision, assertAccountStorageRevision } from "@/lib/account-storage-scope";

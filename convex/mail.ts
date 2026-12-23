@@ -7,7 +7,7 @@ import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedAccount } from "./identityShared";
 import { abilityStates, CONNECTION_PALETTE } from "./connectionsShared";
 import { raiseNeedsYou, settleNeedsYou } from "./needsYou";
-import { storeChannelRow } from "./providerChannelsShared";
+import { connectionUsed, storeChannelRow } from "./providerChannelsShared";
 import { SORT_BACKLOG } from "../src/features/spectra/mail/sorting";
 import { dropKept, queueKeep } from "./mailStore";
 
@@ -220,8 +220,9 @@ export const checkOnOpen = mutation({
         // Outlook tells Spectra when its inbox moves; the watch is made with the drive's.
         if (connection.provider === "microsoft")
           await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id, provider: "microsoft" } });
-      } else if (row.state !== state || row.address !== address) {
-        await ctx.db.patch(row._id, { state, address, updatedAt: at });
+      } else {
+        if (row.state !== state || row.address !== address) await ctx.db.patch(row._id, { state, address, updatedAt: at });
+        await connectionUsed(ctx, connection, at);
       }
     }
     // A mailbox whose connection is gone.
@@ -317,8 +318,8 @@ export async function bumpMailbox(ctx: MutationCtx, connectionId: Id<"cloudConne
   const row = await ctx.db.query("mailboxes").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).first();
   if (!row) return false;
   // A ping is news: a read that had given up tries again.
-  await ctx.db.patch(row._id, { version: row.version + 1, lastPingAt: at, updatedAt: at, keepFailures: undefined });
-  await queueKeep(ctx, { ...row, keepFailures: undefined }, at);
+  await ctx.db.patch(row._id, { version: row.version + 1, lastPingAt: at, updatedAt: at });
+  await queueKeep(ctx, row, at);
   return true;
 }
 

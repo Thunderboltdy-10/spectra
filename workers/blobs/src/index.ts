@@ -137,6 +137,17 @@ export async function handle(request: Request, env: Env, now = Date.now(), waite
     return new Response(null, { status: 204 });
   }
 
+  // The bytes under a key never change, so a copy the browser kept is still right.
+  const kept = request.headers.get("If-None-Match");
+  if (kept && request.method === "GET") {
+    const known = await env.BLOBS.head(key);
+    if (known && kept.split(",").some((tag) => tag.trim().replace(/^W\//, "") === known.httpEtag)) {
+      headers.set("ETag", known.httpEtag);
+      headers.set("Cache-Control", "private, max-age=3600, immutable");
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
   const range = request.headers.get("Range");
   const object = request.method === "HEAD"
     ? await env.BLOBS.head(key)

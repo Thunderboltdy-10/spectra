@@ -1,5 +1,6 @@
 "use client";
 
+import "../../../styles/spectra-admin.css";
 import Link from "next/link";
 import { LedgerSkeleton } from "@/components/ui/page-skeletons";
 import { useMutation } from "convex/react";

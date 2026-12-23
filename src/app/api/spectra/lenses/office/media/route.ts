@@ -1,6 +1,6 @@
 import { Presentation } from "@ariadng/office/pptx";
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import type { Id } from "../../../../../../../convex/_generated/dataModel";
 import { ensureImportedNativePayload, fetchVerifiedNativePayload } from "@/features/spectra/lenses/native-payload-server";
 import { sniffOfficeRasterMedia } from "@/features/spectra/lenses/office-media";

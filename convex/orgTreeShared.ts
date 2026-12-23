@@ -348,6 +348,19 @@ export async function artifactSummaryFor(
     .unique();
 }
 
+/**
+ * What a list or a card says about an artifact (its title, type, owner and
+ * state), from the summary row. The artifact row carries the whole body, and a
+ * live query that reads it runs again on every save.
+ */
+export async function artifactCard(ctx: OrgCtx, artifactId: Id<"spectraArtifacts">) {
+  const summary = await artifactSummaryFor(ctx, artifactId);
+  if (summary?.readModelVersion === ARTIFACT_SUMMARY_READ_MODEL_VERSION)
+    return { ...(summary.projection as ReturnType<typeof artifactSummaryProjection>), _id: artifactId, ownerAccountId: summary.ownerAccountId, status: summary.status, updatedAt: summary.updatedAt };
+  const artifact = await ctx.db.get(artifactId);
+  return artifact ? artifactSummaryProjection(artifact) : null;
+}
+
 export const ORG_NODE_KINDS = [
   "folder",
   "workspace",

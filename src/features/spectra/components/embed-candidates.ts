@@ -1,5 +1,5 @@
 import type { SpectraArtifact } from "../data/api";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { isArtifactTypeKey } from "../artifacts/identity";
 
 export const EMBED_CANDIDATE_LIMIT = 40;
 

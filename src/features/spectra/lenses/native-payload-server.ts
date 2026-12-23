@@ -73,11 +73,13 @@ async function verifiedBytes(truth: { url: string | null; bytes: number; hash: s
 export async function fetchVerifiedNativePayload(
   workId: Id<"spectraArtifacts">,
   prefer: "cloud" | "local-latest" = "cloud",
+  /** The content the file was last read as, for a merge: as long as the work, so only asked for there. */
+  { withBase = false } = {},
 ) {
   const truth = await convexQuery<
-    { workId: Id<"spectraArtifacts">; prefer: typeof prefer },
+    { workId: Id<"spectraArtifacts">; prefer: typeof prefer; withBase?: false },
     NativePayloadTruth | null
-  >("replicas:payloadForWork", { workId, prefer });
+  >("replicas:payloadForWork", { workId, prefer, ...(withBase ? {} : { withBase }) });
   if (!truth?.url) throw new Error("NATIVE_PAYLOAD_UNAVAILABLE");
   return { truth, payload: await verifiedBytes(truth) };
 }
@@ -119,9 +121,16 @@ export async function uploadNativePayload(
 
 /** Legacy Library imports kept their exact original but lacked a native replica.
  * Adopt a separate verified copy into the existing payload/replica lifecycle. */
+const adopted = new Set<string>();
 export async function ensureImportedNativePayload(workId: Id<"spectraArtifacts">) {
-  const existing = await convexQuery("replicas:payloadForWork",{workId,prefer:"cloud"});
-  if (existing) return;
+  // A work that has its file keeps it: a deck's thirty pictures ask this once.
+  if (adopted.has(workId)) return;
+  const existing = await convexQuery("replicas:payloadForWork",{workId,prefer:"cloud",withBase:false});
+  if (existing) {
+    if (adopted.size > 2_000) adopted.clear();
+    adopted.add(workId);
+    return;
+  }
   const original = await convexQuery<{artifactId:Id<"spectraArtifacts">},{url:string|null;hash:string;bytes:number;nativeFormat:string;content:unknown}|null>("artifactImports:nativeOriginal",{artifactId:workId});
   if (!original?.url) return;
   const response = await fetch(original.url,{cache:"no-store"});

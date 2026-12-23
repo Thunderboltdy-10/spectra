@@ -116,7 +116,13 @@ async function fonts() {
 }
 
 const globals = resolve(root, "src/app/globals.css");
-const compiled = await postcss([tailwind({ base: root })]).process(await readFile(globals, "utf8"), { from: globals });
+/** The app loads these with the pages that use them; here every page shares one sheet. */
+const everyStyle = (css) => {
+  const last = '@import "../styles/spectra-proposals.css";';
+  if (!css.includes(last)) throw new Error("globals.css no longer imports spectra-proposals.css.");
+  return css.replace(last, `${last}\n@import "../styles/spectra-admin.css";`);
+};
+const compiled = await postcss([tailwind({ base: root })]).process(everyStyle(await readFile(globals, "utf8")), { from: globals });
 const own = await readFile(resolve(view, "view.css"), "utf8");
 const css = await build({
   stdin: { contents: `${await fonts()}${compiled.css}\n${own}`, loader: "css", resolveDir: resolve(root, "node_modules/katex/dist") },
@@ -135,7 +141,9 @@ for (const file of css.outputFiles) {
   await writeFile(resolve(assets, name), file.contents);
 }
 // The editor's own imported styles, when a part brings some along.
-const brought = Object.keys(result.metafile.outputs).filter((name) => name.endsWith(".css"));
+const brought = Object.entries(result.metafile.outputs)
+  .filter(([name, output]) => name.endsWith(".css") && Object.keys(output.inputs).some((input) => !input.endsWith("styles/spectra-admin.css")))
+  .map(([name]) => name);
 if (brought.length) console.warn("Styles imported by components, not in the page's sheet:", brought);
 
 for (const file of ["icon.svg", "favicon.png", "icon-192.png", "vendor/pdf.worker-6.2.108.min.mjs", "vendor/sql-wasm.wasm"])

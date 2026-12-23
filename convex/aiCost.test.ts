@@ -5,6 +5,7 @@ import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import {
+  admitSideWork,
   ALLOWANCE_SPENT_MESSAGE,
   artificialAnalysisPrices,
   assertAiAllowance,
@@ -14,6 +15,7 @@ import {
   openRouterPrices,
   priceKey,
   recordRunCost,
+  SIDE_WORK_PER_HOUR,
 } from "./aiCost";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -35,6 +37,8 @@ describe("prices", () => {
     expect(costMicros(tokens, { input: 1, output: 4 })).toBe(5_000);
     // Reasoning priced apart only where a provider prices it apart.
     expect(costMicros(tokens, { input: 1, cachedInput: 0.1, output: 4, reasoning: 8 })).toBe(1_000 + 200 + 1_200 + 1_600);
+    // Input the provider also kept for later requests costs a quarter more.
+    expect(costMicros({ ...tokens, cacheWrite: 800 }, { input: 1, cachedInput: 0.1, output: 4 })).toBe(3_200 + 200);
   });
 
   it("takes Artificial Analysis first and OpenRouter for what it lacks", () => {
@@ -101,6 +105,46 @@ describe("a person's month", () => {
       expect(row.ownTokens.input).toBe(10_000);
       expect(row.ownCostMicros).toBe(10_000);
       expect(row.reportedCostMicros).toBe(9);
+    });
+  });
+
+  it("adds work outside a run to the same month, a search at what it was billed", async () => {
+    const { t, accountId } = await setup();
+    const person = t.withIdentity(identity);
+    await person.mutation(api.aiCost.recordSideWork, { usage: report({ input: 1_000, cachedInput: 0, output: 100 }) });
+    await person.mutation(api.aiCost.recordSideWork, { usage: report({ input: 1_000, cachedInput: 0, output: 100 }) });
+    const row = await t.run(async (ctx) => (await ctx.db.query("aiUsageMonth").collect())[0]!);
+    // Each report is its own work, so both count, and neither is a run.
+    expect(row).toMatchObject({ accountId, runs: 0, costMicros: 2 * (1_000 + 400) });
+    expect(row.tokens.input).toBe(2_000);
+    await person.mutation(api.aiCost.recordSideWork, {
+      usage: { byModel: { a: { source: "spectra", model: "openai/gpt-5.5", input: 10, cachedInput: 0, output: 10, reasoning: 0, calls: 1, reportedCostMicros: 5_000, billedAsReported: true } } },
+    });
+    expect((await t.run(async (ctx) => (await ctx.db.query("aiUsageMonth").collect())[0]!)).costMicros).toBe(2_800 + 5_000);
+    // Nobody signed in: nothing is written.
+    await t.mutation(api.aiCost.recordSideWork, { usage: report({ input: 1, cachedInput: 0, output: 1 }) }).catch(() => null);
+    expect(await t.run(async (ctx) => (await ctx.db.query("aiUsageMonth").collect()).length)).toBe(1);
+  });
+
+  it("says when the month is used, for work that goes on without AI", async () => {
+    const { t } = await setup();
+    const person = t.withIdentity(identity);
+    expect(await person.mutation(api.aiCost.beginSideWork, {})).toBe(true);
+    await person.mutation(api.aiCost.recordSideWork, { usage: report({ input: 2_000_000, cachedInput: 0, output: 0 }) });
+    expect(await person.mutation(api.aiCost.beginSideWork, {})).toBe(false);
+  });
+
+  it("holds a script's flood of side work before any of it is paid for, and only for the hour", async () => {
+    const { t, accountId } = await setup();
+    const now = Date.parse("2026-12-03T10:05:00Z");
+    await t.run(async (ctx) => {
+      await admitSideWork(ctx, accountId, now);
+      const row = (await ctx.db.query("spectraRunAdmissions").collect())[0]!;
+      // It is not a run: the hour's runs are counted apart.
+      expect(row).toMatchObject({ count: 0, side: { count: 1 } });
+      await ctx.db.patch(row._id, { side: { ...row.side!, count: SIDE_WORK_PER_HOUR } });
+      await expect(admitSideWork(ctx, accountId, now)).rejects.toThrow("AI_SIDE_WORK_BUSY");
+      await admitSideWork(ctx, accountId, now + 3_600_000);
     });
   });
 

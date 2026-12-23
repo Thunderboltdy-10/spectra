@@ -125,7 +125,7 @@ import { itemForRegion, SLIDE_NOUNS, type WorkRegion } from "../anchors/locate";
 import { regionElement, useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
 import { targetAttrs } from "../collaboration/target-attributes";
 import { ArtifactWorkbar, WorkbarItemSelector } from "./artifact-workbar";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import {
   applyStudioHistory,
   commitStudioGesture,

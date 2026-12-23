@@ -9,6 +9,7 @@ export const SPECTRA_REQUEST_UNREACHABLE =
   "Spectra could not reach the server. Check your connection, then try again.";
 
 import { STAGED_BODY_HEADER } from "@/lib/staged-body-header";
+import { answerDirectly } from "./direct-reads";
 
 /** The hosted server takes request bodies up to about 4.5 MB; anything near that goes through storage. */
 const LARGE_BODY_BYTES = 3_500_000;
@@ -55,6 +56,8 @@ export async function requestSpectra(
   init?: RequestInit,
 ) {
   try {
+    const direct = await answerDirectly(input, init);
+    if (direct) return direct;
     return await globalThis.fetch(input, await withStagedBody(input, init));
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error;

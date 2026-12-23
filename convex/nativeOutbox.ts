@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation } from "./functions";
-import { derivedKey, postSigned } from "./executionScheduler";
+import { APP_UNAVAILABLE, derivedKey, hostRefusedDelay, postSigned } from "./executionScheduler";
 import { isSyncableNativeFormat, nativeFormatFamily } from "../shared/native-formats";
 import { retryAfterFailure } from "./manualSyncs";
 
@@ -447,6 +447,11 @@ export const finish = internalMutation({
     if (row.manual) await ctx.db.patch(row._id, { manual: undefined });
     if (!args.ok) {
       const error = args.error ?? "OUTBOX_SEND_FAILED";
+      // Spectra's own server was out: nothing is wrong with this file, so it waits and carries on by itself.
+      if (error.startsWith(APP_UNAVAILABLE)) {
+        await wait(ctx, row, now + hostRefusedDelay(row.changedAt, now), { lastError: error });
+        return { state: "retrying" as const };
+      }
       // A Sync now that failed is not one of the automatic tries: the count and backoff stay.
       const next = retryAfterFailure(RETRY_DELAYS_MS, row.attempts, row.manual === true);
       if (DROPPED_ERRORS.some((code) => error.includes(code))) {

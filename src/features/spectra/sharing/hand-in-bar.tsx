@@ -14,7 +14,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
-import { assignmentHref } from "./assignment-page";
+import { assignmentHref } from "./assignment-href";
 import { dueLine, errorWords, scoreWords } from "./sharing-words";
 
 /*

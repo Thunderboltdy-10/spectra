@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
 import { humanizePublicFailure } from "@/features/spectra/bridge/humanize";
 import { OnenotePackageError } from "@/features/spectra/lenses/onenote/package";

@@ -1,5 +1,6 @@
 "use client";
 
+import { onReturn } from "@/features/spectra/data/on-return";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
@@ -32,6 +33,8 @@ function readFeedbackSeen(): Record<string, number> {
     return {};
   }
 }
+
+const RETURN_READ_EVERY_MS = 20_000;
 
 const TONE: Record<ShellNotification["kind"], "needs" | "info"> = { share: "info", comment: "info", planner: "needs", timetable: "needs", message: "info", "source-delete": "info", sharing: "needs", feedback: "info" };
 
@@ -82,7 +85,10 @@ export function useShellNotifications() {
   // What the user already knew of; anything new after the first load reaches them through the island.
   const known = useRef<Set<string> | null>(null);
 
+  const readAt = useRef(0);
+
   const refresh = useCallback(async () => {
+    readAt.current = Date.now();
     setLoading(true);
     try {
       const center = await getSpectraNotificationCenter(false, 30);
@@ -118,14 +124,14 @@ export function useShellNotifications() {
     const refreshVisible = () => {
       if (document.visibilityState === "visible") void refresh();
     };
-    window.addEventListener("focus", refreshVisible);
+    const offReturn = onReturn(() => {
+      if (Date.now() - readAt.current > RETURN_READ_EVERY_MS) void refresh();
+    });
     const removeChanged = spectraBus.on("notifications.changed", refreshVisible);
-    document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener("focus", refreshVisible);
+      offReturn();
       removeChanged();
-      document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, [refresh]);
 

@@ -10,6 +10,7 @@ import { moveNode } from "./orgTreeShared";
 import { recordAnswer } from "./syncDecisions";
 import { policyForChoice, SOURCE_RETRY_MS } from "../shared/sync-protocol";
 import { report } from "./bridgeFolders";
+import { UNANSWERED_CLAIMS_LIMIT } from "./bridgeStructure";
 
 const modules = import.meta.glob("./**/*.ts");
 const credential = "bridge-folder-test-credential-000000001";
@@ -228,6 +229,24 @@ describe("a folder changed in the Library", () => {
     expect((await t.run((ctx) => ctx.db.get(op!._id)))).toMatchObject({ state: "pending", attempts: 0 });
     expect((await asUser.query(api.needsYou.list, { limit: 5 })).entries).toEqual([]);
     expect(accountId).toBeDefined();
+  });
+
+  it("stops handing out a change the computer never answers", async () => {
+    const t = setupTest();
+    const { asUser, rootId } = await seed(t);
+    await asUser.mutation(api.orgTree.createFolder, { name: "Breaks it", parentId: rootId });
+    let taken = 0;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      if ((await t.mutation(api.bridgeFolders.claim, { credential })).op) taken += 1;
+      await t.run(async (ctx) => {
+        for (const op of await ctx.db.query("bridgeFolderOps").collect()) if (op.state === "claimed") await ctx.db.patch(op._id, { claimedAt: 0 });
+      });
+    }
+    expect(taken).toBe(UNANSWERED_CLAIMS_LIMIT);
+    const needs = await asUser.query(api.needsYou.list, { limit: 5 });
+    expect(needs.entries).toMatchObject([{ kind: "failed_write", actions: [{ label: "Try again", settle: "retry" }, { label: "Open Connections" }] }]);
+    await asUser.mutation(api.sourceDeletes.settleHeld, { needsYouId: needs.entries[0]!.id, choice: "retry" });
+    expect((await t.mutation(api.bridgeFolders.claim, { credential })).op).toMatchObject({ path: "Breaks it" });
   });
 
   it("leaves the computer alone when moves stay in Spectra", async () => {

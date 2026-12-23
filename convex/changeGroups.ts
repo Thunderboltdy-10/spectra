@@ -29,7 +29,7 @@ import { CHANGE_GROUP_SNAPSHOT_KEEP_MS } from "./collaborationRetention";
 
 export const HUMAN_CHANGE_IDLE_MS = 45_000;
 /** Longest wait between recovery checks on idle history still awaiting its projection. */
-export const IDLE_RECOVERY_MAX_MS = 30 * 60_000;
+export const IDLE_RECOVERY_MAX_MS = 6 * 60 * 60_000;
 
 async function hasPendingProjection(ctx: MutationCtx, artifactId: Id<"spectraArtifacts">) {
   const room = await ctx.db.query("collaborationRooms").withIndex("by_artifact_partition", q => q.eq("artifactId", artifactId).eq("partitionKey", "root")).unique();
@@ -685,7 +685,7 @@ export const commitIdle = internalMutation({
       // A disconnected room can leave a durable head awaiting projection for
       // days. Back off these recovery checks; a catching-up checkpoint below
       // commits idle groups immediately when their projection arrives.
-      // The delay doubles from 5 seconds up to half an hour.
+      // The delay doubles from 5 seconds up to six hours: each check reads the group's snapshots.
       const retryMs = Math.min(IDLE_RECOVERY_MAX_MS, Math.max(5_000,
         Date.now() - group.lastActivityAt - HUMAN_CHANGE_IDLE_MS));
       await ctx.scheduler.runAfter(retryMs, internal.changeGroups.commitIdle, args);

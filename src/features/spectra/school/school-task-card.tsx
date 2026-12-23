@@ -1,21 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { usePathname } from "next/navigation";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { Icon } from "@/components/icons";
-import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { presentNode } from "../artifacts/presentation";
-import { spectraBus } from "../events";
 import { openWorkInSide } from "../components/side-open";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { SchoolHtml, SchoolTaskFacts } from "./school-task-details";
+import { TaskGhost } from "./school-task-host";
 import { daysFrom, sentenceOf, type SchoolTaskDetail } from "./school-model";
 import { inkStyle, useClassBook } from "./use-class-book";
 
@@ -278,85 +274,5 @@ function Burst() {
         <i key={index} style={{ ["--turn" as string]: `${index * 45}deg` }} />
       ))}
     </span>
-  );
-}
-
-function TaskGhost() {
-  return (
-    <div data-life-ghost className="school-task-ghost" role="status" aria-label="Opening the task">
-      <Skeleton bar className="h-3 w-24" />
-      <Skeleton bar className="h-8 w-4/5" />
-      <Skeleton bar className="h-4 w-1/2" />
-      <Skeleton bar className="mt-3 h-20 w-full" />
-    </div>
-  );
-}
-
-/**
- * The card a task opens in, beside the page. One at a time: opening another
- * task swaps it in place. Escape or the close button puts it away; going to
- * another page does too.
- */
-export function SchoolTaskCardHost() {
-  const [recordId, setRecordId] = useState<string | null>(null);
-  const pathname = usePathname();
-  const reduce = useReducedMotion();
-  const cardRef = useRef<HTMLDivElement>(null);
-  const shownOn = useRef(pathname);
-
-  useEffect(() => spectraBus.handle("task.open", ({ recordId: next }) => {
-    shownOn.current = window.location.pathname;
-    setRecordId(next);
-  }), []);
-  useEffect(() => {
-    if (pathname !== shownOn.current) setRecordId(null);
-  }, [pathname]);
-  useEffect(() => {
-    if (!recordId) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[role=dialog][data-state=open]:not(.school-task-card)")) setRecordId(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [recordId]);
-  useEffect(() => {
-    if (recordId) cardRef.current?.focus({ preventScroll: true });
-  }, [recordId]);
-
-  const motionProps = useMemo(
-    () =>
-      reduce
-        ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
-        : {
-            initial: { opacity: 0, x: 28, scale: 0.98 },
-            animate: { opacity: 1, x: 0, scale: 1, transition: { type: "spring" as const, stiffness: 420, damping: 34 } },
-            exit: { opacity: 0, x: 20, transition: { duration: 0.14 } },
-          },
-    [reduce],
-  );
-
-  if (typeof document === "undefined") return null;
-  return createPortal(
-    <AnimatePresence mode="wait">
-      {recordId ? (
-        <motion.div
-          key={recordId}
-          ref={cardRef}
-          tabIndex={-1}
-          role="dialog"
-          aria-label="Task"
-          className="school-task-card"
-          {...motionProps}
-        >
-          <button type="button" className="school-task-close" aria-label="Close" onClick={() => setRecordId(null)}>
-            <Icon name="close" size={16} />
-          </button>
-          <div className="school-task-scroll">
-            <SchoolTaskBody recordId={recordId} />
-          </div>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>,
-    document.body,
   );
 }

@@ -56,9 +56,13 @@ export function collaborationRetryDelayMs(
   return Math.min(maxMs, start * 2 ** Math.min(Math.max(attempt, 0), 6));
 }
 
+// How often a deployed gateway asks about every open room.
+export const COLLABORATION_SWEEP_MS = 5 * 60_000;
 // Revocation is checked every sweep, so this only says how long a brief Convex
 // hiccup can last before people get thrown out of a room they still belong in.
-export const COLLABORATION_AUTHORIZE_CACHE_MS = 5 * 60_000;
+// Longer than a sweep: as long as one, any answer slower than the last one
+// ended the lease it was about to renew, and closed the room.
+export const COLLABORATION_AUTHORIZE_CACHE_MS = COLLABORATION_SWEEP_MS + 60_000;
 export const COLLABORATION_AUTHORIZE_TIMEOUT_MS = 5_000;
 
 /** A last-success lease bounds quiet subscribers as well as incoming writers. */
@@ -117,10 +121,13 @@ export function createCollaborationAuthorizationGuard({
     const context = connection.context;
     const remaining = context.authorizationCheckedAt + maxAgeMs - now();
     if (!fresh(context) || stateFor(context).closed) { close(context); return; }
+    // A sweep renews it in time. If none did, it asks for itself near the end,
+    // then again every little while until the deadline, which stays hard.
+    const renewal = remaining - maxAgeMs / 10;
     const timer = setTimeout(() => {
-      if (!fresh(context)) close(context);
-      else arm(connection);
-    }, remaining);
+      arm(connection);
+      if (fresh(context) && !stateFor(context).closed) void refresh(context).catch(() => undefined);
+    }, renewal > 0 ? renewal : Math.min(remaining, maxAgeMs / 20));
     timer.unref?.();
     watched.set(connection, timer);
   }

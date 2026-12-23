@@ -58,6 +58,8 @@ import { assertStorageRoom } from "./limitsShared";
 import { addUploadBytes, uploadsHeld } from "./costCanary";
 import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
+import { claimFolderOp } from "./bridgeFolders";
+import { claimStructureRequest, UNANSWERED_CLAIMS_LIMIT } from "./bridgeStructure";
 import { platformStopped } from "./platformControls";
 import { assertBridgeMaySend, bridgeHold, touchDevice } from "./bridgeGate";
 import { deleteReplica, patchReplica, readProjectionBase } from "./replicaProjectionBase";
@@ -126,19 +128,21 @@ export const workSignal = query({
     const hold = await bridgeHold(ctx, device);
     // Held: nothing wakes it. A Bridge that knows `hold` stops sending too and
     // keeps its changes; an older one finds nothing to claim.
-    if (hold) return { busy: false, write: null, fs: null, transition: null, export: null, retryAt: null, move: null, awaiting: null, hold };
-    const [write, dueWrite, fs, transition, exportRequest, works, folderOp] = await Promise.all([
+    if (hold) return { busy: false, write: null, fs: null, transition: null, export: null, retryAt: null, askedAt: device.syncNowAt ?? null, move: null, awaiting: null, hold };
+    const [write, dueWrite, fs, dueFs, transition, exportRequest, works, folderOp] = await Promise.all([
       // The newest, so one more save behind a file Office holds still wakes it.
       ctx.db.query("bridgeWriteRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).order("desc").first(),
       ctx.db.query("bridgeWriteRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
       ctx.db.query("bridgeFsRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).order("desc").first(),
+      ctx.db.query("bridgeFsRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
       ctx.db.query("storageStrategyTransitions").withIndex("by_account_state", (q) => q.eq("accountId", device.accountId).eq("state", "pending")).first(),
       ctx.db.query("workReplicas").withIndex("by_device_export", (q) => q.eq("deviceId", device._id).gt("exportRequestedAt", 0)).first(),
       moveSignal(ctx, device.accountId),
       // Folder changes from the Library (bridgeFolders.ts), the next one due first.
       ctx.db.query("bridgeFolderOps").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
     ]);
-    const retryAt = [dueWrite?.retryAt, folderOp && folderOp.retryAt > Date.now() ? folderOp.retryAt : undefined]
+    const now = Date.now();
+    const retryAt = [dueWrite?.retryAt, ...[dueFs?.retryAt, folderOp?.retryAt].map((at) => (at ?? 0) > now ? at : undefined)]
       .filter((at): at is number => typeof at === "number")
       .sort((a, b) => a - b)[0];
     return {
@@ -151,6 +155,8 @@ export const workSignal = query({
       export: exportRequest?._id ?? null,
       // When the first waiting save may be tried again, so it is tried then.
       retryAt: retryAt ?? null,
+      // "Sync now" was pressed: files a Bridge holds back for a while are tried at once.
+      askedAt: device.syncNowAt ?? null,
       // Works to take in or send up: works the Bridge moves with no page open.
       ...works,
       hold: null,
@@ -1844,6 +1850,25 @@ export const resolveDiscovery = mutation({
   },
 });
 
+/**
+ * First copies a computer may start in a day. Real folders stay far below it
+ * (a person's whole storage is a few gigabytes): only a Bridge that asks to
+ * upload the same files over and over, never finishing one, gets here.
+ */
+export const NEW_FILE_BYTES_PER_DAY = 200 * 1024 * 1024 * 1024;
+
+async function countNewFileBytes(ctx: MutationCtx, device: Doc<"bridgeDevices">, bytes: number, now: number) {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const row = await ctx.db.query("bridgeDailyCalls")
+    .withIndex("by_device_day", (q) => q.eq("deviceId", device._id).eq("day", day))
+    .unique();
+  const sent = (row?.newFileBytes ?? 0) + bytes;
+  if (sent > NEW_FILE_BYTES_PER_DAY)
+    throw new Error("UPLOAD_BUDGET: This computer keeps sending the same files without finishing. It carries on tomorrow.");
+  if (row) await ctx.db.patch(row._id, { newFileBytes: sent });
+  else await ctx.db.insert("bridgeDailyCalls", { deviceId: device._id, accountId: device.accountId, day, calls: 0, newFileBytes: sent });
+}
+
 export const beginPayloadUpload = mutation({
   args: {
     credential: v.string(),
@@ -1880,11 +1905,16 @@ export const beginPayloadUpload = mutation({
     }
     // Bytes from a computer count toward the person's storage and stop at its limit, as uploads do.
     await assertStorageRoom(ctx, device.accountId, input.bytes, actor.schoolId);
-    // Each computer sends up to 2 GB a day by itself; the rest waits for tomorrow, or for Sync now.
     const now = Date.now();
-    if (await uploadsHeld(ctx, device._id, now))
-      throw new Error("UPLOAD_BUDGET: This computer sent 2 GB today. The rest goes tomorrow, or now with Sync now in Spectra.");
-    await addUploadBytes(ctx, device, input.bytes, now);
+    if (!replica.payloadRef) {
+      // A file's first copy is the person adding it: a big first import goes through in one go.
+      await countNewFileBytes(ctx, device, input.bytes, now);
+    } else {
+      // Newer versions of files Spectra has: up to 2 GB a day by itself; the rest waits for tomorrow, or for Sync now.
+      if (await uploadsHeld(ctx, device._id, now))
+        throw new Error("UPLOAD_BUDGET: This computer sent 2 GB today. The rest goes tomorrow, or now with Sync now in Spectra.");
+      await addUploadBytes(ctx, device, input.bytes, now);
+    }
     // Bytes go straight to R2 for a Bridge that reads receipts; an older one
     // keeps Convex storage, and the one-off mover takes those across later.
     const address = args.blobs ? await blobUploadAddress("p", device.accountId) : null;
@@ -2289,224 +2319,288 @@ const payloadUploadCursorSchema = z.object({
   }).optional(),
 });
 
+/** The next file whose bytes Spectra asked this computer for. Its hold is the caller's to check. */
+async function claimPayloadUpload(ctx: MutationCtx, device: Doc<"bridgeDevices">, actor: BridgeActor) {
+  let cursor: z.infer<typeof payloadUploadCursorSchema> = {
+    accountId: String(actor.accountId), transitionCursor: null, transitionIds: [],
+  };
+  try {
+    const parsed = payloadUploadCursorSchema.safeParse(JSON.parse(device.payloadUploadCursor ?? "null"));
+    if (parsed.success && parsed.data.accountId === String(actor.accountId)) cursor = parsed.data;
+  } catch { /* Older devices and invalid saved cursors start a fresh pass. */ }
+  const saveCursor = async () => {
+    const hasMore = Boolean(cursor.source || cursor.transitionIds.length || cursor.transitionCursor);
+    const next = hasMore ? JSON.stringify(cursor) : undefined;
+    if (device.payloadUploadCursor !== next)
+      await ctx.db.patch(device._id, { payloadUploadCursor: next });
+    return hasMore;
+  };
+  let paginated = false;
+  if (!cursor.source && !cursor.transitionIds.length) {
+    try {
+      const page = await ctx.db.query("storageStrategyTransitions")
+        .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "pending"))
+        .paginate({ cursor: cursor.transitionCursor, numItems: 20 });
+      cursor.transitionIds = page.page.map((transition) => String(transition._id));
+      cursor.transitionCursor = page.isDone ? null : page.continueCursor;
+      paginated = true;
+    } catch (error) {
+      if (!cursor.transitionCursor || !/cursor/i.test(String(error))) throw error;
+      await ctx.db.patch(device._id, { payloadUploadCursor: undefined });
+      return { request: null, hasMore: true };
+    }
+  }
+  const transitionKey = cursor.source?.transitionId ?? cursor.transitionIds.shift();
+  const transitionId = transitionKey ? ctx.db.normalizeId("storageStrategyTransitions", transitionKey) : null;
+  const transition = transitionId ? await ctx.db.get(transitionId) : null;
+  if (!transition || transition.accountId !== actor.accountId || transition.state !== "pending" ||
+      (transition.toPreset !== "spectra" && transition.toPreset !== "both") ||
+      (transition.expiresAt !== undefined && transition.expiresAt <= Date.now()) ||
+      !(await hasArtifactModify(ctx, actor, transition.workId))) {
+    cursor.source = undefined;
+    return { request: null, hasMore: await saveCursor() };
+  }
+  const source = cursor.source ?? { transitionId: String(transition._id), offset: 0, replicaCursor: null };
+  const snapshotIds: unknown = (transition.before as { localReplicaIds?: unknown } | null)?.localReplicaIds;
+  let replicas: Array<Doc<"workReplicas"> | null>;
+  if (Array.isArray(snapshotIds) && snapshotIds.every((id) => typeof id === "string")) {
+    replicas = await Promise.all(snapshotIds.slice(source.offset, source.offset + 20).map((id) => {
+      const replicaId = ctx.db.normalizeId("workReplicas", id);
+      return replicaId ? ctx.db.get(replicaId) : null;
+    }));
+    cursor.source = source.offset + 20 < snapshotIds.length ? { ...source, offset: source.offset + 20 } : undefined;
+  } else {
+    // Legacy transitions have no source snapshot. Continue them by a real
+    // replica cursor, never a repeatedly truncated prefix. Only one database
+    // pagination is used per call; older cursorless clients resume via device.
+    if (paginated) {
+      cursor.source = source;
+      return { request: null, hasMore: await saveCursor() };
+    }
+    try {
+      const page = await ctx.db.query("workReplicas")
+        .withIndex("by_work_kind", (q) => q.eq("workId", transition.workId).eq("kind", "local"))
+        .paginate({ cursor: source.replicaCursor, numItems: 20 });
+      replicas = page.page;
+      cursor.source = page.isDone ? undefined : { ...source, replicaCursor: page.continueCursor };
+    } catch (error) {
+      if (!source.replicaCursor || !/cursor/i.test(String(error))) throw error;
+      cursor.source = { ...source, replicaCursor: null };
+      return { request: null, hasMore: await saveCursor() };
+    }
+  }
+  const cloud = await ctx.db.query("workReplicas")
+    .withIndex("by_work_kind", (q) => q.eq("workId", transition.workId).eq("kind", "cloud"))
+    .unique();
+  const payloadId = cloud?.payloadRef ? ctx.db.normalizeId("payloadObjects", cloud.payloadRef) : null;
+  const payload = payloadId ? await ctx.db.get(payloadId) : null;
+  const stored = payload?.state === "active" ? await storedPayloadFacts(ctx, payload) : null;
+  for (const replica of replicas) {
+    if (!replica || replica.accountId !== actor.accountId || replica.workId !== transition.workId ||
+        replica.deviceId !== device._id || replica.kind !== "local" ||
+        !["current", "ahead", "pending"].includes(replica.state) ||
+        !replica.mountId || !replica.relativePath || !replica.localResourceId) continue;
+    if (payload?.state === "active" && payload.hash === replica.contentHash &&
+        stored?.size === payload.bytes && stored.sha256 === payload.hash) continue;
+    const mount = await ctx.db.get(replica.mountId);
+    if (!mount || mount.accountId !== actor.accountId || mount.deviceId !== device._id || mount.state !== "active") continue;
+    await touchDevice(ctx, device);
+    return {
+      hasMore: await saveCursor(),
+      request: {
+        replicaId: replica._id,
+        grantId: mount.grantId,
+        localResourceId: replica.localResourceId,
+        relativePath: replica.relativePath,
+        nativeFormat: replica.nativeFormat,
+      },
+    };
+  }
+  return { request: null, hasMore: await saveCursor() };
+}
+
 export const claimPendingPayloadUpload = mutation({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     if (await bridgeHold(ctx, device)) return { request: null, hasMore: false };
-    let cursor: z.infer<typeof payloadUploadCursorSchema> = {
-      accountId: String(actor.accountId), transitionCursor: null, transitionIds: [],
-    };
-    try {
-      const parsed = payloadUploadCursorSchema.safeParse(JSON.parse(device.payloadUploadCursor ?? "null"));
-      if (parsed.success && parsed.data.accountId === String(actor.accountId)) cursor = parsed.data;
-    } catch { /* Older devices and invalid saved cursors start a fresh pass. */ }
-    const saveCursor = async () => {
-      const hasMore = Boolean(cursor.source || cursor.transitionIds.length || cursor.transitionCursor);
-      const next = hasMore ? JSON.stringify(cursor) : undefined;
-      if (device.payloadUploadCursor !== next)
-        await ctx.db.patch(device._id, { payloadUploadCursor: next });
-      return hasMore;
-    };
-    let paginated = false;
-    if (!cursor.source && !cursor.transitionIds.length) {
-      try {
-        const page = await ctx.db.query("storageStrategyTransitions")
-          .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "pending"))
-          .paginate({ cursor: cursor.transitionCursor, numItems: 20 });
-        cursor.transitionIds = page.page.map((transition) => String(transition._id));
-        cursor.transitionCursor = page.isDone ? null : page.continueCursor;
-        paginated = true;
-      } catch (error) {
-        if (!cursor.transitionCursor || !/cursor/i.test(String(error))) throw error;
-        await ctx.db.patch(device._id, { payloadUploadCursor: undefined });
-        return { request: null, hasMore: true };
-      }
-    }
-    const transitionKey = cursor.source?.transitionId ?? cursor.transitionIds.shift();
-    const transitionId = transitionKey ? ctx.db.normalizeId("storageStrategyTransitions", transitionKey) : null;
-    const transition = transitionId ? await ctx.db.get(transitionId) : null;
-    if (!transition || transition.accountId !== actor.accountId || transition.state !== "pending" ||
-        (transition.toPreset !== "spectra" && transition.toPreset !== "both") ||
-        (transition.expiresAt !== undefined && transition.expiresAt <= Date.now()) ||
-        !(await hasArtifactModify(ctx, actor, transition.workId))) {
-      cursor.source = undefined;
-      return { request: null, hasMore: await saveCursor() };
-    }
-    const source = cursor.source ?? { transitionId: String(transition._id), offset: 0, replicaCursor: null };
-    const snapshotIds: unknown = (transition.before as { localReplicaIds?: unknown } | null)?.localReplicaIds;
-    let replicas: Array<Doc<"workReplicas"> | null>;
-    if (Array.isArray(snapshotIds) && snapshotIds.every((id) => typeof id === "string")) {
-      replicas = await Promise.all(snapshotIds.slice(source.offset, source.offset + 20).map((id) => {
-        const replicaId = ctx.db.normalizeId("workReplicas", id);
-        return replicaId ? ctx.db.get(replicaId) : null;
-      }));
-      cursor.source = source.offset + 20 < snapshotIds.length ? { ...source, offset: source.offset + 20 } : undefined;
-    } else {
-      // Legacy transitions have no source snapshot. Continue them by a real
-      // replica cursor, never a repeatedly truncated prefix. Only one database
-      // pagination is used per call; older cursorless clients resume via device.
-      if (paginated) {
-        cursor.source = source;
-        return { request: null, hasMore: await saveCursor() };
-      }
-      try {
-        const page = await ctx.db.query("workReplicas")
-          .withIndex("by_work_kind", (q) => q.eq("workId", transition.workId).eq("kind", "local"))
-          .paginate({ cursor: source.replicaCursor, numItems: 20 });
-        replicas = page.page;
-        cursor.source = page.isDone ? undefined : { ...source, replicaCursor: page.continueCursor };
-      } catch (error) {
-        if (!source.replicaCursor || !/cursor/i.test(String(error))) throw error;
-        cursor.source = { ...source, replicaCursor: null };
-        return { request: null, hasMore: await saveCursor() };
-      }
-    }
-    const cloud = await ctx.db.query("workReplicas")
-      .withIndex("by_work_kind", (q) => q.eq("workId", transition.workId).eq("kind", "cloud"))
-      .unique();
-    const payloadId = cloud?.payloadRef ? ctx.db.normalizeId("payloadObjects", cloud.payloadRef) : null;
-    const payload = payloadId ? await ctx.db.get(payloadId) : null;
-    const stored = payload?.state === "active" ? await storedPayloadFacts(ctx, payload) : null;
-    for (const replica of replicas) {
-      if (!replica || replica.accountId !== actor.accountId || replica.workId !== transition.workId ||
-          replica.deviceId !== device._id || replica.kind !== "local" ||
-          !["current", "ahead", "pending"].includes(replica.state) ||
-          !replica.mountId || !replica.relativePath || !replica.localResourceId) continue;
-      if (payload?.state === "active" && payload.hash === replica.contentHash &&
-          stored?.size === payload.bytes && stored.sha256 === payload.hash) continue;
-      const mount = await ctx.db.get(replica.mountId);
-      if (!mount || mount.accountId !== actor.accountId || mount.deviceId !== device._id || mount.state !== "active") continue;
-      await touchDevice(ctx, device);
-      return {
-        hasMore: await saveCursor(),
-        request: {
-          replicaId: replica._id,
-          grantId: mount.grantId,
-          localResourceId: replica.localResourceId,
-          relativePath: replica.relativePath,
-          nativeFormat: replica.nativeFormat,
-        },
-      };
-    }
-    return { request: null, hasMore: await saveCursor() };
+    return claimPayloadUpload(ctx, device, actor);
   },
 });
+
+/** A save that stops: it goes to Needs you with why, and "Try again" starts it afresh. The edit stays in Spectra. */
+async function stopWrite(ctx: MutationCtx, request: Doc<"bridgeWriteRequests">, why: string, now: number) {
+  await ctx.db.patch(request._id, {
+    state: "failed",
+    errorCode: WRITER_STOPPED,
+    errorMessage: why.slice(0, 300),
+    claimedAt: undefined,
+    retryAt: undefined,
+    updatedAt: now,
+  });
+  const operation = await syncOperationForBridgeWrite(ctx, request);
+  if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: WRITER_STOPPED, updatedAt: now });
+}
+
+/** The next save for this computer, or null. Its hold is the caller's to check. */
+async function claimNextWrite(ctx: MutationCtx, device: Doc<"bridgeDevices">, actor: BridgeActor) {
+  const now = Date.now();
+  const readyPending = await ctx.db.query("bridgeWriteRequests")
+    .withIndex("by_device_state_retry", (q) =>
+      q.eq("deviceId", device._id).eq("state", "pending").gt("retryAt", undefined).lte("retryAt", now),
+    )
+    .take(20);
+  const legacyPending = await ctx.db.query("bridgeWriteRequests")
+    .withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").eq("retryAt", undefined))
+    .take(20);
+  const pending = [...readyPending, ...legacyPending]
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .slice(0, 20);
+  const abandonedClaims = await ctx.db.query("bridgeWriteRequests")
+    .withIndex("by_device_state_claimed", (q) => q.eq("deviceId", device._id).eq("state", "claimed").lt("claimedAt", now - BRIDGE_CLAIM_REDRIVE_MS))
+    .take(20);
+  for (const request of [...pending, ...abandonedClaims]) {
+    const work = await artifactLifecycle(ctx, request.workId);
+    if (!work || work.status === "deleted") {
+      await failWriteForMissingWork(ctx, request, now);
+      continue;
+    }
+    if (!(await hasArtifactModify(ctx, actor, request.workId))) {
+      await failBridgeWriteForRevokedAccess(ctx, request, now);
+      continue;
+    }
+    if ((request.expiresAt ?? request.createdAt + BRIDGE_WRITE_EXPIRES_MS) <= now) {
+      await ctx.db.patch(request._id, { state: "failed", errorCode: "write-expired", errorMessage: "The save did not finish. Try again.", claimedAt: undefined, retryAt: undefined, updatedAt: now });
+      const expiredOperation = await syncOperationForBridgeWrite(ctx, request);
+      if (expiredOperation) await ctx.db.patch(expiredOperation._id, { state: "failed", errorCode: "write-expired", updatedAt: now });
+      const expiredReplica = await ctx.db.get(request.replicaId);
+      if (expiredReplica) await ctx.db.patch(expiredReplica._id, { state: "error", errorCode: "write-expired", errorAt: now, retryAt: undefined, updatedAt: now });
+      await failStorageTransitionForRequest(ctx, request, "write-expired", now);
+      await enqueueNativeOutbox(ctx, request.workId, "materialize");
+      continue;
+    }
+    // Taken again and again and never answered (a file that stops the computer's Spectra each time):
+    // it stops and goes to Needs you, instead of being downloaded again every few minutes.
+    if ((request.unansweredClaims ?? 0) >= UNANSWERED_CLAIMS_LIMIT) {
+      await stopWrite(ctx, request, "The computer never finished this save.", now);
+      continue;
+    }
+    const payloadId = ctx.db.normalizeId("payloadObjects", request.payloadRef);
+    const [payload, mount, replica] = await Promise.all([
+      payloadId ? ctx.db.get(payloadId) : null,
+      ctx.db.get(request.mountId),
+      ctx.db.get(request.replicaId),
+    ]);
+    const targetActive = activeReplicaWriteTarget(replica, mount, device);
+    const requestMatchesTarget = Boolean(
+      replica &&
+        replica._id === request.replicaId &&
+        replica.deviceId === request.deviceId &&
+        replica.mountId === request.mountId,
+    );
+    if (!payload || payload.state !== "active" || !mount || !replica || !targetActive || !requestMatchesTarget) {
+      const errorCode = !payload || payload.state !== "active" ? "payload-unavailable" : "target-unavailable";
+      await ctx.db.patch(request._id, {
+        state: "failed",
+        errorCode,
+        errorMessage: errorCode === "payload-unavailable" ? "The retained payload is unavailable." : "The target Bridge folder or device is unavailable.",
+        updatedAt: now,
+      });
+      const operation = await syncOperationForBridgeWrite(ctx, request);
+      if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode, updatedAt: now });
+      if (replica) await ctx.db.patch(replica._id, errorCode === "target-unavailable"
+        ? { state: "unavailable", unavailableReason: "write-target-unavailable", updatedAt: now }
+        : { state: "error", errorCode, errorAt: now, updatedAt: now });
+      await failStorageTransitionForRequest(ctx, request, errorCode, now);
+      continue;
+    }
+    const payloadUrl = await payloadReadUrl(ctx, payload);
+    if (!payloadUrl) {
+      await ctx.db.patch(request._id, { state: "failed", errorCode: "payload-unavailable", errorMessage: "The retained payload has no download URL.", updatedAt: now });
+      const operation = await syncOperationForBridgeWrite(ctx, request);
+      if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: "payload-unavailable", updatedAt: now });
+      await ctx.db.patch(replica._id, { state: "error", errorCode: "payload-unavailable", errorAt: now, updatedAt: now });
+      await failStorageTransitionForRequest(ctx, request, "payload-unavailable", now);
+      continue;
+    }
+    const claimGeneration = (request.claimGeneration ?? 0) + 1;
+    const claimToken = crypto.randomUUID();
+    await ctx.db.patch(request._id, {
+      state: "claimed",
+      claimedAt: now,
+      claimGeneration,
+      claimToken,
+      officeUnlockedAt: undefined,
+      retryAt: undefined,
+      attemptCount: (request.attemptCount ?? 0) + 1,
+      unansweredClaims: (request.unansweredClaims ?? 0) + 1,
+      errorCode: undefined,
+      errorMessage: undefined,
+      updatedAt: now,
+    });
+    if (replica.retryAt !== undefined)
+      await ctx.db.patch(replica._id, { retryAt: undefined, updatedAt: now });
+    const operation = await syncOperationForBridgeWrite(ctx, request);
+    return {
+      requestId: request._id,
+      operationId: operation?._id,
+      replicaId: request.replicaId,
+      grantId: mount.grantId,
+      localResourceId: request.localResourceId,
+      relativePath: request.relativePath,
+      baseRevision: request.baseRevision,
+      targetRevision: request.targetRevision,
+      contentHash: request.contentHash,
+      idempotencyKey: request.idempotencyKey,
+      claimGeneration,
+      claimToken,
+      nativeReceipt: request.nativeReceipt,
+      ...(request.writeMode ? { writeMode: request.writeMode } : {}),
+      payloadUrl,
+    };
+  }
+  return null;
+}
 
 export const claimWrite = mutation({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     if (await bridgeHold(ctx, device)) return { request: null };
-    const now = Date.now();
-    const readyPending = await ctx.db.query("bridgeWriteRequests")
-      .withIndex("by_device_state_retry", (q) =>
-        q.eq("deviceId", device._id).eq("state", "pending").gt("retryAt", undefined).lte("retryAt", now),
-      )
-      .take(20);
-    const legacyPending = await ctx.db.query("bridgeWriteRequests")
-      .withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").eq("retryAt", undefined))
-      .take(20);
-    const pending = [...readyPending, ...legacyPending]
-      .sort((a, b) => a.createdAt - b.createdAt)
-      .slice(0, 20);
-    const abandonedClaims = await ctx.db.query("bridgeWriteRequests")
-      .withIndex("by_device_state_claimed", (q) => q.eq("deviceId", device._id).eq("state", "claimed").lt("claimedAt", now - BRIDGE_CLAIM_REDRIVE_MS))
-      .take(20);
-    for (const request of [...pending, ...abandonedClaims]) {
-      const work = await artifactLifecycle(ctx, request.workId);
-      if (!work || work.status === "deleted") {
-        await failWriteForMissingWork(ctx, request, now);
-        continue;
-      }
-      if (!(await hasArtifactModify(ctx, actor, request.workId))) {
-        await failBridgeWriteForRevokedAccess(ctx, request, now);
-        continue;
-      }
-      if ((request.expiresAt ?? request.createdAt + BRIDGE_WRITE_EXPIRES_MS) <= now) {
-        await ctx.db.patch(request._id, { state: "failed", errorCode: "write-expired", errorMessage: "The save did not finish. Try again.", claimedAt: undefined, retryAt: undefined, updatedAt: now });
-        const expiredOperation = await syncOperationForBridgeWrite(ctx, request);
-        if (expiredOperation) await ctx.db.patch(expiredOperation._id, { state: "failed", errorCode: "write-expired", updatedAt: now });
-        const expiredReplica = await ctx.db.get(request.replicaId);
-        if (expiredReplica) await ctx.db.patch(expiredReplica._id, { state: "error", errorCode: "write-expired", errorAt: now, retryAt: undefined, updatedAt: now });
-        await failStorageTransitionForRequest(ctx, request, "write-expired", now);
-        await enqueueNativeOutbox(ctx, request.workId, "materialize");
-        continue;
-      }
-      const payloadId = ctx.db.normalizeId("payloadObjects", request.payloadRef);
-      const [payload, mount, replica] = await Promise.all([
-        payloadId ? ctx.db.get(payloadId) : null,
-        ctx.db.get(request.mountId),
-        ctx.db.get(request.replicaId),
-      ]);
-      const targetActive = activeReplicaWriteTarget(replica, mount, device);
-      const requestMatchesTarget = Boolean(
-        replica &&
-          replica._id === request.replicaId &&
-          replica.deviceId === request.deviceId &&
-          replica.mountId === request.mountId,
-      );
-      if (!payload || payload.state !== "active" || !mount || !replica || !targetActive || !requestMatchesTarget) {
-        const errorCode = !payload || payload.state !== "active" ? "payload-unavailable" : "target-unavailable";
-        await ctx.db.patch(request._id, {
-          state: "failed",
-          errorCode,
-          errorMessage: errorCode === "payload-unavailable" ? "The retained payload is unavailable." : "The target Bridge folder or device is unavailable.",
-          updatedAt: now,
-        });
-        const operation = await syncOperationForBridgeWrite(ctx, request);
-        if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode, updatedAt: now });
-        if (replica) await ctx.db.patch(replica._id, errorCode === "target-unavailable"
-          ? { state: "unavailable", unavailableReason: "write-target-unavailable", updatedAt: now }
-          : { state: "error", errorCode, errorAt: now, updatedAt: now });
-        await failStorageTransitionForRequest(ctx, request, errorCode, now);
-        continue;
-      }
-      const payloadUrl = await payloadReadUrl(ctx, payload);
-      if (!payloadUrl) {
-        await ctx.db.patch(request._id, { state: "failed", errorCode: "payload-unavailable", errorMessage: "The retained payload has no download URL.", updatedAt: now });
-        const operation = await syncOperationForBridgeWrite(ctx, request);
-        if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: "payload-unavailable", updatedAt: now });
-        await ctx.db.patch(replica._id, { state: "error", errorCode: "payload-unavailable", errorAt: now, updatedAt: now });
-        await failStorageTransitionForRequest(ctx, request, "payload-unavailable", now);
-        continue;
-      }
-      const claimGeneration = (request.claimGeneration ?? 0) + 1;
-      const claimToken = crypto.randomUUID();
-      await ctx.db.patch(request._id, {
-        state: "claimed",
-        claimedAt: now,
-        claimGeneration,
-        claimToken,
-        officeUnlockedAt: undefined,
-        retryAt: undefined,
-        attemptCount: (request.attemptCount ?? 0) + 1,
-        errorCode: undefined,
-        errorMessage: undefined,
-        updatedAt: now,
-      });
-      if (replica.retryAt !== undefined)
-        await ctx.db.patch(replica._id, { retryAt: undefined, updatedAt: now });
-      const operation = await syncOperationForBridgeWrite(ctx, request);
-      return { request: {
-        requestId: request._id,
-        operationId: operation?._id,
-        replicaId: request.replicaId,
-        grantId: mount.grantId,
-        localResourceId: request.localResourceId,
-        relativePath: request.relativePath,
-        baseRevision: request.baseRevision,
-        targetRevision: request.targetRevision,
-        contentHash: request.contentHash,
-        idempotencyKey: request.idempotencyKey,
-        claimGeneration,
-        claimToken,
-        nativeReceipt: request.nativeReceipt,
-        ...(request.writeMode ? { writeMode: request.writeMode } : {}),
-        payloadUrl,
-      } };
+    return { request: await claimNextWrite(ctx, device, actor) };
+  },
+});
+
+/**
+ * One question instead of four: the next thing this computer has to do, of the
+ * kinds it asks for, in the order it does them. One at a time, so each lease
+ * starts when its work does; `kind` null means nothing waits. Bridges from
+ * before this keep asking bridgeStructure.claim, bridgeFolders.claim,
+ * claimPendingPayloadUpload and claimWrite.
+ */
+export const claimWork = mutation({
+  args: { credential: v.string(), want: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const { device, actor } = await requireDevice(ctx, args.credential);
+    if (await bridgeHold(ctx, device)) return { kind: null };
+    const want = new Set(args.want.slice(0, 20));
+    if (want.has("structure")) {
+      const request = await claimStructureRequest(ctx, device, actor);
+      if (request) return { kind: "structure" as const, request };
     }
-    return { request: null };
+    if (want.has("folder")) {
+      const request = await claimFolderOp(ctx, device);
+      if (request) return { kind: "folder" as const, request };
+    }
+    if (want.has("payload")) {
+      const { request, hasMore } = await claimPayloadUpload(ctx, device, actor);
+      if (request || hasMore) return { kind: "payload" as const, request, hasMore };
+    }
+    if (want.has("write")) {
+      const request = await claimNextWrite(ctx, device, actor);
+      if (request) return { kind: "write" as const, request };
+    }
+    return { kind: null };
   },
 });
 
@@ -2631,16 +2725,10 @@ export const completeWrite = mutation({
         request.officeUnlockedAt > request.claimedAt;
       // Failing for a reason other than Office holding the file: after three
       // tries the write stops and goes to Needs you. The edit stays in Spectra.
-      if (errorCode !== "office-locked" && !officeUnlockedDuringClaim && writerStops(request.attemptCount ?? 1)) {
-        await ctx.db.patch(request._id, {
-          state: "failed",
-          errorCode: WRITER_STOPPED,
-          errorMessage: (args.errorMessage ?? errorCode).slice(0, 300),
-          claimedAt: undefined,
-          retryAt: undefined,
-          updatedAt: now,
-        });
-        if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: WRITER_STOPPED, updatedAt: now });
+      // Tries made while Office held it don't count: a file open all day is no failure.
+      const failedTries = (request.failedTries ?? 0) + (errorCode !== "office-locked" && !officeUnlockedDuringClaim ? 1 : 0);
+      if (failedTries > (request.failedTries ?? 0) && writerStops(failedTries)) {
+        await stopWrite(ctx, request, args.errorMessage ?? errorCode, now);
         return completion("failed", { errorCode: WRITER_STOPPED });
       }
       // Office still holds the file: tries back off and stay bounded, and the
@@ -2654,6 +2742,8 @@ export const completeWrite = mutation({
       await ctx.db.patch(request._id, {
         state: "pending",
         lockedTries: lockedTries || undefined,
+        failedTries: failedTries || undefined,
+        unansweredClaims: undefined,
         officeUnlockedAt: undefined,
         nativeReceipt: validatedReceipt
           ? { ...validatedReceipt, state: "pending" }
@@ -3019,9 +3109,19 @@ export const setMountAvailability = mutation({
     const grantId = z.string().regex(/^grant_[a-f0-9]+$/).parse(args.grantId);
     const mount = await ctx.db.query("bridgeMounts").withIndex("by_device_grant", (q) => q.eq("deviceId", device._id).eq("grantId", grantId)).unique();
     if (!mount || mount.accountId !== actor.accountId) throw new Error("MOUNT_NOT_FOUND");
-    await ctx.db.patch(mount._id, { state: args.available ? "active" : "detached", updatedAt: Date.now() });
-    await markMountFiles(ctx, mount._id, args.available, null);
-    return { state: args.available ? "active" as const : "detached" as const };
+    const state = args.available ? "active" as const : "detached" as const;
+    const now = Date.now();
+    if (mount.state === state) {
+      // Told again what it already knows: a folder of thousands of files isn't gone through again.
+      if (!args.available) return { state };
+      const passRuns = mount.filesPass?.startsWith("back:") && now - (mount.filesPassAt ?? 0) < MOUNT_FILES_PASS_MS;
+      if (passRuns || !(await filesAwayWithDrive(ctx, mount._id))) return { state };
+    }
+    // One pass at a time: a newer one ends the one before it at its next page.
+    const pass = `${args.available ? "back" : "away"}:${crypto.randomUUID()}`;
+    await ctx.db.patch(mount._id, { state, filesPass: pass, filesPassAt: now, updatedAt: now });
+    await markMountFiles(ctx, mount._id, args.available, null, pass);
+    return { state };
   },
 });
 
@@ -3075,16 +3175,28 @@ export const settleDetachedMountPage = internalMutation({
 });
 
 const MOUNT_FILES_PAGE = 40;
+/** How long a pass over a folder's files is taken to be still going. */
+const MOUNT_FILES_PASS_MS = 10 * 60_000;
+const AWAY_FILES_LOOKED_AT = 200;
+
+/** Whether files here still say their drive is away, though the folder is back (a rescan brings the folder back first). */
+async function filesAwayWithDrive(ctx: MutationCtx, mountId: Id<"bridgeMounts">) {
+  const away = await ctx.db.query("workReplicas")
+    .withIndex("by_mount_state", (q) => q.eq("mountId", mountId).eq("state", "unavailable"))
+    .take(AWAY_FILES_LOOKED_AT);
+  return away.length === AWAY_FILES_LOOKED_AT || away.some((replica) => replica.unavailableReason === "mount-unavailable");
+}
 
 /**
  * A folder's files, as its drive goes away or comes back, a page at a time.
  * Back, each file stands where it stood: the copies are compared again rather
  * than all being called behind with nothing on its way.
  */
-async function markMountFiles(ctx: MutationCtx, mountId: Id<"bridgeMounts">, available: boolean, cursor: string | null) {
+async function markMountFiles(ctx: MutationCtx, mountId: Id<"bridgeMounts">, available: boolean, cursor: string | null, pass?: string) {
   const mount = await ctx.db.get(mountId);
   // The drive went or came back again meanwhile: that pass has the last word.
   if (!mount || mount.state !== (available ? "active" : "detached")) return;
+  if (pass && mount.filesPass !== pass) return;
   const page = await ctx.db.query("workReplicas")
     .withIndex("by_mount", (q) => q.eq("mountId", mountId))
     .paginate({ cursor, numItems: MOUNT_FILES_PAGE });
@@ -3102,7 +3214,7 @@ async function markMountFiles(ctx: MutationCtx, mountId: Id<"bridgeMounts">, ava
     if (state === "behind") await enqueueNativeOutbox(ctx, replica.workId, "materialize");
     else if (state === "ahead" && replica.payloadRef && !isOneNoteFormat(replica.nativeFormat)) await enqueueNativeOutbox(ctx, replica.workId, "reconcile");
   }
-  if (!page.isDone) await ctx.scheduler.runAfter(0, internal.bridgeSync.markMountFilesPage, { mountId, available, cursor: page.continueCursor });
+  if (!page.isDone) await ctx.scheduler.runAfter(0, internal.bridgeSync.markMountFilesPage, { mountId, available, cursor: page.continueCursor, pass });
 }
 
 async function stateAfterReturn(ctx: MutationCtx, replica: Doc<"workReplicas">): Promise<Doc<"workReplicas">["state"]> {
@@ -3117,8 +3229,8 @@ async function stateAfterReturn(ctx: MutationCtx, replica: Doc<"workReplicas">):
 }
 
 export const markMountFilesPage = internalMutation({
-  args: { mountId: v.id("bridgeMounts"), available: v.boolean(), cursor: v.string() },
-  handler: async (ctx, args) => markMountFiles(ctx, args.mountId, args.available, args.cursor),
+  args: { mountId: v.id("bridgeMounts"), available: v.boolean(), cursor: v.string(), pass: v.optional(v.string()) },
+  handler: async (ctx, args) => markMountFiles(ctx, args.mountId, args.available, args.cursor, args.pass),
 });
 
 export const migrateCloudReplicaPage = mutation({
@@ -3270,6 +3382,13 @@ export const reportChanges = mutation({
             ) continue;
             await ctx.db.patch(request._id, { officeUnlockedAt: now, updatedAt: now });
           }
+          // A move or rename that waited for the same file goes too.
+          const waitingMoves = await ctx.db.query("bridgeFsRequests")
+            .withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").gt("retryAt", now))
+            .take(100);
+          for (const move of waitingMoves)
+            if (move.replicaId === replica._id)
+              await ctx.db.patch(move._id, { retryAt: syncRetryAt(now, 1, move.idempotencyKey), attemptCount: 0, updatedAt: now });
           if (earliestRetryAt !== undefined) {
             await ctx.db.patch(replica._id, {
               retryAt: earliestRetryAt,
@@ -3304,18 +3423,24 @@ export const reportChanges = mutation({
         });
         continue;
       }
+      const resource = discoveredResourceSchema.safeParse({
+        localResourceId: change.resourceId,
+        relativePath: change.relativePath,
+        size: change.size,
+        contentHash: change.hash,
+        nativeFormat: change.nativeFormat,
+      });
+      // Refused on its own: thrown, it would hold back every change sent with it.
+      if (!resource.success) {
+        results.push({ journalId, state: "rejected", errorCode: "report-change-invalid" });
+        continue;
+      }
       const registration = await discoverResourceForMount(
         ctx,
         device,
         actor,
         mount as Doc<"bridgeMounts"> & { rootOrgNodeId: Id<"orgNodes"> },
-        discoveredResourceSchema.parse({
-          localResourceId: change.resourceId,
-          relativePath: change.relativePath,
-          size: change.size,
-          contentHash: change.hash,
-          nativeFormat: change.nativeFormat,
-        }),
+        resource.data,
       );
       if (registration.skipped || !registration.replicaId) {
         results.push({

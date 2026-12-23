@@ -4,6 +4,7 @@ import type { QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
+import { artifactCard } from "./orgTreeShared";
 import { PROVIDER_NAME, ability as abilityValue, abilityStates, defaultNickname } from "./connectionsShared";
 import { FILES_OFF, removeBinding } from "./cloudSyncShared";
 import { FORMER_ROUTE_MS, freshWalk, routesOf, sourceRoot } from "./sourcesShared";
@@ -38,8 +39,8 @@ async function ownConnection(ctx: Reader, connectionId: Id<"cloudConnections">, 
 
 const nameOf = (connection: Doc<"cloudConnections">) => connection.nickname ?? defaultNickname(connection.provider, connection.email, connection.label);
 
-async function titleOf(ctx: Reader, workId: Id<"spectraArtifacts">) {
-  const work = await ctx.db.get(workId);
+async function titleOf(ctx: QueryCtx, workId: Id<"spectraArtifacts">) {
+  const work = await artifactCard(ctx, workId);
   return work?.title?.trim() || "Untitled";
 }
 

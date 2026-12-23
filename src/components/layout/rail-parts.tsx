@@ -17,6 +17,7 @@ import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { useLifeEntrance } from "@/features/spectra/life/use-life";
 import { NeedsYouRow, needsYouCountWords, useNeedsYou, type NeedsYouList } from "@/features/spectra/sync/needs-you";
 import { cn } from "@/lib/utils";
+import { syncRetryDelayMs } from "../../../shared/sync-retry-policy";
 import { MessageLetter } from "./message-letter";
 import { reviewShareInvitations, SHARE_INVITATIONS_HREF, type ShellNotification } from "./shell-notifications";
 import { useShellNotifications } from "./use-shell-notifications";
@@ -26,8 +27,9 @@ import { useShellNotifications } from "./use-shell-notifications";
  * waiting for them. Drawn by rail.tsx.
  */
 
+/** Soon at first, then up to five minutes apart: every open tab asks. */
+const identityRetryIn = (tries: number) => syncRetryDelayMs(tries, "identity", 5 * 60_000, 12_000);
 /** The destinations this person can open: the admin pages only for those who hold them. */
-const IDENTITY_RETRY_MS = 12_000;
 
 const ROLES_KEY = "spectra:rail-roles";
 type RailRoles = { schoolAdmin: boolean; operator: boolean };
@@ -57,6 +59,7 @@ export function useRailDestinations() {
   useEffect(() => {
     let live = true;
     let known = false;
+    let tries = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
       clearTimeout(retry);
@@ -68,7 +71,7 @@ export function useRailDestinations() {
         })
         // Not reached yet: it tries again, and fills in the name once it can.
         .catch(() => {
-          if (live) retry = setTimeout(load, IDENTITY_RETRY_MS);
+          if (live) retry = setTimeout(load, identityRetryIn(++tries));
         });
     };
     const again = () => {

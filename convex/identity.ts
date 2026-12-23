@@ -115,7 +115,8 @@ export const registerSelf = mutation({
     const now = Date.now();
     const existing = await getAccountByClerkId(ctx, clerkId);
     const name = normalizeName(args.name ?? identity.name ?? identity.givenName ?? identity.preferredUsername ?? "Spectra user");
-    const avatarUrl = args.avatarUrl ?? identity.pictureUrl;
+    // Kept on the row every query of theirs reads: an address, never the picture itself.
+    const avatarUrl = [args.avatarUrl, identity.pictureUrl].find((url) => url && url.length <= 2_000 && url.startsWith("https://"));
     const duplicates = await ctx.db.query("accounts").withIndex("by_email", (query) => query.eq("email", email)).collect();
     if (duplicates.some((duplicate) => duplicate._id !== existing?._id))
       throw new Error("IDENTITY_EMAIL_IN_USE: This verified email already belongs to another Spectra account.");

@@ -1,34 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Icon } from "@/components/icons";
 import { presentNode } from "../artifacts/presentation";
-import { useSpectraRouter } from "../hooks/use-spectra-router";
 import type { SetWork } from "../panes/library-sets";
 import { ArtifactFinder, type FoundArtifact } from "../semantic/artifact-finder";
-import { continueWork, useOpenWork } from "./open-work";
+import { continueWork } from "./open-work";
 import { useWorkUnitActions } from "./use-work-units";
-
-/** Works on every page: the New work window, and the way to the Library when one is opened from elsewhere. */
-export function WorkUnitsMount() {
-  const asked = useOpenWork((state) => state.asked);
-  const starting = useOpenWork((state) => state.starting);
-  const pathname = usePathname();
-  const router = useSpectraRouter();
-  const there = /^\/(library|workspace)(\/|$)/.test(pathname);
-  useEffect(() => {
-    if (asked && !there) router.push("/library");
-  }, [asked, router, there]);
-  return starting ? <NewWork from={starting} onClose={() => useOpenWork.setState({ starting: null })} /> : null;
-}
 
 export const foundWork = ({ id, title, typeKey }: FoundArtifact): SetWork => ({ id, title, ...(typeKey ? { type: typeKey } : {}) });
 
 /** A work from a goal: say it, and tick what belongs. Starting with nothing in it is fine. */
-function NewWork({ from, onClose }: { from: { title?: string; artifacts: SetWork[] }; onClose: () => void }) {
+export function NewWork({ from, onClose }: { from: { title?: string; artifacts: SetWork[] }; onClose: () => void }) {
   const { start } = useWorkUnitActions();
   const [title, setTitle] = useState(from.title ?? "");
   const [picked, setPicked] = useState<SetWork[]>(from.artifacts);

@@ -9,7 +9,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { ShelfSection } from "../organization/shelf-fold";
-import { assignmentHref } from "./assignment-page";
+import { assignmentHref } from "./assignment-href";
 import { MiniRing } from "./hand-in-bar";
 import { SharedSlip, sentCopyHref } from "./shared-with-me";
 import { MEMBER_STATE_WORDS, dueLine, scoreWords } from "./sharing-words";

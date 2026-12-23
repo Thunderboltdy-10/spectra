@@ -39,9 +39,24 @@ export const SCAN_DELAY_MS = 10_000;
  * edited live pings every few seconds; without it each ping batch was a scan.
  */
 export const SCAN_MIN_GAP_MS = 60_000;
-export function nextScanDelay(scannedAt: number | undefined, at: number, base: number) {
-  return Math.max(base, (scannedAt ?? 0) + SCAN_MIN_GAP_MS - at);
+export function nextScanDelay(scannedAt: number | undefined, at: number, base: number, failures = 0) {
+  // Scans that keep failing (the app or the provider is out) are asked for by pings only now and then.
+  return Math.max(base, (scannedAt ?? 0) + (failures > SCAN_RETRY_MS.length ? SCAN_FAILING_GAP_MS : SCAN_MIN_GAP_MS) - at);
 }
+const SCAN_FAILING_GAP_MS = 15 * 60_000;
+/** A connection with no linked file has nothing for a scan to find: one a day keeps its place in the change list. */
+export const IDLE_SCAN_GAP_MS = DAY_MS;
+/**
+ * Whether a ping is worth a scan. A drive pings for every file in it, so a
+ * connection used only for mail, or whose links were all cut, was scanned up
+ * to once a minute for nothing.
+ */
+export async function scanWanted(ctx: Pick<MutationCtx, "db">, connection: Pick<Doc<"cloudConnections">, "_id" | "changesScannedAt">, at: number) {
+  if (at - (connection.changesScannedAt ?? 0) >= IDLE_SCAN_GAP_MS) return true;
+  return Boolean(await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first());
+}
+/** After each failed scan in a row; then the next ping, an open or Sync now starts again. */
+export const SCAN_RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
 /** A page deleted in Notion can come back from its trash for 30 days. */
 export const REMOTE_GONE_KEEP_MS = 30 * DAY_MS;
 /** A channel is renewed a day and a half before it ends, only for connections used this week. */

@@ -8,7 +8,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalQuery } from "./functions";
 // Writes to works must run the artifact triggers (listing, search, other links).
 import { internalMutation } from "./orgNodeMutation";
-import { derivedKey, postSigned } from "./executionScheduler";
+import { APP_UNAVAILABLE, derivedKey, hostRefusedDelay, postSigned } from "./executionScheduler";
 import { appendRoomUpdate, parseGatewayProjection } from "./collaborationGatewayStore";
 import { commitChangeGroup, commitDirectHumanChange, commitHumanCheckpoint } from "./changeGroups";
 import { buildArtifactTextIndex } from "./spectraShared";
@@ -25,7 +25,7 @@ import { dropConnectionLayers } from "./calendarLayers";
 import {
   BINDINGS_PER_WORK, DAY_MS, PERSON_SENDS_PER_DAY, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
   REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor, nextScanDelay,
-  FILES_OFF, LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, connectionOpensAt, flapping, forgetBase, hasBase, removeBinding, spendConnection, turned, spend, type SyncCtx,
+  SCAN_RETRY_MS, scanWanted, stickyPark, FILES_OFF, LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, connectionOpensAt, flapping, forgetBase, hasBase, removeBinding, spendConnection, turned, spend, type SyncCtx,
 } from "./cloudSyncShared";
 
 /*
@@ -302,8 +302,10 @@ export const send = internalAction({
             ? { ok: false, error: "SEND_UNCERTAIN" }
             : { ok: true, state: typeof body?.state === "string" ? body.state : undefined, messageId: typeof body?.messageId === "string" ? body.messageId : undefined };
       } catch (error) {
+        const message = error instanceof Error ? error.message.slice(0, 300) : "CONNECTOR_SEND_FAILED";
         // A send whose answer was lost may have gone: it is not tried again on its own.
-        outcome = { ok: false, error: work.kind === "mailSend" ? "SEND_UNCERTAIN" : error instanceof Error ? error.message.slice(0, 300) : "CONNECTOR_SEND_FAILED" };
+        // One the host turned away never reached the app, so it can be.
+        outcome = { ok: false, error: work.kind !== "mailSend" ? message : message.startsWith(APP_UNAVAILABLE) ? `${APP_UNAVAILABLE}: Spectra couldn't send it just then.` : "SEND_UNCERTAIN" };
       }
     }
     if (work.kind === "mailSend") {
@@ -318,7 +320,7 @@ export const send = internalAction({
       });
     } else if (!outcome.ok) {
       console.warn(`[connectors] ${work.kind} failed: ${outcome.error}`);
-      if (work.kind === "changes") await ctx.runMutation(internal.cloudSync.scanFailed, { connectionId: work.connectionId });
+      if (work.kind === "changes") await ctx.runMutation(internal.cloudSync.scanFailed, { connectionId: work.connectionId, code: outcome.error.slice(0, 200) });
       if (work.kind === "calendar") await ctx.runMutation(internal.calendarLayers.syncFailed, { connectionId: work.connectionId, layerId: work.layerId, code: outcome.error.slice(0, 60) });
       if (work.kind === "mailStore") await ctx.runMutation(internal.mailStore.keepFailed, { connectionId: work.connectionId, code: outcome.error.slice(0, 200) });
       if (work.kind === "taskDone") await ctx.runMutation(internal.calendarLayers.taskDoneFailed, { itemId: work.itemId, done: work.done, code: outcome.error.slice(0, 60) });
@@ -374,6 +376,11 @@ export const finish = internalMutation({
       const limited = /RATE_LIMITED(?::(\d+))?/.exec(error);
       if (limited) {
         await wait(ctx, row, at + rateLimitDelay(Number(limited[1] ?? 0) * 1_000, row.changedAt, at), { lastError: note });
+        return { state: "retrying" as const };
+      }
+      // Spectra's own server was out: nothing is wrong with this link, so it waits and carries on by itself.
+      if (error.startsWith(APP_UNAVAILABLE)) {
+        await wait(ctx, row, at + hostRefusedDelay(row.changedAt, at), { lastError: note });
         return { state: "retrying" as const };
       }
       // A Sync now that failed is not one of the automatic tries: the count and backoff stay.
@@ -752,18 +759,48 @@ export const googlePing = internalMutation({
     if (await platformStopped(ctx, "background")) return { status: "stopped" as const };
     const at = Date.now();
     if (connection.changesDueAt && connection.changesDueAt > at - SEND_STALE_MS) return { status: "queued" as const };
-    const delay = nextScanDelay(connection.changesScannedAt, at, SCAN_DELAY_MS);
+    if (!(await scanWanted(ctx, connection, at))) return { status: "idle" as const };
+    const delay = nextScanDelay(connection.changesScannedAt, at, SCAN_DELAY_MS, connection.changesFailures);
     await ctx.db.patch(connection._id, { changesDueAt: at + delay, updatedAt: at });
     await ctx.scheduler.runAfter(delay, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
     return { status: "scanning" as const };
   },
 });
 
+/**
+ * A scan that didn't go through: tried again a few times, each later, so a
+ * change isn't lost until the file is opened. The gap between scans counts
+ * from here too, or every ping would start another failing one. When the
+ * provider no longer knows the place in its change list, the scans start from
+ * now and every link checks its own file once.
+ */
 export const scanFailed = internalMutation({
-  args: { connectionId: v.id("cloudConnections") },
-  handler: async (ctx, { connectionId }) => {
+  args: { connectionId: v.id("cloudConnections"), code: v.optional(v.string()) },
+  handler: async (ctx, { connectionId, code = "" }) => {
     const connection = await ctx.db.get(connectionId);
-    if (connection?.changesDueAt) await ctx.db.patch(connectionId, { changesDueAt: undefined });
+    if (!connection) return;
+    const at = Date.now();
+    const failures = (connection.changesFailures ?? 0) + 1;
+    const forgotten = Boolean(connection.changesPageToken) && /^(MICROSOFT_410|GOOGLE_4(00|04|10))\b/.test(code);
+    const wait = connection.state !== "active" || /CONNECTION_REVOKED|NO_ACCESS|UNCONFIGURED/.test(code) ? undefined : SCAN_RETRY_MS[failures - 1];
+    await ctx.db.patch(connectionId, {
+      changesScannedAt: at, changesFailures: failures, changesDueAt: wait === undefined ? undefined : at + wait,
+      ...(forgotten ? { changesPageToken: undefined } : {}),
+    });
+    if (wait !== undefined)
+      await ctx.scheduler.runAfter(wait, internal.cloudSync.send, { job: { kind: "changes", connectionId, provider: connection.provider } });
+    if (forgotten) await ctx.scheduler.runAfter(0, internal.cloudSync.checkLinks, { connectionId });
+  },
+});
+
+/** Every link of a connection asks whether its file moved, a page at a time, spaced out. */
+export const checkLinks = internalMutation({
+  args: { connectionId: v.id("cloudConnections"), cursor: v.optional(v.string()) },
+  handler: async (ctx, { connectionId, cursor }) => {
+    const page = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connectionId))
+      .paginate({ numItems: 50, cursor: cursor ?? null });
+    for (const binding of page.page) if (!stickyPark(binding)) await flagBinding(ctx, binding, "pull", { trigger: "open" });
+    if (!page.isDone) await ctx.scheduler.runAfter(60_000, internal.cloudSync.checkLinks, { connectionId, cursor: page.continueCursor });
   },
 });
 
@@ -777,7 +814,7 @@ export const flagChanges = internalMutation({
   handler: async (ctx, args) => {
     const connection = await ctx.db.get(args.connectionId);
     if (!connection) return { flagged: 0 };
-    await ctx.db.patch(connection._id, { changesPageToken: args.pageToken, changesDueAt: undefined, changesScannedAt: Date.now(), updatedAt: Date.now() });
+    await ctx.db.patch(connection._id, { changesPageToken: args.pageToken, changesDueAt: undefined, changesScannedAt: Date.now(), changesFailures: undefined, updatedAt: Date.now() });
     let flagged = 0;
     for (const item of args.changes.slice(0, 500)) {
       const binding = await ctx.db.query("cloudBindings")
@@ -869,10 +906,13 @@ export const sweep = internalMutation({
  * once), and removes links to pages gone for good.
  */
 export const daily = internalMutation({
-  args: { cursor: v.optional(v.string()) },
-  handler: async (ctx, { cursor }) => {
-    const at = Date.now();
+  // `at`: the run's own time, so every page reads the same range (a cursor is only good for the range it came from).
+  // `parkedAfter`: where the look at resting links goes on.
+  args: { cursor: v.optional(v.string()), at: v.optional(v.number()), parkedAfter: v.optional(v.number()) },
+  handler: async (ctx, { cursor, at: startedAt, parkedAfter }) => {
+    const at = startedAt ?? Date.now();
     if (await platformStopped(ctx, "background")) return { renewed: 0, removed: 0 };
+    if (parkedAfter !== undefined) return { renewed: 0, removed: await dropLostLinks(ctx, at, parkedAfter) };
     // Channels that end soon or ended this week. One that lapsed longer ago
     // comes back when its connection is used again (see `claim`). A page at a
     // time, so idle connections can't crowd out the ones in use.
@@ -890,34 +930,40 @@ export const daily = internalMutation({
       await ctx.scheduler.runAfter(renewed * 2_000, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id } });
       renewed += 1;
     }
-    if (!page.isDone) await ctx.scheduler.runAfter(renewed * 2_000 + 1_000, internal.cloudSync.daily, { cursor: page.continueCursor });
-    if (cursor) return { renewed, removed: 0 };
-    const parked = await ctx.db.query("cloudBindings")
-      .withIndex("by_state_due", (q) => q.eq("state", "parked").lt("dueAt", at - REMOTE_GONE_KEEP_MS))
-      .take(200);
-    let removed = 0;
-    const copied = new Map<Id<"cloudConnections">, { accountId: Id<"accounts">; provider: Doc<"cloudBindings">["provider"]; count: number }>();
-    for (const row of parked) {
-      // Gone for good, or in the source's trash longer than Spectra's Trash keeps the artifact.
-      const gone = row.lastError?.includes("REMOTE_GONE") || row.lastError?.startsWith("REMOTE_TRASHED");
-      // No access for 30 days: the artifact stays as a copy of what Spectra last had.
-      const noAccess = LOST_ACCESS_ERRORS.some((code) => row.lastError?.startsWith(code));
-      if (!gone && !noAccess) continue;
-      await removeBinding(ctx, row);
-      removed += 1;
-      if (!noAccess) continue;
-      const seen = copied.get(row.connectionId) ?? { accountId: row.accountId, provider: row.provider, count: 0 };
-      copied.set(row.connectionId, { ...seen, count: seen.count + 1 });
-    }
-    for (const [connectionId, { accountId, provider, count }] of copied) {
-      const place = provider === "notion" ? "Notion" : "Google";
-      await raiseNeedsYou(ctx, accountId, `copied:${connectionId}`, {
-        kind: "reconnect",
-        title: count === 1 ? `1 synced file from ${place} became a copy` : `${count} synced files from ${place} became copies`,
-        detail: `Spectra couldn't reach ${place} for 30 days, so they stopped syncing. Everything is still in Spectra.`,
-        actions: [{ label: "Got it", to: "settle", settle: "keep-held" }, { label: "Reconnect", to: "connections" }],
-      });
-    }
-    return { renewed, removed };
+    if (!page.isDone) await ctx.scheduler.runAfter(renewed * 2_000 + 1_000, internal.cloudSync.daily, { cursor: page.continueCursor, at });
+    return { renewed, removed: cursor ? 0 : await dropLostLinks(ctx, at, 0) };
   },
 });
+
+/** Links whose source is gone for good, or out of reach for 30 days, go; the artifact stays as a copy. */
+async function dropLostLinks(ctx: MutationCtx, at: number, after: number) {
+  const parked = await ctx.db.query("cloudBindings")
+    .withIndex("by_state_due", (q) => q.eq("state", "parked").gt("dueAt", after).lt("dueAt", at - REMOTE_GONE_KEEP_MS))
+    .take(200);
+  // Links resting for other reasons stay in this range for good: go past them.
+  if (parked.length === 200) await ctx.scheduler.runAfter(1_000, internal.cloudSync.daily, { at, parkedAfter: parked.at(-1)!.dueAt });
+  let removed = 0;
+  const copied = new Map<Id<"cloudConnections">, { accountId: Id<"accounts">; provider: Doc<"cloudBindings">["provider"]; count: number }>();
+  for (const row of parked) {
+    // Gone for good, or in the source's trash longer than Spectra's Trash keeps the artifact.
+    const gone = row.lastError?.includes("REMOTE_GONE") || row.lastError?.startsWith("REMOTE_TRASHED");
+    // No access for 30 days: the artifact stays as a copy of what Spectra last had.
+    const noAccess = LOST_ACCESS_ERRORS.some((code) => row.lastError?.startsWith(code));
+    if (!gone && !noAccess) continue;
+    await removeBinding(ctx, row);
+    removed += 1;
+    if (!noAccess) continue;
+    const seen = copied.get(row.connectionId) ?? { accountId: row.accountId, provider: row.provider, count: 0 };
+    copied.set(row.connectionId, { ...seen, count: seen.count + 1 });
+  }
+  for (const [connectionId, { accountId, provider, count }] of copied) {
+    const place = provider === "notion" ? "Notion" : provider === "microsoft" ? "OneDrive" : "Google";
+    await raiseNeedsYou(ctx, accountId, `copied:${connectionId}`, {
+      kind: "reconnect",
+      title: count === 1 ? `1 synced file from ${place} became a copy` : `${count} synced files from ${place} became copies`,
+      detail: `Spectra couldn't reach ${place} for 30 days, so they stopped syncing. Everything is still in Spectra.`,
+      actions: [{ label: "Got it", to: "settle", settle: "keep-held" }, { label: "Reconnect", to: "connections" }],
+    });
+  }
+  return removed;
+}

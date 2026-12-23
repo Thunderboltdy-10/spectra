@@ -27,6 +27,8 @@ const SHARDS = 8;
 const POINTS_PER_ALARM = 240;
 const ALARM_MS = 30_000;
 const MAX_BODY = 4_000_000;
+/** A page sends a few numbers, and anyone can call that route. */
+const MAX_PAGE_BODY = 10_000;
 const DAY_MS = 86_400_000;
 
 /** One shard of the join: every event of a request reaches the same one. */
@@ -84,11 +86,11 @@ function cors(env: Env, request: Request): Record<string, string> {
 const json = (body: unknown, status: number, headers: Record<string, string>) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 
-async function readBody(request: Request) {
+async function readBody(request: Request, max = MAX_BODY) {
   const length = Number(request.headers.get("Content-Length") ?? 0);
-  if (length > MAX_BODY) return null;
+  if (length > max) return null;
   const text = await request.text();
-  return text.length > MAX_BODY ? null : text;
+  return text.length > max ? null : text;
 }
 
 async function scopeOf(env: Env, request: Request): Promise<TokenScope | null> {
@@ -165,7 +167,7 @@ export default {
     try {
       if (request.method === "POST" && url.pathname === "/convex") return await convexStream(env, request);
       if (request.method === "POST" && url.pathname === "/pages") {
-        const body = await readBody(request);
+        const body = await readBody(request, MAX_PAGE_BODY);
         const sample = body ? pageSampleOf(JSON.parse(body)) : null;
         if (!sample) return new Response(null, { status: 400, headers });
         await writePage(env, sample, Date.now());

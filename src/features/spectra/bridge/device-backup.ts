@@ -1,6 +1,6 @@
 "use client";
 
-import { base64ToBytes } from "../collaboration/device-work";
+import { base64ToBytes } from "../collaboration/device-bytes";
 import { callWorks, deviceStoreSummary } from "./device-works";
 import { loadBridgeStatusCache } from "./client";
 import { accountStorageRevision, accountStorageScope, assertAccountStorageRevision } from "@/lib/account-storage-scope";

@@ -368,7 +368,8 @@ export async function retireLessonRows(ctx: MutationCtx, slotId: Id<"externalRec
     await ctx.db.delete(row._id);
     removed += 1;
   }
-  return { removed, more: rows.length === 200 };
+  // A full page with nothing of the old kind in it has nothing more to give; asking again would never end.
+  return { removed, more: rows.length === 200 && removed > 0 };
 }
 
 /** One pass over every timetable slot: their stored lessons go. Run once after deploy; safe to repeat. */

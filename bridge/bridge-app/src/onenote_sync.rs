@@ -114,6 +114,11 @@ struct WorkerState {
     /// Families whose last read was missing pictures OneNote could not fetch
     /// (offline, say): read again when due, without holding the pass open.
     retry: HashMap<String, Instant>,
+    /// Families Spectra turned away for now (full storage, the day's room):
+    /// in `retry` too, and never kept as sent.
+    put_off: HashSet<String>,
+    /// Notebooks Spectra keeps failing on: how often in a row, and when each is next tried.
+    failing: HashMap<String, (u32, Instant)>,
 }
 
 static HERE: OnceLock<Option<Arc<OneNoteHere>>> = OnceLock::new();
@@ -681,6 +686,10 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
         return false;
     }
     let Some(cloud) = cloud(journal) else { return false };
+    // Reading pages for a Spectra that can't take them is for nothing.
+    if !crate::cloud_can_be_used(&cloud.deployment) {
+        return false;
+    }
     let mut state = one.state.lock().await;
     if one.local_request_waiting() {
         return false;
@@ -735,8 +744,14 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
         if crate::flag(journal, &crate::mount_paused_key(&grant.id)) {
             continue;
         }
+        if !state.requested_exports.contains_key(&grant.id) && state.failing.get(&grant.id).is_some_and(|(_, next)| *next > Instant::now()) {
+            continue;
+        }
         match notebook_pass(one, journal, &cloud, &grant, &mut state, &recovering).await {
-            Ok(sent) => worked |= sent,
+            Ok(sent) => {
+                worked |= sent;
+                state.failing.remove(&grant.id);
+            }
             Err(error) if error.to_string().contains("MOUNT_REMOVED_IN_SPECTRA") => {
                 // Its folder was deleted in the Library: the notebook stops syncing here.
                 state.settled.remove(&grant.id);
@@ -749,6 +764,11 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
             }
             Err(error) => {
                 state.settled.remove(&grant.id);
+                if error.downcast_ref::<OneNoteError>().is_none() {
+                    let times = state.failing.get(&grant.id).map_or(1, |(times, _)| times.saturating_add(1));
+                    let wait = spectra_bridge_core::retry::bridge_mount_repair_delay_ms(times, &grant.id);
+                    state.failing.insert(grant.id.clone(), (times, Instant::now() + Duration::from_millis(wait)));
+                }
                 // Keep the error code for diagnostics. The mount shows a plain sentence.
                 let code = error.downcast_ref::<OneNoteError>().map_or("sync-failed", OneNoteError::code);
                 eprintln!("[onenote] {code}");
@@ -756,7 +776,9 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
                 let detail = match error.downcast_ref::<OneNoteError>() {
                     Some(OneNoteError::NotFound) => "Open this notebook in OneNote to keep syncing it.".to_owned(),
                     Some(other) => person_message(other),
-                    None if error.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(|http| http.is_connect() || http.is_timeout())) => {
+                    None if spectra_bridge_core::cloud_gate::is_unavailable(&error)
+                        || error.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(|http| http.is_connect() || http.is_timeout())) =>
+                    {
                         "Spectra could not reach the cloud. It will try again.".to_owned()
                     }
                     None => "Spectra could not take these pages yet. It will try again.".to_owned(),
@@ -867,7 +889,15 @@ async fn notebook_pass(
     // Missing pictures are looked for again only while their page is in use in
     // Spectra; a notebook of them would otherwise be read whole every few minutes.
     let visited = &state.visited;
-    state.retry.retain(|id, _| visited.get(id).is_some_and(|at| at.elapsed() < VISITED_FOR));
+    let (put_off, exported) = (&mut state.put_off, &mut state.exported);
+    state.retry.retain(|id, _| {
+        let in_use = visited.get(id).is_some_and(|at| at.elapsed() < VISITED_FOR);
+        // Never sent: read again the next time its page is used.
+        if !in_use && put_off.remove(id) {
+            exported.remove(id);
+        }
+        in_use
+    });
     let retry_due: Vec<String> = state
         .retry
         .iter()
@@ -1018,9 +1048,10 @@ async fn notebook_pass(
                 resource.content_hash.as_deref(),
                 registration.replica_id.as_deref(),
             ) {
-                match upload_resource_payload(&cloud.deployment, &cloud.credential, replica, bytes, hash, FAMILY_MEDIA_TYPE).await {
+                match upload_resource_payload(&cloud.deployment, &cloud.credential, replica, bytes.clone(), hash, FAMILY_MEDIA_TYPE).await {
                     Ok(_) => {
                         uploaded = true;
+                        state.put_off.remove(&resource.local_resource_id);
                         if let Some(family) = family {
                             log_page_sent(journal, grant, family);
                         }
@@ -1030,7 +1061,7 @@ async fn notebook_pass(
                         keep_progress(journal, grant, state, &scan, &reported, &loaded);
                         return Err(error);
                     }
-                    Err(_) => {
+                    Err(error) => {
                         // One page Spectra does not take never holds back, or
                         // repeats, the others: it is tried again later while
                         // its page is in use, or when it changes.
@@ -1042,7 +1073,11 @@ async fn notebook_pass(
                             state.exported.insert(resource.local_resource_id.clone(), family.change_token.clone());
                         }
                         state.refresh.remove(&resource.local_resource_id);
-                        state.retry.insert(resource.local_resource_id.clone(), Instant::now() + PICTURES_RETRY);
+                        let held = spectra_bridge_core::uploads::held(hash, bytes.len() as u64);
+                        if held.is_some() || !spectra_bridge_core::sync::upload_is_over(&error) {
+                            state.put_off.insert(resource.local_resource_id.clone());
+                        }
+                        state.retry.insert(resource.local_resource_id.clone(), Instant::now() + held.unwrap_or_default().clamp(PICTURES_RETRY, VISITED_FOR));
                         answered.insert(resource.local_resource_id.clone());
                         let section = family.map(|family| family.section_id.clone()).unwrap_or_default();
                         reported.0.entry(resource.local_resource_id.clone()).or_insert((format!("{}|", resource.relative_path), section));
@@ -1115,7 +1150,7 @@ async fn notebook_pass(
 
 /// A failure of the way to Spectra, not of one page.
 fn unreachable(error: &anyhow::Error) -> bool {
-    let refused = error.chain().any(|cause| cause.downcast_ref::<spectra_bridge_core::sync::CloudRefused>().is_some())
+    let refused = error.chain().any(|cause| cause.is::<spectra_bridge_core::sync::CloudRefused>() || cause.is::<spectra_bridge_core::sync::UploadHeld>())
         || error.to_string().contains("safety ceiling");
     !refused || error.to_string().contains("MOUNT_NOT_ACTIVE")
 }
@@ -1135,6 +1170,7 @@ fn keep_progress(
     let tokens = scan
         .families
         .iter()
+        .filter(|family| !state.put_off.contains(&family.resource_id))
         .filter_map(|family| state.exported.get(&family.resource_id).map(|change| (family.resource_id.clone(), change.clone())))
         .collect();
     write_json(journal, &exported_key(&grant.id), &StoredExports { format: exported_format(), tokens });
@@ -1170,7 +1206,7 @@ pub async fn upload_requested(journal: &Arc<Journal>, deployment: &str, credenti
     // Many of these come together when works move online: the page is read
     // as it is, never rendered to bring its pictures down.
     let package = export(&one, &mut state, &family, false, true, || false).await?;
-    upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
+    upload_resource_payload(deployment, credential, &request.replica_id, package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
     log_page_sent(journal, &grant, &family);
     let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
     loaded.insert(family.resource_id.clone());
@@ -1218,6 +1254,7 @@ pub async fn process_write(
                 error.as_ref().map(|(code, message)| (code.as_str(), message.as_str())),
             )
             .await
+            .map(|told| told.is_some())
         }
     };
     let Some(grant) = grant(journal, &request.grant_id) else {
@@ -1289,7 +1326,7 @@ pub async fn process_write(
     match result {
         Ok(WriteOutcome::Verified { package, resource_id, title }) => {
             crate::record_write_progress(journal, "readback-upload", Some(&request), None);
-            let staged = stage_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
+            let staged = stage_payload(deployment, credential, &request.replica_id, package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
             write_json(journal, &readback_key(&request.request_id), &staged);
             // What Spectra now holds for this family, so the next pass does
             // not announce the write back as a change made in OneNote.
@@ -1313,7 +1350,7 @@ pub async fn process_write(
             drop(state);
             // Spectra takes in what changed in OneNote first; the write is
             // rebuilt from there, so nobody is asked to choose.
-            upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
+            upload_resource_payload(deployment, credential, &request.replica_id, package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
             log_page_sent(journal, &grant, &family);
             complete("conflicted", Some(package.revision), Some(("stale-revision".into(), "The page changed in OneNote first.".into()))).await?;
             Ok(true)

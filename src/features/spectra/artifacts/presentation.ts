@@ -1,7 +1,7 @@
 import { Layers, ExcelApp, OneNoteApp, PowerPointApp, WordApp, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, CalendarDays, FileText, MessageSquare, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
 import type { IconName } from "@/components/icons";
 import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "./types";
-import { requireArtifactTypeManifest } from "./registry";
+import { artifactTypeName } from "./identity";
 import { extensionPattern, nativeFormatFor, type NativeOwnerApp } from "../../../../shared/native-formats";
 
 export type PresentedWorkType = ArtifactTypeKey | "thread_reference" | "resource";
@@ -32,7 +32,7 @@ const visuals: Record<PresentedWorkType, Omit<TypePresentation, "label">> = {
 export const workTypeMeta = Object.freeze({
   ...Object.fromEntries(ARTIFACT_TYPE_KEYS.map((key) => [
     key,
-    { ...visuals[key], label: requireArtifactTypeManifest(key).identity.displayName },
+    { ...visuals[key], label: artifactTypeName(key) },
   ])),
   thread_reference: { ...visuals.thread_reference, label: "Thread" },
   resource: { ...visuals.resource, label: "File" },

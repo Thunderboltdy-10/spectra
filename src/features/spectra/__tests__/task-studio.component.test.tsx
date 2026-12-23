@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StudioContractProvider, type StudioContract } from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { TaskStudio, dueDistance, taskInputs, taskInstant } from "../components/task-studio";
 import { isSingleTask } from "../plan/model";
 

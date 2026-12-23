@@ -256,6 +256,30 @@ function outage() {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("unavailable", { status: 503 })));
 }
 
+describe("searches cost money", () => {
+  it("counts them by the hour and stops only a flood", async () => {
+    const world = await createSemanticWorld({ corpus: false });
+    await world.ana.action(api.semantic.search, { query: "cells" });
+    await world.ana.action(api.semantic.rankTexts, { query: "cells", texts: ["Biology", "History"] });
+    const rows = () => world.t.run((ctx) => ctx.db.query("searchAdmissions").collect());
+    expect(await rows()).toMatchObject([{ accountId: world.anaId, count: 2 }]);
+    await world.t.run(async (ctx) => ctx.db.patch((await ctx.db.query("searchAdmissions").first())!._id, { count: 10_000 }));
+    await expect(world.ana.action(api.semantic.search, { query: "cells" })).rejects.toThrow("SEARCH_TOO_MANY");
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    await expect(world.ana.action(api.semantic.search, { query: "cells" })).resolves.toBeTruthy();
+    expect(await rows()).toMatchObject([{ count: 1 }]);
+  });
+
+  it("asks nothing of the provider for someone signed in without an account here", async () => {
+    const world = await createSemanticWorld({ corpus: false });
+    const stranger = world.t.withIdentity({ subject: "nobody", email: "nobody@example.test", emailVerified: true });
+    fetcher.mockClear();
+    await expect(stranger.action(api.semantic.rankTexts, { query: "cells", texts: ["Biology"] })).rejects.toThrow("AUTH_NO_SCHOOL");
+    await expect(stranger.action(api.workspaceMotifs.forName, { name: "Zorblax quiddity" })).rejects.toThrow("AUTH_NO_SCHOOL");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
 describe("incremental indexing and degraded modes", () => {
   it("re-indexes after a save through the real mutation triggers, re-embedding only changed chunks", async () => {
     const world = await createSemanticWorld({ corpus: false });

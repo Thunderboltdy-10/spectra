@@ -223,6 +223,17 @@ function leftOutNote(files: Array<{ name: string; reason: string }>) {
 [Spectra could not read ${one ? "this attached file" : "these attached files"}, so ${one ? "it was" : "they were"} left out: ${files.map((file) => `${file.name} (${file.reason})`).join("; ")}. Say so briefly and carry on with the rest.]`;
 }
 
+/** What the thread keeps of one message, about 10,000 words. */
+const MESSAGE_CHARS = 60_000;
+/** Read in full on the first turn up to here, about 33,000 words: more than anyone writes, and a paste past it is a file. */
+const LONGEST_MESSAGE_CHARS = 200_000;
+
+/** A message past the limit loses its end, and the model is told, so the reply can say so. */
+export function readableMessage(text: string, limit = LONGEST_MESSAGE_CHARS) {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}\n\n[The message was longer than Spectra reads at once, so its end was left out. Say so briefly, and that attaching the text as a file works.]`;
+}
+
 /** What a message keeps of its files: their names and kinds, and why one could not be read. */
 function messageFiles(prepared: PreparedAttachment[], unread: UnreadFile[] = []) {
   return [
@@ -240,7 +251,7 @@ async function queueSteer(actorClerkId: string, runId: string, executionId: stri
     ? await persistRunAttachments(runId, executionId, message.attachments.input, message.attachments.prepared, { steer: true })
     : null;
   const attachmentIds = stored?.ids ?? [];
-  const text = `${message.text.trim().slice(0, 8_000)}${leftOutNote(stored?.failed ?? [])}`.trim();
+  const text = `${readableMessage(message.text.trim(), MESSAGE_CHARS)}${leftOutNote(stored?.failed ?? [])}`.trim();
   if (!text && !attachmentIds.length) return null;
   return mutate<unknown & object, { queued: boolean; threadId: string | null }>("spectraHarness:queueSteer", {
     actorClerkId,
@@ -575,7 +586,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
       executionId: created.executionId,
       payload: {
         mode: "start",
-        prompt: `${prompt}${leftOutNote(unreadFiles)}`,
+        prompt: `${readableMessage(prompt)}${leftOutNote(unreadFiles)}`,
         surface,
         threadId: created.threadId,
         workspaceId: created.workspaceId ?? body.workspaceId,

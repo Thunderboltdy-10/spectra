@@ -3,7 +3,7 @@
 import { loadPdfjs } from "@/lib/pdfjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DocumentStudio } from "../components/document-studio";
-import { StudioContractProvider, useStudioContractValue } from "../components/artifact-studio-shell";
+import { StudioContractProvider, useStudioContractValue } from "../components/studio-contract";
 
 /*
  * The fidelity lab (/dev/document). A Word file opened exactly as a

@@ -150,6 +150,9 @@ function googleRow(event: GoogleEvent, zone: string | undefined): Row | null {
   };
 }
 
+/** Pages read in one go, of 2,500 events each. Only the last one carries the mark to go on from: stopping before it would read them all again every time. */
+const GOOGLE_PAGES = 40;
+
 function googleCalendars(connection: GoogleConnection & Connection) {
   const client = googleClient(connection);
   const CAL = "https://www.googleapis.com/calendar/v3";
@@ -178,7 +181,7 @@ function googleCalendars(connection: GoogleConnection & Connection) {
           const removed: string[] = [];
           let page: string | undefined;
           let next: string | undefined;
-          for (let round = 0; round < 10; round += 1) {
+          for (let round = 0; round < GOOGLE_PAGES; round += 1) {
             const result = await client.request<{ items?: GoogleEvent[]; nextPageToken?: string; nextSyncToken?: string; timeZone?: string }>(
               "GET", `${base}&syncToken=${encodeURIComponent(layer.cursor)}${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`);
             for (const event of result.items ?? []) {
@@ -206,7 +209,7 @@ function googleCalendars(connection: GoogleConnection & Connection) {
       const rows: Row[] = [];
       let page: string | undefined;
       let token: string | undefined;
-      for (let round = 0; round < 10; round += 1) {
+      for (let round = 0; round < GOOGLE_PAGES; round += 1) {
         const result = await client.request<{ items?: GoogleEvent[]; nextPageToken?: string; nextSyncToken?: string; timeZone?: string }>(
           "GET",
           `${base}&timeMin=${encodeURIComponent(new Date(now - BACK).toISOString())}&timeMax=${encodeURIComponent(new Date(now + AHEAD).toISOString())}` +

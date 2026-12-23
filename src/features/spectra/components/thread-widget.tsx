@@ -8,7 +8,6 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import type { LiveWidget } from "../ai/harness-exchange";
-import { widgetArtifactArgs } from "../widgets/widget-artifact";
 import { WIDGET_LIMITS } from "../widgets/widget-document";
 import { VisualFrame } from "./visual-frame";
 
@@ -49,6 +48,7 @@ export function ThreadWidget({
     if (save.status === "saving" || save.status === "saved") return;
     setSave({ status: "saving" });
     try {
+      const { widgetArtifactArgs } = await import("../widgets/widget-artifact");
       const args = widgetArtifactArgs(widget);
       const result = await createKeptWork(args, (home) =>
         create({ ...args, ...(threadId ? { threadId: threadId as Id<"spectraThreads"> } : {}), ...home }),

@@ -2,7 +2,7 @@
 
 import { sectionSelector, spectraTargetSelector } from "@/components/ui/spectra-targets";
 import { toast } from "@/components/ui/toast";
-import { catalogCommand } from "../commands/ai-reach";
+import type { CatalogCommand } from "../commands/ai-reach";
 import { placedAction } from "../app-map";
 import { presentAppControl } from "../collaboration/app-choreography-host";
 import { visibleBox } from "../collaboration/ai-touch";
@@ -53,9 +53,19 @@ function ring(element: HTMLElement) {
   window.setTimeout(() => element.removeAttribute("data-show-me"), 1_200);
 }
 
+/* Every command's words are a long list; only a guide on screen needs them. */
+let find: ((id: string) => CatalogCommand | undefined) | null = null;
+export const readCommandWords = () =>
+  import("../commands/ai-reach").then(
+    ({ catalogCommand }) => {
+      find = catalogCommand;
+    },
+    () => undefined,
+  );
+
 /** The words a Show me button uses for a command. */
 export function showMeLabel(command: string) {
-  return catalogCommand(command)?.title ?? "Show me";
+  return find?.(command)?.title ?? "Show me";
 }
 
 /**
@@ -85,6 +95,7 @@ export async function showMe(command: string): Promise<boolean> {
     element = shownTarget(command);
   }
   if (!element) {
+    await readCommandWords();
     toast(`${showMeLabel(command)} isn't on this page right now`, { duration: 3_000 });
     return false;
   }

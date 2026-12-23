@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { recordProviderUsage } from "@/features/spectra/ai/run-usage";
 
 /*
  * One attempt, with every store mocked: what it does with the user's chosen
@@ -7,12 +8,18 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
 const modelCalls: unknown[] = [];
+/** The small calls beside the reply, by title. */
+const smallCalls: string[] = [];
 let needsTitle = false;
+let failing: string[] = [];
+let replies: Array<{ text: string; toolCalls: Array<{ id: string; name: string; arguments: string }> }> = [];
+let onModelCall: () => void = () => undefined;
 
 vi.mock("./io", async (importOriginal) => {
   const original = await importOriginal<typeof import("./io")>();
   const handle = async (name: string, args: Record<string, unknown>) => {
     calls.push({ name, args });
+    if (failing.includes(name)) throw new Error("Value is too large (1.2 MiB > maximum size 1 MiB)");
     switch (name) {
       case "spectraArtifacts:getAgentRuntime":
         return null;
@@ -42,11 +49,17 @@ vi.mock("@/features/spectra/ai/harness/model", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/features/spectra/ai/harness/model")>();
   return {
     ...original,
-    openRouterModelCaller: async () => {
+    createOpenRouterCaller: () => async () => {
       modelCalls.push(1);
-      return { text: "Hi", toolCalls: [] };
+      recordProviderUsage({ prompt_tokens: 100, completion_tokens: 10 }, { model: "m" });
+      onModelCall();
+      return replies.shift() ?? { text: "Hi", toolCalls: [] };
     },
-    callSpectraModel: async () => ({ text: '{"caption":"Answered","thread_title":"Cell division"}', toolCalls: [] }),
+    callSpectraModel: async (request: { title: string }) => {
+      smallCalls.push(request.title);
+      recordProviderUsage({ prompt_tokens: 20, completion_tokens: 5 }, { model: "m" });
+      return { text: '{"caption":"Answered","thread_title":"Cell division"}', toolCalls: [] };
+    },
     spectraModelContextWindow: async () => 200_000,
   };
 });
@@ -65,8 +78,13 @@ const params = {
 beforeEach(() => {
   calls.length = 0;
   modelCalls.length = 0;
+  smallCalls.length = 0;
   needsTitle = false;
+  failing = [];
+  replies = [];
+  onModelCall = () => undefined;
 });
+afterEach(() => vi.restoreAllMocks());
 
 // The whole harness loads with it, which can take longer than one test may on a busy machine.
 beforeAll(async () => {
@@ -92,6 +110,84 @@ describe("thread titles", () => {
     const { runHarnessAttempt } = await import("./attempt");
     await runHarnessAttempt({ ...params, mode: "start" }, () => undefined);
     expect(calls.some((call) => call.name === "spectraThreads:applyGeneratedMetadata")).toBe(false);
+  });
+});
+
+describe("what a run spent", () => {
+  const usageOf = (name: string) => calls.filter((call) => call.name === name).map((call) => (call.args.usage as { providerCalls?: number } | undefined)?.providerCalls);
+
+  it("reports what came after the reply's own status, and nothing twice", async () => {
+    const { runHarnessAttempt } = await import("./attempt");
+    // The notes are read again after the reply, which is one call more.
+    await runHarnessAttempt({ ...params, prompt: "I moved to Physics HL this week", mode: "start" }, () => undefined);
+    expect(usageOf("spectraRuns:updateStatus").at(-1)).toBe(1);
+    expect(usageOf("spectraRuns:reportUsage")).toEqual([2]);
+    calls.length = 0;
+    await runHarnessAttempt({ ...params, mode: "start" }, () => undefined);
+    expect(usageOf("spectraRuns:reportUsage")).toEqual([]);
+  });
+
+  /** A worker that has used its time after one round of tools. */
+  const longRun = () => {
+    const now = Date.now;
+    let ahead = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now() + ahead);
+    replies = [{ text: "", toolCalls: [{ id: "c1", name: "no_such_tool", arguments: "{}" }] }];
+    onModelCall = () => {
+      ahead = 240_000;
+    };
+  };
+
+  it("reports a worker's share before it hands the run on", async () => {
+    longRun();
+    const { runHarnessAttempt } = await import("./attempt");
+    await runHarnessAttempt({ ...params, mode: "start", scheduled: true }, () => undefined);
+    const names = calls.map((call) => call.name);
+    expect(usageOf("spectraRuns:reportUsage")).toEqual([1]);
+    expect(names.indexOf("spectraRuns:reportUsage")).toBeLessThan(names.indexOf("spectraHarness:handoff"));
+  });
+
+  it("stops instead of handing on when its progress can't be saved", async () => {
+    longRun();
+    failing = ["spectraHarness:saveCheckpoint"];
+    const { runHarnessAttempt } = await import("./attempt");
+    await runHarnessAttempt({ ...params, mode: "start", scheduled: true }, () => undefined);
+    // The next worker would begin from an older save and do the same again, without end.
+    expect(calls.some((call) => call.name === "spectraHarness:handoff")).toBe(false);
+    expect(calls.findLast((call) => call.name === "spectraRuns:updateStatus")?.args).toMatchObject({ status: "failed", retryable: true });
+  });
+});
+
+describe("the state a run saves", () => {
+  it("always fits its row, in bytes, and keeps the newest results longest", async () => {
+    const { storableState } = await import("./attempt");
+    const { emptyLoopState } = await import("@/features/spectra/ai/harness/loop");
+    const call = (index: number) => [
+      { role: "assistant" as const, content: "", tool_calls: [{ id: `c${index}`, type: "function" as const, function: { name: "write", arguments: JSON.stringify({ text: "字".repeat(9_000) }) } }] },
+      { role: "tool" as const, tool_call_id: `c${index}`, content: `${index} ${"字".repeat(9_000)}` },
+    ];
+    const state = emptyLoopState([{ role: "user", content: "Help" }, ...Array.from({ length: 60 }, (_, index) => call(index)).flat()]);
+    const saved = storableState(state);
+    expect(Buffer.byteLength(JSON.stringify(saved))).toBeLessThanOrEqual(900_000);
+    expect(saved.messages).toHaveLength(state.messages.length);
+    expect(saved.messages.at(-1)).toEqual(state.messages.at(-1));
+    for (const message of saved.messages)
+      if (message.role === "assistant") for (const made of message.tool_calls ?? []) expect(() => JSON.parse(made.function.arguments)).not.toThrow();
+    // A small one is saved as it is.
+    const small = emptyLoopState([{ role: "user", content: "Help" }]);
+    expect(storableState(small)).toEqual(JSON.parse(JSON.stringify(small)));
+  });
+});
+
+describe("the notes after a reply", () => {
+  it("are caught up on for what a person wrote, not for what a schedule asked", async () => {
+    const { runHarnessAttempt } = await import("./attempt");
+    const said = { ...params, prompt: "I moved to Physics HL this week", mode: "start" as const, scheduled: true };
+    await runHarnessAttempt(said, () => undefined);
+    expect(smallCalls).toContain("Spectra memory");
+    smallCalls.length = 0;
+    await runHarnessAttempt({ ...said, origin: "schedule" }, () => undefined);
+    expect(smallCalls).not.toContain("Spectra memory");
   });
 });
 

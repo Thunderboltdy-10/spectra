@@ -88,7 +88,7 @@ import {
 import { LocalAutocompleteTextarea } from "../compute/autocomplete";
 import { aiRegionAttr, pathTouches } from "./ai-region-path";
 import { FoundryNav, FoundryNeedsMission, type FoundryNavAction, type FoundryView } from "./agent/foundry-nav";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import { targetAttrs } from "../collaboration/target-attributes";
 import { TARGET_ATTRIBUTE } from "../collaboration/interaction-geometry";
 import type { WorkRegion } from "../anchors/locate";

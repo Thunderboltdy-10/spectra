@@ -8,7 +8,7 @@ import type { ArtifactTypeKey } from "../artifacts/types";
 import type { CompatibilityProfile } from "../commands/types";
 import type { ReferenceNode } from "../references";
 import type { ArtifactEmbedInteraction } from "../../../../shared/artifact-embed";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import { getWorkReferenceContract } from "../references";
 import { getWorkDefinition } from "../work/registry";
 import { withEmbedShown, type EmbedShown } from "../../../../shared/embed-sections";

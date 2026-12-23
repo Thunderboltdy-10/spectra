@@ -389,6 +389,21 @@ describe("School isolation", () => {
     });
     expect(await t.mutation(internal.managebac.wakeOverdueSyncs, {})).toEqual({ woken: 1 });
   });
+  it("opening Spectra doesn't rerun what just failed or what the school's ManageBac refuses", async () => {
+    const t = setup();
+    const f = await seed(t);
+    const now = Date.now();
+    await t.run(async (ctx) => {
+      const base = { accountId: f.aliceId, schoolId: f.schoolA, integrationId: f.a.integrationId, updatedAt: now - 60_000, failureStreak: 3, lastSuccessAt: now - 40 * 60 * 60_000 };
+      await ctx.db.insert("schoolSyncStates", { ...base, kind: "classes", state: "blocked", errorCode: "INTEGRATION_PERMISSION_DENIED", updatedAt: now - 5 * 60 * 60_000, dueAt: now + 4 * 86_400_000 });
+      await ctx.db.insert("schoolSyncStates", { ...base, kind: "grades", state: "failed", errorCode: "INTEGRATION_SYNC_FAILED", dueAt: now + 3 * 60_000 });
+      await ctx.db.insert("schoolSyncStates", { ...base, kind: "current_tasks", state: "failed", errorCode: "INTEGRATION_SYNC_FAILED", updatedAt: now - 60 * 60_000, dueAt: now + 3 * 60 * 60_000 });
+    });
+    const { queued } = await t.withIdentity(alice).mutation(api.school.syncStaleOnOpen, {});
+    expect(queued).not.toContain("classes");
+    expect(queued).not.toContain("grades");
+    expect(queued).toContain("current_tasks");
+  });
   it("keeps current tasks fresher while the student is here than the background cadence", async () => {
     const t = setup();
     const f = await seed(t);

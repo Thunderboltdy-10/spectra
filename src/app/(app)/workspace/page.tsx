@@ -1,18 +1,14 @@
 import { Suspense } from "react";
-import { redirect } from "next/navigation";
-import { HOME_PATH } from "@/features/spectra/chat/home-routes";
-import { SpectraShell } from "@/features/spectra/pages/spectra-shell";
-import { isLibraryTarget } from "@/features/spectra/today/home-route";
+import { WorkspaceRoute } from "./workspace-route";
 
-export const dynamic = "force-dynamic";
+/* The page is the same file for everyone: what is in it is read in the browser, once the account is here. */
+export const dynamic = "force-static";
 
-export default async function WorkspacePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
-  const params = await searchParams;
-  // Without something to open, /workspace was Home.
-  if (!isLibraryTarget((key) => params[key] !== undefined)) redirect(HOME_PATH);
+/** Without something to open, /workspace was Home; next.config.ts sends those on before a page is served. */
+export default function WorkspacePage() {
   return (
     <Suspense fallback={<div className="h-full min-h-0" />}>
-      <SpectraShell surface="workspace" />
+      <WorkspaceRoute />
     </Suspense>
   );
 }

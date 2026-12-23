@@ -111,6 +111,7 @@ describe("Run checks with saved bench tests", () => {
         settled = args as typeof settled;
         return { status: "passed" };
       }
+      if (name === "aiCost:recordSideWork") return null;
       throw new Error(`unexpected ${name}`);
     });
   }
@@ -131,6 +132,29 @@ describe("Run checks with saved bench tests", () => {
     expect(begun!.cases.at(-1)).toMatchObject({ id: "bench-case1", layer: "regression" });
     const result = settled!.results.find((entry) => entry.caseId === "bench-case1");
     expect(result).toMatchObject({ passed: true, reason: "Every check you saved holds." });
+  });
+
+  it("counts the checks in the person's month", async () => {
+    wire(foundryAgent(), [saved]);
+    await run();
+    const report = mocks.convexMutation.mock.calls.find(([name]) => name === "aiCost:recordSideWork")?.[1] as { usage: { promptTokens: number } };
+    expect(report.usage.promptTokens).toBe(10 * vi.mocked(fetch).mock.calls.length);
+  });
+
+  it("still settles its report when the provider is slow, without starting more checks", async () => {
+    wire(foundryAgent(), [saved]);
+    const now = Date.now;
+    let ahead = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now() + ahead);
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      ahead = 245_000;
+      return Response.json({ choices: [{ message: { content: "The thesis is clear; the next step is a source." } }], usage: {} });
+    }));
+    const response = await run();
+    vi.mocked(Date.now).mockRestore();
+    expect(response.status).toBe(200);
+    expect(settled!.results).toHaveLength(begun!.cases.length);
+    expect(settled!.results.at(-1)).toMatchObject({ passed: false, reason: "There was no time left for this check. Run the checks again." });
   });
 
   it("adds saved tests to an agent built before skills", async () => {

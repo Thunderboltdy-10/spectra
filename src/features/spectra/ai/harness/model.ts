@@ -9,9 +9,12 @@ import {
   type SpectraReasoningProfile,
 } from "../model-config";
 import {
+  ProviderStreamError,
   ProviderStreamStalledError,
   readOpenRouterAgentTurn,
 } from "../openrouter-stream";
+import { recordProviderUsage } from "../run-usage";
+import { estimateTokens } from "./compaction";
 import type { ModelCaller } from "./loop";
 import { subscriptionOneShot, subscriptionProviderFrom, type RuntimeTarget } from "./subscription-runtime";
 import { jsonSize, traceEvent, traceSpan } from "./run-trace";
@@ -36,6 +39,8 @@ const PRIMARY_ATTEMPTS = 3;
 const FALLBACK_ATTEMPTS = 2;
 /** A provider-health threshold: no meaningful bytes for this long. */
 const STREAM_IDLE_TIMEOUT_MS = 90_000;
+/** A model may think in silence this long while OpenRouter says it is still working; then it counts as gone. */
+export const SILENT_THINKING_MS = 4 * 60_000;
 
 export type ModelRequest = {
   runtime?: RuntimeTarget & {
@@ -52,6 +57,8 @@ export type ModelRequest = {
   onToolDraft?: (draft: { id: string; name: string; arguments: string }) => void;
   /** The model's reasoning as it streams, for the trace. */
   onReasoning?: (delta: string) => void;
+  /** The provider is still working, with nothing to show yet. */
+  onAlive?: () => void;
   /** Side calls pass this: titles and notes "none", compaction "low", the daily brief "medium". */
   reasoning?: SpectraReasoningProfile;
   /** "daily" runs on SPECTRA_DAILY_MODEL_ID when it is configured. */
@@ -89,16 +96,66 @@ function plainParts(messages: HarnessMessage[]): HarnessMessage[] {
   );
 }
 
-/** The transcript for one route, with the reasoning only that route can read. */
+/**
+ * The transcript for one route, with the reasoning only that route can read.
+ * It stays with its call for the whole run, also once a message arrives in the
+ * middle: taking it out again would change the start of the request, and the
+ * provider would have to read everything after it anew at the full price.
+ */
 function messagesForRoute(messages: HarnessMessage[], memory: ReasoningMemory | undefined, route: "primary" | "fallback") {
   if (!memory?.size) return messages;
-  const lastUser = messages.reduce((last, message, index) => (message.role === "user" ? index : last), -1);
-  return messages.map((message, index) => {
-    if (index < lastUser || message.role !== "assistant") return message;
+  return messages.map((message) => {
+    if (message.role !== "assistant") return message;
     const first = message.tool_calls?.[0]?.id;
     const kept = first ? memory.get(first) : undefined;
     return kept && kept.route === route ? { ...message, reasoning_details: kept.details } : message;
   });
+}
+
+/*
+ * Prompt caching. The provider keeps the start of a request for half an hour
+ * and charges a tenth for it when a later request starts the same way. Within
+ * a run it finds that by itself. Between runs it only looks where a request is
+ * marked, so the agent's requests mark two places: the end of the instructions
+ * (shared by everyone) and the last two messages of the conversation so far
+ * (the newer one for the next run, the older one to find what the last run
+ * left). Four marks at most, the provider's own at the end included.
+ * https://openrouter.ai/docs/guides/best-practices/prompt-caching
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+ */
+
+/** The models that take these marks: GPT-5.6 and later. */
+const TAKES_CACHE_MARKS = /^openai\/gpt-(?:5\.(?:[6-9]|\d{2,})|[6-9]|[1-9]\d)(?![\d])/i;
+const CACHE_MARK = { prompt_cache_breakpoint: { mode: "explicit" } } as const;
+const MARKED_HISTORY_MESSAGES = 2;
+
+/** Routes that refused a marked request in this process; they get plain ones. */
+const refusesCacheMarks = new Set<string>();
+export const forgetRefusedCacheMarks = () => refusesCacheMarks.clear();
+
+function marked(message: HarnessMessage) {
+  if (typeof message.content === "string")
+    return message.content ? { ...message, content: [{ type: "text", text: message.content, ...CACHE_MARK }] } : message;
+  const last = message.content.findLastIndex((part) => part.type === "text" && part.text);
+  return last < 0 ? message : { ...message, content: message.content.map((part, index) => (index === last ? { ...part, ...CACHE_MARK } : part)) };
+}
+
+/** The transcript with its marks. The conversation so far is what stands before the environment message. */
+function withCacheMarks(messages: HarnessMessage[]) {
+  const environment = messages.findLastIndex((message) => message.role === "system");
+  const history = messages.flatMap((message, index) => (message.role === "user" && index < environment ? [index] : []));
+  const at = new Set([...(messages[0]?.role === "system" ? [0] : []), ...history.slice(-MARKED_HISTORY_MESSAGES)]);
+  return messages.map((message, index) => (at.has(index) ? marked(message) : message));
+}
+
+/** Other makers' models take instructions only at the start, so the environment joins them there. */
+function systemFirst(messages: HarnessMessage[]): HarnessMessage[] {
+  const system = messages.filter((message) => message.role === "system");
+  if (system.length < 2) return messages;
+  return [
+    { role: "system", content: system.map((message) => message.content).join("\n\n") },
+    ...messages.filter((message) => message.role !== "system"),
+  ];
 }
 
 class RetryableProviderError extends Error {
@@ -130,16 +187,44 @@ function delay(ms: number, signal: AbortSignal) {
   });
 }
 
+/** The model a request runs on, on each route. */
+function modelFor(request: ModelRequest, route: "primary" | "fallback") {
+  const daily = request.purpose === "daily" && route === "primary" ? getSpectraDailyModelId() : "";
+  return daily || (route === "fallback" ? getSpectraFallbackModelId() : getSpectraModelProfile().route);
+}
+
+/** Only the agent's own turns are marked: a title or a summary is never sent twice. */
+function sendsCacheMarks(request: ModelRequest, route: "primary" | "fallback") {
+  const model = modelFor(request, route);
+  return Boolean(request.tools?.length) && TAKES_CACHE_MARKS.test(model) && !refusesCacheMarks.has(`${route}|${model}`);
+}
+
+/**
+ * A stream that ends early (Stop, a stall, an error) brings no usage, yet the
+ * provider charges for it: the whole prompt, and what it had written.
+ */
+function recordUnfinishedCall(request: ModelRequest, model: string, writtenChars: number) {
+  recordProviderUsage(
+    {
+      promptTokens: estimateTokens(request.messages) + Math.ceil(jsonSize(request.tools ?? []) / 4.5),
+      completionTokens: Math.ceil(writtenChars / 3.5),
+    },
+    { model },
+  );
+}
+
 async function attempt(
   request: ModelRequest,
   route: "primary" | "fallback",
+  marks: boolean,
 ): Promise<ModelTurn> {
-  const profile = getSpectraModelProfile();
-  const daily = request.purpose === "daily" && route === "primary" ? getSpectraDailyModelId() : "";
+  const model = modelFor(request, route);
+  const daily = request.purpose === "daily" && route === "primary" && Boolean(getSpectraDailyModelId());
   const provider = daily ? undefined : getSpectraProviderRouting(route);
   if (provider && route === "primary") assertPrimarySpectraRouting(provider);
+  const transcript = messagesForRoute(plainParts(request.messages), request.reasoningMemory, route);
   const body: Record<string, unknown> = {
-    model: daily || (route === "fallback" ? getSpectraFallbackModelId() : profile.route),
+    model,
     reasoning: {
       effort: request.reasoning ?? getSpectraReasoningProfile(),
       exclude: !request.onReasoning,
@@ -149,7 +234,7 @@ async function attempt(
     // OpenRouter's own cost per call, kept beside Spectra's price as a check (06).
     usage: { include: true },
     ...(provider ? { provider } : {}),
-    messages: messagesForRoute(plainParts(request.messages), request.reasoningMemory, route),
+    messages: marks ? withCacheMarks(transcript) : /^openai\//i.test(model) ? transcript : systemFirst(transcript),
     ...(request.tools?.length
       ? { tools: request.tools, tool_choice: request.toolChoice ?? "auto" }
       : {}),
@@ -182,13 +267,32 @@ async function attempt(
     // attempt on the same route cannot fix them, the fallback route might.
     throw new RetryableProviderError(message, response.status);
   }
+  let lastData = Date.now();
+  // What the model had written if the stream ends early.
+  let written = 0;
+  const drafts = new Map<string, number>();
   try {
     const turn = await readOpenRouterAgentTurn(
       response,
-      request.onText,
-      request.onReasoning,
-      request.onToolDraft,
+      (delta) => {
+        written += delta.length;
+        request.onText?.(delta);
+      },
+      (delta) => {
+        written += delta.length;
+        request.onReasoning?.(delta);
+      },
+      (draft) => {
+        drafts.set(draft.id, draft.arguments.length);
+        request.onToolDraft?.(draft);
+      },
       STREAM_IDLE_TIMEOUT_MS,
+      undefined,
+      // OpenRouter's "still processing" comments count for a while, not forever.
+      (comment) => {
+        if (!comment) lastData = Date.now();
+        if (Date.now() - lastData < SILENT_THINKING_MS) request.onAlive?.();
+      },
     );
     const firstCall = turn.toolCalls[0];
     if (request.reasoningMemory && firstCall?.id && turn.reasoningDetails?.length)
@@ -206,6 +310,9 @@ async function attempt(
       usage: turn.usage,
     };
   } catch (error) {
+    for (const length of drafts.values()) written += length;
+    if ((request.signal.aborted || written) && !(error instanceof ProviderStreamError && error.metered))
+      recordUnfinishedCall(request, model, written);
     if (request.signal.aborted) throw error;
     if (error instanceof ProviderStreamStalledError)
       throw new RetryableProviderError(error.message);
@@ -284,6 +391,8 @@ async function callOpenRouter(request: ModelRequest): Promise<ModelTurn> {
       : []),
   ];
   for (const [route, attempts] of routes) {
+    const marking = sendsCacheMarks(request, route);
+    let marks = marking;
     for (let index = 0; index < attempts; index += 1) {
       if (request.signal.aborted) throw request.signal.reason;
       if (streamed) {
@@ -291,15 +400,26 @@ async function callOpenRouter(request: ModelRequest): Promise<ModelTurn> {
         request.onRetry?.();
       }
       try {
-        return await attempt(tracked, route);
+        const turn = await attempt(tracked, route, marks);
+        // It went through once the marks were gone, so they were the reason.
+        if (marking && !marks) refusesCacheMarks.add(`${route}|${modelFor(request, route)}`);
+        return turn;
       } catch (error) {
         if (request.signal.aborted) throw error;
         if (error instanceof ProviderUnavailableError) throw error;
         lastError = error;
         // Reasoning a provider will not take back must never fail the run.
-        if (error instanceof RetryableProviderError && error.status === 400 && request.reasoningMemory?.size) {
+        const refused = error instanceof RetryableProviderError && error.status === 400;
+        if (refused && request.reasoningMemory?.size && !(marks && /cache|breakpoint/i.test(error.message))) {
           traceEvent("model.reasoning_refused", { message: error.message.slice(0, 200) });
           request.reasoningMemory.clear();
+          index -= 1;
+          continue;
+        }
+        // Nor may a cache mark: the same request goes again without them.
+        if (refused && marks) {
+          traceEvent("model.cache_marks_refused", { message: error.message.slice(0, 200) });
+          marks = false;
           index -= 1;
           continue;
         }
@@ -328,6 +448,7 @@ export function createOpenRouterCaller(reasoning?: SpectraReasoningProfile): Mod
       onRetry: input.onRetry,
       onToolDraft: input.onToolDraft,
       onReasoning: input.onReasoning,
+      onAlive: input.onAlive,
       reasoning,
       reasoningMemory,
     });
@@ -341,13 +462,20 @@ let contextWindowCache: { model: string; tokens: number } | null = null;
  * The configured model's context window, read from OpenRouter's model list
  * once per process. SPECTRA_MODEL_CONTEXT_TOKENS overrides it.
  */
-export async function spectraModelContextWindow(signal?: AbortSignal): Promise<number> {
+/** The window set for this deployment, when there is one. */
+export function configuredContextWindow() {
   const configured = Number(process.env.SPECTRA_MODEL_CONTEXT_TOKENS);
-  if (Number.isFinite(configured) && configured > 8_000) return configured;
+  return Number.isFinite(configured) && configured > 8_000 ? configured : undefined;
+}
+
+export async function spectraModelContextWindow(signal?: AbortSignal): Promise<number> {
+  const configured = configuredContextWindow();
+  if (configured) return configured;
   const model = getSpectraModelProfile().route;
   if (contextWindowCache?.model === model) return contextWindowCache.tokens;
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/models", { signal });
+    // A run waits for this: a list that never comes must not hold it.
+    const response = await fetch("https://openrouter.ai/api/v1/models", { signal: signal ?? AbortSignal.timeout(5_000) });
     const payload = (await response.json()) as { data?: Array<{ id?: string; context_length?: number }> };
     const found = payload.data?.find((entry) => entry.id === model)?.context_length;
     if (typeof found === "number" && found > 8_000) {

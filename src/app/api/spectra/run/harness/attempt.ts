@@ -21,6 +21,7 @@ import type { ArtifactTouch, HarnessMessage, InputAnswer, PendingInput, Steer } 
 import { SPECTRA_RUN_HEARTBEAT_INTERVAL_MS, SPECTRA_RUN_QUIET_HEARTBEAT_MS } from "@/features/spectra/ai/run-lease";
 import { runLog, withSpectraRunLog } from "@/features/spectra/ai/run-log";
 import { mainRunModel, runUsageSnapshot, withRunUsageLedger } from "@/features/spectra/ai/run-usage";
+import { countedSideWork, mayUseAi } from "@/features/spectra/ai/side-usage";
 import { getSpectraModelId } from "@/features/spectra/ai/model-config";
 import { plainEmphasis } from "@/features/spectra/ai/inline-emphasis";
 import type { PreparedAttachment, ResultAction, RunPointers, Surface } from "./contract";
@@ -99,8 +100,10 @@ export async function tellMemory(actorClerkId: string, said: string): Promise<{ 
   const [preferences, head] = await Promise.all([readRunPreferences(actorClerkId), readMemoryHead(actorClerkId)]);
   if (!head.enabled) return { ok: false, saved: 0, message: "Memory is turned off in Settings." };
   const runtime = await runtimeFor(actorClerkId, preferences.runtime);
-  const changes = await modelMemoryReflector({ prompt: said, reply: "", told: true, runtime, head }, AbortSignal.timeout(90_000)).catch(() => []);
-  // The model kept nothing: their words still go in, as they wrote them.
+  const changes = subscriptionProviderFrom(runtime.provider) || (await mayUseAi())
+    ? await countedSideWork(() => modelMemoryReflector({ prompt: said, reply: "", told: true, runtime, head }, AbortSignal.timeout(90_000))).catch(() => [])
+    : [];
+  // The model kept nothing, or the month's AI is used: their words still go in, as they wrote them.
   const kept = changes.length ? changes : [{ file: "about" as const, add: said.replace(/\s+/g, " ").slice(0, 400) }];
   const runId = `told:${Date.now().toString(36)}`;
   let saved = 0;
@@ -129,7 +132,8 @@ const STORED_REASONING_PER_PART = 6_000;
 const STORED_REASONING_PER_RUN = 40_000;
 /** The transcript is saved this often; a crash loses at most these seconds of work. */
 const CHECKPOINT_EVERY_MS = 12_000;
-const STATE_LIMIT_CHARS = 800_000;
+/** The store keeps 1 MiB in a row, counted in bytes: accents take two, Chinese three. */
+const STATE_LIMIT_BYTES = 900_000;
 
 export type AttemptMode = "start" | "resume" | "retry";
 
@@ -237,33 +241,59 @@ export function openItemIds(params: Pick<AttemptParams, "artifactId" | "open" | 
   return [...new Set(ids)].slice(0, 12);
 }
 
+/** What each pass keeps when a transcript is too large to save: results first, then what was written, the newest last. */
+const STATE_PASSES = [
+  { newest: 6, result: 1_500, words: 20_000, call: Infinity },
+  { newest: 2, result: 600, words: 8_000, call: 2_000 },
+  { newest: 0, result: 200, words: 1_000, call: 200 },
+];
+
+/**
+ * The state as it is saved. It always fits: a run that can't save its progress
+ * would hand on from an older one, and do the same work again and again.
+ */
 export function storableState(state: LoopState): LoopState {
   const plain = JSON.parse(JSON.stringify(state)) as LoopState;
-  if (JSON.stringify(plain).length <= STATE_LIMIT_CHARS) return plain;
-  const keepFrom = Math.max(0, plain.messages.length - 6);
-  plain.messages = plain.messages.map((message, index): HarnessMessage => {
-    if (message.role === "tool" && index < keepFrom && message.content.length > 1_500)
-      return { ...message, content: `${message.content.slice(0, 1_500)}\n… (trimmed)` };
-    if (message.role === "user" && Array.isArray(message.content))
+  const cut = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit)}\n… (trimmed)` : text);
+  for (const pass of STATE_PASSES) {
+    if (Buffer.byteLength(JSON.stringify(plain)) <= STATE_LIMIT_BYTES) break;
+    const keepFrom = plain.messages.length - pass.newest;
+    plain.messages = plain.messages.map((message, index): HarnessMessage => {
+      if (message.role === "user" && Array.isArray(message.content))
+        return {
+          role: "user",
+          content: message.content.map((part) =>
+            part.type === "text" ? { ...part, text: cut(part.text, pass.words) } : { type: "text" as const, text: "[An attachment the user sent earlier.]" },
+          ),
+        };
+      if (index >= keepFrom) return message;
+      if (message.role === "tool") return { ...message, content: cut(message.content, pass.result) };
+      if (typeof message.content !== "string") return message;
+      const words = { ...message, content: cut(message.content, pass.words) };
+      if (words.role !== "assistant" || !words.tool_calls) return words;
       return {
-        role: "user",
-        content: message.content.map((part) =>
-          part.type === "text"
-            ? { ...part, text: part.text.length > 20_000 ? `${part.text.slice(0, 20_000)}\n… (trimmed)` : part.text }
-            : { type: "text" as const, text: "[An attachment the user sent earlier.]" },
+        ...words,
+        // Still JSON: some providers refuse a call whose arguments are not.
+        tool_calls: words.tool_calls.map((call) =>
+          call.function.arguments.length > pass.call
+            ? { ...call, function: { ...call.function, arguments: JSON.stringify({ trimmed: call.function.arguments.slice(0, pass.call) }) } }
+            : call,
         ),
       };
-    return message;
-  });
+    });
+  }
   return plain;
 }
+
+/** A retry has its own budget, and what failed before may work now. */
+const FRESH_COUNTS = { turns: 0, elapsedMs: 0, budgetNoticeGiven: false, budgetFrom: undefined, repeats: {}, failedTurns: 0 };
 
 /** A retry continues the transcript; calls left open by the last attempt are closed. */
 function retriedState(state: LoopState): LoopState {
   const messages = [...state.messages];
   for (const call of state.pendingCalls)
     messages.push({ role: "tool", tool_call_id: call.id, content: "Not run: the request was retried. Do it again if it is still needed." });
-  return { ...state, messages, pendingCalls: [], pending: undefined, turns: 0, elapsedMs: 0, budgetNoticeGiven: false };
+  return { ...state, messages, pendingCalls: [], pending: undefined, ...FRESH_COUNTS };
 }
 
 function dedupeTouches(touches: ArtifactTouch[]) {
@@ -607,6 +637,16 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       .catch(() => null);
   }, SPECTRA_RUN_HEARTBEAT_INTERVAL_MS);
 
+  // A status carries what the run spent so far. What comes without one (a
+  // hand-off, Stop, the small calls after the reply) is reported by itself.
+  let callsReported = 0;
+  const reportUsage = async () => {
+    const usage = runUsageSnapshot<{ providerCalls?: number }>();
+    if (!usage?.providerCalls || usage.providerCalls === callsReported) return;
+    callsReported = usage.providerCalls;
+    await mutate("spectraRuns:reportUsage", { actorClerkId, runId, executionId, workerId: params.workerId, usage }).catch(() => null);
+  };
+
   // Whatever this attempt touched stops saying it is being written. An artifact
   // left marked would show Spectra's writing band until somebody refreshed.
   const settleArtifacts = (outcome: "clear" | "failed") =>
@@ -643,7 +683,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     } else if (saved && params.mode === "retry") {
       // An answer given before the run was interrupted is not asked for again.
       if (loaded?.pending?.kind === "question" && loaded.answer?.kind === "question" && saved.pending)
-        resume = { state: { ...saved, turns: 0, elapsedMs: 0, budgetNoticeGiven: false }, answer: loaded.answer };
+        resume = { state: { ...saved, ...FRESH_COUNTS }, answer: loaded.answer };
       else restore = retriedState(saved);
     }
     let prompt = params.prompt;
@@ -675,6 +715,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       if (!result.active) lease.abort();
       return { steers: await Promise.all(result.steers.map((steer) => withFiles(steer))) };
     };
+    let progressSaved = true;
     const checkpoint = async ({ state, status, ending }: RunCheckpoint) => {
       // A finished run's words are in its thread.
       if (status === "completed") {
@@ -686,16 +727,22 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       if (!due) return steerWaiting || ending ? takeSteers() : { steers: [] };
       lastSaved = Date.now();
       steerWaiting = false;
-      const result = await mutate<
-        unknown & object,
-        { steers: Array<{ text: string; attachmentIds?: string[] }>; active: boolean }
-      >("spectraHarness:saveCheckpoint", {
-        actorClerkId,
-        runId,
-        executionId,
-        state: storableState(state),
-        ...(status === "paused" && state.pending ? { pending: state.pending } : firstCheckpoint && resumed ? { clearPending: true } : {}),
+      const save = () =>
+        mutate<unknown & object, { steers: Array<{ text: string; attachmentIds?: string[] }>; active: boolean }>("spectraHarness:saveCheckpoint", {
+          actorClerkId,
+          runId,
+          executionId,
+          state: storableState(state),
+          ...(status === "paused" && state.pending ? { pending: state.pending } : firstCheckpoint && resumed ? { clearPending: true } : {}),
+        });
+      progressSaved = false;
+      // The next worker starts from this one, so it gets a second try.
+      const result = await save().catch(async (error) => {
+        if (status !== "yielded") throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return save();
       });
+      progressSaved = true;
       firstCheckpoint = false;
       if (!result.active) lease.abort();
       return { steers: await Promise.all(result.steers.map((steer) => withFiles(steer))) };
@@ -843,7 +890,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       },
     });
     clearInterval(heartbeat);
-    const usage = runUsageSnapshot();
+    const usage = runUsageSnapshot<{ providerCalls?: number }>();
     // What could come next leaves the reply and goes under it as buttons (next-steps.ts).
     const offered = splitNextSteps(result.state.text.trim());
     const reply = offered.content;
@@ -858,6 +905,10 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
 
     if (result.status === "yielded") {
       await flushEvents();
+      // Handing on from an older save would repeat the work since then, without end if no save works.
+      if (!progressSaved) throw new Error("Spectra couldn't save how far this answer got.");
+      // Before the hand-off: it lets go of this worker, and the next one counts from zero.
+      await reportUsage();
       await mutate("spectraHarness:handoff", {
         actorClerkId,
         runId,
@@ -896,6 +947,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
               : [],
         ...(usage ? { usage } : {}),
       });
+      callsReported = usage?.providerCalls ?? 0;
       const card = await latestCard(actorClerkId, runId);
       const allowLabel = pending.kind === "approval" ? alwaysAllowLabel(pending.category) : undefined;
       publish({
@@ -971,6 +1023,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         preservedPartial: Boolean(reply || touches.length),
         ...(usage ? { usage } : {}),
       });
+      callsReported = usage?.providerCalls ?? 0;
       const card = await latestCard(actorClerkId, runId);
       publish({ type: "error", runId, message, card: streamCard(card) });
       await flushEvents();
@@ -1014,6 +1067,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       modelUsed: mainRunModel() ?? getSpectraModelId(),
       ...(usage ? { usage } : {}),
     });
+    callsReported = usage?.providerCalls ?? 0;
     await saveAssistantMessage({
       actorClerkId,
       threadId: params.threadId,
@@ -1033,8 +1087,8 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       nextSteps: offered.steps,
       ...runAccount(result),
     }).catch(() => null);
-    // The reply is out; the notes catch up behind it.
-    if (params.mode === "start" && !params.scheduled && !result.memoryWritten && worthReflecting(params.prompt))
+    // The reply is out; the notes catch up behind it. Nobody said anything new in a run a schedule started.
+    if (params.mode === "start" && params.origin !== "schedule" && !result.memoryWritten && worthReflecting(params.prompt))
       titleWrites.push(
         reflectOnRun(actorClerkId, runId, {
           runtime,
@@ -1090,6 +1144,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     clearInterval(heartbeat);
     liveAttempts.delete(`${runId}:${executionId}`);
     await Promise.all(titleWrites);
+    await reportUsage();
     if (flushTimer) clearTimeout(flushTimer);
     relay?.close();
   }

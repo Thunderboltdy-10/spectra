@@ -2,6 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { callSpectraModel } from "@/features/spectra/ai/harness/model";
 import { ProviderUnavailableError } from "@/features/spectra/ai/harness/types";
+import { countedSideWork } from "@/features/spectra/ai/side-usage";
 import { convexMutation } from "@/lib/convex-server";
 import { readConvexError } from "../../../../../../shared/convex-error.mjs";
 import { quizMarkDigest } from "../../../../../../shared/quiz-marking";
@@ -42,13 +43,13 @@ export async function POST(request: Request) {
     const { agent, place } = await chooseMarker(userId, input);
     const [terms, notes] = await Promise.all([courseTerms(place), studentNotes(input.quiz?.workspaceId)]);
     const messages = markingMessages(agent, input.questions, terms, input.quiz?.title ?? "Quiz", notes);
-    const turn = await callSpectraModel({
+    const turn = await countedSideWork(() => callSpectraModel({
       messages,
       signal: request.signal,
       reasoning: "low",
       maxTokens: Math.min(6_000, 500 + input.questions.length * 450),
       title: "Spectra quiz marking",
-    });
+    }));
     const spent = turnTokens(turn.usage);
     const marks = parseMarks(turn.text, input.questions);
     let result: Record<string, unknown> = {};

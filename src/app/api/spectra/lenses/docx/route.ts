@@ -5,7 +5,7 @@ import { queueHumanNativeMaterialization, commitHumanCloudMaterialization, queue
 import { hydrateContentForWrite } from "@/lib/convex-server";
 import { reconcileNativeRevision } from "@/lib/native-reconciliation-server";
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import { withUnwritten, writeDocx } from "@/features/spectra/lenses/docx-save";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
 import { checkpointArtifactDurableContent, convexMutation, convexQuery } from "@/lib/convex-server";

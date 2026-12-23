@@ -173,6 +173,10 @@ impl Journal {
                modified_ns INTEGER NOT NULL, content_hash TEXT NOT NULL,
                verified_at_ns INTEGER NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS pass_reported (
+               local_resource_id TEXT PRIMARY KEY, grant_id TEXT NOT NULL,
+               refused_hash TEXT
+             );
              CREATE TABLE IF NOT EXISTS structure_targets (
                idempotency_key TEXT PRIMARY KEY, relative_path TEXT NOT NULL
              );",
@@ -221,6 +225,11 @@ impl Journal {
                ON resources(grant_id, last_seen_generation);
              CREATE INDEX IF NOT EXISTS resources_by_grant_id
                ON resources(grant_id, local_resource_id);
+             CREATE INDEX IF NOT EXISTS resources_by_grant_identity
+               ON resources(grant_id, file_index, volume);
+             CREATE INDEX IF NOT EXISTS resources_by_grant_hash
+               ON resources(grant_id, content_hash);
+             CREATE INDEX IF NOT EXISTS queue_by_op ON queue(op_id,direction);
              CREATE INDEX IF NOT EXISTS queue_by_due
                ON queue(available_at, id);
              CREATE INDEX IF NOT EXISTS native_ack_queue_by_due
@@ -325,6 +334,38 @@ impl Journal {
                 Self::resource_from_row,
             )
             .optional()?)
+    }
+
+    /// The few records a file could be a continuation of: the same file on
+    /// disk, the same path, or bytes that went missing. Found by index, so one
+    /// changed file never reads the whole folder's records.
+    pub fn adoption_records(
+        &self,
+        grant_id: &str,
+        identity: Option<(u64, u128)>,
+        path_key: &str,
+        content_hash: &str,
+    ) -> anyhow::Result<Vec<ResourceRecord>> {
+        const COLUMNS: &str = "local_resource_id,grant_id,path_key,volume,file_index,content_hash,
+                    revision,available,unavailable_reason,last_seen_generation";
+        let connection = self.connection.locked();
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM resources WHERE grant_id=?1 AND file_index=?2 AND volume=?3
+             UNION SELECT {COLUMNS} FROM resources WHERE grant_id=?1 AND path_key=?4
+             UNION SELECT {COLUMNS} FROM resources WHERE grant_id=?1 AND content_hash=?5 AND available=0
+             ORDER BY path_key"
+        ))?;
+        let rows = statement.query_map(
+            params![
+                grant_id,
+                identity.map(|(_, file_index)| file_index.to_string()),
+                identity.map(|(volume, _)| volume.to_string()),
+                path_key,
+                content_hash,
+            ],
+            Self::resource_from_row,
+        )?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     pub fn resources_for_grant(&self, grant_id: &str) -> anyhow::Result<Vec<ResourceRecord>> {
@@ -458,6 +499,89 @@ impl Journal {
         Ok(())
     }
 
+    /// Files Spectra has now, written together. `in_pass` notes them for a pass
+    /// over the whole folder too, so one cut short carries on after them.
+    pub fn mark_resources_reported(
+        &self,
+        grant_id: &str,
+        files: &[(&str, Option<&str>)],
+        in_pass: bool,
+    ) -> anyhow::Result<()> {
+        let mut connection = self.connection.locked();
+        let tx = connection.transaction()?;
+        {
+            let mut report = tx.prepare_cached(
+                "UPDATE resources SET revision=COALESCE(?,revision) WHERE local_resource_id=?",
+            )?;
+            let mut note = tx.prepare_cached(
+                "INSERT OR REPLACE INTO pass_reported(local_resource_id,grant_id) VALUES(?,?)",
+            )?;
+            for (id, revision) in files {
+                report.execute(params![revision, id])?;
+                if in_pass {
+                    note.execute(params![id, grant_id])?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Spectra can't take this file as it is, whatever is sent with it.
+    pub fn note_refused_in_pass(
+        &self,
+        grant_id: &str,
+        local_resource_id: &str,
+        content_hash: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.connection.locked().execute(
+            "INSERT OR REPLACE INTO pass_reported(local_resource_id,grant_id,refused_hash) VALUES(?,?,?)",
+            params![local_resource_id, grant_id, content_hash.unwrap_or("")],
+        )?;
+        Ok(())
+    }
+
+    /// What an unfinished pass over a folder already told Spectra, by file:
+    /// `Some` with the content it refused.
+    pub fn reported_in_pass(
+        &self,
+        grant_id: &str,
+    ) -> anyhow::Result<std::collections::HashMap<String, Option<String>>> {
+        let connection = self.connection.locked();
+        let mut statement = connection.prepare(
+            "SELECT local_resource_id,refused_hash FROM pass_reported WHERE grant_id=?",
+        )?;
+        let rows = statement.query_map([grant_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The pass is over. What Spectra refused stays known until the next whole one.
+    pub fn end_pass(&self, grant_id: &str, forget_refused: bool) -> anyhow::Result<()> {
+        self.connection.locked().execute(
+            "DELETE FROM pass_reported WHERE grant_id=? AND (? OR refused_hash IS NULL)",
+            params![grant_id, forget_refused],
+        )?;
+        Ok(())
+    }
+
+    /// Files a scan found just as they were, written together: a folder of
+    /// thousands is no longer thousands of writes to disk.
+    pub fn mark_resources_seen(&self, ids: &[String], generation: u64) -> anyhow::Result<()> {
+        let mut connection = self.connection.locked();
+        let tx = connection.transaction()?;
+        {
+            let mut seen = tx.prepare_cached(
+                "UPDATE resources SET last_seen_generation=?1
+                 WHERE local_resource_id=?2 AND last_seen_generation<?1",
+            )?;
+            for id in ids {
+                seen.execute(params![generation as i64, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn begin_intent(
         &self,
         key: &str,
@@ -547,6 +671,9 @@ impl Journal {
             .join("\n"))
     }
 
+    /// How much longer than a finished change one that failed for good is kept.
+    const FAILED_KEPT_LONGER_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+
     pub fn compact_verified(&self, older_than_ms: i64) -> anyhow::Result<usize> {
         let mut connection = self.connection.locked();
         let tx = connection.transaction()?;
@@ -560,6 +687,13 @@ impl Journal {
         let removed = tx.execute(
             "DELETE FROM ops WHERE state='verified' AND updated_at < ?",
             [older_than_ms],
+        )?;
+        // What failed for good stays a month longer, for the sync log and so
+        // the same refused change isn't sent again, then goes too.
+        tx.execute(
+            "DELETE FROM ops WHERE state='failed' AND updated_at < ?
+             AND op_id NOT IN (SELECT op_id FROM queue)",
+            [older_than_ms - Self::FAILED_KEPT_LONGER_MS],
         )?;
         tx.commit()?;
         Ok(removed)
@@ -878,6 +1012,15 @@ impl Journal {
         )?;
         Ok(())
     }
+    /// Holds a change back because the cloud can't be used: due again as soon
+    /// as it can (`retry_waiting_now`), and no nearer to being given up on.
+    pub fn postpone_queue(&self, id: i64, delay: Duration) -> anyhow::Result<()> {
+        self.connection.locked().execute(
+            "UPDATE queue SET attempts=MAX(attempts,1), available_at=? WHERE id=?",
+            params![unix_ms() + delay.as_millis() as i64, id],
+        )?;
+        Ok(())
+    }
     pub fn retry_queue(&self, id: i64, delay: Duration) -> anyhow::Result<()> {
         self.connection.locked().execute(
             "UPDATE queue SET attempts=attempts+1, available_at=? WHERE id=?",
@@ -1110,6 +1253,81 @@ mod tests {
         assert_eq!(first[0].local_resource_id, "lr_0000");
     }
 
+    fn file(id: &str, path: &str, index: u128, hash: &str) -> ResourceRecord {
+        ResourceRecord {
+            local_resource_id: id.into(),
+            grant_id: "grant_one".into(),
+            path_key: path.into(),
+            volume: Some(7),
+            file_index: Some(index),
+            content_hash: Some(hash.into()),
+            revision: None,
+            available: true,
+            unavailable_reason: None,
+            last_seen_generation: 1,
+        }
+    }
+
+    #[test]
+    fn only_records_that_may_be_the_same_file_are_looked_at() {
+        let journal = Journal::in_memory().unwrap();
+        for record in [
+            file("lr_identity", "moved.docx", 42, "one"),
+            file("lr_path", "essay.docx", 43, "two"),
+            file("lr_gone", "old.docx", 44, "three"),
+            file("lr_same_bytes", "copy.docx", 45, "three"),
+            file("lr_other", "other.docx", 46, "four"),
+        ] {
+            journal.upsert_resource(&record).unwrap();
+        }
+        journal.mark_resource_unavailable("lr_gone", "missing-on-disk", 1).unwrap();
+        journal
+            .upsert_resource(&ResourceRecord { grant_id: "grant_two".into(), ..file("lr_elsewhere", "essay.docx", 42, "three") })
+            .unwrap();
+        let found = journal.adoption_records("grant_one", Some((7, 42)), "essay.docx", "three").unwrap();
+        let ids = found.iter().map(|record| record.local_resource_id.as_str()).collect::<Vec<_>>();
+        // Another file with the same bytes that is still there is its own file.
+        assert_eq!(ids, ["lr_path", "lr_identity", "lr_gone"]);
+        assert_eq!(journal.adoption_records("grant_one", None, "new.docx", "five").unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_pass_cut_short_knows_what_it_already_sent_after_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("journal.sqlite");
+        {
+            let journal = Journal::open(&path).unwrap();
+            for (id, index) in [("lr_a", 1), ("lr_b", 2), ("lr_c", 3)] {
+                journal.upsert_resource(&file(id, &format!("{id}.docx"), index, "hash")).unwrap();
+            }
+            journal.mark_resources_reported("grant_one", &[("lr_a", Some("hash"))], true).unwrap();
+            journal.mark_resources_reported("grant_one", &[("lr_c", Some("hash"))], false).unwrap();
+            journal.note_refused_in_pass("grant_one", "lr_b", Some("hash")).unwrap();
+        }
+        let journal = Journal::open(&path).unwrap();
+        assert_eq!(journal.resource_by_id("lr_a").unwrap().unwrap().revision.as_deref(), Some("hash"));
+        assert_eq!(journal.resource_by_id("lr_c").unwrap().unwrap().revision.as_deref(), Some("hash"));
+        let known = journal.reported_in_pass("grant_one").unwrap();
+        assert_eq!(known.len(), 2);
+        assert_eq!(known["lr_a"], None);
+        assert_eq!(known["lr_b"].as_deref(), Some("hash"));
+        // Done: only what Spectra refused is still known, until the next whole pass.
+        journal.end_pass("grant_one", false).unwrap();
+        assert_eq!(journal.reported_in_pass("grant_one").unwrap().keys().collect::<Vec<_>>(), ["lr_b"]);
+        journal.end_pass("grant_one", true).unwrap();
+        assert!(journal.reported_in_pass("grant_one").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_scan_never_ages_a_file_the_watcher_took_over() {
+        let journal = Journal::in_memory().unwrap();
+        journal.upsert_resource(&file("lr_a", "a.docx", 1, "hash")).unwrap();
+        journal.upsert_resource(&ResourceRecord { last_seen_generation: 9, ..file("lr_b", "b.docx", 2, "hash") }).unwrap();
+        journal.mark_resources_seen(&["lr_a".into(), "lr_b".into(), "lr_unknown".into()], 5).unwrap();
+        assert_eq!(journal.resource_by_id("lr_a").unwrap().unwrap().last_seen_generation, 5);
+        assert_eq!(journal.resource_by_id("lr_b").unwrap().unwrap().last_seen_generation, 9);
+    }
+
     #[test]
     fn resource_identity_survives_rename_and_restart() {
         let directory = tempfile::tempdir().unwrap();
@@ -1302,5 +1520,23 @@ mod tests {
             .unwrap();
         assert_eq!(journal.compact_verified(unix_ms() + 1).unwrap(), 1);
         assert!(journal.by_key("compact-me").unwrap().is_none());
+    }
+
+    #[test]
+    fn what_failed_for_good_goes_a_month_later_unless_it_still_waits() {
+        let journal = Journal::in_memory().unwrap();
+        let failed = |key: &str| {
+            let op = journal.begin_intent(key, "cloud.report-change", None, None, None).unwrap();
+            journal.transition(&op.op_id, OpState::Failed, None, Some(("REFUSED", "no"))).unwrap();
+            op
+        };
+        failed("refused");
+        let waiting = failed("still-waits");
+        journal.enqueue(&waiting.op_id, "outbound", "{}").unwrap();
+        journal.compact_verified(unix_ms() + 1).unwrap();
+        assert!(journal.by_key("refused").unwrap().is_some(), "still in the sync log");
+        journal.compact_verified(unix_ms() + 1 + Journal::FAILED_KEPT_LONGER_MS).unwrap();
+        assert!(journal.by_key("refused").unwrap().is_none());
+        assert!(journal.by_key("still-waits").unwrap().is_some());
     }
 }

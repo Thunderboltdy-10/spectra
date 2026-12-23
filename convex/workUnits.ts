@@ -2,6 +2,7 @@ import { v, type Infer } from "convex/values";
 import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { evaluateArtifactAccessForActorWithSummary } from "./authorityShared";
 import { artifactSummaryFor } from "./orgTreeShared";
 import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
 import { workArrangement, workUnitEdit, workUnitFields, workUnitRole, type workUnitLink, type workUnitNext } from "./workUnitSchema";
@@ -40,25 +41,40 @@ async function ownUnit(ctx: QueryCtx | MutationCtx, workUnitId: Id<"workUnits">)
   return { actor, unit };
 }
 
-async function readUnit(ctx: QueryCtx | MutationCtx, unit: Doc<"workUnits">) {
+type Actor = Awaited<ReturnType<typeof requireSpectraActor>>;
+
+/** Reads each linked work once, however many units name it, and never its body: the list stays live while people write. */
+function linkedWorks(ctx: QueryCtx | MutationCtx, actor: Actor) {
+  const read = async (artifactId: Id<"spectraArtifacts">) => {
+    const summary = await artifactSummaryFor(ctx, artifactId);
+    if (!summary) return null;
+    const access = await evaluateArtifactAccessForActorWithSummary(ctx, actor, artifactId, undefined, summary);
+    if (!access.allowed || !access.capabilities.includes("read") || access.loaded.resource.status !== "active") return null;
+    const { nativeFormat } = (summary.projection ?? {}) as { nativeFormat?: string };
+    return {
+      artifactId,
+      title: String(summary.projection?.title ?? "Untitled"),
+      type: access.loaded.resource.blueprintKey,
+      // What a file is, when its title doesn't say: its card and tab show a picture as a picture.
+      ...(nativeFormat ? { nativeFormat } : {}),
+      canEdit: access.capabilities.includes("modify"),
+      updatedAt: summary.updatedAt,
+    };
+  };
+  const works = new Map<Id<"spectraArtifacts">, ReturnType<typeof read>>();
+  return (artifactId: Id<"spectraArtifacts">) => {
+    const known = works.get(artifactId) ?? read(artifactId);
+    works.set(artifactId, known);
+    return known;
+  };
+}
+
+async function readUnit(unit: Doc<"workUnits">, linked: ReturnType<typeof linkedWorks>) {
   const links = (
     await Promise.all(
       unit.links.map(async (link) => {
-        const access = await requireArtifactAuthority(ctx, link.artifactId).catch(() => null);
-        if (!access || access.artifact.status !== "active") return null;
-        const summary = await artifactSummaryFor(ctx, link.artifactId);
-        if (!summary) return null;
-        const { nativeFormat } = (summary.projection ?? {}) as { nativeFormat?: string };
-        return {
-          artifactId: link.artifactId,
-          role: link.role,
-          title: String(summary.projection?.title ?? "Untitled"),
-          type: access.artifact.blueprintKey,
-          // What a file is, when its title doesn't say: its card and tab show a picture as a picture.
-          ...(nativeFormat ? { nativeFormat } : {}),
-          canEdit: access.capabilities.includes("modify"),
-          updatedAt: summary.updatedAt,
-        };
+        const work = await linked(link.artifactId);
+        return work && { ...work, role: link.role };
       }),
     )
   ).filter((link) => link !== null);
@@ -162,13 +178,17 @@ export const list = query({
     const units = (await ownUnits(ctx, actor.accountId, MAX_UNITS)).filter(
       (unit) => unit.schoolId === actor.schoolId && !unit.removedAt && (!status || unit.status === status),
     );
-    return await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(ctx, unit)));
+    const linked = linkedWorks(ctx, actor);
+    return await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(unit, linked)));
   },
 });
 
 export const get = query({
   args: { workUnitId: v.id("workUnits") },
-  handler: async (ctx, { workUnitId }) => readUnit(ctx, (await ownUnit(ctx, workUnitId)).unit),
+  handler: async (ctx, { workUnitId }) => {
+    const { actor, unit } = await ownUnit(ctx, workUnitId);
+    return await readUnit(unit, linkedWorks(ctx, actor));
+  },
 });
 
 /** One to show on a page: nothing when it was taken away meanwhile. */
@@ -178,7 +198,7 @@ export const open = query({
     const actor = await requireSpectraActor(ctx);
     const workUnitId = ctx.db.normalizeId("workUnits", args.workUnitId);
     const unit = workUnitId && (await ctx.db.get(workUnitId));
-    return unit && !unit.removedAt && unit.ownerAccountId === actor.accountId && unit.schoolId === actor.schoolId ? await readUnit(ctx, unit) : null;
+    return unit && !unit.removedAt && unit.ownerAccountId === actor.accountId && unit.schoolId === actor.schoolId ? await readUnit(unit, linkedWorks(ctx, actor)) : null;
   },
 });
 
@@ -248,7 +268,10 @@ export async function startUnit(ctx: MutationCtx, args: Infer<ReturnType<typeof 
 
 export const start = mutation({
   args: { ...startFields, key: v.string() },
-  handler: async (ctx, { key, ...args }) => readUnit(ctx, (await ctx.db.get(await startUnit(ctx, args, key)))!),
+  handler: async (ctx, { key, ...args }) => {
+    const unit = (await ctx.db.get(await startUnit(ctx, args, key)))!;
+    return await readUnit(unit, linkedWorks(ctx, await requireSpectraActor(ctx)));
+  },
 });
 
 /** Takes a work away. What it links stays exactly where it is. */
@@ -397,15 +420,16 @@ export const update = mutation({
     digest: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { unit } = await ownUnit(ctx, args.workUnitId);
+    const { actor, unit } = await ownUnit(ctx, args.workUnitId);
+    const linked = linkedWorks(ctx, actor);
     const before = args.key ? unit.receipts?.find((receipt) => receipt.key === args.key) : undefined;
     if (before) {
       if (before.digest !== args.digest)
         throw new Error("WORK_UNIT_KEY_REUSED: That key was already used for a different change.");
-      return { status: "saved" as const, replayed: true, revision: before.revision, changed: before.changed, unit: await readUnit(ctx, unit) };
+      return { status: "saved" as const, replayed: true, revision: before.revision, changed: before.changed, unit: await readUnit(unit, linked) };
     }
     if (args.expectedRevision !== undefined && unit.revision !== args.expectedRevision)
-      return { status: "conflict" as const, replayed: false, revision: unit.revision, changed: [], unit: await readUnit(ctx, unit) };
+      return { status: "conflict" as const, replayed: false, revision: unit.revision, changed: [], unit: await readUnit(unit, linked) };
     if (!args.edits.length || args.edits.length > 10) throw new Error("WORK_UNIT_INVALID: Send one to ten changes.");
     let next = unit;
     for (const edit of args.edits)
@@ -432,6 +456,6 @@ export const update = mutation({
       ...(changed.some((field) => field !== "notFor") ? { updatedAt: Date.now() } : {}),
     };
     await ctx.db.patch(unit._id, saved);
-    return { status: "saved" as const, replayed: false, revision, changed: [...changed], unit: await readUnit(ctx, { ...unit, ...saved }) };
+    return { status: "saved" as const, replayed: false, revision, changed: [...changed], unit: await readUnit({ ...unit, ...saved }, linked) };
   },
 });

@@ -4,6 +4,7 @@
 pub mod activity;
 pub mod agent_relay;
 pub mod cloud_drive;
+pub mod cloud_gate;
 pub mod computer_names;
 pub mod edition;
 pub mod folder_rules;
@@ -19,6 +20,7 @@ pub mod protocol;
 pub mod retry;
 pub mod server;
 pub mod sync;
+pub mod uploads;
 pub mod watcher;
 pub mod work_keeper;
 pub mod works;

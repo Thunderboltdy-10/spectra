@@ -4,10 +4,7 @@ import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-libra
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WhiteboardStudio } from "../components/whiteboard-studio";
-import {
-  StudioContractProvider,
-  type StudioContract,
-} from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { normalizeWhiteboardContent, whiteboardNodeText } from "../whiteboard/model";
 import { addInkStroke } from "../whiteboard/ink-edit";
 

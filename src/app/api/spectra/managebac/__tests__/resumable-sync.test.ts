@@ -195,6 +195,36 @@ describe("resumable ManageBac sync", () => {
     expect(conflicts).toBeGreaterThan(1);
   });
 
+  it("a fault of ManageBac's own ends the sync and leaves the route open for the school", async () => {
+    const { t, state } = await setup();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("Bad gateway", { status: 502 })));
+    const response = await POST(new NextRequest("http://localhost/api/spectra/managebac", {
+      method: "POST",
+      body: JSON.stringify({ action: "sync", kind: "reconciliation" }),
+      headers: { "content-type": "application/json" },
+    }));
+    expect(response.status).not.toBe(200);
+    expect((await state()).runs[0]).toMatchObject({ status: "failed", errorCode: "INTEGRATION_PROVIDER_UNAVAILABLE" });
+    expect(await t.run((ctx) => ctx.db.query("externalQuarantineRecords").collect())).toEqual([]);
+    expect((await t.run((ctx) => ctx.db.query("integrationCapabilities").first()))?.verificationStatus).toBe("verified");
+  });
+
+  it("waits as long as ManageBac asks, and longer each time it is turned away at the same place", async () => {
+    const { sync, state } = await setup();
+    const limited = (retryAfter?: string) => vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 429, headers: retryAfter ? { "retry-after": retryAfter } : {} })));
+    const wait = async () => {
+      await sync();
+      return ((await state()).runs[0]!.nextAttemptAt - Date.now()) / 60_000;
+    };
+    limited("600");
+    expect(await wait()).toBe(10);
+    limited(new Date(Date.now() + 20 * 60_000).toUTCString());
+    expect(await wait()).toBeCloseTo(20, 1);
+    limited();
+    const waits = [await wait(), await wait(), await wait(), await wait()];
+    expect(waits).toEqual([4, 8, 16, 30]);
+  });
+
   it("finishes a large school across several requests and removes only after the whole pass", async () => {
     const { t, seeded, sync, state, requestedPages, advance } = await setup();
 

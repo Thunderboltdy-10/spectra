@@ -222,6 +222,40 @@ function rangeBucketValues(item: Doc<"calendarItems">) {
 
 type CalendarWriteCtx = Pick<MutationCtx, "db">;
 
+const stamped = new WeakMap<object, Set<string>>();
+
+/**
+ * Something this person's calendar shows changed. Every write to the rows
+ * `calendar.overview` reads for one person ends here, once per transaction, so
+ * a page that holds the calendar of the same stamp needs no other copy.
+ */
+export async function stampCalendar(ctx: CalendarWriteCtx, accountId: Id<"accounts">) {
+  const done = stamped.get(ctx.db) ?? new Set<string>();
+  if (done.has(accountId)) return;
+  stamped.set(ctx.db, done.add(accountId));
+  const row = await ctx.db.query("calendarStamps").withIndex("by_account", (q) => q.eq("accountId", accountId)).unique();
+  const now = Date.now();
+  if (row) await ctx.db.patch(row._id, { stamp: Math.max(now, row.stamp + 1) });
+  else await ctx.db.insert("calendarStamps", { accountId, stamp: now });
+}
+
+/** What a lesson is worked out from, in a school record (lessons.ts, readTimetable). */
+const lessonSource = (row: Doc<"externalRecords"> | null | undefined) =>
+  row && (row.recordType === "timetable" || row.recordType === "class")
+    ? stableJson([row.recordType, row.mappedAccountId, row.schoolId, row.providerClassId, row.tombstone, row.normalized])
+    : null;
+
+export async function stampForSchoolRecord(ctx: CalendarWriteCtx, before: Doc<"externalRecords"> | null | undefined, after: Doc<"externalRecords"> | null | undefined) {
+  if (lessonSource(before) === lessonSource(after)) return;
+  for (const accountId of new Set([before?.mappedAccountId, after?.mappedAccountId])) if (accountId) await stampCalendar(ctx, accountId);
+}
+
+/** The classes a person follows decide which lessons they see. */
+export async function stampForClassChoice(ctx: CalendarWriteCtx, before: Doc<"managebacClassSelections"> | null | undefined, after: Doc<"managebacClassSelections"> | null | undefined) {
+  if (before && after && before.selected === after.selected && before.schoolId === after.schoolId && before.providerClassId === after.providerClassId) return;
+  await stampCalendar(ctx, (after ?? before)!.accountId);
+}
+
 export async function upsertCalendarItemReadModel(
   ctx: CalendarWriteCtx,
   item: Doc<"calendarItems">,
@@ -246,6 +280,8 @@ export async function upsertCalendarItemReadModel(
     if (existing) await ctx.db.patch(existing._id, value);
     else await ctx.db.insert("calendarItemReadModels", value);
     compactWrite(metrics);
+    await stampCalendar(ctx, item.ownerAccountId);
+    if (existing && existing.ownerAccountId !== item.ownerAccountId) await stampCalendar(ctx, existing.ownerAccountId);
   }
 
   // The row and its buckets are maintained in the same transaction. Changes
@@ -305,6 +341,7 @@ export async function deleteCalendarItemReadModel(
   if (row) {
     await ctx.db.delete(row._id);
     compactDelete(metrics);
+    await stampCalendar(ctx, row.ownerAccountId);
   }
   compactQuery(metrics);
   const buckets = await ctx.db
@@ -400,6 +437,7 @@ export async function syncPlannerTaskReadModels(
     .collect();
   if (artifact.status !== "active") {
     for (const row of existing) await ctx.db.delete(row._id);
+    if (existing.length) await stampCalendar(ctx, artifact.ownerAccountId);
     return;
   }
   const sourceRecordId = await sourceRecordForPlanner(
@@ -435,6 +473,7 @@ export async function syncPlannerTaskReadModels(
     updatedAt: artifact.updatedAt,
   }));
   const existingByTask = new Map(existing.map((row) => [row.taskId, row]));
+  let changed = false;
   for (const next of nextRows) {
     const prior = existingByTask.get(next.taskId);
     if (prior) {
@@ -447,11 +486,16 @@ export async function syncPlannerTaskReadModels(
         })
       ) {
         await ctx.db.patch(prior._id, next);
+        changed = true;
       }
       existingByTask.delete(next.taskId);
-    } else await ctx.db.insert("calendarPlanTaskReadModels", next);
+    } else {
+      await ctx.db.insert("calendarPlanTaskReadModels", next);
+      changed = true;
+    }
   }
   for (const stale of existingByTask.values()) await ctx.db.delete(stale._id);
+  if (changed || existingByTask.size) await stampCalendar(ctx, artifact.ownerAccountId);
 }
 
 export async function syncPlannerTaskScheduleState(
@@ -479,7 +523,9 @@ export async function syncPlannerTaskScheduleState(
     .collect();
   const scheduled = blocks.some((block) => block.status === "active");
   for (const row of rows) {
-    if (row.scheduled !== scheduled) await ctx.db.patch(row._id, { scheduled });
+    if (row.scheduled === scheduled) continue;
+    await ctx.db.patch(row._id, { scheduled });
+    await stampCalendar(ctx, row.ownerAccountId);
   }
 }
 
@@ -499,8 +545,9 @@ export async function syncPlannerTaskSourceProjection(
     .withIndex("by_plan", (q) => q.eq("planArtifactId", planArtifactId))
     .collect();
   for (const row of rows) {
-    if (row.sourceRecordId !== projection.recordId)
-      await ctx.db.patch(row._id, { sourceRecordId: projection.recordId });
+    if (row.sourceRecordId === projection.recordId) continue;
+    await ctx.db.patch(row._id, { sourceRecordId: projection.recordId });
+    await stampCalendar(ctx, row.ownerAccountId);
   }
 }
 
@@ -535,17 +582,19 @@ export async function syncCalendarMigrationReadModel(
     eventOffset: migration?.eventOffset,
     updatedAt: Math.max(artifact.updatedAt, migration?.updatedAt ?? 0),
   };
-  if (existing) {
-    if (
-      stableJson(existing) !==
+  if (
+    existing &&
+    stableJson(existing) ===
       stableJson({
         ...value,
         _id: existing._id,
         _creationTime: existing._creationTime,
       })
-    )
-      await ctx.db.patch(existing._id, value);
-  } else await ctx.db.insert("calendarMigrationReadModels", value);
+  )
+    return;
+  if (existing) await ctx.db.patch(existing._id, value);
+  else await ctx.db.insert("calendarMigrationReadModels", value);
+  await stampCalendar(ctx, artifact.ownerAccountId);
 }
 
 export async function syncCalendarMigrationFromMigration(
@@ -573,6 +622,7 @@ export async function syncCalendarMigrationFromMigration(
   };
   if (existing) await ctx.db.patch(existing._id, value);
   else await ctx.db.insert("calendarMigrationReadModels", value);
+  await stampCalendar(ctx, migration.ownerAccountId);
 }
 
 export async function deleteCalendarArtifactReadModels(
@@ -585,6 +635,7 @@ export async function deleteCalendarArtifactReadModels(
     .withIndex("by_plan", (q) => q.eq("planArtifactId", artifactId))
     .collect();
   for (const task of tasks) await ctx.db.delete(task._id);
+  if (tasks[0]) await stampCalendar(ctx, tasks[0].ownerAccountId);
   compactQuery();
   const migration = await ctx.db
     .query("calendarMigrationReadModels")
@@ -592,5 +643,7 @@ export async function deleteCalendarArtifactReadModels(
       q.eq("legacyArtifactId", artifactId),
     )
     .unique();
-  if (migration) await ctx.db.delete(migration._id);
+  if (!migration) return;
+  await ctx.db.delete(migration._id);
+  await stampCalendar(ctx, migration.ownerAccountId);
 }

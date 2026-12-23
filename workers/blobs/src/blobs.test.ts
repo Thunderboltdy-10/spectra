@@ -59,6 +59,21 @@ describe("the blob Worker", () => {
     expect(again.status).toBe(409);
   });
 
+  it("sends nothing again to a browser that still has the bytes", async () => {
+    const { env } = bucket();
+    await env.BLOBS.put(KEY, new TextEncoder().encode("hello").buffer as ArrayBuffer);
+    const first = await handle(new Request(await address("GET")), env, now);
+    expect(await first.text()).toBe("hello");
+    const etag = first.headers.get("ETag")!;
+    const second = await handle(new Request(await address("GET"), { headers: { "If-None-Match": etag } }), env, now);
+    expect(second.status).toBe(304);
+    expect(await second.text()).toBe("");
+    const other = await handle(new Request(await address("GET"), { headers: { "If-None-Match": '"old"' } }), env, now);
+    expect(other.status).toBe(200);
+    // Without the signature a known tag opens nothing.
+    expect((await handle(new Request(`${ORIGIN}/b/${KEY}`, { headers: { "If-None-Match": etag } }), env, now)).status).not.toBe(304);
+  });
+
   it("reads and deletes only with an address made for that", async () => {
     const { env } = bucket();
     await handle(new Request(await address("PUT"), { method: "PUT", body: "hello" }), env, now);

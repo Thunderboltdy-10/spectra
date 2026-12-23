@@ -8,7 +8,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { requireArtifactCapability, requireSpectraActor } from "./spectraShared";
-import { findPrimaryNode, syncSourceNodes } from "./orgTreeShared";
+import { artifactCard, findPrimaryNode, syncSourceNodes } from "./orgTreeShared";
 import {
   DEVICE_WORK_TYPES,
   editsStillArriving,
@@ -232,7 +232,7 @@ export const homesOf = query({
     const rows = await Promise.all(
       args.artifactIds.slice(0, 24).map(async (value) => {
         const id = ctx.db.normalizeId("spectraArtifacts", value);
-        return id ? await ctx.db.get(id) : null;
+        return id ? await artifactCard(ctx, id) : null;
       }),
     );
     return {

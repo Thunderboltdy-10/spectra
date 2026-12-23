@@ -9,7 +9,7 @@ import { applySingleTask, singleTaskView } from "../plan/model";
 import { taskToIcs } from "../plan/projections";
 import type { WorkRegion } from "../anchors/locate";
 import { regionElement, useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import { ArtifactRichTextEditor } from "./artifact-studio";
 import type { TaskOptionsValue, TaskRecurrence, TaskReminder } from "./task/task-options";
 import { TaskEssentials, TaskMore } from "./task/task-properties";

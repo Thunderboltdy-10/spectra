@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 
 const modules = import.meta.glob("./**/*.ts");
 const execute = makeFunctionReference<"mutation">("spectraApplicationWrites:execute");
@@ -64,6 +64,16 @@ async function startExecution(f: Awaited<ReturnType<typeof fixture>>, approve = 
 }
 
 describe("Independent AI operation and approval scope security", () => {
+  it("an approved run waiting for its worker is not taken for a stale one", async () => {
+    const f = await fixture();
+    await f.actor.mutation(api.spectraRuns.updateStatus, {
+      runId: f.ids.runId, executionId: f.args.executionId, status: "awaiting_confirmation", approvalReasons: ["Change account preferences"],
+    });
+    await f.actor.mutation(api.spectraRuns.claimConfirmation, { runId: f.ids.runId, executionId: f.args.executionId });
+    await f.t.mutation(internal.spectraRuns.reconcileStaleRuns, {});
+    expect((await f.t.run((ctx) => ctx.db.get(f.ids.runId)))?.status).toBe("queued");
+  });
+
   it("cannot reopen an acknowledged operation for another write", async () => {
     const f = await fixture();
     await startExecution(f);

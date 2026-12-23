@@ -103,8 +103,8 @@ describe("compiling an agent in the Foundry", () => {
     await expect(compileAgentDraft({ userId: "user_1", agentId: "agent", signal: controller.signal })).rejects.toThrow();
     expect(mocks.convexMutation).toHaveBeenCalledWith("agents:cancelCompilerJob", { jobId: "job" });
     expect(jobUpdates().some((update) => update.status === "failed" || update.status === "completed")).toBe(false);
-    expect(mocks.meter).toHaveBeenCalledWith("user_1", "agent", "agent_foundry", expect.objectContaining({ inputTokens: expect.any(Number) }), { stopped: true });
-    const stopped = mocks.meter.mock.calls.find((call) => call[4])![3] as { inputTokens: number; outputTokens: number };
+    expect(mocks.meter).toHaveBeenCalledWith("user_1", "agent", "agent_foundry", expect.objectContaining({ inputTokens: expect.any(Number) }));
+    const stopped = mocks.meter.mock.calls.at(-1)![3] as { inputTokens: number; outputTokens: number };
     expect(stopped.inputTokens).toBeGreaterThan(0);
     expect(stopped.outputTokens).toBeGreaterThan(0);
   });

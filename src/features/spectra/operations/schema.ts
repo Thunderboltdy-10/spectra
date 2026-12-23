@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { aiSyncPurpose } from "../../../../shared/school-sync";
 import { normalizeArtifactContent } from "../ai/content-normalization";
 import { validateBlueprintContent } from "../artifacts/blueprint-catalog";

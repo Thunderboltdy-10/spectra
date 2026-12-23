@@ -7,7 +7,7 @@ import { Icon } from "@/components/icons";
 import type { ClassIdentity } from "../../../../shared/class-identity";
 import { aiWorking } from "../artifacts/ai-working";
 import { presentWork, workTypeMeta, type PresentedWorkType } from "../artifacts/presentation";
-import { authoredSummary } from "../artifacts/registry";
+import { authoredSummary } from "../artifacts/identity";
 import { useWorkPreview, type PreviewSource } from "../artifacts/use-work-previews";
 import { useDeviceWorkAwayNote } from "../bridge/device-work-away";
 import { warmNativeWork } from "../bridge/open-native";

@@ -6,7 +6,7 @@ import {
   COLLABORATION_SESSION_TTL_MS,
   signCollaborationSession,
 } from "@/lib/collaboration-token";
-import { DEVICE_ROOM_URL } from "@/features/spectra/collaboration/device-work";
+import { DEVICE_ROOM_URL } from "@/features/spectra/collaboration/device-bytes";
 
 type Access = { allowed: boolean; level: "read" | "modify" | null };
 

@@ -60,7 +60,10 @@ export const forName = action({
   args: { name: v.string() },
   handler: async (ctx, { name }): Promise<WorkspaceMotifKey | null> => {
     if (!(await ctx.auth.getUserIdentity())) throw new Error("AUTH_NO_SCHOOL: An active school membership is required.");
-    return motifOfName(name) ?? (await meantBy(name)) ?? null;
+    const said = motifOfName(name);
+    if (said) return said;
+    await ctx.runMutation(internal.semantic.admitSearch, {});
+    return (await meantBy(name)) ?? null;
   },
 });
 

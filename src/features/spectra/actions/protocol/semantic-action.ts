@@ -1,5 +1,5 @@
 import type { CollaborationPolicy } from "../../realtime/policies";
-import { z } from "zod";
+import * as z from "zod";
 
 export const SMART_COMPLETION_TARGET = "/settings/writing/smartCompletion";
 

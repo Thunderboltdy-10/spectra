@@ -1,10 +1,11 @@
 "use client";
 
-import { lazy, Suspense, useState, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import { toast } from "@/components/ui/toast";
 
 type Part<Props extends object> = ComponentType<Props> & {
-  /** Reads the code now, so what is drawn later is drawn whole. */
-  prepare: () => Promise<void>;
+  /** Reads the code now, so what is drawn later is drawn whole. Answers whether it came. */
+  prepare: () => Promise<boolean>;
 };
 
 /**
@@ -39,7 +40,30 @@ export function readyPart<Props extends object>(load: () => Promise<ComponentTyp
     );
   }
   // A file that didn't come is asked for again when the part is drawn, which is where its failure shows.
-  return Object.assign(ReadyPart, { prepare: () => read().then(() => undefined, () => undefined) });
+  return Object.assign(ReadyPart, { prepare: () => read().then(() => true, () => false) });
+}
+
+/**
+ * Whether a part that opens over the page can be drawn. Its code is read once
+ * the page has settled, or at once when the part is asked for (`wanted`), so
+ * the host draws nothing until then rather than a loader. Code that didn't
+ * come is said, and asked for again the next time.
+ */
+export function usePartHere(part: { prepare: () => Promise<boolean> }, wanted: boolean) {
+  const [here, setHere] = useState(false);
+  useEffect(() => {
+    if (here) return;
+    if (!wanted) return whenSettled(() => void part.prepare().then(setHere));
+    let asked = true;
+    void part.prepare().then((came) => {
+      setHere(came);
+      if (!came && asked) toast.error("That couldn't open. Check your connection and try again.");
+    });
+    return () => {
+      asked = false;
+    };
+  }, [here, part, wanted]);
+  return here;
 }
 
 /** Once the page has settled, reads what a person is likely to open next. Not on a connection that is short or saved. */

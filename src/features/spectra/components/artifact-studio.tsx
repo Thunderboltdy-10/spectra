@@ -100,7 +100,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import { summaryWorthShowing } from "./artifact-summary";
 import { StudioExitContext } from "./studio-exit";
 import { ResourceSurface } from "../bridge/resource-surface";
@@ -272,16 +272,8 @@ import {
 import {
   downloadDocumentBlob,
 } from "./artifact-studio-file-utils";
-import {
-  CreationCover,
-  StudioContractProvider,
-  StudioSplitShell,
-  useStudioContractValue,
-  useStudioDensity,
-  useOptionalStudioContract,
-  type StudioInspectorPanel,
-  type StudioTab,
-} from "./artifact-studio-shell";
+import { CreationCover, StudioSplitShell, useStudioDensity, type StudioTab } from "./artifact-studio-shell";
+import { StudioContractProvider, useStudioContractValue, useOptionalStudioContract, type StudioInspectorPanel } from "./studio-contract";
 import { dispatchFormatChrome } from "../commands";
 import { fidelityRegionMap } from "../commands/office/fidelity-regions";
 import type { ApplicationCommandDispatcher } from "../commands/application-dispatcher";
@@ -367,7 +359,7 @@ const WhiteboardStudio = readyPart(
   () => import("./whiteboard-studio").then((module) => withStudioViewportReady(module.WhiteboardStudio)),
   editorSkeleton("whiteboard"),
 );
-const EDITORS: Record<string, readonly { prepare: () => Promise<void> }[]> = {
+const EDITORS: Record<string, readonly { prepare: () => Promise<unknown> }[]> = {
   flashcard_deck: [FlashcardStudio],
   quiz: [QuizStudio],
   planner_task: [TaskStudio],

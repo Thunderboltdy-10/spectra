@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
@@ -159,6 +159,21 @@ function useWaitingInvitation(enabled: boolean) {
   return enabled ? state : "none";
 }
 
+/**
+ * Pages move inside the app without asking the server who this is, so a
+ * session that ended is noticed here: the next page opened starts at sign-in
+ * and comes back. Signing out itself has its own way out.
+ */
+function useSignInFirst(signedOut: boolean, pathname: string) {
+  const at = useRef<string | null>(null);
+  useEffect(() => {
+    const moved = at.current !== pathname;
+    at.current = pathname;
+    if (!signedOut || !moved) return;
+    window.location.replace(`/sign-in?redirect_url=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`);
+  }, [pathname, signedOut]);
+}
+
 export function AccountGate({
   children,
   bare,
@@ -172,6 +187,7 @@ export function AccountGate({
   const { user } = useUser();
   const pathname = usePathname() ?? "";
   const session = useAccountSession();
+  useSignInFirst(isLoaded && !userId, pathname);
   const [registration, setRegistration] = useState<Registration>("idle");
   const [attempt, setAttempt] = useState(0);
   const schoolless = Boolean(

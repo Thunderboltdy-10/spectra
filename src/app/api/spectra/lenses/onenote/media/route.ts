@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import type { Id } from "../../../../../../../convex/_generated/dataModel";
 import { fetchVerifiedNativePayload } from "@/features/spectra/lenses/native-payload-server";
 import { sniffOfficeRasterMedia } from "@/features/spectra/lenses/office-media";

@@ -8,7 +8,7 @@ import type { SpectraLiveExchange } from "../ai/use-spectra-run";
 import { followAiActor, useFollowAi } from "../collaboration/follow-ai";
 import { spectraBus } from "../events";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
-import { ThreadConversation } from "./conversation-surface";
+import { ThreadConversation } from "./conversation-part";
 import { StudioSplitShell } from "./artifact-studio-shell";
 import { runIdForLiveThread } from "../island/run-tabs";
 import { acknowledgeViewportReady } from "../viewport-readiness";

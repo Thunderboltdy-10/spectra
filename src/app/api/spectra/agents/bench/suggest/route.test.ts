@@ -155,8 +155,8 @@ describe("the bench's suggestions route", () => {
     });
     await post({ agentId: "agent_1", prompt: "Hi", output: "Hello." }, controller.signal).catch(() => null);
     expect(mocks.meter).toHaveBeenCalledTimes(1);
-    const [userId, agentId, purpose, spent, options] = mocks.meter.mock.calls[0]!;
-    expect([userId, agentId, purpose, options]).toEqual(["user_1", "agent_1", "agent_bench", { stopped: true }]);
+    const [userId, agentId, purpose, spent] = mocks.meter.mock.calls[0]!;
+    expect([userId, agentId, purpose]).toEqual(["user_1", "agent_1", "agent_bench"]);
     expect(spent.outputTokens).toBe(4);
     expect(spent.inputTokens).toBeGreaterThan(0);
   });

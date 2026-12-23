@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { documentBlocksFromJson, documentContentToProseMirrorJson, type DocumentJsonNode } from "../lenses/document-projection";
 
 /*

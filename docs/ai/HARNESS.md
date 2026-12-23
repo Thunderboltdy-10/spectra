@@ -58,7 +58,7 @@ If the user can do it, the AI can do it.
 ## The loop
 
 ```text
-context = system prompt + environment block + skill index + this thread (compacted if long) + the new message
+context = shared prompt and skill index + this thread (compacted if long) + environment block + the new message
 repeat:
   stream the model's response, with all tools available
     text deltas stream into the thread as they arrive
@@ -86,8 +86,13 @@ repeat:
 - **The stall detector.** A model stream that sends nothing (no text, reasoning, tool call or retry) for 90 seconds
   stops the run with "Spectra stopped because it wasn't making progress" and **Retry** (`STALL_LIMIT_MS` in
   `harness/loop.ts`). A running tool has its own limit, five minutes, after which it becomes a tool error.
-- Repeats are not rejected. If the same call with the same arguments returns the same result three times in a row,
-  the next result says so plainly, and the model decides what to do.
+- **Repeats.** If the same call with the same arguments returns the same result three times in a row, the next result
+  says so plainly, and the model decides what to do. A call that failed five times with the same error is not run
+  again. The same result fifteen times, or fifteen turns in a row where nothing worked, ends the run like a spent
+  budget: one last turn that says what is done and what is left. A message or an answer from the person starts these
+  counts again, and a message that arrives during the last turn gets a budget of its own.
+- A model that thinks without sending anything readable shows signs of life on the stream. It gets four minutes
+  (`SILENT_THINKING_MS`) before the stall detector counts: stopping it would pay for the thinking and ask again.
 
 **Durability.**
 
@@ -98,6 +103,9 @@ repeat:
   - streamed text coalesced into flushes about every 250 ms.
 - Bookkeeping can never fail a run. A failed bookkeeping write is retried in the background while the loop continues.
   The 1-second mutation timeouts seen in live verification came from per-stage writes and must not return.
+- One exception: a worker hands a long run on only when its progress was saved. From an older save the next worker
+  would do the same work again, without end. The saved state is cut to fit its row (900,000 bytes), oldest tool
+  results first.
 
 **Reasoning.** Turns use the reasoning level from the environment. Reasoning text is never shown raw. The user sees
 progress captions instead (see [Progress captions](#progress-captions)).
@@ -141,7 +149,17 @@ skim. The user reviews the system prompt before launch.
 The environment block is built before the first turn. Between the model's turns the run re-reads what can change
 under it without the person sending a message (today the desktop app's state, at most once a minute,
 `environmentRefresher` in `run/harness/environment.ts`) and rebuilds the block when it changed. A new message from the
-person starts a new run, which builds it afresh. It is small and factual:
+person starts a new run, which builds it afresh.
+
+**Where it stands decides what a turn costs.** A provider charges a tenth for the part of a request it has seen
+before, counted from the first byte. So what is the same for everyone comes first (the tools, the shared prompt, the
+skill index), then the thread, then the environment block, right before the new message. When the environment changes
+during a run, the change is added as a note at the end and the block stays as it was. OpenAI models get explicit
+cache marks on the shared part and on the last messages of the history (`withCacheMarks` in `harness/model.ts`); the
+end of each request is kept without one. Never put a time, an id or anything about the person into the shared part, and never change the
+order of the tools during a run: `prompt-cache.test.ts` reads the requests as they are sent.
+
+It is small and factual:
 
 - the date, time and timezone;
 - the user: name, role and school; their subjects, taken from the classes in their Library, and their language, from
@@ -182,7 +200,11 @@ Compaction works like Claude Code's:
   - decisions made;
   - artifacts touched, with ids;
   - what is still open.
-- The summary replaces older turns; recent turns stay verbatim.
+- The summary replaces older turns; recent turns stay verbatim. In a long run on one request, the request stays word
+  for word and the older part of the work after it is summarised too.
+- However large the window, a transcript is summarised by about 260,000 tokens: past 272,000 OpenAI charges double,
+  and every later turn sends it all again.
+- A summary that fails is not asked for again before the transcript has grown by a tenth.
 - The thread shows a quiet divider, "Earlier messages summarised", that expands to the summary.
 - Nothing is silently truncated.
 
@@ -228,8 +250,9 @@ waiting or working, attachments included, joins that run instead of starting a n
   quiz marking. When the person says where a piece of work stands (done, handed in, cancelled, moved, not theirs), the
   run notes it and so does the reflection after the conversation, even for a short message. The next morning's brief
   stops suggesting it, and Home stops counting it as due (`settled`, see [HOME.md](../product/HOME.md)).
-- **Reflection.** After a conversation, a background pass decides what is worth keeping and writes it as Spectra
-  (`source: "spectra"`). What the person writes on the profile is theirs (`source: "you"`).
+- **Reflection.** After a reply, one small call decides what is worth keeping and writes it as Spectra
+  (`source: "spectra"`). It is left out when the run wrote notes itself, for a few words of small talk, and for a run a
+  schedule started. What the person writes on the profile is theirs (`source: "you"`).
 - **Passport.** On the profile, the person brings what another AI knows about them: a prompt for everything it knows,
   a prompt for one project, or the ChatGPT or Claude export (parsed in the browser, the largest conversations
   suggested). The answer goes to the Memory agent as a text file on a new thread marked `passport`, which gets the

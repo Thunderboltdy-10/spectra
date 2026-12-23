@@ -47,7 +47,12 @@ type TreeItem = { pageId: string; title: string; container: string; nodeId: stri
 /** One request brings in about this much of a tree; the client asks again for the rest. */
 const TREE_BUDGET_MS = 70_000;
 const TREE_PAGES_PER_REQUEST = 40;
-const TREE_QUEUE_MAX = 500;
+const TREE_QUEUE_MAX = 2_000;
+
+/** This one page can't be read, now or later: the rest of the tree goes on without it. */
+const unreadable = (error: unknown) => error instanceof Error && /^(REMOTE_GONE|REMOTE_FORBIDDEN|WORK_TOO_LARGE)/.test(error.message);
+/** Nothing more comes in for now, whichever page is asked for. */
+const refusesAll = (error: unknown) => error instanceof Error && /^(RATE_LIMITED|CONNECTION_REVOKED)/.test(error.message);
 
 const queueOf = (value: unknown): TreeItem[] | null => {
   if (!Array.isArray(value)) return null;
@@ -178,9 +183,28 @@ export async function POST(request: NextRequest) {
       let skipped = 0;
       let folders = 0;
       const startOnly = body.start === true && !queueOf(body.queue);
+      let done = 0;
+      // What came in this round is kept: the next one starts at the page that
+      // stopped it, and only a round that got nowhere is a failure (it waits).
+      const stopAt = (item: TreeItem, error: unknown) => {
+        if (!done) throw error;
+        queue!.unshift(item);
+      };
       while (!startOnly && queue.length && Date.now() - started < TREE_BUDGET_MS && added < TREE_PAGES_PER_REQUEST) {
         const item = queue.shift()!;
-        const kids = (await client.children(item.pageId).catch(remoteError))
+        let blocks: Awaited<ReturnType<typeof client.children>>;
+        try {
+          blocks = await client.children(item.pageId).catch(remoteError);
+        } catch (error) {
+          if (unreadable(error)) {
+            skipped += 1;
+            done += 1;
+            continue;
+          }
+          stopAt(item, error);
+          break;
+        }
+        const kids = blocks
           .filter((block) => block.type === "child_page")
           .map((block) => ({ pageId: block.id.replace(/-/g, "").toLowerCase(), title: childTitle(block) }));
         let home = item.nodeId;
@@ -203,11 +227,17 @@ export async function POST(request: NextRequest) {
             await importPage(item.pageId, { copy, parentNodeId: home, ...(sourceMountId ? { sourceMountId } : {}) });
             linked.add(item.pageId);
             added += 1;
-          } catch {
+          } catch (error) {
+            if (refusesAll(error)) {
+              // Its folder is made by now: `root` says so.
+              stopAt({ ...item, nodeId: home, container, root: true }, error);
+              break;
+            }
             // One page that can't come in never stops the rest.
             skipped += 1;
           }
         }
+        done += 1;
         for (const kid of kids) queue.push({ pageId: kid.pageId, title: kid.title, container, nodeId: home, root: false });
         if (queue.length > TREE_QUEUE_MAX) queue.length = TREE_QUEUE_MAX;
       }

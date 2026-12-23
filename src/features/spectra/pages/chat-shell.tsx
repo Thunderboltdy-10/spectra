@@ -187,7 +187,6 @@ export function ChatShell() {
           return [...next.values()];
         });
         setContextLoadError(false);
-        spectraBus.emit("threads.changed", {});
       });
       if (nextThreadId) {
         // Keep supplementary failures recoverable beside authoritative messages.
@@ -267,6 +266,7 @@ export function ChatShell() {
         activeThreadRef.current === currentThreadId
       )
         setLoadError(null);
+      spectraBus.emit("threads.changed", {});
     } catch {
       // Background updates must leave the last known thread rendered;
       // surface the failure beside those messages instead of replacing them
@@ -374,7 +374,7 @@ export function ChatShell() {
   const threadActions = useThreadActions({
     threadId,
     pinned: Boolean(detail?.thread.pinned),
-    onChanged: () => refresh(threadId),
+    onChanged: () => refresh(threadId).finally(() => spectraBus.emit("threads.changed", {})),
     onRenamed: (title) => {
       setRenaming(false);
       if (threadId && composerThread?.id === threadId) setComposerThread({ id: threadId, title });

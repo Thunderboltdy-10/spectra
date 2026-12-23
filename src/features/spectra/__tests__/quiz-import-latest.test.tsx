@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuizStudio } from "../components/quiz-studio";
-import { StudioContractProvider, type StudioContract } from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import type { QuizImportResult } from "../quiz/interchange";
 
 // A quiz import uploads the original and parses it before it lands. It must

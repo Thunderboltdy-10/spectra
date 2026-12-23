@@ -3,7 +3,10 @@ import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import schema from "./schema";
+import { list } from "./workUnits";
+import { observeDatabase } from "../scripts/perf-read-ledger";
 
 const modules = import.meta.glob("./**/*.ts");
 const person = (subject: string) => ({ subject, email: `${subject}@example.test`, emailVerified: true });
@@ -125,5 +128,21 @@ describe("a work", () => {
     const after = await ana.query(api.workUnits.open, { workUnitId: unit.workUnitId });
     expect(after?.arrangement?.open).toEqual([ids.essay]);
     expect(after?.revision).toBe(unit.revision);
+  });
+
+  it("reads a document's row once however many works hold it, and never its body", async () => {
+    const { ids, ana } = await setup();
+    for (const key of ["one", "two", "three"])
+      await ana.mutation(api.workUnits.start, { title: `Work ${key}`, links: [{ artifactId: ids.essay }, { artifactId: ids.data }], key });
+    const reads = await ana.run(async (ctx) => {
+      const observer = observeDatabase(ctx.db);
+      const works = await (Reflect.get(list, "_handler") as (ctx: QueryCtx, args: object) => Promise<{ links: unknown[] }[]>)({ ...ctx, db: observer.db } as unknown as QueryCtx, {});
+      expect(works.map((work) => work.links.length)).toEqual([2, 2, 2]);
+      return observer.snapshot().reads;
+    });
+    const rowsOf = (table: string) => reads.filter((read) => read.table === table).reduce((sum, read) => sum + read.documentsReturned, 0);
+    expect(rowsOf("spectraArtifactSummaries")).toBe(2);
+    expect(rowsOf("schoolMemberships")).toBe(1);
+    expect(rowsOf("spectraArtifacts")).toBe(0);
   });
 });

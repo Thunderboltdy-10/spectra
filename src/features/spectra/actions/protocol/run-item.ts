@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { SPECTRA_PROTOCOL_VERSIONS } from "../../migrations/protocol";
 
 const identifier = z.string().trim().min(1).max(200);

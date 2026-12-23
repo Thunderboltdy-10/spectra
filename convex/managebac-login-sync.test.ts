@@ -176,6 +176,20 @@ it.each(["running", "partial", "completed"] as const)("keeps the student status 
   expect(state?.lastSuccessAt !== undefined).toBe(status === "completed");
 });
 
+it("a sync that only ever gets part of the data waits longer each time", async () => {
+  const { t, ids, run } = await fixture();
+  const runId = await run();
+  await t.run((ctx) => ctx.db.insert("schoolSyncStates", { ...ids, kind: "classes", state: "running", lastSyncRunId: runId, updatedAt: Date.now() }));
+  const waits: number[] = [];
+  for (let pass = 0; pass < 11; pass += 1) {
+    await t.run(async (ctx) => settleStudentSyncState(ctx, (await ctx.db.get(runId))!, "partial", Date.now()));
+    waits.push(((await t.run((ctx) => ctx.db.query("schoolSyncStates").first()))!.dueAt! - Date.now()) / 60_000);
+  }
+  expect(waits).toEqual([5, 5, 5, 8, 16, 32, 64, 128, 256, 360, 360]);
+  await t.run(async (ctx) => settleStudentSyncState(ctx, (await ctx.db.get(runId))!, "completed", Date.now()));
+  expect((await t.run((ctx) => ctx.db.query("schoolSyncStates").first()))!.failureStreak).toBeUndefined();
+});
+
 it("requires an authenticated school member", async () => {
   const { t } = await fixture();
   await expect(t.mutation(api.managebac.claimLoginSync, {})).rejects.toThrow("AUTH");

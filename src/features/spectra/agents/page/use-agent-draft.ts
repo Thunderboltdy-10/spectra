@@ -1,6 +1,6 @@
 "use client";
 
-import { authoredSummary } from "../../artifacts/registry";
+import { authoredSummary } from "../../artifacts/identity";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeFailure } from "@/components/ui/truthful-state";
 import {

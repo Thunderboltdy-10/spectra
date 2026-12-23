@@ -41,6 +41,23 @@ export function derivedKey(baseName: string, purpose: string) {
   return hmac(base, purpose);
 }
 
+/**
+ * The host turned a call away before the app saw it: a paused or unpaid
+ * deployment, or a throttle. Nothing ran and no provider was asked. One such
+ * refusal lasted eleven days, so callers wait longer each time and carry on by
+ * themselves instead of using up their few tries.
+ */
+export const APP_UNAVAILABLE = "APP_UNAVAILABLE";
+
+function refusedByHost(response: Response) {
+  return response.status === 402 || /^(DEPLOYMENT_|FUNCTION_THROTTLED)/.test(response.headers.get("x-vercel-error") ?? "");
+}
+
+/** The wait after the host turned a call away: as long as the work has waited already, between 30 s and an hour. */
+export function hostRefusedDelay(waitingSince: number, now: number) {
+  return Math.min(60 * 60_000, Math.max(30_000, now - waitingSince));
+}
+
 export async function postSigned(
   path: string,
   body: Record<string, unknown>,
@@ -67,7 +84,7 @@ export async function postSigned(
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     throw new Error(
-      `Scheduled callback failed (${response.status})${detail ? `: ${detail.slice(0, 240)}` : ""}`,
+      `${refusedByHost(response) ? `${APP_UNAVAILABLE}: ` : ""}Scheduled callback failed (${response.status})${detail ? `: ${detail.slice(0, 240)}` : ""}`,
     );
   }
   return response;

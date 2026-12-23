@@ -1,5 +1,6 @@
 "use client";
 
+import { onReturn } from "../data/on-return";
 import { ReadingSkeleton } from "@/components/ui/page-skeletons";
 import { ArrowRight, LockKeyhole, ArrowLeft } from "@/components/icons/glyph-icons";
 import { Icon, type IconName } from "@/components/icons";
@@ -519,6 +520,7 @@ export function PublicShareShell() {
   const shownRef = useRef(false);
   // What the last load showed, so a quiet refresh can tell nothing changed.
   const shownSignatureRef = useRef("");
+  const shownTagRef = useRef("");
   const quietLoadsRef = useRef(0);
 
   const load = useCallback(async (background = false) => {
@@ -534,15 +536,22 @@ export function PublicShareShell() {
       const response = await requestSpectra("/api/spectra/public", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token }),
+        // What is on screen: the work is only sent again when it changed.
+        body: JSON.stringify({ token, known: shownRef.current ? shownTagRef.current : "" }),
         cache: "no-store",
       });
       const payload = (await response.json().catch(() => null)) as {
-        projection?: PublicProjection;
+        projection?: PublicProjection & { tag?: string };
+        unchanged?: boolean;
         error?: string;
         code?: string;
       } | null;
       if (generation !== loadGenerationRef.current) return;
+      if (response.ok && payload?.unchanged && shownRef.current) {
+        quietLoadsRef.current += 1;
+        setState("ready");
+        return;
+      }
       if (response.status === 401 && payload?.code === "AUTH_REQUIRED") {
         rememberPublicShareToken(token);
         setProjection(null);
@@ -570,6 +579,7 @@ export function PublicShareShell() {
       }
       forgetPublicShareToken();
       shownRef.current = true;
+      shownTagRef.current = payload.projection.tag ?? "";
       const signature = JSON.stringify(payload.projection);
       quietLoadsRef.current = signature === shownSignatureRef.current ? quietLoadsRef.current + 1 : 0;
       shownSignatureRef.current = signature;
@@ -597,8 +607,7 @@ export function PublicShareShell() {
   useEffect(() => {
     void load();
     const refresh = () => void load(false);
-    // Every load downloads the whole shared work again, so a view left open
-    // asks less often while nothing changes: 15 s, doubling to 5 min. Coming
+    // A view left open asks less often while nothing changes: 15 s, doubling to 5 min. Coming
     // back to the tab looks at once and starts over.
     let timer = 0;
     const later = () => {
@@ -608,21 +617,17 @@ export function PublicShareShell() {
         else later();
       }, publicRefreshDelay(quietLoadsRef.current));
     };
-    const refreshInBackground = () => {
-      if (document.visibilityState !== "visible") return;
+    const offReturn = onReturn(() => {
       quietLoadsRef.current = 0;
       void load(true).finally(later);
-    };
+    });
     later();
     window.addEventListener("hashchange", refresh);
-    window.addEventListener("focus", refreshInBackground);
-    document.addEventListener("visibilitychange", refreshInBackground);
     return () => {
       loadGenerationRef.current += 1;
       window.clearTimeout(timer);
       window.removeEventListener("hashchange", refresh);
-      window.removeEventListener("focus", refreshInBackground);
-      document.removeEventListener("visibilitychange", refreshInBackground);
+      offReturn();
     };
   }, [load]);
   const expiry = projection?.expiresAt

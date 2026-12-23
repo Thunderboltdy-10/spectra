@@ -457,6 +457,9 @@ function noteMigrationChecked() {
 /** The lists that don't depend on the days shown. */
 const WEEK_STREAMS = ["visible"] as const;
 const BACKLOG_STREAMS = ["unscheduled", "planner", "partial", "migration"] as const;
+/** No date changes these lists, so they are always asked for at one address:
+ * the browser then keeps its copy and hears "nothing changed" (about 600 KB). */
+const NO_RANGE = [0, 1] as const;
 type CalendarBacklog = Pick<CalendarOverview, "unscheduledTasks" | "partialTimeItems" | "migration"> & {
   /** Items with no date, shown whichever days are in view. */
   undated: CalendarItem[];
@@ -741,12 +744,11 @@ export function CalendarApplication({
     const request = new AbortController();
     backlogRequestRef.current = request;
     try {
-      const now = Date.now();
-      const undatedRead = fetchCalendarWeek(now - 1, now, { signal: request.signal, phases: ["unscheduled"] });
+      const undatedRead = fetchCalendarWeek(...NO_RANGE, { signal: request.signal, phases: ["unscheduled"] });
       // Awaited below; if the lists fail first (or the page closes), its own
       // failure is already answered and is not left unhandled.
       undatedRead.catch(() => undefined);
-      let result = await fetchCalendarOverview(now - 1, now, { signal: request.signal, streams: BACKLOG_STREAMS, maxPages: 16 });
+      let result = await fetchCalendarOverview(...NO_RANGE, { signal: request.signal, streams: BACKLOG_STREAMS, maxPages: 16 });
       let lists: Omit<CalendarBacklog, "undated"> = result.overview;
       // A very long list keeps loading quietly; each page is bounded.
       for (let round = 0; result.continuation && round < 4; round++) {

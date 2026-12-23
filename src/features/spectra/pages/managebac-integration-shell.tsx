@@ -1,5 +1,6 @@
 "use client";
 
+import "../../../styles/spectra-admin.css";
 import { SuggestInput, timeZoneSuggestions } from "@/components/ui/suggest-input";
 import { LedgerSkeleton } from "@/components/ui/page-skeletons";
 import { TimeField } from "@/components/ui/when-fields";
@@ -43,6 +44,7 @@ import {
   type SpectraManageBacRecord,
   type SpectraManageBacSyncRun,
 } from "@/features/spectra/data/api";
+import { follow } from "@/features/spectra/data/follow";
 
 const ZONES = timeZoneSuggestions();
 
@@ -726,17 +728,7 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
   // Keep reading its progress until the backend reports a terminal state.
   useEffect(() => {
     if (!syncInProgress) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      await refresh({ progressOnly: true });
-      if (!cancelled) timer = setTimeout(() => void poll(), 3_000);
-    };
-    timer = setTimeout(() => void poll(), 3_000);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    return follow(() => refresh({ progressOnly: true }), { every: 3_000 });
   }, [refresh, syncInProgress]);
 
   const runAction = useCallback(

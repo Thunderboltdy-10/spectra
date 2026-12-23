@@ -1,17 +1,9 @@
-import { redirect } from "next/navigation";
-import { SettingsApplication } from "@/features/spectra/settings/ui/settings-application";
-import { settingsSectionFor } from "@/features/spectra/settings/settings-sections";
-import { settingsHref } from "@/features/spectra/app-map";
+import { SettingsRoute } from "./settings-route";
 
-export const dynamic = "force-dynamic";
+/* The page is the same file for everyone: what is in it is read in the browser, once the account is here. */
+export const dynamic = "force-static";
 
 /** /settings opens Spectra AI; the old ?section= addresses move to /settings/<id>. */
-export default async function SettingsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ section?: string }>;
-}) {
-  const { section } = await searchParams;
-  if (section) redirect(settingsHref(settingsSectionFor(section)));
-  return <SettingsApplication initialSection="ai" />;
+export default function SettingsPage() {
+  return <SettingsRoute />;
 }

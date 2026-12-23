@@ -15,7 +15,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Popover, PopoverAnchor, PopoverClose, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { SpectraStoredText } from "../../components/spectra-rich-content";
+import { SpectraStoredText } from "../../components/conversation-part";
 import { spectraBus } from "../../events";
 import { useLifeLanding } from "../../life/use-life";
 import { plainTextFromStored } from "../../rich-content";

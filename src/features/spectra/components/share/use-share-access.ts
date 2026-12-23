@@ -1,5 +1,6 @@
 "use client";
 
+import { onReturn } from "../../data/on-return";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { readConvexError } from "../../../../../shared/convex-error.mjs";
@@ -95,12 +96,10 @@ export function useShareAccess({
       if (document.visibilityState === "visible") void refresh(true);
     };
     const interval = window.setInterval(refreshVisible, QUIET_REFRESH_MS);
-    window.addEventListener("focus", refreshVisible);
-    document.addEventListener("visibilitychange", refreshVisible);
+    const offReturn = onReturn(() => void refresh(true));
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener("focus", refreshVisible);
-      document.removeEventListener("visibilitychange", refreshVisible);
+      offReturn();
     };
   }, [open, refresh]);
 

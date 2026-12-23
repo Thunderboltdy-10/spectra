@@ -2,3 +2,5 @@
 scripts/serve-collaboration-gateway.mjs text eol=lf
 scripts/bundle-skills.mjs text eol=lf
 scripts/bundle-code-libraries.mjs text eol=lf
+# Runs in Git Bash on the Windows build machine.
+.github/scripts/*.sh text eol=lf

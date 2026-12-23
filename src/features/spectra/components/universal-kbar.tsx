@@ -47,7 +47,7 @@ import { libraryIndex, useIndexAnswer } from "../library-index/library-index";
 import type { IndexRequest } from "../library-index/index-query";
 import type { TreeNode } from "../organization/tree-client";
 import { useTreeActions } from "../organization/tree-client";
-import { blueprintChoices } from "./artifact-blueprint-sheet";
+import { blueprintChoices } from "./blueprint-choices";
 import { useSpectraMotion } from "../motion/motion-level";
 import { presentNode } from "../artifacts/presentation";
 import { FIND_PLACES, matchedRange, placesFor, type FindPlace } from "../find/find-places";
@@ -165,6 +165,7 @@ const WORKS_ONLY: readonly TreeNode["kind"][] = ["work"];
 
 const THINGS: readonly TreeNode["kind"][] = ["folder", "workspace", "work", "thread"];
 const PLACES_ONLY: readonly TreeNode["kind"][] = ["folder", "workspace"];
+const ARTIFACTS_ONLY: Scope = { kind: "works", name: "Artifacts" };
 
 /** Where Spectra's window stands, from the overlay's corner (overlay.rs, `Place`). */
 type WindowPlace = { x: number; y: number; width: number; height: number };
@@ -176,7 +177,9 @@ type WindowPlace = { x: number; y: number; width: number; height: number };
  * under it, and whatever it opens opens in Spectra's window while the island
  * glides down to that window's own.
  */
-export function UniversalKBar({ variant = "dialog" }: { variant?: "dialog" | "overlay" } = {}) {
+export type KBarRequest = { only?: "works"; handoff?: CommandHandoff };
+
+export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog" | "overlay"; /** What was asked of it before its code was here. */ asked?: KBarRequest } = {}) {
   const overlay = variant === "overlay";
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -191,10 +194,10 @@ export function UniversalKBar({ variant = "dialog" }: { variant?: "dialog" | "ov
   const { following } = useFollowAi();
   const { preferences, replace: replacePreferences } = useSpectraPreferences();
   const motionLevel = useSpectraMotion();
-  const [open, setOpen] = useState(overlay);
+  const [open, setOpen] = useState(overlay || Boolean(asked && !asked.handoff));
   const [leaving, setLeaving] = useState(false);
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<Scope | null>(null);
+  const [scope, setScope] = useState<Scope | null>(asked?.only === "works" ? ARTIFACTS_ONLY : null);
   const [selected, setSelected] = useState(0);
   const [parametersFor, setParametersFor] = useState<KBarEntry | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
@@ -249,7 +252,7 @@ export function UniversalKBar({ variant = "dialog" }: { variant?: "dialog" | "ov
     setConfirming(null);
     setResultMessage(null);
     setQuery("");
-    setScope(request?.only === "works" ? { kind: "works", name: "Artifacts" } : null);
+    setScope(request?.only === "works" ? ARTIFACTS_ONLY : null);
     setSelected(0);
   }, []);
 
@@ -543,6 +546,11 @@ export function UniversalKBar({ variant = "dialog" }: { variant?: "dialog" | "ov
     window.addEventListener(COMMAND_HANDOFF_EVENT, onHandoff);
     return () => window.removeEventListener(COMMAND_HANDOFF_EVENT, onHandoff);
   }, [overlay, runHandoff]);
+  useEffect(() => {
+    if (asked?.handoff) runHandoff(asked.handoff);
+    // Once: what was asked while the bar was being read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const arrivedHandoff = overlay ? null : readCommandHandoff(new URLSearchParams(searchParams.toString()));
   const arrivedKey = arrivedHandoff ? searchParams.toString() : null;
   useEffect(() => {

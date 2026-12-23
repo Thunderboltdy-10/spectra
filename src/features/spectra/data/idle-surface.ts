@@ -1,3 +1,5 @@
+import { onReturn } from "./on-return";
+
 /** Shared idle refresh for parked Library subscriptions (ARCHITECTURE-PLATFORM §4). */
 export const IDLE_SURFACE_REFRESH_MS = 180_000;
 
@@ -13,11 +15,9 @@ export function subscribeIdleSurfaceRefresh(refresh: () => void): () => void {
     refresh();
   };
   const interval = window.setInterval(tick, IDLE_SURFACE_REFRESH_MS);
-  window.addEventListener("focus", tick);
-  document.addEventListener("visibilitychange", tick);
+  const offReturn = onReturn(refresh);
   return () => {
     window.clearInterval(interval);
-    window.removeEventListener("focus", tick);
-    document.removeEventListener("visibilitychange", tick);
+    offReturn();
   };
 }

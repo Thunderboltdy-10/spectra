@@ -97,10 +97,12 @@ function watchWake() {
   watching += 1;
   if (watching > 1) return () => void (watching -= 1);
   let last = Date.now();
-  // Timers stop while the lid is closed: a long gap between ticks is a wake.
+  // Timers stop while the lid is closed: a long gap between ticks is a wake. In a
+  // hidden tab it is only the browser running them once a minute, which asked the
+  // server all day long; coming back to the tab asks by itself (onVisible).
   const tick = setInterval(() => {
     const now = Date.now();
-    if (now - last > 45_000) wake();
+    if (now - last > 45_000 && document.visibilityState === "visible") wake();
     last = now;
   }, 15_000);
   const onVisible = () => {

@@ -12,7 +12,7 @@ go in this file or in git.
 | Editing rooms | Fly app `spectra-collaboration-gateway`, one machine | `fly deploy` |
 | File bytes | R2 bucket `spectra-blobs` behind the `spectra-blobs` worker | `wrangler deploy` in `workers/blobs` |
 | Provider pings, Notion proxy | `spectra-events` worker | `wrangler deploy` in `workers/events` |
-| Spectra for desktop | GitHub release from a `desktop-v*` tag | `.github/workflows/bridge-release.yml` |
+| Spectra for desktop | Release of the public `spectra-desktop` repository, built there | a `desktop-v*` tag (`.github/workflows/bridge-release.yml`; LAUNCH, section 5) |
 
 Worker URLs: `https://spectra-blobs.pablo-martinez-dovale.workers.dev` and
 `https://spectra-events.pablo-martinez-dovale.workers.dev`.
@@ -128,9 +128,10 @@ Tick an entry once it has run on production.
   `orgNodeCountByWorkspace`, `orgNodeCountByParent` and `orgNodeCountByType`
   in the Convex dashboard (Data, component picker). Needs Pablo's go-ahead:
   their rows can't come back, and nothing reads them any more.
-- [ ] After the release where folders replace stacks: `orgTreeIntegrity:stacksToFolders '{}'`,
+- [x] After the release where folders replace stacks: `orgTreeIntegrity:stacksToFolders '{}'`,
   then again with each cursor it returns until it reports `done`. The release after it
   can delete `convex/workStacks.ts`, `orgNodes.stackId` and its index.
+  Ran December 23, 2026: production had no stacks.
 - [x] Blob mover drain: every file under the size limit is in R2.
 - [x] Notion webhook verified.
 

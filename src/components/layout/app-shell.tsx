@@ -1,15 +1,15 @@
 "use client";
 
 import { DesktopOpenListener } from "@/features/spectra/desktop/desktop-open";
-import { AutocorrectMount } from "@/features/spectra/writing/autocorrect-mount";
-import { Suspense, useLayoutEffect, type ReactNode } from "react";
+import { AutocorrectMount } from "@/features/spectra/writing/autocorrect-host";
+import { Suspense, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useAccountStorageReady } from "../account-storage-boundary";
 import { AccountConnectionState } from "../account-connection-state";
 import { AccountGate } from "../account-gate";
 import { captureSpectraNavigation, useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { SignedInContinue } from "@/components/signed-in-continue";
-import { UniversalKBar } from "@/features/spectra/components/universal-kbar";
+import { UniversalKBarMount } from "@/features/spectra/components/universal-kbar-mount";
 import { ViewportReadinessMount } from "@/features/spectra/components/viewport-readiness-mount";
 import { cn } from "@/lib/utils";
 import { KeyboardShortcutsHelp, KeyboardShortcutsRegistrar } from "@/components/keyboard-shortcuts";
@@ -23,23 +23,24 @@ import { BridgeConnection, BridgeDiscoveryMount } from "@/features/spectra/bridg
 import { LivePulseMount } from "@/features/spectra/threads/live-pulse-mount";
 import { SchoolSetupMount } from "@/features/spectra/school/school-setup-mount";
 import { TaskMoveMount } from "@/features/spectra/school/task-move";
-import { SchoolTaskCardHost } from "@/features/spectra/school/school-task-card";
+import { SchoolTaskCardHost } from "@/features/spectra/school/school-task-host";
 import { useStartPage } from "@/features/spectra/settings/use-start-page";
 import { FirstRunMount } from "@/features/spectra/onboarding/first-run-mount";
 import { HelpMount } from "@/features/spectra/onboarding/page-guide";
-import { SetupMount } from "@/features/spectra/onboarding/setup";
+import { SetupMount } from "@/features/spectra/onboarding/setup-mount";
 import { AppChoreographyMount } from "@/features/spectra/collaboration/app-choreography-host";
 import { spectraBus } from "@/features/spectra/events";
 import { ActivityBeat } from "@/features/spectra/activity/activity-beat";
 import { rememberPagePlace, showPage } from "@/features/spectra/components/page-sides";
-import { ConnectSheetMount } from "@/features/spectra/connections/connect-sheet";
+import { ConnectSheetMount } from "@/features/spectra/connections/connect-sheet-mount";
 import { SourceWalksMount } from "@/features/spectra/connectors/source-walks";
 import { MainTabRow } from "@/features/spectra/panes/main-tab-row";
 import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
 import { TileDropLayer } from "@/features/spectra/panes/tile-drop";
-import { Tray } from "@/features/spectra/tray/tray";
-import { WorkUnitsMount } from "@/features/spectra/work-units/new-work";
+import { Tray } from "@/features/spectra/tray/tray-mount";
+import { WorkUnitsMount } from "@/features/spectra/work-units/work-units-mount";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
+import { pageAhead } from "./page-ahead";
 import { Rail } from "./rail";
 import { ScrollMemory } from "./scroll-memory";
 import { PageFind } from "./page-find";
@@ -68,6 +69,7 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
   const { rail, island, ownWindow } = useLayoutProfile();
   const router = useRouter();
   const pathname = usePathname();
+  const ahead = useMemo(() => pageAhead((path) => router.prefetch(path)), [router]);
   const noScroll = under(pathname, FIXED_PAGES);
   const workTabs = under(pathname, TABBED_PAGES);
   useStartPage();
@@ -87,6 +89,8 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
      (spectra-field.css), so they agree before and after hydration. */
   return (
     <div
+      onPointerOverCapture={ahead}
+      onFocusCapture={ahead}
       onClickCapture={(event) => {
         rememberPagePlace();
         captureSpectraNavigation(event);
@@ -105,7 +109,7 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
       />
       <KeyboardShortcutsHelp />
       {ownWindow ? <SignedInContinue /> : null}
-      <UniversalKBar />
+      <UniversalKBarMount />
       {ownWindow ? <DesktopOpenListener /> : null}
       {rail === "side" ? <Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /> : null}
       <div

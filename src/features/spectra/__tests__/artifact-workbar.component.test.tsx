@@ -3,11 +3,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactWorkbar, type CommandBinding } from "../components/artifact-workbar";
-import {
-  StudioContractProvider,
-  type StudioContract,
-  type StudioDensity,
-} from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract, type StudioDensity } from "../components/studio-contract";
 import { Bold, Image, Italic, List, Quote, Redo2, Table, Undo2 } from "lucide-react";
 import { SHARED_FONT_SIZES, SHARED_FONT_STACKS, type CommandParam } from "../commands";
 

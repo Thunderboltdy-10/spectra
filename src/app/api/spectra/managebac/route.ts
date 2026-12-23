@@ -1033,6 +1033,12 @@ async function providerFetch(
       object(capability.normalization).notFoundIsEmpty === true
     )
       return null;
+    // ManageBac's own fault, for now: the sync ends and tries again later. It
+    // says nothing about the route, so the route stays open for the school.
+    if (response.status >= 500)
+      throw new Error(
+        `INTEGRATION_PROVIDER_UNAVAILABLE: ManageBac didn't answer for ${capability.name} (${response.status}).`,
+      );
     if (!response.ok)
       throw new Error(
         `INTEGRATION_ROUTE_FAILED: ${capability.name} returned ${response.status}.`,
@@ -1646,6 +1652,7 @@ async function runSync(
           message.startsWith("INTEGRATION_CREDENTIAL_REJECTED") ||
           message.startsWith("INTEGRATION_PERMISSION_DENIED") ||
           message.startsWith("INTEGRATION_RATE_LIMITED") ||
+          message.startsWith("INTEGRATION_PROVIDER_UNAVAILABLE") ||
           message.startsWith("INTEGRATION_SYNC_TIME_BUDGET") ||
           transientFailure(error, message)
         )
@@ -1762,7 +1769,7 @@ async function runSync(
           errorCode,
           errorSummary,
           ...(errorCode === "INTEGRATION_RATE_LIMITED"
-            ? { resumeAfterAt: Date.now() + 60_000 }
+            ? { resumeAfterAt: resumeAfter(errorSummary, Date.now()) }
             : {}),
           ...leaseAndSelection,
         },
@@ -1777,6 +1784,8 @@ async function runSync(
         errorCode,
       };
     }
+    // What was read before ManageBac stopped answering is kept.
+    if (errorCode === "INTEGRATION_PROVIDER_UNAVAILABLE") await flushHeldPages().catch(() => undefined);
     await signedCommit(actor, {
       operation: "sync-fail",
       integrationId: context.integration._id,
@@ -1791,6 +1800,13 @@ async function runSync(
     }).catch(() => undefined);
     throw error;
   }
+}
+
+/** When ManageBac said to ask again (Retry-After: seconds, or a date), and never sooner than a minute. Convex caps it. */
+function resumeAfter(summary: string, now: number) {
+  const said = summary.match(/ after (.+?)\.?$/)?.[1]?.trim() ?? "";
+  const at = /^\d+$/.test(said) ? now + Number(said) * 1_000 : Date.parse(said);
+  return Math.max(now + 60_000, Number.isFinite(at) ? at : 0);
 }
 
 type StudentSyncJob = {

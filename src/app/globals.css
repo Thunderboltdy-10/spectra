@@ -7,7 +7,7 @@
 @import "../styles/spectra-prose.css";
 @import "../styles/spectra-sheets.css";
 @import "../styles/spectra-presentation.css";
-@import "../styles/spectra-landing.css";
+@import "../styles/spectra-auth.css"; /* sign in, and what it takes from the landing page */
 @import "../styles/spectra-field.css";
 @import "../styles/spectra-icons.css";
 @import "../styles/spectra-island.css";
@@ -27,7 +27,7 @@
 @import "../styles/spectra-tray.css";
 @import "../styles/spectra-work-units.css";
 @import "../styles/spectra-proposals.css";
-@import "../styles/spectra-admin.css";
+@import "../styles/spectra-feedback.css";
 @import "../styles/spectra-editors.css";
 @import "../styles/spectra-task.css";
 @import "../styles/spectra-quiz.css";

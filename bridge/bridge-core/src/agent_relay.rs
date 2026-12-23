@@ -55,7 +55,15 @@ const REMOVED_ENV: [&str; 6] = [
 ];
 /// A tool call waiting longer than this ends as a tool error the model can read.
 const MCP_REPLY_TIMEOUT: Duration = Duration::from_secs(60 * 5);
-const HUB_BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// The longest wait between two tries while the hub can't be reached.
+const HUB_BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
+/// The longest wait between two asks while Spectra doesn't give a ticket.
+const HUB_TICKET_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
+/// A ticket lasts ten minutes, so a dropped connection dials again without asking for another.
+const HUB_TICKET_REUSED_FOR: Duration = Duration::from_secs(8 * 60);
+/// The hub pings every 20 seconds. This long without a word means the
+/// connection is gone, as after a night asleep, though nothing here was told.
+const HUB_SILENT_AFTER: Duration = Duration::from_secs(90);
 /// A connection that lasted this long was healthy, whatever ended it.
 const HUB_STABLE_AFTER: Duration = Duration::from_secs(30);
 /// The deployment has no hub, as on a local stack. Ask again later.
@@ -1264,7 +1272,9 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<Option<HubTicket>>>,
 {
-    let mut backoff = Duration::from_secs(1);
+    let mut failures = 0_u32;
+    let mut held: Option<(HubTicket, std::time::Instant)> = None;
+    let mut openings = crate::cloud_gate::openings();
     loop {
         if !hub_enabled() {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -1272,40 +1282,68 @@ where
         }
         let mut changes = state.relay_changes();
         let Some(identity) = state.local_relay_identity() else {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::select! {
+                _ = changes.changed() => {}
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
             continue;
         };
         let Some(rooms) = state.work_rooms() else {
             tokio::time::sleep(Duration::from_secs(1)).await;
             continue;
         };
-        let fetched = tokio::select! {
-            biased;
-            _ = changes.changed() => continue,
-            fetched = fetch() => fetched,
-        };
-        if !state.local_relay_matches(&identity) { continue; }
-        match fetched {
-            Ok(None) => {
-                tokio::time::sleep(HUB_UNCONFIGURED_WAIT).await;
-                continue;
-            }
-            Ok(Some(ticket)) => {
-                if state.work_account().as_ref().is_some_and(|(_, account)| account == &ticket.account_id) {
-                    let began = std::time::Instant::now();
-                    if let Err(error) = hub_control(&ticket, state.clone(), identity, rooms, changes).await {
-                        eprintln!("[agent-hub] {error}");
-                    }
-                    if began.elapsed() >= HUB_STABLE_AFTER {
-                        backoff = Duration::from_secs(1);
-                    }
+        let ours = |ticket: &HubTicket| state.work_account().as_ref().is_some_and(|(_, account)| account == &ticket.account_id);
+        held = held.filter(|(ticket, since)| since.elapsed() < HUB_TICKET_REUSED_FOR && ours(ticket));
+        openings.borrow_and_update();
+        let mut longest = HUB_BACKOFF_MAX;
+        if held.is_none() {
+            let fetched = tokio::select! {
+                biased;
+                _ = changes.changed() => continue,
+                fetched = fetch() => fetched,
+            };
+            if !state.local_relay_matches(&identity) { continue; }
+            match fetched {
+                Ok(None) => {
+                    tokio::time::sleep(HUB_UNCONFIGURED_WAIT).await;
+                    continue;
+                }
+                Ok(Some(ticket)) => held = Some((ticket, std::time::Instant::now())),
+                Err(error) => {
+                    eprintln!("[agent-hub] ticket: {error}");
+                    longest = HUB_TICKET_BACKOFF_MAX;
                 }
             }
-            Err(error) => eprintln!("[agent-hub] ticket: {error}"),
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(HUB_BACKOFF_MAX);
+        let mut again = state.relay_changes();
+        if let Some((ticket, _)) = held.as_ref().filter(|(ticket, _)| ours(ticket)) {
+            let began = std::time::Instant::now();
+            if let Err(error) = hub_control(ticket, state.clone(), identity, rooms, changes).await {
+                eprintln!("[agent-hub] {error}");
+                // It answered and said no: this ticket is not worth showing again.
+                if matches!(error.downcast_ref(), Some(tokio_tungstenite::tungstenite::Error::Http(_))) {
+                    held = None;
+                }
+            }
+            if began.elapsed() >= HUB_STABLE_AFTER {
+                failures = 0;
+            }
+        }
+        failures = failures.saturating_add(1);
+        // Paired again, or Spectra answers again after an outage: no reason to sit the wait out.
+        tokio::select! {
+            _ = tokio::time::sleep(hub_wait(failures, longest)) => {}
+            _ = again.changed() => {}
+            _ = openings.changed() => {}
+        }
     }
+}
+
+/// How long until the next try: a second, then twice as long each time, and up
+/// to a fifth more so computers don't all come back at once.
+fn hub_wait(failures: u32, longest: Duration) -> Duration {
+    let nominal = Duration::from_secs(1 << failures.saturating_sub(1).min(16)).min(longest);
+    nominal + nominal.mul_f64((uuid::Uuid::new_v4().as_u128() % 200) as f64 / 1_000.0)
 }
 
 fn hub_request(
@@ -1338,6 +1376,7 @@ async fn hub_control(ticket: &HubTicket, state: Arc<crate::server::ServerState>,
         socket = tokio_tungstenite::connect_async(hub_request(&endpoint, Some(&ticket.ticket))?) => socket?,
     };
     let mut consent = tokio::time::interval(Duration::from_secs(5));
+    let mut last_heard = std::time::SystemTime::now();
     let (stop, _) = tokio::sync::watch::channel(0u64);
     let mut pipes = tokio::task::JoinSet::new();
     let result = loop {
@@ -1348,6 +1387,7 @@ async fn hub_control(ticket: &HubTicket, state: Arc<crate::server::ServerState>,
             _ = pipes.join_next(), if !pipes.is_empty() => {},
             frame = socket.next() => match frame {
                 Some(Ok(HubMessage::Text(text))) => {
+                    last_heard = std::time::SystemTime::now();
                     if let Ok(open) = serde_json::from_str::<HubOpen>(&text) {
                         let base = ticket.url.trim_end_matches('/').to_string();
                         let rooms = rooms.clone();
@@ -1368,12 +1408,16 @@ async fn hub_control(ticket: &HubTicket, state: Arc<crate::server::ServerState>,
                         });
                     }
                 }
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => last_heard = std::time::SystemTime::now(),
                 Some(Err(error)) => break Err(error.into()),
                 None => break Ok(()),
             },
             _ = consent.tick() => {
                 if !hub_enabled() {
+                    break Ok(());
+                }
+                // The wall clock, which goes on while the computer sleeps.
+                if last_heard.elapsed().is_ok_and(|silent| silent >= HUB_SILENT_AFTER) {
                     break Ok(());
                 }
             }
@@ -1489,6 +1533,54 @@ mod tests {
         let cancel = AbortOnDrop(task.abort_handle());
         drop(cancel);
         assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    #[test]
+    fn a_hub_that_stays_away_is_dialled_less_and_less() {
+        let mut waited = Duration::ZERO;
+        let mut tries = 0;
+        while waited < Duration::from_secs(24 * 3_600) {
+            tries += 1;
+            waited += hub_wait(tries, HUB_BACKOFF_MAX);
+        }
+        assert!(tries < 300, "{tries} tries in a day");
+        assert!(hub_wait(1, HUB_BACKOFF_MAX) < Duration::from_millis(1_300));
+        assert!(hub_wait(u32::MAX, HUB_TICKET_BACKOFF_MAX) >= HUB_TICKET_BACKOFF_MAX);
+    }
+
+    #[tokio::test]
+    async fn a_ticket_is_shown_again_until_the_hub_refuses_it() {
+        use tokio::io::AsyncWriteExt;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("works.db");
+        let state = Arc::new(crate::server::ServerState::unpaired());
+        state.set_device_id("fixture-device".into());
+        state.pair("http://localhost:3000".into());
+        let identity = state.local_relay_identity().unwrap();
+        state.prepare_work_rooms(&identity, path.clone(), path, "http://fixture".into(), "fixture-only".into(), "a".into()).await.unwrap();
+        // Only for this test's process: nothing is written to disk.
+        HUB_ENABLED.store(true, Ordering::Relaxed);
+        for (refuses, tickets) in [(false, 1), (true, 2)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}", listener.local_addr().unwrap());
+            let asked = Arc::new(AtomicU64::new(0));
+            let counted = asked.clone();
+            let task = tokio::spawn(run_hub(state.clone(), move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                let url = url.clone();
+                async move { Ok(Some(HubTicket { url, ticket: "fixture-ticket".into(), account_id: "a".into() })) }
+            }));
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                if refuses {
+                    let mut request = [0_u8; 4_096];
+                    let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut request).await;
+                    let _ = socket.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                }
+            }
+            assert_eq!(asked.load(Ordering::Relaxed), tickets);
+            task.abort();
+        }
     }
 
     #[tokio::test]

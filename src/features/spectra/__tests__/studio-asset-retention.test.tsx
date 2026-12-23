@@ -5,10 +5,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuizStudio } from "../components/quiz-studio";
 import { FlashcardStudio } from "../components/flashcard-studio";
-import {
-  StudioContractProvider,
-  type StudioContract,
-} from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { revokeArtifactAsset } from "../data/api";
 
 // An in-editor delete must leave the asset alive: the item can come back

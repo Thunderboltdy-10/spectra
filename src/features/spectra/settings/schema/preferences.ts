@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { PERMISSION_AREAS } from "./ai-permissions";
 
 export const PREFERENCE_SCHEMA_VERSION = 2;

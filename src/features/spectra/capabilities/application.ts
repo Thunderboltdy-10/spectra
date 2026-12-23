@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { CommandAvailability, CommandContext } from "../commands/types";
 import type { AuthorityRisk, CapabilityDefinition } from "./types";
 import { aiAuthorityForApp } from "../commands/ai-reach";

@@ -167,14 +167,8 @@ export function unexplainedComputers<T extends { calls: number; work?: number }>
 
 const vJobTally = v.object({ name: v.string(), runs: v.number(), failures: v.number(), lastError: v.optional(v.string()) });
 
-/** A day of background jobs, counted. A query, so jobs scheduled while it reads can't conflict with it. */
-export const jobTallies = internalQuery({
-  args: { since: v.number() },
-  handler: async (ctx, args) => (await jobsSince(ctx, args.since)).tallies,
-});
-
 /**
- * The morning run. The day's jobs are read in a query first: a mutation that
+ * The morning run. The day's jobs are read in queries first, a page each: a mutation that
  * read a whole day of the scheduler's table would conflict with every job
  * scheduled meanwhile, and on a busy deployment it would keep retrying.
  */
@@ -182,7 +176,7 @@ export const run = internalAction({
   args: {},
   handler: async (ctx): Promise<{ day: string; lines: number }> => {
     const now = Date.now();
-    const tallies = await ctx.runQuery(internal.costCanary.jobTallies, { since: now - DAY_MS });
+    const { tallies } = await jobsSince(ctx, now - DAY_MS);
     return ctx.runMutation(internal.costCanary.record, { now, jobTallies: tallies });
   },
 });

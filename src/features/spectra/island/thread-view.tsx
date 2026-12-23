@@ -4,7 +4,7 @@ import { forwardRef, useCallback, useEffect, useMemo, useState, type PointerEven
 import { AdaptiveBar, type BarCommand, type CollapseStep } from "@/components/ui/adaptive-bar";
 import { cn } from "@/lib/utils";
 import { followAiActor, useFollowAi } from "../collaboration/follow-ai";
-import { ThreadConversation } from "../components/conversation-surface";
+import { ThreadConversation } from "../components/conversation-part";
 import { spectraBus } from "../events";
 import type { SpectraRunEngine } from "./engine";
 import type { IslandTab } from "./island-model";

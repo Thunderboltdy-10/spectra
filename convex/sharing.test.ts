@@ -4,7 +4,8 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { sweepSentCopies } from "./sentCopies";
+import type { QueryCtx } from "./_generated/server";
+import { sharedWithMe, sweepSentCopies } from "./sentCopies";
 import { REMIND_EVERY_MS } from "./assignments";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 
@@ -91,6 +92,19 @@ describe("sending a copy", () => {
     const after = await w.anaAs.query(api.sentCopies.sharedWithMe, {});
     expect(after[0]).toMatchObject({ opened: true, newer: true });
     expect(JSON.stringify((await w.anaAs.query(api.sentCopies.open, { sentCopyId }))?.content)).toContain("Changed after sending.");
+  });
+
+  it("lists what was shared without reading any work's body", async () => {
+    const t = setup();
+    const w = await seed(t);
+    await w.teacherAs.mutation(api.sentCopies.send, { artifactId: w.artifactId, people: [w.ana], workspaceIds: [] });
+    const reads = await w.anaAs.run(async (ctx) => {
+      const observer = observeDatabase(ctx.db);
+      const shared = await (Reflect.get(sharedWithMe, "_handler") as (ctx: QueryCtx, args: object) => Promise<{ title: string }[]>)({ ...ctx, db: observer.db } as unknown as QueryCtx, {});
+      expect(shared).toMatchObject([{ title: "Forces" }]);
+      return observer.snapshot().reads;
+    });
+    expect(reads.filter((read) => read.table === "spectraArtifacts")).toEqual([]);
   });
 
   it("keeps the old snapshot only while a row holds it", async () => {

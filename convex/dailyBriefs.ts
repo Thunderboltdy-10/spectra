@@ -24,6 +24,8 @@ import { schoolSetupForAccount } from "./schoolSyncShared";
  */
 
 const RECLAIM_AFTER_MS = 15 * 60_000;
+/** Two devices in different time zones can be a day apart: the earlier day waits this long, or each would replace the other's brief forever. */
+const EARLIER_DAY_AFTER_MS = 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** How long before waking the brief is written. */
 export const BRIEF_LEAD_MS = 30 * 60_000;
@@ -111,7 +113,7 @@ export const claim = mutation({
         if (row.state === "ready") return false;
         if (now - row.claimedAt < RECLAIM_AFTER_MS) return false;
       }
-    }
+    } else if (row && row.day > day && now - row.claimedAt < EARLIER_DAY_AFTER_MS) return false;
     // The last brief stays on the page while this one is written.
     const previous = row && row.claimedAt >= completedAt ? earlierBrief(row, day) : undefined;
     const fresh = { day, state: "writing" as const, claimedAt: now, recap: undefined, ahead: undefined, week: undefined, suggestions: undefined, settled: undefined, previous, updatedAt: now };

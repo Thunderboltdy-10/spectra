@@ -4,12 +4,12 @@ import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./orgNodeMutation";
 import { storeChannelRow } from "./providerChannelsShared";
-import { ability } from "./connectionsShared";
+import { ability, abilityStates } from "./connectionsShared";
 import { applyNotionEvent } from "./cloudSync";
 import { platformStopped } from "./platformControls";
 import { bumpMailbox } from "./mail";
 import type { ProviderEvent } from "../shared/provider-events";
-import { nextScanDelay } from "./cloudSyncShared";
+import { nextScanDelay, scanWanted } from "./cloudSyncShared";
 
 /*
  * Push subscriptions and the batches the events Worker sends
@@ -54,7 +54,8 @@ async function countOn(ctx: MutationCtx, channelId: string | undefined, pings: n
 /** Asks for one scan of a connection's change list, unless one is already on its way. */
 async function scanSoon(ctx: MutationCtx, connection: Doc<"cloudConnections">, at: number) {
   if (connection.changesDueAt && connection.changesDueAt > at - SCAN_GAP_MS) return false;
-  const delay = nextScanDelay(connection.changesScannedAt, at, 0);
+  if (!(await scanWanted(ctx, connection, at))) return false;
+  const delay = nextScanDelay(connection.changesScannedAt, at, 0, connection.changesFailures);
   await ctx.db.patch(connection._id, { changesDueAt: at + delay, updatedAt: at });
   await ctx.scheduler.runAfter(delay, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
   return true;
@@ -114,16 +115,23 @@ export const batch = internalMutation({
 /**
  * Every 6 hours: channels that end within a day are renewed, and ones found
  * lapsed are made again with one catch-up listing, so nothing is missed, only
- * late. Only connections used this week keep theirs.
+ * late. Only connections used this week keep theirs. One still lapsed (the
+ * app was out when it ended) is asked for again on each run, so live updates
+ * come back by themselves.
  */
 export const renew = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const at = Date.now();
+  // The run's own time and where it stopped, for the pages after the first.
+  args: { at: v.optional(v.number()), state: v.optional(v.union(v.literal("active"), v.literal("lapsed"))), cursor: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const at = args.at ?? Date.now();
+    const state = args.state ?? "active";
     if (await platformStopped(ctx, "background")) return { renewed: 0, lapsed: 0, removed: 0 };
-    const due = await ctx.db.query("providerChannels")
-      .withIndex("by_state_expiry", (q) => q.eq("state", "active").lt("expiresAt", at + RENEW_AHEAD_MS))
-      .take(CHANNELS_PER_RUN);
+    const page = await ctx.db.query("providerChannels")
+      .withIndex("by_state_expiry", (q) => state === "active"
+        ? q.eq("state", "active").lt("expiresAt", at + RENEW_AHEAD_MS)
+        : q.eq("state", "lapsed").gte("expiresAt", at - 30 * DAY_MS).lt("expiresAt", at))
+      .paginate({ numItems: CHANNELS_PER_RUN, cursor: args.cursor ?? null });
+    const due = page.page;
     let renewed = 0;
     let lapsed = 0;
     const asked = new Set<string>();
@@ -133,7 +141,12 @@ export const renew = internalMutation({
         await ctx.db.delete(row._id);
         continue;
       }
-      const ended = row.expiresAt <= at;
+      // Switched off since: nothing to watch.
+      if (state === "lapsed" && abilityStates(connection)[row.ability] !== "on") {
+        await ctx.db.delete(row._id);
+        continue;
+      }
+      const ended = state === "active" && row.expiresAt <= at;
       if (ended) {
         await ctx.db.patch(row._id, { state: "lapsed", updatedAt: at });
         lapsed += 1;
@@ -144,6 +157,12 @@ export const renew = internalMutation({
       if (ended) await scanSoon(ctx, connection, at);
       renewed += 1;
     }
+    // A page at a time, the soonest to end first; then the lapsed ones, once the renewals had time to land.
+    if (!page.isDone)
+      await ctx.scheduler.runAfter(renewed * 2_000 + 1_000, internal.providerChannels.renew, { at, state, cursor: page.continueCursor });
+    else if (state === "active")
+      await ctx.scheduler.runAfter(renewed * 2_000 + 10 * 60_000, internal.providerChannels.renew, { at, state: "lapsed" });
+    if (state !== "active" || args.cursor) return { renewed, lapsed, removed: 0 };
     // A channel that lapsed a month ago belongs to a connection nobody uses; it is made again when it is.
     const stale = await ctx.db.query("providerChannels")
       .withIndex("by_state_expiry", (q) => q.eq("state", "lapsed").lt("expiresAt", at - 30 * DAY_MS))

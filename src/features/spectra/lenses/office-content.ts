@@ -15,7 +15,7 @@ import {
 } from "../../../../shared/sheet-cells";
 import { convertSizes, excelWidthToPixels, pixelsToExcelWidth, pixelsToPoints, pointsToPixels, sizesToExcel } from "../sheets/excel-units";
 import { dateToSerial } from "../sheets/excel-serial";
-import { z } from "zod";
+import * as z from "zod";
 import {
   pptxProjectionSchema,
   pptxTransitionSchema,

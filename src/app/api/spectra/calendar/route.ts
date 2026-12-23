@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireActor } from "@/lib/auth-server";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { badRequest, ok } from "@/lib/http";
@@ -22,6 +22,20 @@ function finite(value: unknown) {
     : undefined;
 }
 
+/** A release can change what a calendar looks like, so it starts everyone's copy afresh. */
+const RELEASE = process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "local";
+
+/** The calendar the browser holds, when this release sent it. */
+function heldTag(request: NextRequest) {
+  const held = request.headers.get("if-none-match")?.match(/^(?:W\/)?"([^"]{1,1000})"$/)?.[1];
+  return held?.startsWith(`${RELEASE}/`) ? held.slice(RELEASE.length + 1) : undefined;
+}
+
+/**
+ * A calendar is about 300 KB and rarely changes between two looks, so the
+ * browser keeps its copy and asks each time whether it still holds. The tag
+ * names the account, so another person's copy never answers.
+ */
 export async function GET(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     await requireActor();
@@ -41,8 +55,11 @@ export async function GET(request: NextRequest) {
       const cursor = request.nextUrl.searchParams.get(key);
       if (cursor) args[key] = cursor;
     }
-    const data = await convexQuery("calendar:overview", args);
-    return ok({ data });
+    const known = heldTag(request);
+    const { tag, overview } = await convexQuery<object, { tag: string; overview: unknown }>("calendar:overviewSince", { ...args, ...(known ? { known } : {}) });
+    const headers = { ETag: `W/"${RELEASE}/${tag}"`, "Cache-Control": "private, no-cache" };
+    if (overview === null) return new NextResponse(null, { status: 304, headers });
+    return NextResponse.json({ data: overview }, { headers });
   }, request);
 }
 

@@ -7,7 +7,7 @@ import { reconcileNativeRevision } from "@/lib/native-reconciliation-server";
 import { NextResponse } from "next/server";
 import { comparePackageVerdicts as comparePackages } from "@/features/spectra/lenses/package-verdicts";
 import { assertNativePreservationKept } from "@/features/spectra/lenses/preservation-proof";
-import { z } from "zod";
+import * as z from "zod";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
 import {
   assertNativePreparationIdentity,

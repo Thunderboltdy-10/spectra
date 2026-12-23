@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { preservedRegionRefusal } from "../commands/registry";
 import type { FidelityRegionKey } from "../commands/types";
 import type { WorkCapability } from "../work/registry";

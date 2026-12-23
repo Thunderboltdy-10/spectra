@@ -29,7 +29,7 @@ vi.mock("../settings/preference-store", () => ({
 }));
 
 import { AgentFoundry } from "../components/agent-foundry";
-import { StudioContractProvider, useStudioContractValue } from "../components/artifact-studio-shell";
+import { StudioContractProvider, useStudioContractValue } from "../components/studio-contract";
 import { spectraBus } from "../events";
 
 const drafted = [

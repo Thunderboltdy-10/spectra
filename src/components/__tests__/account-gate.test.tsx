@@ -9,13 +9,14 @@ type Session = null | undefined | {
 };
 const state = vi.hoisted(() => ({
   session: undefined as unknown,
+  userId: "clerk-1" as string | null,
   signOut: vi.fn(),
   accept: vi.fn(async () => ({ joined: false })),
   saveSchool: vi.fn(async () => ({ status: "saved" })),
   mySchool: null as string | null,
 }));
 vi.mock("@clerk/nextjs", () => ({
-  useAuth: () => ({ isLoaded: true, userId: "clerk-1" }),
+  useAuth: () => ({ isLoaded: true, userId: state.userId }),
   useClerk: () => ({ signOut: state.signOut }),
   useUser: () => ({ user: { primaryEmailAddress: { emailAddress: "new@example.test" } } }),
 }));
@@ -58,6 +59,20 @@ function show(session: Session) {
 const member = { account: { email: "a@example.test", platformOperator: false }, memberships: [{ status: "active", school: { status: "active" } }], catalog: {} };
 
 describe("AccountGate", () => {
+  it("starts the next page at sign-in once the session has ended, and leaves the open one alone", () => {
+    const replace = vi.fn();
+    vi.stubGlobal("location", { pathname: "/library/w1", search: "?a=1", replace });
+    const view = show(member);
+    state.userId = null;
+    view.rerender(<AccountGate><p>The app</p></AccountGate>);
+    expect(replace).not.toHaveBeenCalled();
+    nav.pathname = "/library/w1";
+    view.rerender(<AccountGate><p>The app</p></AccountGate>);
+    expect(replace).toHaveBeenCalledWith("/sign-in?redirect_url=%2Flibrary%2Fw1%3Fa%3D1");
+    state.userId = "clerk-1";
+    nav.pathname = "/home";
+  });
+
   it("opens the app for a school member", () => {
     show(member);
     expect(screen.getByText("The app")).toBeTruthy();

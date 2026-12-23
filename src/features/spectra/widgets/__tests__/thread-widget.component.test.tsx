@@ -11,6 +11,8 @@ vi.mock("convex/react", () => ({ useMutation: () => mocks.create }));
 // Where a new work is kept is not this component's to decide.
 vi.mock("../../bridge/device-works", () => ({ createKeptWork: (_input: unknown, create: (home: object) => unknown) => create({}) }));
 
+/** Saving loads its code on the first use, which takes seconds on a busy computer. */
+const LOADED = { timeout: 15_000 };
 const widget = { id: "call-1", title: "Projectile range", html: "<p>Range</p><script>1</script>" };
 
 function frame() {
@@ -72,7 +74,7 @@ describe("ThreadWidget", () => {
     const open = vi.fn();
     render(<ThreadWidget widget={widget} threadId="thread-1" onOpenArtifact={open} />);
     fireEvent.click(screen.getByRole("button", { name: /Save as artifact/ }));
-    await waitFor(() => expect(screen.getByRole("button", { name: /Open saved artifact/ })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: /Open saved artifact/ })).toBeInTheDocument(), LOADED);
     expect(mocks.create).toHaveBeenCalledTimes(1);
     const args = mocks.create.mock.calls[0]![0];
     expect(args).toMatchObject({ blueprintKey: "code", title: "Projectile range", threadId: "thread-1", source: "chat" });
@@ -85,7 +87,7 @@ describe("ThreadWidget", () => {
     mocks.create.mockRejectedValueOnce(new Error("You are offline."));
     render(<ThreadWidget widget={widget} />);
     fireEvent.click(screen.getByRole("button", { name: /Save as artifact/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("You are offline.");
+    expect(await screen.findByRole("alert", {}, LOADED)).toHaveTextContent("You are offline.");
     expect(screen.getByRole("button", { name: /Save as artifact/ })).toBeEnabled();
   });
 });

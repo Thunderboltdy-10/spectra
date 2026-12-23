@@ -22,6 +22,8 @@ import {
 import { writeAuditEvent } from "./auditShared";
 import {
   findNodesForSource,
+  artifactCard,
+  artifactRevisionFactsFor,
   placeSourceNode,
   purgeAccountSourceNodes,
   workspaceContextNodes,
@@ -82,18 +84,52 @@ async function publicLinkCreatorStillPublishes(
   return decision.allowed && decision.capabilities.includes("publish");
 }
 
+/**
+ * What a public view shows now, as a short tag worked out without reading the
+ * body of any work: an open page asks again every few minutes, and is only
+ * sent the whole work when this moved. Null when the view is gone.
+ */
+async function publicViewTag(ctx: QueryCtx, link: Doc<"publicLinks">, policyVersion: number) {
+  const workspaceId = link.resourceType === "workspace" ? ctx.db.normalizeId("spectraWorkspaces", link.resourceId) : null;
+  const workspace = workspaceId ? await ctx.db.get(workspaceId) : null;
+  if (link.resourceType === "workspace" && workspace?.status !== "active") return null;
+  const shown = workspace
+    ? (await workspaceContextNodes(ctx, workspace._id, "work")).filter((node) => node.accessProjection !== false && sharesWithWorkspace(node)).map((node) => node.sourceId ?? "")
+    : [link.resourceId];
+  const works = await Promise.all(
+    shown.map(async (source) => {
+      const id = ctx.db.normalizeId("spectraArtifacts", source);
+      const card = id ? await artifactCard(ctx, id) : null;
+      if (!id || !card) return null;
+      const build = card.blueprintKey === "code" ? await publishedBuild(ctx, id) : null;
+      const facts = await artifactRevisionFactsFor(ctx, id);
+      return { schoolId: card.schoolId, says: [id, card.status, card.schoolId, card.title, card.updatedAt, facts?.contentHash, build?._id] };
+    }),
+  );
+  if (!workspace && !works[0]) return null;
+  const said = JSON.stringify([
+    policyVersion,
+    link.expiresAt,
+    workspace && [workspace.title, workspace.description, workspace.icon, workspace.color, workspace.defaultView, workspace.updatedAt],
+    works.map((work) => work?.says),
+  ]);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(said)));
+  return { schoolId: workspace ? workspace.schoolId : works[0]!.schoolId, value: [...digest.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("") };
+}
+
+const publishedBuild = (ctx: QueryCtx, artifactId: Id<"spectraArtifacts">) =>
+  ctx.db
+    .query("spectraRuntimeBuilds")
+    .withIndex("by_artifact_status", (q) => q.eq("artifactId", artifactId).eq("status", "published"))
+    .order("desc")
+    .first();
+
 async function publicRuntimeBuild(
   ctx: QueryCtx,
   artifact: Doc<"spectraArtifacts">,
 ) {
   if (artifact.blueprintKey !== "code") return undefined;
-  const build = await ctx.db
-    .query("spectraRuntimeBuilds")
-    .withIndex("by_artifact_status", (q) =>
-      q.eq("artifactId", artifact._id).eq("status", "published"),
-    )
-    .order("desc")
-    .first();
+  const build = await publishedBuild(ctx, artifact._id);
   const storageUrl = build?.storageId
     ? await ctx.storage.getUrl(build.storageId)
     : null;
@@ -1293,7 +1329,8 @@ export const resolvePublicLink = query({
 });
 
 export const publicProjection = query({
-  args: { tokenHash: v.string() },
+  /** `known` is the tag of what the page already shows ("" for nothing yet); an old page sends none. */
+  args: { tokenHash: v.string(), known: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const link = await ctx.db
       .query("publicLinks")
@@ -1316,6 +1353,10 @@ export const publicProjection = query({
       )
       .unique();
     if (!policy?.publicEnabled) return null;
+    const current = args.known === undefined ? null : await publicViewTag(ctx, link, policy.version);
+    if (current && current.value === args.known && (await publicLinkCreatorStillPublishes(ctx, link, current.schoolId)))
+      return { access: "unchanged" as const };
+    const tag = current?.value;
     const loaded = await loadResource(ctx, link.resourceType, link.resourceId);
     if (!loaded || loaded.lifecycle === "deleted") return null;
     if (!(await publicLinkCreatorStillPublishes(ctx, link, loaded.schoolId)))
@@ -1373,6 +1414,7 @@ export const publicProjection = query({
         Boolean(artifact),
       );
       return {
+        tag,
         resourceType: "workspace" as const,
         level: "read" as const,
         policyVersion: policy.version,
@@ -1398,6 +1440,7 @@ export const publicProjection = query({
     )
       return null;
     return {
+      tag,
       resourceType: link.resourceType,
       level: "read" as const,
       policyVersion: policy.version,

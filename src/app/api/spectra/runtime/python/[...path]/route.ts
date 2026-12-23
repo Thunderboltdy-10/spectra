@@ -15,12 +15,14 @@ const ASSETS: Record<string, string> = {
   "pyodide-lock.json": "application/json; charset=utf-8",
 };
 
+/** The last part names the file. The version before it only makes the address new when Python is (python-files.ts). */
 export async function GET(
   request: NextRequest,
-  context: { params: Promise<{ asset: string }> },
+  context: { params: Promise<{ path: string[] }> },
 ) {
   return withRouteErrorHandling(async () => {
-    const { asset } = await context.params;
+    const { path } = await context.params;
+    const asset = path.length <= 2 ? path.at(-1)! : "";
     const contentType = ASSETS[asset];
     if (!contentType)
       throw new Error(
@@ -32,7 +34,7 @@ export async function GET(
     return new NextResponse(data, {
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable",
         "Cross-Origin-Resource-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff",
       },

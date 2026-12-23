@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { CONTEXT_MENU_ESCAPED, formatBarClicks } from "./format-bar-clicks";
 
 /*
  * The floating formatting bar, as Word's mini toolbar: it opens on a
@@ -16,12 +17,6 @@ import type { EditorView } from "@tiptap/pm/view";
 const formatMenuKey = new PluginKey<boolean>("formatMenu");
 /** The floating bar's own plugin key (BubbleMenu's `pluginKey`), told to show and hide. */
 export const FORMAT_BAR_KEY = "formatBar";
-
-/** Sent on the window when Escape closes a right-click menu. */
-export const CONTEXT_MENU_ESCAPED = "spectra:context-menu-escaped";
-
-/** A right-click the floating bar answered, which the studio's own menu still may. */
-export const formatBarClicks = new WeakSet<Event>();
 
 type Anchor = { x: number; y: number; menu: boolean };
 const anchors = new WeakMap<EditorView, Anchor>();

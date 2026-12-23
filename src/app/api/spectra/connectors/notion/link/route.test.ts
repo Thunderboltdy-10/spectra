@@ -123,4 +123,37 @@ describe("a Notion page tree", () => {
     expect(reply).toMatchObject({ added: 1, next: null });
     expect(created).toEqual([{ title: "Genetics", parent: "nodeRoot0" }]);
   });
+
+  it("goes on without a page that was deleted meanwhile", async () => {
+    const read = mocks.client.children.getMockImplementation()!;
+    mocks.client.children.mockImplementation(async (pageId: string) => {
+      if (pageId === id(2)) throw new Error("REMOTE_GONE: The Notion page was deleted.");
+      return read(pageId);
+    });
+    const reply = await (await post({ mode: "tree", pageId: id(1) })).json();
+    expect(reply).toMatchObject({ ok: true, added: 2, skipped: 1, next: null });
+    expect(created.map((page) => page.title)).toEqual(["Biology", "Genetics"]);
+  });
+
+  it("keeps what came in when Notion says to wait, and makes no folder or page twice", async () => {
+    let refused = false;
+    const read = mocks.client.page.getMockImplementation()!;
+    mocks.client.page.mockImplementation(async (pageId: string) => {
+      if (pageId === id(2) && refused) throw new Error("RATE_LIMITED:30");
+      return read(pageId);
+    });
+    refused = true;
+    const first = await (await post({ mode: "tree", pageId: id(1), copy: true })).json();
+    expect(first).toMatchObject({ ok: true, added: 1, folders: 1, skipped: 0 });
+    expect(first.next.map((item: { title: string }) => item.title)).toEqual(["Cells", "Genetics"]);
+    expect(mocks.convexMutation).not.toHaveBeenCalledWith("sourceMounts:finishScan", expect.anything());
+    // Still refused: a round that gets nowhere is a failure, so the caller waits longer.
+    const again = { mode: "tree", pageId: id(1), copy: true, rootNodeId: first.rootNodeId, queue: first.next };
+    expect((await post(again)).ok).toBe(false);
+    refused = false;
+    const rest = await (await post(again)).json();
+    expect(rest).toMatchObject({ added: 3, folders: 0, next: null });
+    expect(created.map((page) => page.title)).toEqual(["Biology", "Cells", "Genetics", "Organelles"]);
+    expect(mocks.convexMutation.mock.calls.filter(([name]) => name === "orgTree:createFolder")).toHaveLength(2);
+  });
 });

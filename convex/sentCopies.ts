@@ -7,6 +7,7 @@ import { requireCapability, listDirectlyGrantedResourceIds, evaluateArtifactAcce
 import { getActiveMembership, type AuthenticatedActor } from "./identityShared";
 import { loadSnapshotObject, releaseSnapshotObject } from "./artifactSnapshots";
 import { requireSpectraActor } from "./spectraShared";
+import { artifactCard } from "./orgTreeShared";
 import { createArtifact } from "./spectraArtifacts";
 import { asFrozen, copyHome, freezeArtifact, inWorkspace, memberWorkspaces, personOf, placeSources, workspaceMembers } from "./sharingShared";
 
@@ -147,7 +148,7 @@ export const sentOf = query({
       .withIndex("by_artifact_sent", (q) => q.eq("artifactId", args.artifactId))
       .order("desc")
       .take(30);
-    const artifact = await ctx.db.get(args.artifactId);
+    const artifact = await artifactCard(ctx, args.artifactId);
     const out = [];
     for (const row of rows) {
       if (row.senderAccountId !== actor.accountId || row.unsentAt !== undefined) continue;
@@ -260,7 +261,7 @@ export const sharedWithMe = query({
     // A Library copy deleted for good is no copy: the item opens what was sent again.
     const keptLive = async (recipient: Doc<"sentCopyRecipients"> | null) => {
       if (!recipient?.keptArtifactId) return recipient;
-      const kept = await ctx.db.get(recipient.keptArtifactId);
+      const kept = await artifactCard(ctx, recipient.keptArtifactId);
       return kept && kept.status !== "deleted" ? recipient : { ...recipient, keptArtifactId: undefined };
     };
     for (const raw of rows) {
@@ -288,7 +289,7 @@ export const sharedWithMe = query({
     }
     for (const raw of (await listDirectlyGrantedResourceIds(ctx, actor, "artifact")).slice(0, 60)) {
       const artifactId = ctx.db.normalizeId("spectraArtifacts", raw);
-      const artifact = artifactId ? await ctx.db.get(artifactId) : null;
+      const artifact = artifactId ? await artifactCard(ctx, artifactId) : null;
       if (!artifact || artifact.status === "deleted" || artifact.ownerAccountId === actor.accountId) continue;
       if (NOT_COPYABLE.has(artifact.blueprintKey)) continue;
       const access = await evaluateArtifactAccessForActor(ctx, actor, artifact._id).catch(() => null);
@@ -346,7 +347,7 @@ export const open = query({
     const { row, recipient, mine } = found;
     const frozen = asFrozen(await loadSnapshotObject(ctx, row.schoolId, row.snapshotRef).catch(() => null));
     const workspace = row.workspaceId ? await ctx.db.get(row.workspaceId) : null;
-    const kept = recipient?.keptArtifactId ? await ctx.db.get(recipient.keptArtifactId) : null;
+    const kept = recipient?.keptArtifactId ? await artifactCard(ctx, recipient.keptArtifactId) : null;
     return {
       sentCopyId: row._id,
       ...frozen,

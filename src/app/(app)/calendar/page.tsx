@@ -1,15 +1,12 @@
-import { CalendarApplication } from "@/features/spectra/calendar/ui/calendar-application";
-import { calendarViewOf } from "@/features/spectra/calendar/domain/views";
+import { CalendarRoute } from "./calendar-route";
 
-export const dynamic = "force-dynamic";
+/* The page is the same file for everyone: what is in it is read in the browser, once the account is here. */
+export const dynamic = "force-static";
 
 /**
  * ?at=<epoch ms> opens the calendar on that week (a card for an event Spectra
  * added links here); ?view= opens Day, Month or Timetable instead of Week.
  */
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ at?: string; view?: string }> }) {
-  const params = await searchParams;
-  const at = Number(params.at);
-  const view = calendarViewOf(params.view);
-  return <CalendarApplication focusAt={Number.isFinite(at) && at > 0 ? at : undefined} view={view} />;
+export default function CalendarPage() {
+  return <CalendarRoute />;
 }

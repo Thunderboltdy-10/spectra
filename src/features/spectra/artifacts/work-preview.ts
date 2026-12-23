@@ -2,7 +2,7 @@ import { previewText } from "../components/preview-text";
 import { normalizeWhiteboardContent, type WhiteboardEdge, type WhiteboardNode } from "../whiteboard/model";
 import { sheetCellEntries } from "../../../../shared/sheet-cells";
 import type { PresentedWorkType } from "./presentation";
-import { getArtifactTypeManifest } from "./registry";
+import { ARTIFACT_IDENTITY, isArtifactTypeKey } from "./identity";
 
 /*
  * What a work looks like from the outside: the first words of a document, the
@@ -317,7 +317,7 @@ export function workPreview(type: PresentedWorkType, content: unknown, artifactI
 export function meaningfulSummary(type: PresentedWorkType, summary?: string) {
   const value = previewText(summary);
   if (!value) return "";
-  if (value === getArtifactTypeManifest(type)?.identity.description) return "";
+  if (isArtifactTypeKey(type) && value === ARTIFACT_IDENTITY[type][1]) return "";
   if (/^imported from /i.test(value) || /^[\d.,]+\s?(B|KB|MB|GB)$/i.test(value)) return "";
   return value;
 }

@@ -22,6 +22,8 @@ import {
   getSpectraFallbackProviders,
   getSpectraPrimaryProvider,
 } from "@/features/spectra/ai/model-config";
+import { recordProviderUsage } from "@/features/spectra/ai/run-usage";
+import { countedSideWork } from "@/features/spectra/ai/side-usage";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import {
   admitAgentModelWork,
@@ -32,6 +34,12 @@ import {
 import { agentSystemPrompt } from "../lab-prompt";
 
 const EVALUATION_REASONING_ALLOWANCE = 32_000;
+/** One answer or verdict; a provider that never answers must not hold the whole run. */
+const CALL_TIMEOUT_MS = 90_000;
+/** The route ends at 300 s. Checks still waiting near this are settled as not run, so the run always gets its report. */
+const CHECKS_END_WITHIN_MS = 250_000;
+const ONE_CHECK_NEEDS_MS = 30_000;
+const CHECKS_AT_ONCE = 5;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -243,6 +251,8 @@ async function openRouterCompletion(params: {
   messages: Array<{ role: "system" | "user"; content: string }>;
   maxTokens: number;
   temperature: number;
+  /** When the whole run has to be done. */
+  finishBy?: number;
 }) {
   const attempts = [
     {
@@ -260,6 +270,8 @@ async function openRouterCompletion(params: {
   ];
   let lastError: unknown;
   for (const attempt of attempts) {
+    const timeLeft = Math.min(CALL_TIMEOUT_MS, (params.finishBy ?? Infinity) - Date.now());
+    if (timeLeft <= 0) break;
     try {
       const response = await fetch(
         "https://openrouter.ai/api/v1/chat/completions",
@@ -284,6 +296,7 @@ async function openRouterCompletion(params: {
             reasoning: { effort: getSpectraReasoningProfile(), exclude: true },
             stream: false,
           }),
+          signal: AbortSignal.timeout(timeLeft),
         },
       );
       const body = record(await response.json().catch(() => null));
@@ -293,6 +306,7 @@ async function openRouterCompletion(params: {
             ? body.error
             : `Model request failed (${response.status}).`,
         );
+      recordProviderUsage(body.usage, { model: params.model });
       const choice = Array.isArray(body.choices) ? record(body.choices[0]) : {};
       const message = record(choice.message);
       if (typeof message.content !== "string" || !message.content.trim())
@@ -378,6 +392,7 @@ async function evaluateCase(params: {
   model: string;
   system: string;
   evaluation: EvalCase;
+  finishBy: number;
 }): Promise<EvalResult> {
   const startedAt = Date.now();
   const base = {
@@ -386,6 +401,8 @@ async function evaluateCase(params: {
     layer: params.evaluation.layer,
     required: params.evaluation.required,
   };
+  if (startedAt > params.finishBy - ONE_CHECK_NEEDS_MS)
+    return { ...base, score: 0, passed: false, reason: "There was no time left for this check. Run the checks again.", responseExcerpt: "", latencyMs: 0 };
   try {
     const response = await openRouterCompletion({
       apiKey: params.apiKey,
@@ -396,6 +413,7 @@ async function evaluateCase(params: {
       ],
       maxTokens: 2_000,
       temperature: 0.25,
+      finishBy: params.finishBy,
     });
 
     // Deterministic layers are decided in code. No model sees this verdict.
@@ -434,6 +452,7 @@ async function evaluateCase(params: {
       ],
       maxTokens: 500,
       temperature: 0,
+      finishBy: params.finishBy,
     });
     const verdict = parseJudgeResult(verdict_.text);
     const inputTokens = (response.inputTokens ?? 0) + (verdict_.inputTokens ?? 0);
@@ -504,7 +523,7 @@ export async function generateAgentCases(input: { userId: string; agentId: strin
   if (artifact.blueprintKey !== "agent")
     throw new Error("This artifact is not an agent.");
   await admitAgentModelWork(input.agentId);
-  const generated = await openRouterCompletion({
+  const generated = await countedSideWork(() => openRouterCompletion({
     apiKey,
     model,
     messages: [
@@ -524,7 +543,7 @@ export async function generateAgentCases(input: { userId: string; agentId: strin
     ],
     maxTokens: 4_000,
     temperature: 0.35,
-  });
+  }), { apart: true });
   await recordAgentModelWork(input.userId, input.agentId, "agent_eval_generate", {
     inputTokens: generated.inputTokens ?? 0,
     outputTokens: generated.outputTokens ?? 0,
@@ -601,8 +620,11 @@ export async function runAgentChecks(input: { userId: string; agentId: string; t
   });
   const cases = begun.cases.map(parseCase);
   const system = agentSystemPrompt(begun.agent);
-  const results = await mapConcurrent(cases, 3, (evaluation) =>
-    evaluateCase({ apiKey, model, system, evaluation }),
+  const finishBy = Date.now() + CHECKS_END_WITHIN_MS;
+  // The school's tokens are settled with the results, so a Spectra run that asked for this doesn't count them too.
+  const results = await countedSideWork(
+    () => mapConcurrent(cases, CHECKS_AT_ONCE, (evaluation) => evaluateCase({ apiKey, model, system, evaluation, finishBy })),
+    { apart: true },
   );
 
   // Limitations are computed from what actually ran, so the report can say

@@ -19,7 +19,7 @@ import { spectraBus } from "../events";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { HINT_SETTLE_MS, hintDue } from "./first-run";
 import { Kinds } from "./kinds";
-import { showMe, showMeLabel, shownLabel, takePendingShowMe } from "./show-me";
+import { readCommandWords, showMe, showMeLabel, shownLabel, takePendingShowMe } from "./show-me";
 
 /*
  * Every page explains itself (docs/workspace/08-first-run.md): the intro the
@@ -151,10 +151,17 @@ function ShowMeChip({ command, onPress }: { command: string; onPress?: (command:
   // The catalog's words first; the page's own once it has drawn the control.
   const [label, setLabel] = useState(() => showMeLabel(command));
   useEffect(() => {
-    const read = () => setLabel(shownLabel(command) ?? showMeLabel(command));
+    let current = true;
+    const read = () => {
+      if (current) setLabel(shownLabel(command) ?? showMeLabel(command));
+    };
+    void readCommandWords().then(read);
     read();
     const timer = window.setTimeout(read, 400);
-    return () => window.clearTimeout(timer);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
   }, [command]);
   return (
     <button type="button" className="guide-chip" onClick={() => (onPress ? onPress(command) : void showMe(command))}>

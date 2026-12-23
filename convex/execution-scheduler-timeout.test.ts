@@ -1,7 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ActionCtx } from "./_generated/server";
-import { dispatchManageBacSync, SCHEDULED_CALLBACK_TIMEOUT_MS } from "./executionScheduler";
+import { APP_UNAVAILABLE, dispatchManageBacSync, hostRefusedDelay, postSigned, SCHEDULED_CALLBACK_TIMEOUT_MS } from "./executionScheduler";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -32,6 +32,18 @@ it("gives a scheduled callback a deadline just past the callback routes' own lim
   await expect(dispatched).rejects.toMatchObject({ name: "TimeoutError" });
   // A failed wake-up leaves the next one to the overdue cron rather than retrying in a loop.
   expect(runMutation).toHaveBeenCalledWith(expect.anything(), { integrationId: "integration-1", failed: true, full: false });
+});
+
+it("tells an app its host has switched off from an app that failed, and waits longer the longer it is away", async () => {
+  vi.stubEnv("SPECTRA_APP_URL", "https://spectra.example");
+  const answers = [new Response("Payment required", { status: 402 }), new Response("", { status: 503, headers: { "x-vercel-error": "DEPLOYMENT_PAUSED" } }), new Response("broken", { status: 500 })];
+  vi.stubGlobal("fetch", vi.fn(async () => answers.shift()!));
+  const post = () => postSigned("/api/spectra/connectors/sync", {}, Promise.resolve("key"), "spectra-scheduler").then(() => "sent", (error: Error) => error.message);
+  expect(await post()).toMatch(new RegExp(`^${APP_UNAVAILABLE}: .*402`));
+  expect(await post()).toMatch(new RegExp(`^${APP_UNAVAILABLE}: `));
+  expect(await post()).not.toContain(APP_UNAVAILABLE);
+  const minutes = (waited: number) => hostRefusedDelay(0, waited * 60_000) / 60_000;
+  expect([0, 1, 10, 60, 11 * 24 * 60].map(minutes)).toEqual([0.5, 1, 10, 60, 60]);
 });
 
 it("signs exactly as the app's worker check expects, without Node", async () => {

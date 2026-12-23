@@ -122,7 +122,7 @@ export async function openOnenoteArtifact(workId: Id<"spectraArtifacts">, quiet 
   const workTruth = await convexQuery<{ workId: Id<"spectraArtifacts"> }, WorkTruth | null>("replicas:forWork", { workId });
   if (!workTruth) throw new Error("WORK_NOT_FOUND");
   try {
-    const local = await fetchVerifiedNativePayload(workId, "local-latest");
+    const local = await fetchVerifiedNativePayload(workId, "local-latest", { withBase: true });
     if (shouldActivateExternalNativeRevision({ operations: workTruth.recentOperations, localHash: local.truth.hash, localState: local.truth.state, cloudHash: cloud.truth.hash })) {
       const recorded = await reconcileOnenote(workId, local, cloud);
       return recorded.state === "applied"
@@ -151,7 +151,7 @@ export async function openOnenoteArtifact(workId: Id<"spectraArtifacts">, quiet 
 
 /** Take what OneNote holds now into the board, merged with what Spectra has. */
 export async function reconcileOnenote(workId: Id<"spectraArtifacts">, local?: Verified, cloud?: Verified, followUp = true) {
-  local ??= await fetchVerifiedNativePayload(workId, "local-latest");
+  local ??= await fetchVerifiedNativePayload(workId, "local-latest", { withBase: true });
   cloud ??= await fetchVerifiedNativePayload(workId, "cloud");
   const theirs = open(local.payload).family;
   const ancestor = await ancestorBoard(workId, local.truth, cloud.payload);
@@ -219,7 +219,7 @@ export async function materializeOnenoteArtifact(workId: Id<"spectraArtifacts">,
   const content = await hydrateContentForWrite(String(workId), saved);
   let local: Verified;
   try {
-    local = await fetchVerifiedNativePayload(workId, "local-latest");
+    local = await fetchVerifiedNativePayload(workId, "local-latest", { withBase: true });
   } catch (error) {
     if (error instanceof Error && error.message === "NATIVE_PAYLOAD_UNAVAILABLE") return { state: "deferred_native", status: WAITING_FOR_COMPUTER };
     throw error;

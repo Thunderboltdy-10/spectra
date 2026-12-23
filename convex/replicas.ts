@@ -804,8 +804,10 @@ export const payloadForWork = query({
   args: {
     workId: v.id("spectraArtifacts"),
     prefer: v.optional(v.union(v.literal("cloud"), v.literal("local-latest"))),
+    /** False leaves out the content the file was last read or written as: only a merge needs it, and it is as long as the work. */
+    withBase: v.optional(v.boolean()),
   },
-  handler: async (ctx, { workId, prefer }) => {
+  handler: async (ctx, { workId, prefer, withBase }) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     await requireArtifactCapabilityByAuthority(ctx, actor, workId, "read");
@@ -849,10 +851,10 @@ export const payloadForWork = query({
       baseRevision: selected.baseRevision,
       state: selected.state,
       nativeFormat: selected.nativeFormat,
-      fidelityMap: selected.fidelityMap,
+      fidelityMap: withBase === false ? undefined : selected.fidelityMap,
       projectionBasePayloadRef: selected.projectionBasePayloadRef,
       projectionBaseRevision: selected.projectionBaseRevision,
-      ...(await readProjectionBase(ctx.db, selected)),
+      ...(withBase === false ? {} : await readProjectionBase(ctx.db, selected)),
       projectionBaseContentHash: selected.projectionBaseContentHash,
       compatibilityProfile: selected.compatibilityProfile ?? work.compatibilityProfile ?? "strict-native",
     };

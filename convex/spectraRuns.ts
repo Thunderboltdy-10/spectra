@@ -744,10 +744,12 @@ export const beginRun = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireActor(ctx);
-    const cleanPrompt = args.userPrompt
+    // The thread keeps the whole message (as spectraThreads cleanContent does); the run's own row, read far more often, its start.
+    const message = args.userPrompt
       .replace(/\u0000/g, "")
       .trim()
-      .slice(0, 12_000);
+      .slice(0, 60_000);
+    const cleanPrompt = message.slice(0, 12_000);
     if (!cleanPrompt) throw new Error("Write a message before starting a run.");
     if ((args.messageMetadata?.attachments?.length ?? 0) > MAX_RUN_ATTACHMENTS)
       throw new Error(`A message can carry at most ${MAX_RUN_ATTACHMENTS} files.`);
@@ -1205,7 +1207,7 @@ export const beginRun = mutation({
       threadId,
       schoolId: actor.schoolId,
       role: "user",
-      content: cleanPrompt,
+      content: message,
       runId,
       clientMessageId: `user:${runId}`,
       metadata: args.messageMetadata,
@@ -1935,6 +1937,21 @@ export const heartbeat = mutation({
       ...(args.usage ? { usage: args.usage } : {}),
     });
     return { alive: true, ...(observation ? { observation } : {}) };
+  },
+});
+
+/**
+ * What a worker spent that no status of its own carries: up to a hand-off or
+ * Stop, and the small calls after the reply (the thread's name, the notes, the
+ * thread's summary). Its total so far, so only the growth is added.
+ */
+export const reportUsage = mutation({
+  args: { runId: v.id("spectraAiRuns"), executionId: v.string(), workerId: v.string(), usage: v.any() },
+  handler: async (ctx, args) => {
+    const { run } = await requireOwnedRun(ctx, args.runId);
+    if (run.executionId !== args.executionId) return null;
+    await recordRunModelMeters(ctx, run, args.usage, Date.now(), args.workerId.replace(/[^a-zA-Z0-9:_-]/g, "").slice(0, 160));
+    return null;
   },
 });
 
@@ -2842,7 +2859,8 @@ export const claimConfirmation = mutation({
       },
       ...(args.uiObserver ? { uiObserverInterests: mergeUiObserverInterest(run, args.executionId, args.uiObserver) } : {}),
       workerId: undefined,
-      leaseExpiresAt: undefined,
+      // A queued run without a lease reads as a stale one, and the next heartbeat would fail it.
+      leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
       heartbeatAt: now,
       updatedAt: now,
     });
@@ -3426,7 +3444,7 @@ export const resetForRetry = mutation({
       phase: "created",
       heartbeatAt: now,
       workerId: undefined,
-      leaseExpiresAt: undefined,
+      leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
       approval: undefined,
       recoveryState: undefined,
       retryable: undefined,

@@ -119,7 +119,7 @@ import {
 } from "../whiteboard/io";
 import { uniqueToken } from "@/lib/unique-token";
 import { getWorkDefinition } from "../work/registry";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import { suggestedEmbedInteraction } from "../capabilities";
 import { spectraBus } from "../events";
 import { bestByExcerpt, type WorkRegion } from "../anchors/locate";
@@ -128,7 +128,7 @@ import { collectText } from "../../../../shared/semantic-chunks";
 import type { ReferenceNode } from "../references";
 import { aiRegionAttr, pathTouches } from "./ai-region-path";
 import { targetAttrs } from "../collaboration/target-attributes";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import {
   applyStudioHistory,
   commitStudioGesture,

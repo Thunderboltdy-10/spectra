@@ -17,8 +17,8 @@ import { createPortal } from "react-dom";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import type { SpectraArtifact } from "../data/api";
 import type { ApplicationCommandDispatcher } from "../commands/application-dispatcher";
-import { getWorkDefinition } from "../work/registry";
-import { isArtifactTypeKey } from "../artifacts/registry";
+import { responsiveContract } from "../work/registry/responsive";
+import { isArtifactTypeKey } from "../artifacts/identity";
 import { spectraBus } from "../events";
 import {
   applySnapLayout,
@@ -144,7 +144,7 @@ export function ArtifactTileSurface({
     () =>
       visibleArtifacts.map((artifact) => {
         const responsive = isArtifactTypeKey(artifact.blueprintKey)
-          ? getWorkDefinition(artifact.blueprintKey).responsive
+          ? responsiveContract(artifact.blueprintKey)
           : { minInlineSize: 320, preferredInlineSize: 640 };
         return {
           id: artifact._id,

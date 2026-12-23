@@ -23,6 +23,7 @@ import { toast } from "@/components/ui/toast";
 import { SpectraMark } from "@/components/spectra-mark";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { useFollowLatest } from "./use-follow-latest";
+import { ConversationGhost } from "./conversation-part";
 import { SpectraRichContent, type CitationSource } from "./spectra-rich-content";
 import { useStreamingReveal } from "../runs/streaming/use-streaming-reveal";
 import { spectraBus } from "../events";
@@ -48,6 +49,7 @@ import {
   type SpectraThreadTrace,
   type SpectraWorkspace,
 } from "../data/api";
+import { followWait } from "@/features/spectra/data/follow";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
@@ -393,6 +395,7 @@ export function ArtifactConflictResolution({
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const started = Date.now();
     const load = async () => {
       try {
         const result = await getSpectraOperationConflict(operation._id);
@@ -400,7 +403,7 @@ export function ArtifactConflictResolution({
         setDetail(result.conflict);
         setError(null);
         if (result.conflict.claimStatus === "queued")
-          timer = setTimeout(load, 1_500);
+          timer = setTimeout(load, followWait(Date.now() - started, { every: 1_500, quickFor: 30_000 }));
       } catch (cause) {
         if (active)
           setError(conflictFailureText(cause, "Spectra could not load this conflict. Try again in a moment."));
@@ -2300,15 +2303,7 @@ export function ConversationSurface({
         >
           {/* A message just sent already stands here: no ghost of a conversation above it while the thread loads. */}
           {loading && !liveExchange ? (
-            <div className="space-y-8 py-10" aria-label="Loading conversation">
-              <div data-life-ghost className="ml-auto h-16 w-[58%] animate-pulse rounded-surface bg-[var(--bg-secondary)]" />
-              {/* One ghost for the reply: its lines are bars of the same figure, so they settle as lines together. */}
-              <div data-life-ghost className="space-y-3">
-                <div data-life-ghost-bar className="h-3 w-24 animate-pulse rounded bg-[var(--bg-secondary)]" />
-                <div data-life-ghost-bar className="h-3 w-full animate-pulse rounded bg-[var(--bg-secondary)]" />
-                <div data-life-ghost-bar className="h-3 w-[72%] animate-pulse rounded bg-[var(--bg-secondary)]" />
-              </div>
-            </div>
+            <ConversationGhost />
           ) : null}
           {!loading && loadError ? loadError : null}
           {!loading && !renderedDetail && !liveExchange ? empty : null}

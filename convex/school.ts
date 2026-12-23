@@ -19,6 +19,7 @@ import { upsertCalendarItemReadModel } from "./calendarReadModels";
 import { deleteStorageIfNoOtherBinding, storageHasOtherBinding } from "./durableStorageBindings";
 import { vSchoolSyncKind, vSchoolSyncMode } from "./schoolSyncSchema";
 import { createSchoolRecordListReader } from "./schoolRecordSummaries";
+import { artifactCard } from "./orgTreeShared";
 import {
   CLASS_IDENTITY_TYPES,
   isArchived,
@@ -27,6 +28,7 @@ import {
   autoDueAt,
   schoolTimezone,
   queueSyncJob,
+  scheduleManageBacDispatch,
   writeSyncState,
   SCHOOL_REFUSAL_CODES,
 } from "./schoolSyncShared";
@@ -467,17 +469,23 @@ export const syncStaleOnOpen = mutation({
     const prefs = await loadSyncPreferences(ctx, actor.accountId, integration._id);
     const now = Date.now();
     const queued: SchoolSyncKind[] = [];
+    let waiting = false;
     for (const kind of SCHOOL_SYNC_KINDS) {
       if (!prefs.hasAuto(kind)) continue;
       const state = await ctx.db.query("schoolSyncStates")
         .withIndex("by_account_integration_kind", (q) => q.eq("accountId", actor.accountId).eq("integrationId", integration._id).eq("kind", kind))
         .first();
+      // Long due and still waiting: its wake-up was lost, so this visit wakes the worker.
+      if (state?.dueAt !== undefined && state.dueAt < now - 5 * 60_000) waiting = true;
       if (state?.state === "running" || state?.state === "queued" || (state?.dueAt !== undefined && state.dueAt <= now)) continue;
+      // Refused by the school's ManageBac, or it just failed: its own wait stands, or every visit would run it again.
+      if (state?.dueAt !== undefined && state.errorCode && (REFUSED_CODES.has(state.errorCode) || (state.failureStreak && now - state.updatedAt < 30 * 60_000))) continue;
       const due = autoDueAt(prefs, kind, state?.lastSuccessAt, now, true);
       if (due === undefined || due > now) continue;
       await queueSyncJob(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, integrationId: integration._id, kind }, "schedule", now);
       queued.push(kind);
     }
+    if (waiting && !queued.length) await scheduleManageBacDispatch(ctx, integration._id, now);
     return { queued };
   },
 });
@@ -590,8 +598,8 @@ async function planOf(ctx: Ctx, actor: Actor, recordId: Id<"externalRecords">) {
 
 async function liveWork(ctx: Ctx, projectionId: string) {
   const id = ctx.db.normalizeId("spectraArtifacts", projectionId);
-  const work = id ? await ctx.db.get(id) : null;
-  return work && work.status === "active" && work.deletionRequestedAt === undefined ? work._id : null;
+  const work = id ? await artifactCard(ctx, id) : null;
+  return work?.status === "active" ? work._id : null;
 }
 
 /** The plan the person made for a task, or null: what a task opens as on the AI's side. */
@@ -612,10 +620,9 @@ export const taskItem = query({
     if (!detail) return null;
     const [{ layer, deadline }, planId] = await Promise.all([taskLayer(ctx, actor.accountId, args.recordId), planOf(ctx, actor, args.recordId)]);
     const ids = [...new Set([...(planId ? [planId] : []), ...(layer?.linkedArtifactIds ?? [])])].slice(0, 12);
-    const works = await Promise.all(ids.map((id) => ctx.db.get(id)));
-    const linked = works
-      .filter((work): work is Doc<"spectraArtifacts"> => Boolean(work && work.status === "active" && work.ownerAccountId === actor.accountId))
-      .map((work) => ({ id: work._id, title: work.title, typeKey: work.blueprintKey, plan: work._id === planId }));
+    const works = await Promise.all(ids.map((id) => artifactCard(ctx, id)));
+    const linked = works.flatMap((work) =>
+      work?.status === "active" && work.ownerAccountId === actor.accountId ? [{ id: work._id, title: work.title, typeKey: work.blueprintKey, plan: work._id === planId }] : []);
     // The row starts with a copy of the brief; only what the person wrote is their notes.
     const notes = layer?.notes !== undefined && layer.notes !== deadline?.notes ? layer.notes : "";
     return { ...detail, done: layer?.status === "completed", notes, keepsOwn: layer !== null, linked, planId };
@@ -738,7 +745,7 @@ export const changes = query({
       .take(CHANGES_SHOWN);
     const shown = await Promise.all(rows.map(async (row) => {
       const artifactId = row.schoolId === actor.schoolId && row.change ? ctx.db.normalizeId("spectraArtifacts", row.projectionId) : null;
-      const artifact = artifactId ? await ctx.db.get(artifactId) : null;
+      const artifact = artifactId ? await artifactCard(ctx, artifactId) : null;
       if (!artifact || artifact.ownerAccountId !== actor.accountId) return null;
       return {
         projectionId: row._id,

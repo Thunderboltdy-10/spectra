@@ -14,7 +14,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { BRIDGE_CLAIM_REDRIVE_MS } from "../shared/replica-truth";
 import { artifactLifecycle, evaluateArtifactWriteAuthority } from "./authorityShared";
-import { syncRetryAt } from "../shared/sync-retry-policy";
+import { syncRetryDelayMs } from "../shared/sync-retry-policy";
 import { patchReplica } from "./replicaProjectionBase";
 import { recordAnswer, recordedAnswer } from "./syncDecisions";
 import { raiseNeedsYou } from "./needsYou";
@@ -27,6 +27,13 @@ async function requireDevice(ctx: Parameters<typeof getActorForAccountId>[0], cr
   if (!actor) throw new Error("BRIDGE_ACCOUNT_UNAVAILABLE");
   return { device, actor };
 }
+
+type BridgeActor = NonNullable<Awaited<ReturnType<typeof getActorForAccountId>>>;
+
+/** A change waiting for its file to be free is tried at most this far apart. */
+const STRUCTURE_RETRY_MAX_MS = 60 * 60_000;
+/** A change claimed this often in a row without an answer stops. */
+export const UNANSWERED_CLAIMS_LIMIT = 10;
 
 const DELETED_WORK_ERROR = "work-no-longer-exists";
 const DELETED_WORK_MESSAGE = "The artifact no longer exists. Try again with another item.";
@@ -306,51 +313,73 @@ export async function settleHeldOut(ctx: MutationCtx, mountId: Id<"bridgeMounts"
   return held.length;
 }
 
+/** The next file move, rename or delete for this computer, or null. Its hold is the caller's to check. */
+export async function claimStructureRequest(ctx: MutationCtx, device: Doc<"bridgeDevices">, actor: BridgeActor) {
+  const now = Date.now();
+  const pending = await ctx.db.query("bridgeFsRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").lte("retryAt", now)).take(20);
+  const abandoned = await ctx.db.query("bridgeFsRequests")
+    .withIndex("by_device_state_claimed", (q) => q.eq("deviceId", device._id).eq("state", "claimed").lt("claimedAt", now - BRIDGE_CLAIM_REDRIVE_MS))
+    .take(20);
+  for (const { _id } of [...pending, ...abandoned].sort((a, b) => a.createdAt - b.createdAt).slice(0, 20)) {
+    // Read again: settling the one before it can change this one.
+    const request = await ctx.db.get(_id);
+    if (request?.state !== "pending" && request?.state !== "claimed") continue;
+    const taken = await takeStructureRequest(ctx, device, actor, request, now);
+    if (taken) return taken;
+  }
+  return null;
+}
+
+/** Hands out one change, or settles it when it can't go any more. */
+async function takeStructureRequest(ctx: MutationCtx, device: Doc<"bridgeDevices">, actor: BridgeActor, request: Doc<"bridgeFsRequests">, now: number) {
+  // Taken again and again and never answered: it stops, instead of being handed out forever.
+  if ((request.unansweredClaims ?? 0) >= UNANSWERED_CLAIMS_LIMIT) {
+    await ctx.db.patch(request._id, { state: "failed", errorCode: "claim-unanswered", errorMessage: "The computer never finished this change. Move or rename it again to retry.", claimedAt: undefined, retryAt: undefined, updatedAt: now });
+    return null;
+  }
+  if (request.kind === "delete" && request.state === "pending" && now - request.createdAt > CATCH_UP_AFTER_MS &&
+      await holdCatchUpDeletes(ctx, device, request.mountId, now)) return null;
+  const work = await artifactLifecycle(ctx, request.workId);
+  if (!work || work.status === "deleted") {
+    await failDeletedStructureRequest(ctx, request, now);
+    return null;
+  }
+  const access = await evaluateArtifactWriteAuthority(ctx, actor, request.workId);
+  if (!access.allowed || !access.capabilities.includes("modify")) {
+    await ctx.db.patch(request._id, { state: "failed", errorCode: "permission-revoked", claimedAt: undefined, updatedAt: now });
+    return null;
+  }
+  const mount = await ctx.db.get(request.mountId);
+  if (!mount || mount.state !== "active" || mount.deviceId !== device._id || mount.accountId !== actor.accountId) {
+    await ctx.db.patch(request._id, { state: "failed", errorCode: "mount-unavailable", errorMessage: "The selected folder is unavailable.", updatedAt: Date.now() });
+    return null;
+  }
+  const replica = await ctx.db.get(request.replicaId);
+  if (!request.baseRevision || !replica || replica.kind !== "local" || replica.state === "unavailable" || replica.accountId !== actor.accountId ||
+      replica.workId !== request.workId || replica.deviceId !== device._id || replica.mountId !== request.mountId ||
+      replica.localResourceId !== request.localResourceId ||
+      replica.revision !== request.baseRevision) {
+    await ctx.db.patch(request._id, { state: "conflicted", errorCode: !request.baseRevision ? "structure-base-unavailable" : "stale-revision",
+      errorMessage: "The original file revision could not be confirmed. Request the organization change again.",
+      claimedAt: undefined, retryAt: undefined, updatedAt: now });
+    return null;
+  }
+  const claimGeneration = (request.claimGeneration ?? 0) + 1;
+  const claimToken = crypto.randomUUID();
+  await ctx.db.patch(request._id, { state: "claimed", claimedAt: now, claimGeneration, claimToken,
+    attemptCount: (request.attemptCount ?? 0) + 1, unansweredClaims: (request.unansweredClaims ?? 0) + 1,
+    retryAt: undefined, errorCode: undefined, errorMessage: undefined, updatedAt: now });
+  return { requestId: request._id, grantId: mount.grantId, localResourceId: request.localResourceId, kind: request.kind, sourceRelativePath: request.sourceRelativePath, targetRelativePath: request.targetRelativePath, idempotencyKey: request.idempotencyKey, baseRevision: request.baseRevision, claimGeneration, claimToken };
+}
+
+/** Newer Bridges ask for everything at once (bridgeSync.claimWork). */
 export const claim = mutation({
   args: { credential: v.string(), supportsFencing: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     if (!args.supportsFencing) return { request: null, upgradeRequired: true };
     if (await bridgeHold(ctx, device)) return { request: null };
-    const now = Date.now();
-    const pending = await ctx.db.query("bridgeFsRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").lte("retryAt", now)).take(20);
-    const abandoned = await ctx.db.query("bridgeFsRequests")
-      .withIndex("by_device_state_claimed", (q) => q.eq("deviceId", device._id).eq("state", "claimed").lt("claimedAt", now - BRIDGE_CLAIM_REDRIVE_MS))
-      .take(20);
-    const request = [...pending, ...abandoned].sort((a, b) => a.createdAt - b.createdAt)[0];
-    if (!request) return { request: null };
-    if (request.kind === "delete" && request.state === "pending" && now - request.createdAt > CATCH_UP_AFTER_MS &&
-        await holdCatchUpDeletes(ctx, device, request.mountId, now)) return { request: null };
-    const work = await artifactLifecycle(ctx, request.workId);
-    if (!work || work.status === "deleted") {
-      await failDeletedStructureRequest(ctx, request, now);
-      return { request: null };
-    }
-    const access = await evaluateArtifactWriteAuthority(ctx, actor, request.workId);
-    if (!access.allowed || !access.capabilities.includes("modify")) {
-      await ctx.db.patch(request._id, { state: "failed", errorCode: "permission-revoked", claimedAt: undefined, updatedAt: now });
-      return { request: null };
-    }
-    const mount = await ctx.db.get(request.mountId);
-    if (!mount || mount.state !== "active" || mount.deviceId !== device._id || mount.accountId !== actor.accountId) {
-      await ctx.db.patch(request._id, { state: "failed", errorCode: "mount-unavailable", errorMessage: "The selected folder is unavailable.", updatedAt: Date.now() });
-      return { request: null };
-    }
-    const replica = await ctx.db.get(request.replicaId);
-    if (!request.baseRevision || !replica || replica.kind !== "local" || replica.state === "unavailable" || replica.accountId !== actor.accountId ||
-        replica.workId !== request.workId || replica.deviceId !== device._id || replica.mountId !== request.mountId ||
-        replica.localResourceId !== request.localResourceId ||
-        replica.revision !== request.baseRevision) {
-      await ctx.db.patch(request._id, { state: "conflicted", errorCode: !request.baseRevision ? "structure-base-unavailable" : "stale-revision",
-        errorMessage: "The original file revision could not be confirmed. Request the organization change again.",
-        claimedAt: undefined, retryAt: undefined, updatedAt: now });
-      return { request: null };
-    }
-    const claimGeneration = (request.claimGeneration ?? 0) + 1;
-    const claimToken = crypto.randomUUID();
-    await ctx.db.patch(request._id, { state: "claimed", claimedAt: now, claimGeneration, claimToken,
-      attemptCount: (request.attemptCount ?? 0) + 1, retryAt: undefined, errorCode: undefined, errorMessage: undefined, updatedAt: now });
-    return { request: { requestId: request._id, grantId: mount.grantId, localResourceId: request.localResourceId, kind: request.kind, sourceRelativePath: request.sourceRelativePath, targetRelativePath: request.targetRelativePath, idempotencyKey: request.idempotencyKey, baseRevision: request.baseRevision, claimGeneration, claimToken } };
+    return { request: await claimStructureRequest(ctx, device, actor) };
   },
 });
 
@@ -395,8 +424,10 @@ export const complete = mutation({
       return { state: "failed" as const };
     }
     if (args.outcome === "waiting") {
-      const retryAt = syncRetryAt(now, Math.max(1, request.attemptCount ?? 1), request.idempotencyKey);
-      await ctx.db.patch(request._id, { state: "pending", retryAt, claimedAt: undefined,
+      // Quick at first, then up to an hour apart: a file kept open all day isn't asked for every
+      // minute. Closing it wakes the change at once (bridgeSync.reportChanges, "unlocked").
+      const retryAt = now + syncRetryDelayMs(Math.max(1, request.attemptCount ?? 1), request.idempotencyKey, STRUCTURE_RETRY_MAX_MS);
+      await ctx.db.patch(request._id, { state: "pending", retryAt, claimedAt: undefined, unansweredClaims: undefined,
         errorCode: args.errorCode ?? "structure-waiting", errorMessage: args.errorMessage, updatedAt: now });
       return { state: "pending", retryAt };
     }

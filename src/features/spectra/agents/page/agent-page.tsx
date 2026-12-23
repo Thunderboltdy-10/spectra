@@ -11,7 +11,8 @@ import { ProblemState } from "@/components/ui/page-state";
 import { toast } from "@/components/ui/toast";
 import { spectraBus } from "../../events";
 import { postSpectra } from "../../data/api";
-import { ShareDialog } from "../../components/share-dialog";
+import { ShareDialog } from "../../components/share-dialog-part";
+import { whenSettled } from "../../shell/ready-part";
 import type { EvidenceBinding } from "../foundry";
 import { agentLook } from "./agent-look";
 import { AgentBuilder, ToldSoFar } from "./agent-builder";
@@ -255,6 +256,7 @@ export function AgentPage({ agentId }: { agentId: string }) {
   const [teaching, setTeaching] = useState(false);
   const [sharing, setSharing] = useState(false);
   const tryPanel = useTryPanel();
+  useEffect(() => whenSettled(() => void ShareDialog.prepare()), []);
   const [archiving, setArchiving] = useState(false);
   const [outcome, setOutcome] = useState<ReadyOutcome | null>(null);
   const picker = useRef<HTMLInputElement>(null);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Joiner, SETTLE_MS, aiLineOf, gatewayPoints, meterLineOf, parseStream, shardOf, usageLineOf, type StreamEvent } from "./usage";
 import { activationCounts, meterSeries } from "./meters";
 import { CONVEX_RATES, convexMicros } from "./rates";
@@ -7,6 +7,8 @@ import { signToken, verifyStreamSignature, verifyToken } from "./token";
 import { costsReport, monthsOf, speedReport } from "./costs";
 import { pageSampleOf } from "./pages";
 import { zeroAmounts } from "./usage";
+
+vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 
 const at = Date.UTC(2026, 10, 28, 12, 0, 30);
 
@@ -300,5 +302,12 @@ describe("page samples", () => {
     expect(pageSampleOf({ page: "/library/:id", device: "low", loadMs: 1234.4, inpMs: -3, release: "abc123" })).toMatchObject({ page: "/library/:id", loadMs: 1234, inpMs: 0 });
     expect(pageSampleOf({ page: "/Library/My Essay", device: "low" })).toBeNull();
     expect(pageSampleOf({ page: "/library", device: "fast" })).toBeNull();
+  });
+
+  it("refuses a body far bigger than a sample before reading it as one", async () => {
+    const sample = { page: "/library", device: "low", loadMs: 1, padding: "x".repeat(20_000) };
+    const { default: worker } = await import("./index");
+    const reply = await worker.fetch(new Request("https://telemetry.test/pages", { method: "POST", body: JSON.stringify(sample) }), {} as never);
+    expect(reply.status).toBe(400);
   });
 });

@@ -168,7 +168,7 @@ import {
 } from "./artifact-studio-file-utils";
 import { ArtifactWorkbar } from "./artifact-workbar";
 import { WorkbarCommandControl, isRenderedControl } from "./workbar-controls";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import { useStudioViewportReady } from "./studio-viewport-ready";
 import { readPdfTextPages } from "../editor/pdf-text-pages";
 import { imageEmuAttributes, materializeJsonImages } from "../organization/library-import";

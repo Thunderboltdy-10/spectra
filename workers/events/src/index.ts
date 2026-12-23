@@ -35,7 +35,9 @@ const ECHO_TTL_MS = 3_600_000;
 const RETRY_MS = 30_000;
 const RETRIES = 5;
 
-type Held = { events: ProviderEvent[]; pings: number; tries: number; ignore?: { authors: string[]; until: number } };
+type Held = { events: ProviderEvent[]; pings: number; tries: number; ignore?: { authors: string[]; until: number };
+  /** On its way to Convex. Kept apart, so a ping that lands meanwhile is not taken for sent. */
+  sending?: ProviderEvent[] };
 
 /** One per connection (or Notion workspace): holds what changed until its window ends. */
 export class Gatherer extends DurableObject<Env> {
@@ -61,8 +63,10 @@ export class Gatherer extends DurableObject<Env> {
 
   async alarm() {
     const held = await this.held();
-    if (!held.events.length) return;
-    const body = JSON.stringify({ events: held.events, pings: held.pings, sentAt: Date.now() });
+    const sending = dedupeEvents([...(held.sending ?? []), ...held.events]);
+    if (!sending.length) return;
+    const body = JSON.stringify({ events: sending, pings: held.pings, sentAt: Date.now() });
+    await this.ctx.storage.put("held", { ...held, events: [], pings: 0, sending });
     let answer: BatchAnswer | null = null;
     try {
       if (!this.env.EVENTS_KEY) throw new Error("EVENTS_KEY missing");
@@ -75,20 +79,22 @@ export class Gatherer extends DurableObject<Env> {
     } catch (error) {
       console.warn(`[events] batch not sent: ${error instanceof Error ? error.message : String(error)}`);
     }
+    // What came in while it was on its way waits for the next one, whose alarm add() has set.
+    const { events, pings } = await this.held();
     if (!answer) {
       // Providers retry their own pushes for hours; a batch Convex didn't take waits a little and goes again.
       if (held.tries + 1 < RETRIES) {
-        await this.ctx.storage.put("held", { ...held, tries: held.tries + 1 });
+        await this.ctx.storage.put("held", { events: dedupeEvents([...sending, ...events]), pings: held.pings + pings, tries: held.tries + 1, ignore: held.ignore });
         await this.ctx.storage.setAlarm(Date.now() + RETRY_MS * (held.tries + 1));
       } else {
         // The 6-hourly channel job and the check on open catch up on what this batch said.
-        await this.ctx.storage.put("held", { events: [], pings: 0, tries: 0, ignore: held.ignore });
+        await this.ctx.storage.put("held", { events, pings, tries: 0, ignore: held.ignore });
       }
       return;
     }
     const authors = Object.values(answer.ignoreAuthors ?? {}).flat();
     await this.ctx.storage.put("held", {
-      events: [], pings: 0, tries: 0,
+      events: dropEchoes(events, authors), pings, tries: 0,
       ...(authors.length ? { ignore: { authors, until: Date.now() + ECHO_TTL_MS } } : held.ignore ? { ignore: held.ignore } : {}),
     });
   }
@@ -148,7 +154,8 @@ async function notion(request: Request, env: Env) {
   }
   // The one-time handshake when the subscription is made: the operator copies the token into this Worker's secrets.
   if (typeof body.verification_token === "string" && !body.type) {
-    console.log(`[events] Notion verification token: ${body.verification_token}`);
+    // Once it is in place nobody else's is worth writing down.
+    if (!env.NOTION_WEBHOOK_VERIFICATION_TOKEN?.trim()) console.log(`[events] Notion verification token: ${body.verification_token.slice(0, 200)}`);
     return new Response(null, { status: 200 });
   }
   const secret = env.NOTION_WEBHOOK_VERIFICATION_TOKEN?.trim();

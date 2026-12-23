@@ -28,6 +28,7 @@ export const LAYER_ITEM_CAP = 2_000;
 export const CHECK_ON_OPEN_MS = 5 * 60_000;
 /** Calendar links are fetched this often while the person is active. */
 export const LINK_EVERY_MS = 6 * 60 * 60_000;
+const STUCK_AFTER_MS = 15 * 60_000;
 const LAYERS_PER_ACCOUNT = 60;
 const LINK_MAX_BYTES = 6_000_000;
 /** The longest event a range read looks back for: a trip that started before the week. */
@@ -337,7 +338,8 @@ export function readLinkAddress(raw: string) {
   const host = url.hostname.toLowerCase();
   if (
     host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || /^\[?::1\]?$/.test(host) ||
-    /^(127|10)\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^0\./.test(host)
+    /^(127|10)\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^0\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || /^\[(::|f[cd]|fe[89ab])/.test(host)
   )
     throw new Error("CALENDAR_LINK_INVALID: That address isn't reachable from the internet.");
   if (url.toString().length > 2_000) throw new Error("CALENDAR_LINK_INVALID: That address is too long.");
@@ -448,7 +450,8 @@ export const checkOnOpen = mutation({
     const who = await me(ctx);
     if (!who) return { checking: 0 };
     const due = (await layersOf(ctx, who)).filter((layer) =>
-      layer.shown && layer.state !== "syncing" && (layer.checkedAt ?? 0) < Date.now() - (layer.source === "link" ? LINK_EVERY_MS : CHECK_ON_OPEN_MS));
+      // A read whose answer never came (the app was out) counts as lost after a quarter of an hour.
+      layer.shown && (layer.state !== "syncing" || (layer.changedAt ?? 0) < Date.now() - STUCK_AFTER_MS) && (layer.checkedAt ?? 0) < Date.now() - (layer.source === "link" ? LINK_EVERY_MS : CHECK_ON_OPEN_MS));
     for (const layer of due.slice(0, 12)) await scheduleSync(ctx, layer);
     return { checking: due.length };
   },
@@ -485,21 +488,22 @@ export const fetchLink = internalAction({
     const context = await ctx.runQuery(internal.calendarLayers.linkContext, { layerId });
     if (!context) return;
     let text: string;
+    const controller = new AbortController();
+    // The whole answer has to be in by then, not only its first line.
+    const timer = setTimeout(() => controller.abort(), 60_000);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20_000);
       const response = await fetch(context.url, { signal: controller.signal, headers: { accept: "text/calendar, text/plain;q=0.8, */*;q=0.5" }, redirect: "follow" });
-      clearTimeout(timer);
       if (!response.ok) throw new Error(response.status === 401 || response.status === 403 || response.status === 404 ? "NO_ACCESS" : `HTTP_${response.status}`);
       const declared = Number(response.headers.get("content-length") ?? 0);
       if (declared > LINK_MAX_BYTES) throw new Error("TOO_BIG");
-      text = await response.text();
-      if (text.length > LINK_MAX_BYTES) throw new Error("TOO_BIG");
+      text = await readCapped(response, LINK_MAX_BYTES);
       if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error("NOT_A_CALENDAR");
     } catch (error) {
       const code = error instanceof Error ? error.message : "FAILED";
       await ctx.runMutation(internal.calendarLayers.linkFailed, { layerId, code: code.slice(0, 40) });
       return;
+    } finally {
+      clearTimeout(timer);
     }
     const { events, name } = parseIcs(text);
     const kept = inWindow(events, Date.now());
@@ -511,6 +515,25 @@ export const fetchLink = internalAction({
     });
   },
 });
+
+/** An answer's text, given up on as soon as it is past the limit: a link's server decides what it sends, not Spectra. */
+export async function readCapped(response: Response, limit: number) {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("TOO_BIG");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
 /** The events a cache keeps: inside the window, and every series not plainly over before it. */
 export function inWindow(events: readonly OutsideEvent[], now: number) {
@@ -584,6 +607,13 @@ function rowFields(layerId: Id<"calendarLayers">, kind: "event" | "task", row: E
   };
 }
 
+/** Many calendar links carry no version, so a refresh wrote every event again; an event that says the same stays as it is. */
+function sameItem(known: Doc<"outsideItems">, fields: ReturnType<typeof rowFields>) {
+  const plain = ({ _id, _creationTime, updatedAt: _updatedAt, ...rest }: Record<string, unknown>) =>
+    JSON.stringify(Object.entries(rest).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return plain(known) === plain(fields);
+}
+
 /** A whole calendar's window at once (a link, or a provider's full fetch): new rows in, changed ones updated, missing ones out. */
 export const replaceItems = internalMutation({
   args: { layerId: v.id("calendarLayers"), events: v.array(eventRow), tooBig: v.optional(v.boolean()), name: v.optional(v.string()), cursor: v.optional(v.string()), kind: v.optional(v.union(v.literal("event"), v.literal("task"))) },
@@ -600,6 +630,7 @@ export const replaceItems = internalMutation({
       const known = byId.get(event.providerId);
       if (known && event.version && known.version === event.version && known.title === event.title.slice(0, 300)) continue;
       const fields = rowFields(layer._id, kind, event);
+      if (known && sameItem(known, fields)) continue;
       if (known) await ctx.db.replace(known._id, fields);
       else await ctx.db.insert("outsideItems", fields);
     }

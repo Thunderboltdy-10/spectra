@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { WhiteboardStudio } from "../components/whiteboard-studio";
-import { StudioContractProvider, useStudioContractValue } from "../components/artifact-studio-shell";
+import { StudioContractProvider, useStudioContractValue } from "../components/studio-contract";
 
 /*
  * The board lab (/dev/board). A two-page notebook, its subpage read-only, in

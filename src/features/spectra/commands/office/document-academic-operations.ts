@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { wordNoteOperationSchemas, wordReviewOperationSchemas, type WordTextAnchor } from "../../lenses/docx-academic-schema";
 import { docxProjectionBlockSchema, type DocxRichInline, type DocxProjectionBlock } from "../../lenses/projection-contracts";
 import { documentContentToProseMirrorJson, documentBlocksFromJson } from "../../lenses/document-projection";

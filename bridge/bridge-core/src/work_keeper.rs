@@ -5,8 +5,8 @@
 //! A work is only let go of on one side once the other holds it, so this can
 //! stop anywhere and be taken up again.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -50,6 +50,8 @@ pub enum KeeperEvent {
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 const LATER_FIRST: Duration = Duration::from_secs(60);
 const LATER_MOST: Duration = Duration::from_secs(10 * 60);
+/// A work this computer can't take in (too large for one call) is offered to it again this often.
+const LEFT_AGAIN: Duration = Duration::from_secs(6 * 60 * 60);
 const BACKUP_FIRST: Duration = Duration::from_secs(2 * 60);
 const BACKUP_EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 const BACKUP_RETRY: Duration = Duration::from_secs(20 * 60);
@@ -79,6 +81,7 @@ pub async fn run(
     let mut later = LATER_FIRST;
     let mut again = Instant::now();
     let mut asked = WorksSignal::default();
+    let held_up = Arc::new(Mutex::new(HeldUp::default()));
     loop {
         if stopped() {
             return;
@@ -88,18 +91,24 @@ pub async fn run(
             asked = now.clone();
             again = Instant::now();
             later = LATER_FIRST;
+            *locked(&held_up) = HeldUp::default();
         }
         if !paused()
             && let Some(rooms) = state.work_rooms()
             && let Some(authority) = rooms.authority()
         {
-            let keeper = Keeper { rooms, authority };
-            if Instant::now() >= again {
+            let keeper = Keeper { rooms, authority, held_up: held_up.clone() };
+            // Only works open here hold the move up: that is seen from here, and the cloud isn't asked until one closes.
+            let still_open = locked(&held_up).only_open(|id| keeper.rooms.is_open(id));
+            if still_open {
+                again = Instant::now() + LOOK_EVERY;
+                later = LATER_FIRST;
+            } else if Instant::now() >= again {
                 match keeper.follow(&now, &signal, &tell).await {
                     Ok(Next::Settled) => again = Instant::now() + LOOK_EVERY,
                     Ok(Next::In(wait)) => again = Instant::now() + wait,
                     Ok(Next::Later) => {
-                        again = Instant::now() + later;
+                        again = Instant::now() + if locked(&held_up).only_open(|_| true) { LOOK_EVERY } else { later };
                         later = (later * 2).min(LATER_MOST);
                     }
                     Err(error) => {
@@ -138,7 +147,7 @@ pub async fn run(
 
 /// Being offline is ordinary and passes by itself.
 fn trouble(tell: &impl Fn(KeeperEvent), error: &anyhow::Error) {
-    let network = error.chain().any(|cause| cause.is::<reqwest::Error>()) || format!("{error}").contains(" request ");
+    let network = crate::cloud_gate::is_unavailable(error) || error.chain().any(|cause| cause.is::<reqwest::Error>());
     if !network {
         tell(KeeperEvent::Trouble(format!("{error:#}")));
     }
@@ -155,6 +164,28 @@ enum Next {
 struct Keeper {
     rooms: Arc<Rooms>,
     authority: StoredWorkAuthority,
+    held_up: Arc<Mutex<HeldUp>>,
+}
+
+/// What kept the last pass from finishing.
+#[derive(Default)]
+struct HeldUp {
+    /// Works open on this computer.
+    open: HashSet<String>,
+    /// Something else as well, which only the cloud can tell has passed.
+    otherwise: bool,
+    /// Works that can't come here, each with when it is tried again.
+    left: HashMap<String, Instant>,
+}
+
+impl HeldUp {
+    fn only_open(&self, is_open: impl Fn(&str) -> bool) -> bool {
+        !self.otherwise && !self.open.is_empty() && self.open.iter().all(|id| is_open(id))
+    }
+}
+
+fn locked(held_up: &Mutex<HeldUp>) -> std::sync::MutexGuard<'_, HeldUp> {
+    held_up.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Deserialize)]
@@ -220,6 +251,11 @@ impl Keeper {
     }
 
     async fn follow(&self, now: &WorksSignal, signal: &watch::Receiver<WorksSignal>, tell: &impl Fn(KeeperEvent)) -> anyhow::Result<Next> {
+        {
+            let mut held_up = locked(&self.held_up);
+            held_up.open.clear();
+            held_up.otherwise = false;
+        }
         let store_id = self.rooms.store().store_id()?;
         let mut next = Next::Settled;
         if let Some(going) = &now.going
@@ -244,7 +280,7 @@ impl Keeper {
         let begun: Begun = self.call("mutation", "deviceMoves:begin", args.clone(), CALL_TIMEOUT).await?;
         if !begun.go {
             // Not yet, or no longer this computer's to do.
-            return Ok(if begun.wait_ms > 0.0 { Next::In(Duration::from_millis(begun.wait_ms as u64 + 200)) } else { Next::Settled });
+            return Ok(if begun.wait_ms > 0.0 { Next::In(Duration::from_millis(begun.wait_ms as u64 + 200)) } else { Next::In(LATER_MOST) });
         }
         let (mut moved, mut stayed, mut left, mut later) = (0usize, 0usize, 0usize, 0usize);
         let mut skip = HashSet::<String>::new();
@@ -283,7 +319,10 @@ impl Keeper {
                     };
                     match went {
                         Went::Moved => moved += 1,
-                        Went::Later => later += 1,
+                        Went::Later => {
+                            self.waits_for(&id);
+                            later += 1;
+                        }
                         Went::Stays => stayed += 1,
                         Went::Left => left += 1,
                         Went::Gone => {}
@@ -310,6 +349,16 @@ impl Keeper {
         }
         self.rooms.store().set_note(MOVE_DONE, &going.key)?;
         Ok(Next::Settled)
+    }
+
+    /// Why this work is left for later, for `HeldUp`.
+    fn waits_for(&self, id: &str) {
+        let mut held_up = locked(&self.held_up);
+        if self.rooms.is_open(id) {
+            held_up.open.insert(id.to_owned());
+        } else {
+            held_up.otherwise = true;
+        }
     }
 
     /// Brings one work here, and only then has the cloud let go of it.
@@ -392,10 +441,27 @@ impl Keeper {
         let ids: Vec<String> = self.call("query", "deviceMoves:awaitingHere", json!({ "storeId": store_id }), CALL_TIMEOUT).await?;
         let (mut moved, mut waiting) = (0, false);
         for id in ids {
-            match self.take(AWAITING_KEY, store_id, &id).await? {
+            if locked(&self.held_up).left.get(&id).is_some_and(|until| *until > Instant::now()) {
+                continue;
+            }
+            let went = match self.take(AWAITING_KEY, store_id, &id).await {
+                // One work Spectra can't handle doesn't hold up the rest.
+                Err(error) if error.downcast_ref::<CloudRefused>().is_some() => {
+                    eprintln!("[works] bringing {id} here: {error:#}");
+                    Went::Left
+                }
+                other => other?,
+            };
+            match went {
                 Went::Moved => moved += 1,
+                Went::Later => {
+                    self.waits_for(&id);
+                    waiting = true;
+                }
                 // An open Spectra brings the ones too large for this.
-                Went::Later | Went::Left => waiting = true,
+                Went::Left => {
+                    locked(&self.held_up).left.insert(id, Instant::now() + LEFT_AGAIN);
+                }
                 Went::Stays | Went::Gone => {
                     self.call::<Value>("mutation", "deviceMoves:stopAwaiting", json!({ "artifactId": id }), CALL_TIMEOUT).await?;
                 }
@@ -428,9 +494,14 @@ impl Keeper {
             "peersSince": peers_since,
         });
         let plan: BackupPlan = self.call("query", "deviceMoves:backupPlan", asking, CALL_TIMEOUT).await?;
+        // One that can't be merged doesn't keep this computer's own works from
+        // being backed up; it is tried again, less and less often.
+        let mut not_merged = None;
         for hand_over in plan.hand_overs {
-            if let Some(url) = hand_over.url.filter(|_| !merged.contains(&hand_over.id)) {
-                self.merge_hand_over(&hand_over.id, &url).await?;
+            if let Some(url) = hand_over.url.filter(|_| !merged.contains(&hand_over.id))
+                && let Err(error) = self.merge_hand_over(&hand_over.id, &url).await
+            {
+                not_merged = Some(error);
             }
         }
         // What the other computers backed up reaches the works this one holds
@@ -453,7 +524,7 @@ impl Keeper {
             changed = blocking(move || rooms.store().changed_ids()).await?;
         }
         if !plan.due || (!plan.full && changed.is_empty()) {
-            return Ok(None);
+            return not_merged.map_or(Ok(None), Err);
         }
         let rooms = self.rooms.clone();
         let full = plan.full;
@@ -483,7 +554,7 @@ impl Keeper {
         let recorded: Recorded = self.call("mutation", "deviceMoves:recordBackup", recording, CALL_TIMEOUT).await?;
         let rooms = self.rooms.clone();
         blocking(move || rooms.store().mark_backed_up(recorded.at as i64, Some(snapshot))).await?;
-        Ok(Some(held))
+        not_merged.map_or(Ok(Some(held)), Err)
     }
 
     /// Where this backup goes: the blob Worker (R2) when Spectra offers it to
@@ -576,7 +647,7 @@ mod tests {
         let path = folder.join("works.db");
         let rooms = Rooms::for_account(path.clone(), path, endpoint.into(), "fixture-only".into(), "a".into()).await.unwrap();
         let authority = rooms.authority().unwrap();
-        Keeper { rooms, authority }
+        Keeper { rooms, authority, held_up: Arc::default() }
     }
 
     fn going(to_device: bool) -> (WorksSignal, watch::Sender<WorksSignal>, watch::Receiver<WorksSignal>) {
@@ -625,6 +696,7 @@ mod tests {
         let next = keeper.follow(&now, &receiver, &|event| told.lock().unwrap().push(event)).await.unwrap();
         assert!(matches!(next, Next::Later));
         assert_eq!(*told.lock().unwrap(), vec![KeeperEvent::CameHere(1)]);
+        assert!(!locked(&keeper.held_up).only_open(|_| true), "the cloud knows when these are ready, not this computer");
         let finish = calls(&asked, "deviceMoves:finish").remove(0);
         assert_eq!((finish["stayed"].as_i64(), finish["left"].as_i64(), finish["later"].as_i64()), (Some(1), Some(1), Some(2)));
         assert_eq!(calls(&asked, "deviceMoves:took")[0]["head"], "h");
@@ -686,6 +758,43 @@ mod tests {
         let elsewhere = WorksSignal { going: Some(going), awaiting: None };
         assert!(matches!(keeper.follow(&elsewhere, &receiver, &|_| ()).await.unwrap(), Next::Settled));
         assert_eq!(calls(&asked, "deviceMoves:begin").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_work_that_cannot_come_here_holds_up_nothing_and_is_not_fetched_again_and_again() {
+        let state = base64::engine::general_purpose::STANDARD.encode(words("hello"));
+        let (endpoint, asked) = cloud(move |path, args| match path {
+            "deviceMoves:awaitingHere" => json!(["broken", "large", "fine"]),
+            "deviceMoveContent:take" => match args["artifactId"].as_str().unwrap() {
+                "broken" => json!({ "refuse": "Server Error" }),
+                "large" => json!({ "result": "left" }),
+                id => json!({ "result": "ok", "head": "h", "stateBase64": state, "projection": serde_json::to_string(&work(id)).unwrap() }),
+            },
+            "deviceMoves:took" => json!({ "result": "moved" }),
+            other => panic!("{other}"),
+        })
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let keeper = keeper(&endpoint, folder.path()).await;
+        let now = WorksSignal { going: None, awaiting: Some("broken".into()) };
+        let (_sender, receiver) = watch::channel(now.clone());
+        for _ in 0..3 {
+            assert!(matches!(keeper.follow(&now, &receiver, &|_| ()).await.unwrap(), Next::In(LATER_MOST)));
+        }
+        assert_eq!(text(keeper.rooms.store(), "fine"), "hello", "the ones after it still come");
+        let takes = |id: &str| calls(&asked, "deviceMoveContent:take").iter().filter(|args| args["artifactId"] == id).count();
+        assert_eq!((takes("broken"), takes("large")), (1, 1));
+    }
+
+    #[test]
+    fn a_move_held_up_only_by_open_works_waits_for_them_without_asking() {
+        let mut held_up = HeldUp::default();
+        assert!(!held_up.only_open(|_| true));
+        held_up.open.insert("essay".into());
+        assert!(held_up.only_open(|id| id == "essay"));
+        assert!(!held_up.only_open(|_| false), "closed: the move goes on");
+        held_up.otherwise = true;
+        assert!(!held_up.only_open(|_| true));
     }
 
     #[tokio::test]

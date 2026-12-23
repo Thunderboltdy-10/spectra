@@ -2158,7 +2158,7 @@ export function useSpectraRun({
         if (detail && !isActiveRunStatus(detail.run.status) && !activeRunIds.current.has(watchedRunId)) return settle();
       }
       // A run that never settles (a lost server) is asked about less and less often.
-      if (!stopped) timer = window.setTimeout(() => void check(), checks < 60 ? 5_000 : 30_000);
+      if (!stopped) timer = window.setTimeout(() => void check(), checks < 60 ? 5_000 : checks < 120 ? 30_000 : 5 * 60_000);
     };
     timer = window.setTimeout(() => void check(), 5_000);
     return () => {

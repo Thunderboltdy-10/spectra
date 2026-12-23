@@ -1,5 +1,6 @@
 "use client";
 
+import "../../../styles/spectra-admin.css";
 import { timeZoneSuggestions } from "@/components/ui/suggest-input";
 import { AdminSkeleton } from "@/components/ui/page-skeletons";
 import {

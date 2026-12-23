@@ -14,7 +14,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { fetchSpectraSchoolFile } from "../data/api";
 import { FileViewer, type ViewedFile } from "../files/file-viewer";
 import { fileViewKind, type FileViewKind } from "../files/file-kind";
-import { SpectraRichContent, SpectraStoredText } from "../components/spectra-rich-content";
+import { SpectraRichContent, SpectraStoredText } from "../components/conversation-part";
 import { handOffToLibrary } from "../workbench/library-handoff";
 import { schoolRichContent } from "./school-html";
 import { dateLabel, sentenceOf, sizeLabel, type SchoolTaskDetail } from "./school-model";

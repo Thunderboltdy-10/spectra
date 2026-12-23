@@ -16,7 +16,7 @@ import { action, internalMutation, internalQuery } from "./functions";
 import {
   EMBEDDING_BATCH_SIZE, QueryVectorCache, embedQuery, embeddingInputFits, embeddingVersion, requestEmbeddings, type QueryEmbeddingResult,
 } from "./embeddingProvider";
-import { getAuthenticatedActor } from "./identityShared";
+import { getAuthenticatedAccount, getAuthenticatedActor } from "./identityShared";
 import { itemKeyOf, vectorFilterGroups, vSemanticKind, type VectorTerm } from "./semanticKeys";
 import { kindOfId, readableItems, sourceFor, viewerPartitions, workspaceReadable, type ReadableItem } from "./semanticSources";
 import { parseQueryCues, type QueryCues } from "../shared/semantic-query";
@@ -275,6 +275,30 @@ async function vectorHits(ctx: ActionCtx, table: "semanticChunks" | "semanticIte
   return [...best.entries()].map(([id, similarity]) => ({ id, similarity })).sort((a, b) => b.similarity - a.similarity);
 }
 
+/**
+ * Each of these asks the embedding provider and reads the index, so a script
+ * that never stops would cost real money. Typing without a pause and a full
+ * hour of AI runs together stay well under this.
+ */
+const SEARCHES_PER_HOUR = 10_000;
+const HOUR_MS = 60 * 60_000;
+
+/** Counts one search of the signed-in person; refuses anyone without an account here. */
+export const admitSearch = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const account = await getAuthenticatedAccount(ctx);
+    if (!account) throw new Error("AUTH_NO_SCHOOL: An active school membership is required.");
+    const hourStart = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+    const row = await ctx.db.query("searchAdmissions").withIndex("by_account", (q) => q.eq("accountId", account._id)).unique();
+    const count = row?.hourStart === hourStart ? row.count : 0;
+    if (count >= SEARCHES_PER_HOUR) throw new Error("SEARCH_TOO_MANY: Spectra has had thousands of searches from you this hour. Wait a little, then search again.");
+    if (row) await ctx.db.patch(row._id, { hourStart, count: count + 1 });
+    else await ctx.db.insert("searchAdmissions", { accountId: account._id, hourStart, count: 1 });
+    return null;
+  },
+});
+
 type SearchInput = { query: string; kinds?: SemanticKind[]; workspaceId?: string; limit?: number; hints?: Hints };
 
 async function runSearch(ctx: ActionCtx, args: SearchInput): Promise<SemanticSearchResponse> {
@@ -288,7 +312,8 @@ async function runSearch(ctx: ActionCtx, args: SearchInput): Promise<SemanticSea
   if (!query) return { results: [], mode: "hybrid", tookMs: Date.now() - started };
   const cues: QueryCues = parseQueryCues(query, { now: clientNow(args.hints), timezoneOffsetMinutes: clientOffset(args.hints) });
   const embedText = cues.text;
-  const [prepared, embedded] = await Promise.all([
+  const [, prepared, embedded] = await Promise.all([
+    ctx.runMutation(internal.semantic.admitSearch, {}),
     ctx.runQuery(internal.semantic.prepare, { kinds: indexedKinds, workspaceId: args.workspaceId }),
     embeddingInputFits(embedText)
       ? embedQuery(identity.tokenIdentifier, embedText).catch((): QueryEmbeddingResult => ({ ok: false, code: "network", retryable: true, cacheHit: false }))
@@ -377,6 +402,7 @@ export const rankTexts = action({
     const texts = args.texts.slice(0, RANK_TEXTS_MAX).map((text) => text.trim().slice(0, RANK_TEXT_CHARS));
     if (!query || !texts.length) return { scores: texts.map(() => 0), degraded: false };
     const version = embeddingVersion();
+    await ctx.runMutation(internal.semantic.admitSearch, {});
     const asked = await embedQuery("rank-texts", query);
     if (!version || !asked.ok) return { scores: texts.map(() => 0), degraded: true };
     const missing = [...new Set(texts.filter((text) => text && !textVectors.get("settings", text, version)))];

@@ -85,7 +85,7 @@ import {
   downloadDocumentBlob,
   downloadDocumentText,
 } from "./artifact-studio-file-utils";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import { StudioItemRail } from "./studio-item-rail";
 import { CardThumbnail } from "./flashcards/card-thumbnail";
 import { QuickCardEntry } from "./flashcards/quick-card-entry";

@@ -45,6 +45,11 @@ const isPublicRoute = createRouteMatcher([
 ]);
 
 const authMiddleware = clerkMiddleware(async (auth, request) => {
+  // The front page is the same file for everyone; someone signed in goes on to Home.
+  if (request.nextUrl.pathname === "/") {
+    const { userId } = await auth();
+    return userId ? NextResponse.redirect(new URL(`/workspace${request.nextUrl.search}`, request.url)) : NextResponse.next();
+  }
   if (isPublicRoute(request)) return NextResponse.next();
   // The labs hold no account data and are not served in production (their
   // layout answers 404 there); in development they open without signing in.
@@ -72,6 +77,26 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
   return authMiddleware(request, event);
 }
 
+/*
+ * Every match is a server call, so only what needs the session comes here.
+ * The app's pages are the same file for everyone and hold no account data
+ * (each reads its own, with the session, in the browser): their document
+ * comes here so a signed-out person starts at sign-in, but moving between
+ * them inside the app does not, and AccountGate covers a session that ended.
+ */
 export const config = {
-  matcher: ["/((?!.+\\.[\\w]+$|_next).*)", "/", "/(api|trpc)(.*)"],
+  matcher: [
+    // Pages opened by address. Left out: files, the public pages, and the ones below.
+    {
+      source:
+        "/((?!$|.+\\.[\\w]+$|_next|(?:api|trpc|landing|legal|public|request-access|overlay|desktop|bridge|admin|superadmin|managebac|join|connect-assistant)(?:/|$)).*)",
+      missing: [{ type: "header", key: "rsc" }],
+    },
+    // Pages the server itself decides about, however they are reached.
+    "/(admin|superadmin|managebac|join|connect-assistant)(.*)",
+    // The front page, only for someone who may be signed in.
+    { source: "/", has: [{ type: "cookie", key: "__session" }] },
+    // Every API route but those that check a signature or a token of their own, or serve public files.
+    "/(api|trpc)((?!/assistants/|/health|/contact|/webhooks/|/spectra/native/outbox|/spectra/connectors/sync|/spectra/public/calendar/|/spectra/runtime/build/|/spectra/runtime/python/).*)",
+  ],
 };

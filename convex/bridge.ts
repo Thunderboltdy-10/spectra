@@ -385,6 +385,12 @@ async function releaseHeldWrites(ctx: MutationCtx, deviceId: Id<"bridgeDevices">
     .take(HELD_RELEASED_AT_ONCE);
   for (const request of held)
     await ctx.db.patch(request._id, { retryAt: now, expiresAt: Math.max(request.expiresAt ?? 0, now + BRIDGE_WRITE_EXPIRES_MS), updatedAt: now });
+  // Moves and renames waiting for their next try go with them.
+  const moves = await ctx.db
+    .query("bridgeFsRequests")
+    .withIndex("by_device_state_retry", (q) => q.eq("deviceId", deviceId).eq("state", "pending").gt("retryAt", now))
+    .take(HELD_RELEASED_AT_ONCE);
+  for (const move of moves) await ctx.db.patch(move._id, { retryAt: now, updatedAt: now });
   return held.length;
 }
 

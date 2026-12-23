@@ -8,7 +8,7 @@ import { toast } from "@/components/ui/toast";
 import { showRetryToast } from "@/components/ui/retry-toast";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { ShareDialog } from "../components/share-dialog";
+import { ShareDialog } from "../components/share-dialog-part";
 import { ShareSeveralDialog } from "../components/share/share-several";
 import { spectraBus } from "../events";
 import { useSpectraRouter } from "../hooks/use-spectra-router";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { wordTextAnchorSchema } from "./docx-academic-schema";
 
 export const wordSourceSchema = z.object({

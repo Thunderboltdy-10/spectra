@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api } from "./_generated/api";
+import { NEW_FILE_BYTES_PER_DAY } from "./bridgeSync";
 
 const modules = import.meta.glob("./**/*.ts");
 const credential = "security-bridge-fixture-credential-0001";
@@ -63,17 +64,37 @@ describe("Bridge payload security", () => {
     expect(await t.run(ctx => ctx.db.system.get(storageId))).not.toBeNull();
   });
 
-  it("holds a computer's new uploads past 2 GB a day until Sync now", async () => {
+  it("holds newer versions of files past 2 GB a day until Sync now", async () => {
     const { t, args, ids, actor } = await fixture();
     const day = new Date().toISOString().slice(0, 10);
+    await t.run(ctx => ctx.db.patch(ids.replicaId, { payloadRef: "an-earlier-version" }));
     await t.run(ctx => ctx.db.insert("bridgeDailyCalls", {
       deviceId: ids.deviceId, accountId: ids.accountId, day, calls: 0, uploadBytes: 2 * 1024 * 1024 * 1024,
     }));
     await expect(t.mutation(api.bridgeSync.beginPayloadUpload, args)).rejects.toThrow("UPLOAD_BUDGET");
     expect((await actor.query(api.bridge.overview, {}))?.devices[0]).toMatchObject({ hold: "uploads" });
+    // A Bridge keeps held files back by itself, so its signal says the person asked.
+    expect((await t.query(api.bridgeSync.workSignal, { credential: args.credential })).askedAt).toBeNull();
     await actor.mutation(api.bridge.syncNow, {});
+    expect((await t.query(api.bridgeSync.workSignal, { credential: args.credential })).askedAt).toEqual(expect.any(Number));
     expect(await t.mutation(api.bridgeSync.beginPayloadUpload, args)).toMatchObject({ deduplicated: false });
     expect((await actor.query(api.bridge.overview, {}))?.devices[0]).toMatchObject({ hold: null });
+  });
+
+  it("never holds a file's first copy for the day's budget, however much was sent", async () => {
+    const { t, args, ids } = await fixture();
+    const day = new Date().toISOString().slice(0, 10);
+    const rowId = await t.run(ctx => ctx.db.insert("bridgeDailyCalls", {
+      deviceId: ids.deviceId, accountId: ids.accountId, day, calls: 0, uploadBytes: 2 * 1024 * 1024 * 1024, newFileBytes: 50 * 1024 * 1024 * 1024,
+    }));
+    expect(await t.mutation(api.bridgeSync.beginPayloadUpload, args)).toMatchObject({ deduplicated: false });
+    // Counted apart, so a big first day leaves the budget for newer versions alone.
+    expect(await t.run(ctx => ctx.db.get(rowId))).toMatchObject({
+      uploadBytes: 2 * 1024 * 1024 * 1024, newFileBytes: 50 * 1024 * 1024 * 1024 + args.bytes,
+    });
+    // Only a Bridge that starts the same uploads over and over gets this far.
+    await t.run(ctx => ctx.db.patch(rowId, { newFileBytes: NEW_FILE_BYTES_PER_DAY }));
+    await expect(t.mutation(api.bridgeSync.beginPayloadUpload, args)).rejects.toThrow("UPLOAD_BUDGET");
   });
 
   it("rejects a poisoned existing hash slot before issuing a deduplicated begin result", async () => {

@@ -1,5 +1,6 @@
 import { callSpectraModel, type ModelRequest } from "@/features/spectra/ai/harness/model";
 import type { HarnessMessage } from "@/features/spectra/ai/harness/types";
+import { countedSideWork } from "@/features/spectra/ai/side-usage";
 import {
   detectSecurityConcerns,
   redactQuarantinedText,
@@ -60,7 +61,7 @@ export async function foundryCompletion(params: {
   let streamed = 0;
   let turn: Awaited<ReturnType<typeof callSpectraModel>>;
   try {
-    turn = await callSpectraModel({
+    turn = await countedSideWork(() => callSpectraModel({
       messages,
       signal,
       title: "Spectra Agent Foundry",
@@ -72,7 +73,7 @@ export async function foundryCompletion(params: {
       onRetry: () => {
         streamed = 0;
       },
-    });
+    }));
   } catch (error) {
     if (signal.aborted) {
       const estimate = stoppedTokens(messages, streamed);
@@ -93,7 +94,7 @@ export async function foundryCompletion(params: {
 export async function meterFoundryWork(userId: string, agentId: string, spend: FoundrySpend) {
   await recordHarnessModelWork(userId, agentId, "agent_foundry", spend.reported);
   if (spend.stopped.inputTokens > 0 || spend.stopped.outputTokens > 0)
-    await recordHarnessModelWork(userId, agentId, "agent_foundry", spend.stopped, { stopped: true });
+    await recordHarnessModelWork(userId, agentId, "agent_foundry", spend.stopped);
 }
 
 export function parseJson(text: string): JsonRecord {

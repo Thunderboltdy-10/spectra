@@ -27,9 +27,9 @@ import {
   type ModelCaller,
   ALREADY_READ_RESULT,
 } from "./loop";
-import { callSpectraModel, createOpenRouterCaller, spectraModelContextWindow } from "./model";
+import { callSpectraModel, configuredContextWindow, createOpenRouterCaller, spectraModelContextWindow } from "./model";
 import { permissionDecision, permissionSummary, type PermissionPrefs } from "./permissions";
-import { buildSystemPrompt, type EnvironmentInput } from "./prompt";
+import { environmentChange, environmentPrompt, sharedPrompt, type EnvironmentInput } from "./prompt";
 import { SUMMARY_INSTRUCTIONS } from "./compaction";
 import { buildHarnessTools, createSession } from "./tools";
 import { rememberTitle } from "./tools/shared";
@@ -185,7 +185,7 @@ export const modelSummariser = async ({ transcript, signal, runtime }: { transcr
 
 export function defaultCompactor(runtime?: HarnessRunInput["runtime"]): Compactor {
   return createCompactor({
-    contextWindow: () => spectraModelContextWindow(),
+    contextWindow: configuredContextWindow() ?? (() => spectraModelContextWindow()),
     summarise: request => modelSummariser({ ...request, runtime }),
   });
 }
@@ -219,22 +219,25 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
   const environment = input.environment;
   for (const item of [...(environment.recent ?? []), ...(environment.open ?? []), ...(environment.references ?? []), ...(environment.tray ?? []), ...(environment.work ? [environment.work] : []), ...(environment.selection?.in ? [environment.selection.in] : [])])
     rememberTitle(session, item.id, item.title, item.type);
-  const promptFor = (changed?: Pick<EnvironmentInput, "bridge" | "app">) =>
-    buildSystemPrompt({
+  const environmentFor = (changed?: Pick<EnvironmentInput, "bridge" | "app">) =>
+    environmentPrompt({
       ...input.environment,
       ...changed,
       timeZone: input.environment.timeZone ?? input.backend.timeZone,
       now: input.environment.now ?? started,
       permissions: permissionSummary(input.permissions),
     });
-  const systemPrompt = promptFor();
+  const systemPrompt = sharedPrompt();
+  let environmentText = environmentFor();
   const refreshEnvironment = input.refreshEnvironment;
-  const refreshSystemPrompt = refreshEnvironment
+  const changedEnvironment = refreshEnvironment
     ? async () => {
         const changed = await refreshEnvironment();
         if (!changed) return null;
         if (changed.app) session.app = changed.app;
-        return promptFor(changed);
+        const before = environmentText;
+        environmentText = environmentFor(changed);
+        return environmentChange(before, environmentText);
       }
     : undefined;
   const emit = (event: HarnessEvent) => {
@@ -302,11 +305,14 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
   let state: LoopState;
   if (input.resume) state = input.resume.state;
   else if (input.restore) state = input.restore;
-  else state = emptyLoopState([
-    ...(input.history ?? []),
-    ...(await replayCarriedReads(tools, input.carriedReads, input.runId, input.signal)),
-    userMessage(input.prompt, input.attachments),
-  ]);
+  else {
+    // The guides go in after the first message rather than last, so the thread's next run
+    // finds them in the same place and the provider still has everything up to its new part.
+    const [first, ...later] = input.history ?? [];
+    const before = [...(first ? [first] : []), ...(await replayCarriedReads(tools, input.carriedReads, input.runId, input.signal)), ...later];
+    state = emptyLoopState([...before, userMessage(input.prompt, input.attachments)]);
+    state.environmentAt = before.length;
+  }
   // The agent the run began with is kept on its state, so a resumed run builds the same prompt.
   if (!input.resume && !input.restore && input.environment.agent?.id)
     state.agentStart = { id: input.environment.agent.id, title: input.environment.agent.title };
@@ -336,7 +342,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
   traceEvent("run.harness_start", {
     runtime: provider ?? "openrouter",
     preference: input.runtime?.provider,
-    systemChars: systemPrompt.length,
+    systemChars: systemPrompt.length + environmentText.length,
     toolCount: tools.length,
     priorMessages: state.messages.length,
     resumed: Boolean(input.resume || input.restore),
@@ -405,7 +411,8 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     state,
     {
       systemPrompt,
-      ...(refreshSystemPrompt ? { refreshSystemPrompt } : {}),
+      environment: () => environmentText,
+      ...(changedEnvironment ? { environmentChange: changedEnvironment } : {}),
       tools,
       callModel: tracedCaller,
       policy: (effect, category, area) => permissionDecision(effect, category, input.permissions, area),

@@ -270,6 +270,20 @@ describe("push channels", () => {
     expect(row?.state).toBe("lapsed");
   });
 
+  it("asks again on each run for a channel that lapsed while the app was out, and forgets one that is switched off", async () => {
+    const t = setup();
+    const world = await seed(t);
+    const store = (ability: "files" | "mail") => t.mutation(internal.providerChannels.store, { connectionId: world.connectionId, ability, resource: ability, channelId: ability, expiresAt: Date.now() + DAY / 2 });
+    await store("files");
+    await store("mail");
+    vi.setSystemTime(Date.now() + DAY);
+    await t.mutation(internal.providerChannels.renew, {});
+    expect(await t.mutation(internal.providerChannels.renew, { state: "lapsed" })).toMatchObject({ renewed: 1 });
+    expect(await t.mutation(internal.providerChannels.renew, { state: "lapsed" })).toMatchObject({ renewed: 1 });
+    // Mail is off on this account.
+    expect((await t.run((ctx) => ctx.db.query("providerChannels").collect())).map((row) => row.ability)).toEqual(["files"]);
+  });
+
   it("lets an idle connection's channel lapse without renewing it", async () => {
     const t = setup();
     const world = await seed(t);

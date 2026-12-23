@@ -329,6 +329,49 @@ it("meters a replacement worker's own usage after a lease takeover", async () =>
   expect(await totals()).toBe(870);
 });
 
+it("meters each worker of a long run that hands itself on, and what comes after its last status", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
+  const { t, ids, begin } = await fixture();
+  const student = t.withIdentity({ subject: "capped-student", email: "capped-student@example.test", emailVerified: true });
+  const run = await begin("capped-student");
+  const target = { runId: run.runId, executionId: run.executionId };
+  const totals = async () => (await t.run((ctx) => ctx.db.query("schoolUsageTotals")
+    .withIndex("by_school_period", (q) => q.eq("schoolId", ids.capped)).collect())).find((row) => row.periodKey === "total")?.quantity;
+  // Three workers of the same size: the second and third used to be read as the first one's total and not counted.
+  for (const workerId of ["worker-a", "worker-b", "worker-c"]) {
+    await student.mutation(api.spectraRuns.claimExecution, { ...target, workerId });
+    vi.setSystemTime(Date.now() + 65_000);
+    await student.mutation(api.spectraRuns.heartbeat, { ...target, workerId, usage: { promptTokens: 300, completionTokens: 100 } });
+    await student.mutation(api.spectraRuns.reportUsage, { ...target, workerId, usage: { promptTokens: 400, completionTokens: 100 } });
+    // As a hand-off leaves it: nobody holds the run.
+    if (workerId !== "worker-c") await t.run((ctx) => ctx.db.patch(run.runId, { workerId: undefined }));
+  }
+  expect(await totals()).toBe(1_500);
+  const done = { promptTokens: 500, completionTokens: 100 };
+  await student.mutation(api.spectraRuns.updateStatus, { ...target, status: "completed", usage: done });
+  expect(await totals()).toBe(1_600);
+  // The thread's name and the notes come after the reply.
+  await student.mutation(api.spectraRuns.reportUsage, { ...target, workerId: "worker-c", usage: { promptTokens: 700, completionTokens: 150 } });
+  await student.mutation(api.spectraRuns.reportUsage, { ...target, workerId: "worker-c", usage: { promptTokens: 700, completionTokens: 150 } });
+  expect(await totals()).toBe(1_850);
+  // An execution that was replaced says nothing.
+  await student.mutation(api.spectraRuns.reportUsage, { ...target, executionId: "old", workerId: "worker-c", usage: { promptTokens: 9_000, completionTokens: 0 } });
+  expect(await totals()).toBe(1_850);
+});
+
+it("runs an agent's checks once at a time, and again after a run that was cut off", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
+  const { agentId, student } = await withAgent(await fixture());
+  const cases = [{ id: "c1", prompt: "Plan my week.", expected: "A plan.", category: "quality", required: true }];
+  const begin = () => student.mutation(api.agents.beginEvalRun, { agentId, modelId: "m", provider: "p", cases });
+  await begin();
+  await expect(begin()).rejects.toThrow("AGENT_EVAL_RUNNING");
+  vi.setSystemTime(new Date("2026-09-28T10:07:00Z"));
+  await expect(begin()).resolves.toMatchObject({ cases });
+});
+
 it("reads only the person's own, their school's and everyone's running overrides (read budget)", async () => {
   const { t, ids, override } = await fixture();
   const later = Date.now() + 86_400_000;

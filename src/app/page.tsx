@@ -1,11 +1,8 @@
 import type { Metadata } from "next";
-import { auth } from "@clerk/nextjs/server";
-import { redirect } from "next/navigation";
 import { LandingClient } from "./landing/landing-client";
 import { SignedInContinue } from "@/components/signed-in-continue";
-import { hasClerkServerConfig } from "@/lib/clerk-config";
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-static";
 
 const title = "Spectra — The AI Workspace for Students & Schools";
 const description =
@@ -25,41 +22,11 @@ export const metadata: Metadata = {
   },
 };
 
-function toQueryString(searchParams: Record<string, string | string[] | undefined>) {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(searchParams)) {
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (typeof item === "string") params.append(key, item);
-      }
-      continue;
-    }
-    if (typeof value === "string") {
-      params.set(key, value);
-    }
-  }
-  const query = params.toString();
-  return query ? `?${query}` : "";
-}
-
-type HomePageSearchParams = Record<string, string | string[] | undefined>;
-
-export default async function HomePage({
-  searchParams,
-}: {
-  searchParams?: Promise<HomePageSearchParams>;
-}) {
-  const resolvedSearchParams = (await searchParams) ?? {};
-
-  if (hasClerkServerConfig()) {
-    const authData = await auth();
-    if (authData.userId) {
-      redirect(`/workspace${toQueryString(resolvedSearchParams)}`);
-    }
-  }
+/** The same page for every visitor. Signed-in people go on to Home: the proxy sends them before it is served, or this page once it knows. */
+export default function HomePage() {
   return (
     <>
-      <SignedInContinue to={`/workspace${toQueryString(resolvedSearchParams)}`} />
+      <SignedInContinue to="/workspace" keepQuery />
       <LandingClient />
     </>
   );

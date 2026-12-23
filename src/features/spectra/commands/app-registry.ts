@@ -1,5 +1,5 @@
 import { BarChart3, Brain, Bot, BookOpen, CalendarDays, DatabaseZap, FileDown, FileUp, Trash2, FolderPlus, FolderTree, Laptop, LibraryBig, Link2, MapIcon, MessageSquare, MessageSquarePlus, Pause, RefreshCw, Settings2, Share2, ShieldAlert, SlidersHorizontal, Square, School, UserRoundX } from "@/components/icons/glyph-icons";
-import { z } from "zod";
+import * as z from "zod";
 import type { Command, CommandContext, CommandEffectKind, CommandExecutionResult } from "./types";
 import { applicationCapability } from "../capabilities";
 import { PAGE_COMMANDS } from "../app-map";

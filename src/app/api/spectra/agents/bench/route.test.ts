@@ -205,11 +205,10 @@ describe("the bench route", () => {
       stopped: true,
     });
     // The provider reports usage only at the end, so a stopped answer's is estimated.
-    const [, , purpose, spent, options] = mocks.meter.mock.calls[0]!;
+    const [, , purpose, spent] = mocks.meter.mock.calls[0]!;
     expect(purpose).toBe("agent_bench");
     expect(spent).toMatchObject({ outputTokens: 4 });
     expect(spent.inputTokens).toBeGreaterThan(0);
-    expect(options).toEqual({ stopped: true });
   });
 
   it("meters an answer stopped before it wrote anything, and keeps nothing", async () => {
@@ -220,7 +219,7 @@ describe("the bench route", () => {
     });
     const stream = await events(await post({ agentId: "agent_1", prompt: "Hi" }, stop.signal));
     expect(stream.at(-1)).toMatchObject({ type: "error" });
-    expect(mocks.meter).toHaveBeenCalledWith("user_1", "agent_1", "agent_bench", expect.objectContaining({ outputTokens: 0 }), { stopped: true });
+    expect(mocks.meter).toHaveBeenCalledWith("user_1", "agent_1", "agent_bench", expect.objectContaining({ outputTokens: 0 }));
     expect(mocks.convexMutation).not.toHaveBeenCalled();
   });
 

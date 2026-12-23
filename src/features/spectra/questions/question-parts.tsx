@@ -10,7 +10,7 @@ import { DayField, TimeField } from "@/components/ui/when-fields";
 import { cn } from "@/lib/utils";
 import type { PartAnswer, PickedThing, QuestionChoice, QuestionPart } from "../../../../shared/questions";
 import { InlineEmphasis } from "../components/inline-emphasis";
-import { SpectraRichContent } from "../components/spectra-rich-content";
+import { SpectraRichContent } from "../components/conversation-part";
 import { ContainerRows } from "../devices/place-in-menu";
 import { openWorkInSide } from "../components/side-open";
 import { CONTAINERS, FoundPlaces, walkChoices } from "../organization/move-to-picker";

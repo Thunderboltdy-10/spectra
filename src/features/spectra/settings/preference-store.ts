@@ -5,7 +5,6 @@ import { setTimeOfDayFormat } from "@/components/ui/when";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConvex, useConvexAuth } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
-import { knownCapabilityIds } from "../capabilities/catalog";
 import {
   DEFAULT_SPECTRA_PREFERENCES,
   migratePreferences,
@@ -19,6 +18,7 @@ import {
   type SpectraPreferences,
 } from "./schema";
 import { spectraBus } from "../events";
+import { MERGE_OPTIONS } from "./known-commands";
 import { subscribeIdleSurfaceRefresh } from "../data/idle-surface";
 import { PREFERENCE_SAVE_FAILURE } from "./preference-save-status";
 
@@ -27,9 +27,6 @@ export {
   PREFERENCE_SAVING,
   preferenceSaveStatus,
 } from "./preference-save-status";
-
-const KNOWN_COMMAND_IDS = knownCapabilityIds();
-const MERGE_OPTIONS = { knownCommandIds: KNOWN_COMMAND_IDS };
 
 export const SPECTRA_PREFERENCES_STORAGE_KEY = "spectra:preferences:v2";
 const LEGACY_KEYS = ["spectra:preferences:v1", "spectra-preferences"];

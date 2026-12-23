@@ -62,13 +62,33 @@ const nextConfig: NextConfig = {
     };
     return config;
   },
-  images: {
-    remotePatterns: [
+  // Pictures are served as they are, already sized. Next's own resizer stays
+  // off: open to any address, it would bill us for anyone's pictures.
+  images: { unoptimized: true },
+  // Addresses that moved. Answered at the edge, before any server call.
+  async redirects() {
+    const moved = (source: string, destination: string) => ({ source, destination, permanent: false });
+    return [
+      moved("/analytics", "/profile/activity"),
+      moved("/artifacts", "/library"),
+      moved("/artifacts/:id", "/library/:id"),
+      moved("/bridge/download/:platform", "/desktop/download/:platform"),
+      moved("/bridge/latest", "/desktop/latest"),
+      moved("/chat", "/home"),
+      moved("/connections/accounts", "/connections"),
+      moved("/memory", "/profile"),
+      moved("/profile/connections", "/connections"),
+      moved("/school-data", "/school"),
+      moved("/tasks", "/calendar/tasks"),
+      moved("/timetable", "/calendar?view=timetable"),
+      // A workspace is a place in the Library.
+      moved("/workspace/:workspaceId", "/library?workspaceId=:workspaceId"),
+      // Without something to open, /workspace is Home (today/home-route.ts).
       {
-        protocol: "https",
-        hostname: "**",
+        ...moved("/workspace", "/home"),
+        missing: ["workspaceId", "artifactId", "threadId", "nodeId", "collection", "create", "home"].map((key) => ({ type: "query" as const, key })),
       },
-    ],
+    ];
   },
   async headers() {
     return [

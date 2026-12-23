@@ -3,7 +3,7 @@
 import { IslandMark } from "@/components/ui/island-marks";
 import { useDesktop } from "../desktop/desktop";
 import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { useConvexAuth, useMutation } from "convex/react";
+import { useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useSchoolOnboardingStatus } from "../data/shared-queries";
 import { api } from "../../../../convex/_generated/api";
@@ -37,7 +37,7 @@ import { life } from "../life/life";
 import { useIslandShowcase } from "../island/phone-rest";
 import { BridgeFlow } from "./bridge-flow";
 import { Kinds } from "./kinds";
-import { endSetupPreview, useSetupDue } from "./setup-state";
+import { finishSetupHere } from "./setup-state";
 import { firstMessage, reach } from "./first-run";
 import { useFirstRunStatus } from "./first-run-mount";
 import { showMeAfter } from "./show-me";
@@ -99,18 +99,7 @@ export function savedStepIndex(steps: readonly StepId[], saved: string) {
 
 const PLAN_FIRST = "spectra.setup.plan-first.v1";
 
-/** Finished in this tab: an older answer echoing back never brings Setup back. */
-let finishedHere = false;
-
-export function SetupMount() {
-  const { isAuthenticated } = useConvexAuth();
-  const { preferences, accountReady } = useSpectraPreferences();
-  const due = useSetupDue(preferences.integrations);
-  if (!isAuthenticated || !accountReady || !due || finishedHere) return null;
-  return <Setup />;
-}
-
-function Setup() {
+export function Setup() {
   const router = useSpectraRouter();
   const { preferences, update, saveError } = useSpectraPreferences();
   const school = useSchoolOnboardingStatus();
@@ -154,8 +143,7 @@ function Setup() {
 
   /** Home, with the Finish setup card; `then` is a Show me waiting there (Upload's Add). */
   const finish = (choice: Partial<ClassShelfAnswer> = {}, then?: { path: string; command: string }) => {
-    finishedHere = true;
-    endSetupPreview();
+    finishSetupHere();
     window.localStorage.removeItem(PLAN_FIRST);
     update("integrations", { ...choice, setupStatus: "done", setupStep: "" });
     reach("setup_finished");

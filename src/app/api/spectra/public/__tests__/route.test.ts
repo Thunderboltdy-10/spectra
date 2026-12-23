@@ -36,6 +36,18 @@ describe("anonymous public projection route", () => {
     expect(auth).not.toHaveBeenCalled();
   });
 
+  it("passes on what the page already shows, and says so when nothing changed", async () => {
+    const convexPublicQuery = vi.fn().mockResolvedValue({ access: "unchanged" });
+    vi.doMock("@/lib/convex-server", () => ({ convexPublicQuery }));
+    vi.doMock("@clerk/nextjs/server", () => ({ auth: vi.fn() }));
+    const { POST } = await import("../route");
+    const token = "C".repeat(40);
+    const response = await POST(new NextRequest("http://localhost/api/spectra/public", { method: "POST", body: JSON.stringify({ token, known: "abc" }), headers: { "content-type": "application/json" } }));
+    expect(convexPublicQuery).toHaveBeenCalledWith("authority:publicProjection", { tokenHash: createHash("sha256").update(token).digest("hex"), known: "abc" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ unchanged: true });
+  });
+
   it("uses the authenticated Convex path when Clerk reports a signed-in viewer", async () => {
     vi.stubEnv("CLERK_SECRET_KEY", "test-secret");
     vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "pk_test_example");

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** Native author labels are provenance, never Spectra account identifiers. */
 export const wordAuthorSchema = z.object({

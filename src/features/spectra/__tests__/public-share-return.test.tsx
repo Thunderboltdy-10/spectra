@@ -70,6 +70,23 @@ describe("public share auth return", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("asks only for what changed once the work is on screen", async () => {
+    window.history.replaceState(null, "", "/public#" + token);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ projection: { ...projection, tag: "t1" } }) })
+      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ unchanged: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PublicShareShell />);
+    await screen.findByText("Shared lesson");
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    // A return is both events, and one read.
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).known)).toEqual(["", "t1"]);
+    expect(screen.getByText("Shared lesson")).toBeTruthy();
+  });
+
   it("retains an auth-return token across a transient read failure", async () => {
     window.sessionStorage.setItem(returnKey, token);
     const fetchMock = vi.fn()

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   data: {} as Record<string, unknown>,
@@ -29,8 +29,12 @@ vi.mock("@/features/spectra/hooks/use-spectra-router", () => ({ useSpectraRouter
 vi.mock("../../components/side-open", () => ({ openWorkInSide: mocks.side }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/school" }));
 
-import { SchoolTaskBody, SchoolTaskCardHost } from "../school-task-card";
+import { SchoolTaskBody } from "../school-task-card";
+import { prepareConversation } from "../../components/conversation-part";
+import { SchoolTaskCardHost, prepareSchoolTask } from "../school-task-host";
 import { openSchoolTask } from "../open-school-task";
+
+beforeAll(async () => void (await Promise.all([prepareSchoolTask(), prepareConversation()])));
 
 const task = (over: Record<string, unknown> = {}) => ({
   title: "Enzymes lab",

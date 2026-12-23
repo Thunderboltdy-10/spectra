@@ -17,7 +17,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { createDefaultArtifactPayload } from "../components/artifact-blueprint-sheet";
+import type { ArtifactTypeKey } from "../artifacts/types";
 import { workTypeFilters } from "./node-identity";
 import { hiddenAsDefault, hiddenTypesLabel } from "./hidden-types";
 import type { ReactNode } from "react";
@@ -218,9 +218,7 @@ const SORT_LABELS: Record<ListOrder, string> = {
  * Bring things in (docs/workspace/01-map.md, New and Add): New makes, Add
  * brings in. It opens the Add sheet; its arrow lifts on hover.
  */
-export type BlueprintChoiceKey = Parameters<
-  typeof createDefaultArtifactPayload
->[0];
+export type BlueprintChoiceKey = ArtifactTypeKey;
 
 export function SurfaceAddButton({ disabled, importing, onAdd }: { disabled?: boolean; importing?: boolean; onAdd: () => void }) {
   return (

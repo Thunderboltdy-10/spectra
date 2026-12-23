@@ -48,6 +48,7 @@ pub struct MountWatcher {
     events: std::sync::mpsc::Receiver<notify::Result<Event>>,
     root: PathBuf,
     selected_file: Option<PathBuf>,
+    changed: Arc<tokio::sync::Notify>,
     pub config: WatcherConfig,
 }
 
@@ -62,8 +63,11 @@ impl MountWatcher {
         config: WatcherConfig,
     ) -> notify::Result<Self> {
         let (sender, events) = std::sync::mpsc::channel();
+        let changed = Arc::new(tokio::sync::Notify::new());
+        let heard = changed.clone();
         let mut watcher = notify::recommended_watcher(move |event| {
             let _ = sender.send(event);
+            heard.notify_one();
         })?;
         // Watch the parent for atomic replacements; only the selected file's
         // events are admitted below. Never walk or read its siblings.
@@ -80,8 +84,13 @@ impl MountWatcher {
             events,
             root: root.to_owned(),
             selected_file: selected_file.map(Path::to_owned),
+            changed,
             config,
         })
+    }
+    /// Notified when the system reports something, so nobody has to keep asking.
+    pub fn heard(&self) -> Arc<tokio::sync::Notify> {
+        self.changed.clone()
     }
     pub fn drain(&self) -> Vec<notify::Result<Event>> {
         self.events.try_iter().collect()

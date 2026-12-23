@@ -6,10 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuizStudio } from "../components/quiz-studio";
 import { FlashcardStudio } from "../components/flashcard-studio";
 import { PlanStudio } from "../components/plan-studio";
-import {
-  StudioContractProvider,
-  type StudioContract,
-} from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import type { WorkType } from "../work/registry";
 
 // Quiz, flashcards, plan and timetable undo through the shell's content

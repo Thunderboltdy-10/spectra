@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
 import { mergePreferenceValues } from "../settings/schema";
-import { SetupMount } from "../onboarding/setup";
+import { Setup, SetupMount } from "../onboarding/setup-mount";
 import { SchoolSetupMount } from "../school/school-setup-mount";
 
 const remote = vi.hoisted(() => {
@@ -56,6 +56,9 @@ vi.mock("../island/phone-rest", () => ({ useIslandShowcase: () => {} }));
 vi.mock("@/components/layout/feedback-button", () => ({ FeedbackButton: () => null }));
 vi.mock("@/components/theme-provider", () => ({ useTheme: () => ({ theme: "light", setTheme: vi.fn(), toggleTheme: vi.fn() }) }));
 vi.mock("../school/use-class-book", () => ({ inkStyle: () => ({}), useClassBook: () => ({ classes: [], of: () => null }) }));
+
+// Its code is read once the page has settled; here it is here from the start.
+beforeAll(async () => void (await Setup.prepare()));
 
 const choice = { classShelvesStatus: "chosen", classShelfRecordIds: ["biology"] };
 function answerClasses() { fireEvent.click(screen.getByRole("button", { name: "Use selected classes" })); }

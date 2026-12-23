@@ -329,6 +329,91 @@ describe("cloud links keep a work and its Notion page or Google file together", 
       .toMatchObject({ state: "parked" });
   });
 
+  it("waits out days of Spectra's own server refusing, without parking, and sends once it is back", async () => {
+    const t = make();
+    const { workId, bindingId } = await seed(t);
+    await edit(t, workId);
+    later(PUSH_IDLE_MS + 1);
+    let calls = 0;
+    const until = Date.now() + 2 * DAY_MS;
+    while (Date.now() < until) {
+      expect(await t.mutation(internal.cloudSync.claim, { bindingId })).toMatchObject({ state: "sending" });
+      calls += 1;
+      expect(await t.mutation(internal.cloudSync.finish, { bindingId, generation: 2, ok: false, error: "APP_UNAVAILABLE: Scheduled callback failed (402)." }))
+        .toMatchObject({ state: "retrying" });
+      const waiting = (await row(t, bindingId))!;
+      expect(waiting).toMatchObject({ state: "waiting", attempts: 0, push: true });
+      expect(waiting.dueAt - Date.now()).toBeLessThanOrEqual(60 * 60_000);
+      vi.setSystemTime(waiting.dueAt + 1);
+    }
+    expect(calls).toBeLessThan(65);
+    await t.mutation(internal.cloudSync.claim, { bindingId });
+    expect(await t.mutation(internal.cloudSync.finish, { bindingId, generation: 2, ok: true })).toMatchObject({ state: "done" });
+  });
+
+  it("tries a failed scan again a few times, later each time, and pings can't start more meanwhile", async () => {
+    const t = make();
+    const { connectionId } = await seed(t, { kind: "google_doc" });
+    const ping = { channelId: "channel-1", token: String(connectionId), state: "change" };
+    const scans = () => t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length);
+    await t.mutation(internal.cloudSync.googlePing, ping);
+    const waits: number[] = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await t.mutation(internal.cloudSync.scanFailed, { connectionId, code: "HTTP_502" });
+      const due = (await t.run((ctx) => ctx.db.get(connectionId)))!.changesDueAt;
+      waits.push(due === undefined ? 0 : due - Date.now());
+      const before = await scans();
+      if (due !== undefined) expect(await t.mutation(internal.cloudSync.googlePing, ping)).toMatchObject({ status: "queued" });
+      expect(await scans()).toBe(before);
+      later(waits.at(-1)!);
+    }
+    expect(waits).toEqual([60_000, 5 * 60_000, 30 * 60_000, 0]);
+    // Given up on: a ping asks again, a quarter of an hour after the last failure.
+    expect(await t.mutation(internal.cloudSync.googlePing, ping)).toMatchObject({ status: "scanning" });
+    expect((await t.run((ctx) => ctx.db.get(connectionId)))!.changesDueAt! - Date.now()).toBe(15 * 60_000);
+    await t.mutation(internal.cloudSync.flagChanges, { connectionId, pageToken: "p9", changes: [] });
+    expect((await t.run((ctx) => ctx.db.get(connectionId)))!.changesFailures).toBeUndefined();
+  });
+
+  it("starts the change list again when the provider forgot the place, and checks every link once", async () => {
+    const t = make();
+    const { connectionId, bindingId } = await seed(t, { kind: "google_doc" });
+    await t.run((ctx) => ctx.db.patch(connectionId, { changesPageToken: "old" }));
+    await t.mutation(internal.cloudSync.scanFailed, { connectionId, code: "GOOGLE_410: gone" });
+    expect((await t.run((ctx) => ctx.db.get(connectionId)))!.changesPageToken).toBeUndefined();
+    await t.mutation(internal.cloudSync.checkLinks, { connectionId });
+    expect(await row(t, bindingId)).toMatchObject({ state: "waiting", pull: true, check: true });
+  });
+
+  it("doesn't scan a drive no work is linked to more than once a day", async () => {
+    const t = make();
+    const { connectionId, bindingId } = await seed(t, { kind: "google_doc" });
+    await t.run(async (ctx) => {
+      await ctx.db.delete(bindingId);
+      await ctx.db.patch(connectionId, { changesScannedAt: Date.now() - 2 * 60 * 60_000 });
+    });
+    const ping = { channelId: "channel-1", token: String(connectionId), state: "change" };
+    expect(await t.mutation(internal.cloudSync.googlePing, ping)).toMatchObject({ status: "idle" });
+    later(DAY_MS);
+    expect(await t.mutation(internal.cloudSync.googlePing, ping)).toMatchObject({ status: "scanning" });
+  });
+
+  it("the daily clean-up goes past links that rest for other reasons", async () => {
+    const t = make();
+    const { bindingId } = await seed(t);
+    const lost = await t.run(async (ctx) => {
+      const { _id, _creationTime, ...binding } = (await ctx.db.get(bindingId))!;
+      const old = Date.now() - 60 * DAY_MS;
+      for (let n = 0; n < 200; n += 1) await ctx.db.insert("cloudBindings", { ...binding, externalId: `rest-${n}`, state: "parked", lastError: "HTTP_502", dueAt: old + n });
+      return ctx.db.insert("cloudBindings", { ...binding, externalId: "gone", state: "parked", lastError: "REMOTE_GONE", dueAt: old + 500 });
+    });
+    await t.mutation(internal.cloudSync.daily, {});
+    expect(await row(t, lost)).not.toBeNull();
+    vi.runAllTimers();
+    await t.finishInProgressScheduledFunctions();
+    expect(await row(t, lost)).toBeNull();
+  });
+
   it("flags only bound Google files that changed, minus its own writes", async () => {
     const t = make();
     const { connectionId, bindingId } = await seed(t, { kind: "google_doc" });

@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanStudio } from "../components/plan-studio";
-import { StudioContractProvider, type StudioContract } from "../components/artifact-studio-shell";
+import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
 import { normalizePlanContent } from "../plan/model";
 
 // Importing a CSV reads the file asynchronously. The import lands on the plan

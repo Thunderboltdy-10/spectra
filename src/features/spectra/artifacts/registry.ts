@@ -1,4 +1,5 @@
-import { z } from "zod";
+import * as z from "zod";
+import { ARTIFACT_IDENTITY, artifactSchemaVersion, isArtifactTypeKey } from "./identity";
 import { artifactContentSchemas } from "./schemas";
 import {
   coordinateToAddress,
@@ -930,69 +931,6 @@ const regionAdapters: Record<
   ],
 };
 
-const identity = {
-  document: [
-    "Document",
-    "Structured writing, notes, and authored resources.",
-    "writing",
-    "FileText",
-  ],
-  flashcard_deck: [
-    "Flashcard deck",
-    "Active-recall cards and spaced practice.",
-    "practice",
-    "GalleryVerticalEnd",
-  ],
-  quiz: [
-    "Quiz",
-    "Practice and formative question experiences.",
-    "practice",
-    "ListChecks",
-  ],
-  planner_task: [
-    "Task",
-    "One thing to do, with a due date and a checklist when it needs one.",
-    "planning",
-    "ListTodo",
-  ],
-  agent: [
-    "Agent",
-    "Reusable instructions, skills, tools, and permissioned knowledge.",
-    "intelligence",
-    "Sparkles",
-  ],
-  timetable: [
-    "Timetable",
-    "Layered school, class, task, and personal time.",
-    "planning",
-    "CalendarDays",
-  ],
-  presentation: [
-    "Presentation",
-    "Spectra-native visual storytelling and presenting.",
-    "creative",
-    "Presentation",
-  ],
-  sheets: [
-    "Sheets",
-    "Workbooks, formulas, structured analysis, and charts.",
-    "data",
-    "Table2",
-  ],
-  code: [
-    "Code",
-    "Source code and approachable interactive visualisations.",
-    "technical",
-    "Code2",
-  ],
-  whiteboard: [
-    "Whiteboard",
-    "A collaborative spatial canvas for thinking together.",
-    "creative",
-    "Workflow",
-  ],
-} as const;
-
 const imports: Record<ArtifactTypeKey, readonly string[]> = {
   document: ["docx", "odt", "rtf", "markdown", "html", "txt", "pdf"],
   flashcard_deck: [
@@ -1234,7 +1172,7 @@ const operations: Record<ArtifactTypeKey, readonly string[]> = {
 };
 
 function manifest(typeKey: ArtifactTypeKey): ArtifactTypeManifest {
-  const [displayName, description, category, icon] = identity[typeKey];
+  const [displayName, description, category, icon] = ARTIFACT_IDENTITY[typeKey];
   const collaborativePartition =
     typeKey === "sheets"
       ? "sheet"
@@ -1260,16 +1198,7 @@ function manifest(typeKey: ArtifactTypeKey): ArtifactTypeManifest {
       minimumAppVersion: 1,
     },
     schemas: {
-      currentVersion:
-        typeKey === "document"
-          ? 2
-          : typeKey === "sheets"
-            ? 4
-            : typeKey === "flashcard_deck" ||
-                typeKey === "quiz" ||
-                typeKey === "planner_task"
-              ? 3
-              : 1,
+      currentVersion: artifactSchemaVersion(typeKey),
       content: artifactContentSchemas[typeKey],
     },
     renderers: {
@@ -1356,23 +1285,10 @@ const manifestsByKey = new Map(
   ARTIFACT_TYPE_MANIFESTS.map((entry) => [entry.identity.typeKey, entry]),
 );
 
-export function isArtifactTypeKey(value: string): value is ArtifactTypeKey {
-  return (ARTIFACT_TYPE_KEYS as readonly string[]).includes(value);
-}
+export { authoredSummary, isArtifactTypeKey } from "./identity";
 
 export function getArtifactTypeManifest(typeKey: string) {
   return isArtifactTypeKey(typeKey) ? manifestsByKey.get(typeKey) : undefined;
-}
-
-/**
- * A work's summary when someone wrote it. Every new work starts with its
- * type's own description, which says what the type is rather than what this
- * work is about, so that is not shown as the work's summary.
- */
-export function authoredSummary(typeKey: string | undefined, summary: string | undefined) {
-  const said = summary?.trim();
-  if (!said) return undefined;
-  return typeKey && getArtifactTypeManifest(typeKey)?.identity.description === said ? undefined : said;
 }
 
 export function requireArtifactTypeManifest(typeKey: string) {

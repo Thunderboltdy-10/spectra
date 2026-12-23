@@ -142,7 +142,7 @@ import {
   type WorkbarModeSpec,
 } from "./artifact-workbar";
 import { projectBindingsFromIr } from "../capabilities";
-import { useStudioContract } from "./artifact-studio-shell";
+import { useStudioContract } from "./studio-contract";
 import { StudioItemRail } from "./studio-item-rail";
 import { targetAttrs } from "../collaboration/target-attributes";
 import { codeFileText } from "../work/models/yjs/code-adapter";

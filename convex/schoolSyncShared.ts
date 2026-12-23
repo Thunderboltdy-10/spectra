@@ -160,6 +160,16 @@ export function failureRetryAt(streak: number, now: number) {
   return now + Math.min(6 * 60 * 60_000, 60_000 * 2 ** Math.max(0, streak - 1));
 }
 
+/**
+ * When a kind the school's ManageBac refused is tried again: after 1, 2, 4 …
+ * days, at most two weeks. Only the school's admin can change the answer, and
+ * reading the routes again after that tries every refused kind at once
+ * (managebac:replaceCapabilityManifest). It was asked every day for good.
+ */
+export function refusalRetryAt(streak: number, now: number) {
+  return now + Math.min(14, 2 ** Math.max(0, streak - 1)) * 24 * 60 * 60_000;
+}
+
 /** Writes one job's state, creating its row on first use. Schedules the worker for a new due time. */
 export async function writeSyncState(ctx: MutationCtx, scope: StateScope, patch: StatePatch) {
   const now = Date.now();
@@ -204,12 +214,16 @@ export async function settleStudentSyncState(
   // A newer sync may have taken over while this run's projections drained.
   if (current?.lastSyncRunId !== run._id) return;
   const preferences = await loadSyncPreferences(ctx, run.accountId, run.integrationId);
+  // A pass that can't finish waits longer each time, like one that failed: every five minutes for good helped nobody.
+  const failureStreak = status === "partial" ? (current.failureStreak ?? 0) + 1 : undefined;
   const dueAt = status === "running" ? now + 5 * 60_000
     : status === "completed" ? nextAutoRunAt(preferences, run.syncKind, now, now, await schoolTimezone(ctx, run.schoolId))
-    : status === "partial" && preferences.hasAuto(run.syncKind) ? now + 5 * 60_000 : undefined;
+    : status === "partial" && preferences.hasAuto(run.syncKind)
+      ? Math.max(now + 5 * 60_000, failureRetryAt(failureStreak!, now)) : undefined;
   await writeSyncState(ctx, scope, {
     state: status === "running" ? "running" : status === "completed" ? "idle" : "failed",
-    ...(status === "completed" ? { lastSuccessAt: now, failureStreak: undefined } : {}),
+    ...(status === "completed" ? { lastSuccessAt: now } : {}),
+    ...(status === "running" ? {} : { failureStreak }),
     // Only a completed pass describes what is stored; anything else leaves the next one to read in full.
     passDigest: status === "completed" ? run.passDigest : undefined,
     dueAt,

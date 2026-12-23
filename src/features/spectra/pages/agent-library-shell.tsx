@@ -1,5 +1,6 @@
 "use client";
 
+import { onReturn } from "../data/on-return";
 import { AgentCardsSkeleton } from "@/components/ui/page-skeletons";
 import { SearchField } from "@/components/ui/search-field";
 import { Loader2, ShieldCheck, Bot, Plus } from "@/components/icons/glyph-icons";
@@ -8,8 +9,8 @@ import { spectraBus } from "../events";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
-import { createDefaultArtifactPayload } from "../components/artifact-blueprint-sheet";
-import { authoredSummary } from "../artifacts/registry";
+import { newArtifactPayload } from "../components/blueprint-choices";
+import { authoredSummary } from "../artifacts/identity";
 import { useSpectraRun } from "../ai/use-spectra-run";
 import {
   addSpectraPublicAgent,
@@ -211,17 +212,8 @@ export function AgentLibraryShell({ initialAgentId }: { initialAgentId?: string 
     void load();
   }, [catalogKey, load]);
 
-  useEffect(() => {
-    const refreshVisible = () => {
-      if (document.visibilityState === "visible") void load();
-    };
-    window.addEventListener("focus", refreshVisible);
-    document.addEventListener("visibilitychange", refreshVisible);
-    return () => {
-      window.removeEventListener("focus", refreshVisible);
-      document.removeEventListener("visibilitychange", refreshVisible);
-    };
-  }, [load]);
+  // Published agents change rarely: coming back looks again at most once a minute.
+  useEffect(() => onReturn(() => void load(), 60_000), [load]);
 
   // An agent opened from elsewhere in the app (Recent, search), or an old link with ?agentId=.
   useEffect(() => spectraBus.on("agent.open", ({ agentId }) => openAgent(agentId)), [openAgent]);
@@ -261,7 +253,7 @@ export function AgentLibraryShell({ initialAgentId }: { initialAgentId?: string 
 
   /** A new agent opens on its own page at its first question; a starter fills in the job first. */
   async function createAgent(starter?: AgentStarter) {
-    const payload = createDefaultArtifactPayload("agent");
+    const payload = await newArtifactPayload("agent");
     if (starter) {
       const content = payload.content as AgentContent;
       payload.title = starter.title;

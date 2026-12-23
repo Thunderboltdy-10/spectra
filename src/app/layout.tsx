@@ -32,6 +32,8 @@ const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
   display: "swap",
+  // Only code uses it, so it is fetched when code is on the page.
+  preload: false,
 });
 
 export const metadata: Metadata = {

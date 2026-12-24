@@ -247,7 +247,7 @@ function NotificationRow({ item, onChoose, onRestore }: { item: ShellNotificatio
     <>
       <Icon name={NOTIFICATION_MARK[item.kind]} size={15} className="mt-px shrink-0 text-[var(--text-tertiary)]" />
       <span className="min-w-0 flex-1">
-        <strong className="block truncate text-micro font-semibold">{item.title}</strong>
+        <strong className="line-clamp-2 text-micro leading-3.5 font-semibold">{item.title}</strong>
         <span className="mt-0.5 line-clamp-2 block text-micro leading-3.5 text-[var(--text-secondary)]">{item.detail}</span>
       </span>
       {unread ? <i className="mt-1 size-1.5 shrink-0 rounded-full bg-[var(--brand-primary)]" /> : null}

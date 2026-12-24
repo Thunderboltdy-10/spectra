@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { SearchField } from "@/components/ui/search-field";
 import { toast } from "@/components/ui/toast";
 import { deviceFiles, leftOutWords } from "./file-drop";
+import { bringEach } from "./import-kinds";
 import { SyncStateMark } from "../sync/sync-state-mark";
 import { runLocalDeviceAction, thisComputerId } from "../devices/device-actions";
 import { ContainerRows } from "../devices/place-in-menu";
@@ -755,21 +756,23 @@ function useUploadAll(onUpload: (file: File, parentNodeId: string | null) => Pro
       folders.set(dir, made.nodeId);
       return made.nodeId;
     };
-    let added = 0;
-    let firstWork: string | null = null;
+    let done = 0;
     progress(0, uploads.length);
-    for (const [index, upload] of uploads.entries()) {
-      const workId = await onUpload(upload.file, await folderFor(upload.path));
-      if (workId) {
-        added += 1;
-        firstWork ??= workId;
-      }
-      progress(index + 1, uploads.length);
-    }
+    // The folders first, one after another, so each is made once; then a few files at a time.
+    const parents: Array<string | null> = [];
+    for (const upload of uploads) parents.push(await folderFor(upload.path));
+    const works = await bringEach(uploads, async (upload, index) => {
+      const workId = await onUpload(upload.file, parents[index]!);
+      progress(++done, uploads.length);
+      return workId;
+    });
+    const added = works.filter(Boolean).length;
+    const missed = uploads.filter((_, index) => !works[index]).map((upload) => upload.file.name);
+    const firstWork = works.find(Boolean);
     const top = uploads[0]?.path.includes("/") ? uploads[0].path.split("/")[0]! : null;
     const topId = top ? folders.get(top) : undefined;
     const first: AddedTarget | undefined = top && topId ? { nodeId: topId } : firstWork ? { workId: firstWork } : undefined;
-    return { added, first, place: top && topId ? { nodeId: topId, name: top } : place };
+    return { added, missed, first, place: top && topId ? { nodeId: topId, name: top } : place };
   };
 }
 
@@ -814,8 +817,7 @@ function DevicePane({
             count: folders ? 1 : chosen.length,
             modes: ["copy"],
             run: async (_mode, place, progress) => {
-              const done = await uploadAll(chosen, place, progress);
-              return { added: done.added, noun: "file", place: done.place, first: done.first };
+              return { ...(await uploadAll(chosen, place, progress)), noun: "file" };
             },
           }
         : null,
@@ -922,8 +924,7 @@ function ComputerPane({
           (kind === "folder" ? copyFolderRef : copyFilesRef).current?.click();
           const uploads = await chosen;
           if (!uploads.length) return null;
-          const done = await uploadAll(uploads, place, progress);
-          return { added: done.added, noun: "file", place: done.place, first: done.first };
+          return { ...(await uploadAll(uploads, place, progress)), noun: "file" };
         }
         toast(kind === "folder" ? "Choose the folder in the window that opened on this computer." : "Choose the files in the window that opened on this computer.");
         const outcome = await runLocalDeviceAction({ action: kind === "folder" ? "add_folder" : "add_files" });

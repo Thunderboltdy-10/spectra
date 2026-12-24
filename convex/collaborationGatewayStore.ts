@@ -21,7 +21,6 @@ import { isArtifactTypeKey } from "../src/features/spectra/artifacts/registry";
 import { claimAuthorizesGatewayUpdate } from "./collaborationClaimAuthorization";
 import { encodeArtifactContentForStorage } from "../shared/sheet-cells";
 import { fitChangeGroupSnapshots } from "../shared/collaboration-change-group-capacity";
-import { filenameFromRelativePath } from "../shared/native-filename";
 import { isOneNoteFormat } from "../shared/native-formats";
 import { isDurableContentRef } from "../shared/durable-content";
 import { assertPlannerSourceEdit } from "../shared/planner-source.mjs";
@@ -96,24 +95,10 @@ function artifactProjectionPatch(
   };
 }
 
-async function listingNameForNativeWork(
-  ctx: MutationCtx,
-  artifact: {
-    _id: Id<"spectraArtifacts">;
-    title: string;
-    nativeFormat?: string;
-  },
-  projectedTitle: string,
-) {
-  if (!artifact.nativeFormat) return projectedTitle;
-  const local = await ctx.db
-    .query("workReplicas")
-    .withIndex("by_work_kind", (q) =>
-      q.eq("workId", artifact._id).eq("kind", "local"),
-    )
-    .first();
-  if (!local?.relativePath) return artifact.title || projectedTitle;
-  return filenameFromRelativePath(local.relativePath, artifact.nativeFormat);
+/** A file-backed work is called what its file or the person says, not what its
+ * live copy still has as a title. Renames (here or on disk) go through renameNode. */
+function listingNameOf(artifact: { title: string; nativeFormat?: string }, projectedTitle: string) {
+  return artifact.nativeFormat ? artifact.title || projectedTitle : projectedTitle;
 }
 
 async function syncListingAfterProjection(
@@ -126,11 +111,7 @@ async function syncListingAfterProjection(
   projectedTitle: string,
   edited: boolean,
 ) {
-  const listingTitle = await listingNameForNativeWork(
-    ctx,
-    artifact,
-    projectedTitle,
-  );
+  const listingTitle = listingNameOf(artifact, projectedTitle);
   if (listingTitle !== projectedTitle)
     await ctx.db.patch(artifact._id, {
       title: listingTitle,
@@ -1580,11 +1561,7 @@ export const checkpoint = internalMutation({
     const now = Date.now();
     if (!args.clientId.trim())
       throw new Error("COLLABORATION_GATEWAY_UPDATE_INVALID");
-    const listingTitle = await listingNameForNativeWork(
-      ctx,
-      artifact,
-      projection.title,
-    );
+    const listingTitle = listingNameOf(artifact, projection.title);
     const finalSnapshot = {
       title: listingTitle,
       summary: projection.summary,

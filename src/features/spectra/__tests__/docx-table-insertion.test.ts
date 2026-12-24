@@ -51,7 +51,7 @@ describe("Native DOCX table insertion", () => {
     expect(table.rows).toEqual(Array.from({ length: 3 }, () => ["", "", ""]));
     expect(table.attrs?.headerRow).toBe(true);
     const update = docxProjectionFromContent({ blocks: insertProjection(base.projection, table).blocks, nativeProjectionComplete: true }, base.projection);
-    expect(update.operations.find((operation) => operation.kind === "insert-table")).toMatchObject({ regionId: table.id, headerRow: true, rows: table.rows });
+    expect(update.operations.find((operation) => operation.kind === "insert-table")).toMatchObject({ regionId: expect.stringMatching(/^docx:table:[0-9a-f]{8}$/), headerRow: true, rows: table.rows });
     const output = await docxLens.materialize({ carry: base.preservedCarry, projection: update.projection });
     const reopened = await docxLens.open(output);
     expect(reopened.projection.blocks.map((block) => block.type)).toEqual(["paragraph", "table", "paragraph"]);

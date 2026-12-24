@@ -617,10 +617,10 @@ export const activeMounts = query({
     const mounts = await ctx.db.query("bridgeMounts")
       .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active"))
       .take(50);
-    const active: typeof mounts = [];
+    const active: ((typeof mounts)[number] & { deviceName: string })[] = [];
     for (const mount of mounts) {
       const device = await ctx.db.get(mount.deviceId);
-      if (device?.state === "active") active.push(mount);
+      if (device?.state === "active") active.push({ ...mount, deviceName: device.name });
     }
     return active;
   },

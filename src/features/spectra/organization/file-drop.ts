@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState, type DragEvent } from "react";
 import { toast } from "@/components/ui/toast";
+import { bringEach } from "./import-kinds";
 
 /*
  * Files dragged in from the computer onto the Library (Library, "Drag and
@@ -77,8 +78,7 @@ export function useFileDrop({
     const place = nameOf(target);
     const id = toast.info(files.length === 1 ? `Adding ${files[0]!.name} to ${place}…` : `Adding ${files.length} files to ${place}…`, { duration: Infinity });
     void (async () => {
-      let added = 0;
-      for (const file of files) if (await upload(file, target).catch(() => null)) added += 1;
+      const added = (await bringEach(files, (file) => upload(file, target).catch(() => null))).filter(Boolean).length;
       if (!added) {
         toast.error(files.length === 1 ? `${files[0]!.name} couldn't be added. Check the file type and try again.` : "Those files couldn't be added. Check their types and try again.", { id, duration: 6000 });
         return;

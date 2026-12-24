@@ -8,6 +8,7 @@ import type { DocxOperation, DocxProjection, PptxOperation, PptxProjection, Xlsx
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationships";
 const SML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const WML = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const PML = "http://schemas.openxmlformats.org/presentationml/2006/main";
 const P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main";
 const name = (value: string) => value.startsWith("/") ? value : `/${value}`;
@@ -340,6 +341,23 @@ async function proveRemovals(before: ZipReader, after: ZipReader, intent?: Prese
   return [...reachable];
 }
 
+/** The part each header or footer edit was asked to write: the one its section shows by default. */
+async function editedChromeParts(before: ZipReader, intent: PreservationIntent) {
+  if (intent.format !== "docx") return [];
+  const edits = intent.operations.filter((operation) => operation.kind === "update-header-footer");
+  if (!edits.length || !before.has("word/document.xml") || !before.has("word/_rels/document.xml.rels")) return [];
+  const sections = elements(parseXml(await before.read("word/document.xml")).root)
+    .filter((node) => node.namespaceUri() === WML && node.localName === "sectPr" && node.parent?.localName !== "sectPrChange");
+  const relations = parseXml(await before.read("word/_rels/document.xml.rels")).root.elements();
+  return edits.flatMap((edit) => {
+    const reference = (edit.sectionIndex === undefined ? sections.at(-1) : sections[edit.sectionIndex])?.elements().find((node) =>
+      node.namespaceUri() === WML && node.localName === `${edit.slot}Reference` && (node.getAttributeNs(WML, "type") ?? "default") === "default");
+    const id = reference?.getAttributeNs(REL, "id");
+    const target = relations.find((relation) => relation.getAttribute("Id") === id && relationKind(relation.getAttribute("Type") ?? "") === edit.slot)?.getAttribute("Target");
+    return target ? [resolveRelationshipTarget("/word/document.xml", target)] : [];
+  });
+}
+
 /**
  * Called only after both payloads passed bounded lens intake. Read only changed
  * scoped XML and, for deletions, relationship/owner XML; never inflate binary
@@ -365,7 +383,8 @@ export async function nativePreservationProof(input: PreservationInput & {
   const changedScopes = input.parts.filter(part => part.verdict === "different" &&
     part.note !== "only in expected package" && part.note !== "only in actual package" && claimsByPart.has(name(part.name)));
   const hasRemoval = input.parts.some(part => !part.name.endsWith("/") && part.verdict === "different" && part.note === "only in expected package");
-  if (!changedScopes.length && !hasRemoval) return { scopes: [], removedParts: [] };
+  const editsChrome = input.intent?.format === "docx" && input.intent.operations.some((operation) => operation.kind === "update-header-footer");
+  if (!changedScopes.length && !hasRemoval && !editsChrome) return { scopes: [], removedParts: [] };
   const before = await ZipReader.open(input.before);
   const after = await ZipReader.open(input.after);
   const scopes: PreservationProof["scopes"][number][] = [];
@@ -390,7 +409,11 @@ export async function nativePreservationProof(input: PreservationInput & {
       });
     }
   }
-  return { scopes, removedParts: hasRemoval ? await proveRemovals(before, after, input.intent) : [] };
+  return {
+    scopes,
+    removedParts: hasRemoval ? await proveRemovals(before, after, input.intent) : [],
+    ...(editsChrome ? { editedParts: await editedChromeParts(before, input.intent!) } : {}),
+  };
 }
 
 export async function assertNativePreservationKept(input: Parameters<typeof nativePreservationProof>[0]) {

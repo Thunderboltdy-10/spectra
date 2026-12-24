@@ -1,5 +1,6 @@
 import { Document, Paragraph, type Run, WML_NAMESPACE } from "@ariadng/office/docx";
 import { comparePackageVerdicts as comparePackages } from "./package-verdicts";
+import { changedStretch } from "./chrome-text";
 import { parseXml, serializeNode, XmlElement, XmlText } from "@ariadng/office/xml";
 import { OFFICE_ARCHIVE_LIMITS, prepareBoundedArchiveBytes } from "../../../../shared/parser-limits";
 import { authoredSemanticValue, CELL_PARAGRAPH_BREAK, cellParagraphs } from "../../../../shared/document-projection.mjs";
@@ -11,6 +12,7 @@ import { academicMappingParts, appendWordBibliography, appendWordCitation, bibli
 import type { WordSource, WordCitationInline } from "./docx-citation-schema";
 import { applyDocumentAcademicOperations } from "../commands/office/document-academic-operations";
 import { latexToEquation } from "./equation-interchange";
+import { stableHex, writtenBlockHex } from "./written-block-ids";
 import { docxOperationsBetween } from "./document-projection";
 import { crossReferenceAnchor, internalAnchor, isCrossReferenceAnchor } from "./word-bookmarks";
 import { docxStyleCatalogue, paragraphStyleRoles, wordListCounter } from "./docx-styles";
@@ -160,19 +162,6 @@ export async function sha256Payload(payload: Uint8Array) {
   )
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
-}
-
-function stableHex(value: string) {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  // w14:paraId is an unsigned 31-bit value in the Word schema even though
-  // it is serialized as eight hexadecimal digits. Keeping the sign bit clear
-  // prevents the Open XML SDK (and Word's repair pass) from rejecting native
-  // paragraphs whose deterministic identity happens to hash above 0x7fffffff.
-  return ((hash >>> 0) & 0x7fffffff).toString(16).padStart(8, "0").toUpperCase();
 }
 
 function prospectiveParagraphId(paragraph: Paragraph, path: string) {
@@ -1823,10 +1812,10 @@ function insertedRegionId(document: Document, regionId: string | undefined) {
       return id ? [id.toUpperCase()] : [];
     }),
   );
-  let id = (native ?? stableHex(`spectra-docx-insert:${seed}`)).toUpperCase();
+  let id = (native ?? writtenBlockHex(seed)).toUpperCase();
   let salt = 1;
   while (usedIds.has(id)) {
-    id = stableHex(`spectra-docx-insert:${seed}:${salt}`).toUpperCase();
+    id = writtenBlockHex(seed, salt);
     salt += 1;
   }
   return id;
@@ -3869,8 +3858,7 @@ const fieldToken = (instruction: string) => FIELD_TOKENS[instruction.trim().spli
  * as {PAGE}, {NUMPAGES} or {SECTIONPAGES} so each page can draw its own.
  */
 function chromeTemplate(root: XmlElement) {
-  const lines: string[] = [];
-  for (const paragraph of root.findAll(WML_NAMESPACE, "p")) {
+  const lineOf = (paragraph: XmlElement) => {
     let line = "";
     // Complex fields: begin, instruction, separate, cached result, end.
     let depth = 0;
@@ -3932,9 +3920,21 @@ function chromeTemplate(root: XmlElement) {
       if (alignment === "center") line = `\t${line}`;
       else if (alignment === "right" || alignment === "end") line = `\t\t${line}`;
     }
-    lines.push(line);
-  }
-  return lines.join("\n").replace(/\n+$/u, "");
+    return line;
+  };
+  const linesIn = (container: XmlElement): string[] => container.elements().flatMap((child) => {
+    if (child.namespaceUri() !== WML_NAMESPACE || WML_PROPERTY_ELEMENTS.has(child.localName)) return [];
+    if (child.localName === "p") return [lineOf(child)];
+    if (child.localName !== "tr") return linesIn(child);
+    // A row of cells is one line: its first cell at the left, its last at the right, any others between.
+    const cells = child.findAll(WML_NAMESPACE, "tc").map((cell) => linesIn(cell).map((line) => line.trim()));
+    if (cells.length < 2) return cells[0] ?? [];
+    return Array.from({ length: Math.max(...cells.map((cell) => cell.length)) }, (_, row) => {
+      const words = cells.map((cell) => cell[row] ?? "");
+      return `${words[0]}\t${words.slice(1, -1).filter(Boolean).join("  ")}\t${words.at(-1)}`;
+    });
+  });
+  return linesIn(root).join("\n").replace(/\n+$/u, "");
 }
 
 function pageSetupFromDocument(document: Document) {
@@ -4094,6 +4094,7 @@ function chromeParagraphIsRich(paragraph: XmlElement) {
 
 /** Replace one paragraph's words, keeping its properties and its first run's formatting. */
 function setChromeParagraphText(paragraph: XmlElement, text: string) {
+  for (const field of shallowWmlChildren(paragraph, "fldSimple")) paragraph.removeChild(field);
   const runs = shallowWmlChildren(paragraph, "r");
   const run = runs[0] ?? (() => {
     const created = new XmlElement("r", paragraph.prefix);
@@ -4118,68 +4119,110 @@ function setChromeParagraphText(paragraph: XmlElement, text: string) {
 }
 
 /**
- * Change the words of a paragraph that holds a field (a page number, a date)
- * or another object, in the one text run the change falls in. A field's shown
- * result is Word's to recompute, so it is never the place of an edit.
+ * Write a header or footer paragraph's new words. They go into the one text
+ * run the change falls in, so the other runs keep their formatting and a field
+ * (a page number, a date) stays a field: its shown result is Word's to
+ * recompute, never the place of an edit. Words written over every field take
+ * their place.
  */
-function spliceChromeParagraph(paragraph: XmlElement, before: string, after: string) {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
-  let end = 0;
-  while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1;
-  const from = start;
-  const to = before.length - end;
-  const inserted = after.slice(start, after.length - end);
+function writeChromeParagraph(paragraph: XmlElement, before: string, after: string) {
+  if (before === after) return;
   let offset = 0;
   let depth = 0;
+  let fieldStart = 0;
+  const fields: Array<{ start: number; end: number }> = [];
   const candidates: Array<{ element: XmlElement; start: number; end: number }> = [];
   for (const element of descendants(paragraph)) {
     if (element.namespaceUri() !== WML_NAMESPACE || insideProperties(element, paragraph)) continue;
     if (element.localName === "fldChar") {
       const type = wordAttr(element, "fldCharType");
-      if (type === "begin") depth += 1;
-      else if (type === "end") depth = Math.max(0, depth - 1);
+      if (type === "begin") {
+        if (!depth) fieldStart = offset;
+        depth += 1;
+      } else if (type === "end") {
+        depth = Math.max(0, depth - 1);
+        if (!depth) fields.push({ start: fieldStart, end: offset });
+      }
       continue;
     }
+    if (element.localName === "fldSimple") fields.push({ start: offset, end: offset + projectedWmlText(element).length });
     const inField = depth > 0 || element.parent?.parent?.localName === "fldSimple" || element.parent?.localName === "fldSimple";
     const length = element.localName === "t" ? element.text().length : ["tab", "br", "cr"].includes(element.localName) ? 1 : 0;
     if (element.localName === "t" && !inField) candidates.push({ element, start: offset, end: offset + length });
     offset += length;
   }
-  const target = candidates.find((candidate) => candidate.start <= from && to <= candidate.end && !inserted.includes("\n"));
-  if (!target)
-    throw new DocxLensError(
-      "DOCX_REGION_READ_ONLY",
-      "This header or footer holds a page number or another Word field next to the change. Change one stretch of its words at a time, or edit it in Word.",
-    );
-  const value = target.element.text();
-  const next = value.slice(0, from - target.start) + inserted + value.slice(to - target.start);
-  for (const child of [...target.element.children]) target.element.removeChild(child);
-  target.element.appendChild(new XmlText(next));
-  if (/^\s|\s$/u.test(next)) target.element.setAttribute("xml:space", "preserve");
+  const splice = (stretch: ReturnType<typeof changedStretch>, start = 0) => {
+    const from = start + stretch.from;
+    const to = start + stretch.to;
+    const target = candidates.find((candidate) => candidate.start <= from && to <= candidate.end);
+    return target && !/[\n\t]/u.test(stretch.inserted) ? { ...target, from, to, inserted: stretch.inserted } : undefined;
+  };
+  // Words changed on both sides of a field that is still there, once: each side is an edit of its own.
+  const aroundFields = () => {
+    const edits: Array<ReturnType<typeof splice>> = [];
+    let was = 0;
+    let is = 0;
+    for (const field of fields) {
+      const shown = before.slice(field.start, field.end);
+      const at = after.indexOf(shown, is);
+      if (!shown || at < 0 || after.includes(shown, at + 1)) return [undefined];
+      if (before.slice(was, field.start) !== after.slice(is, at)) edits.push(splice(changedStretch(before.slice(was, field.start), after.slice(is, at)), was));
+      was = field.end;
+      is = at + shown.length;
+    }
+    if (before.slice(was) !== after.slice(is)) edits.push(splice(changedStretch(before.slice(was), after.slice(is)), was));
+    return edits;
+  };
+  const change = changedStretch(before, after);
+  const whole = splice(change);
+  const edits = whole ? [whole] : aroundFields();
+  if (edits.every((edit) => edit !== undefined)) {
+    for (const edit of edits) {
+      const value = edit.element.text();
+      const next = value.slice(0, edit.from - edit.start) + edit.inserted + value.slice(edit.to - edit.start);
+      for (const child of [...edit.element.children]) edit.element.removeChild(child);
+      edit.element.appendChild(new XmlText(next));
+      if (/^\s|\s$/u.test(next)) edit.element.setAttribute("xml:space", "preserve");
+    }
+    return;
+  }
+  const fixed = hasWml(paragraph, "drawing", "pict", "object", "sdt", "hyperlink", "ins", "del", "br", "cr");
+  const writtenOver = fields.every((field) => {
+    const shown = before.slice(field.start, field.end);
+    return change.from <= field.start && field.end <= change.to && !(shown && change.inserted.includes(shown));
+  });
+  if (!fixed && writtenOver) return setChromeParagraphText(paragraph, after);
+  throw new DocxLensError(
+    "DOCX_REGION_READ_ONLY",
+    "This header or footer holds a page number or another Word field next to the change. Change one stretch of its words at a time, or edit it in Word.",
+  );
 }
 
 /**
- * Write a header or footer's new text, one line per paragraph. Lines that did
- * not change keep their paragraph exactly; a changed line next to a field is
- * spliced into its own run; only a header of plain paragraphs gains or loses
+ * Write a header or footer's new text, one line per paragraph (a paragraph
+ * with line breaks has several). Lines that did not change keep their
+ * paragraph exactly; only a header of plain paragraphs gains or loses
  * paragraphs when the writer adds or removes lines.
  */
 function setChromeText(root: XmlElement, text: string) {
   const paragraphs = chromeParagraphs(root);
   const before = paragraphs.map((paragraph) => projectedWmlText(paragraph));
   if (before.join("\n") === text) return;
+  const shallow = paragraphs.every((paragraph) => paragraph.parent === root);
+  const laidOut = !shallow || paragraphs.some((paragraph) => chromeParagraphIsRich(paragraph) || hasWml(paragraph, "br", "cr"));
+  const shown = before.join("\n").split("\n");
   const lines = text.split("\n");
-  if (lines.length === paragraphs.length) {
+  // A header made just now has no paragraph yet.
+  if (paragraphs.length && lines.length === shown.length) {
+    let line = 0;
     paragraphs.forEach((paragraph, index) => {
-      if (before[index] === lines[index]) return;
-      if (chromeParagraphIsRich(paragraph) || hasWml(paragraph, "br", "cr")) spliceChromeParagraph(paragraph, before[index]!, lines[index]!);
-      else setChromeParagraphText(paragraph, lines[index]!);
+      const count = before[index]!.split("\n").length;
+      writeChromeParagraph(paragraph, before[index]!, lines.slice(line, line + count).join("\n"));
+      line += count;
     });
     return;
   }
-  const shallow = paragraphs.every((paragraph) => paragraph.parent === root);
-  if (!shallow || paragraphs.some((paragraph) => chromeParagraphIsRich(paragraph) || hasWml(paragraph, "br", "cr")))
+  if (laidOut)
     throw new DocxLensError(
       "DOCX_REGION_READ_ONLY",
       "This header or footer is laid out in Word (a table, a field or line breaks). Change its words without adding or removing lines, or edit it in Word.",

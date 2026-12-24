@@ -49,7 +49,7 @@ import {
 import { hydrateNodes, type OrgNodeView } from "./orgTreeViews";
 import { workspaceTypeCounts } from "./orgNodeTallies";
 import { enqueueStructureRequest } from "./bridgeStructure";
-import { diskPlaceOf, folderCreated, folderMoved, folderRenamed, folderRestored, folderTrashed } from "./bridgeFolders";
+import { diskPlaceOf, folderCreated, folderMoved, folderRenamed, folderRestored, folderTrashed, markForDisk } from "./bridgeFolders";
 import { treePagination } from "./orgTreePagination";
 import { suggestFolderName } from "../shared/folder-name";
 
@@ -936,6 +936,17 @@ export const rename = mutation({
   },
 });
 
+/** The title was changed where the work is open: a file-backed work's file and Library name follow it. */
+export const renameWork = mutation({
+  args: { artifactId: v.id("spectraArtifacts"), name: v.string() },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const node = await findPrimaryNode(ctx, actor.accountId, "work", String(args.artifactId));
+    if (!node) return null;
+    return { name: (await renameOwnNode(ctx, actor.accountId, node._id, args.name)).name };
+  },
+});
+
 /** A palette token or a six-digit hex: nothing else is drawn. */
 const NODE_COLOR = /^(#[0-9a-f]{6}|var\(--[a-z0-9-]{1,40}\))$/i;
 
@@ -987,6 +998,7 @@ export async function moveOwnNodes(
   /* Multi-select keeps the order the caller listed: each node lands after the
      previous one, so a dragged block stays a block. */
   let afterSiblingId = args.afterSiblingId ?? null;
+  const withoutFile: Doc<"orgNodes">[] = [];
   for (const nodeId of args.nodeIds) {
     const node = await requireOwnNode(ctx, nodeId, accountId);
     previous.push({ nodeId: node._id, parentId: node.parentId ?? null });
@@ -1012,9 +1024,11 @@ export async function moveOwnNodes(
       const target = named && named !== replica?.relativePath ? named : null;
       if (workId && replica?.relativePath && target)
         await enqueueStructureRequest(ctx, accountId, workId, "move", replica.relativePath, target, result._id);
+      if (!replica) withoutFile.push(result);
     }
     afterSiblingId = result._id;
   }
+  if (withoutFile.length) await markForDisk(ctx, accountId, withoutFile[0]!.parentId, withoutFile);
   return { moved, previous };
 }
 

@@ -3499,7 +3499,7 @@ export default defineSchema({
     .index("by_state_updated", ["state", "updatedAt"]),
 
   bridgeWriteRequests: defineTable({
-    /** The cloud revision the bytes were made from, when the file was behind it. */
+    /** Spectra's own revision when the write was queued, when the file was on another one: behind it, or changed too. */
     cloudBaseRevision: v.optional(v.string()),
     accountId: v.id("accounts"),
     workId: v.id("spectraArtifacts"),
@@ -6087,8 +6087,12 @@ export default defineSchema({
     // A tucked folder that came back because a new file arrived at its top:
     // the Library marks it "New files" until it is opened, renamed or moved.
     returnedAt: v.optional(v.number()),
+    // A work made in or moved into a synced folder with no file there yet, and
+    // when. The browser on that computer asks for the file (bridgeFolders.markForDisk).
+    toDiskAt: v.optional(v.number()),
   })
     .index("by_account_indexed", ["accountId", "indexedAt"])
+    .index("by_account_to_disk", ["accountId", "toDiskAt"])
     .index("by_account_stack", ["accountId", "stackId"])
     .index("by_bridge_folder", ["bridgeFolder.mountId", "bridgeFolder.path"])
     .index("by_account_parent_order", ["accountId", "parentId", "orderKey"])

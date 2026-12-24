@@ -156,6 +156,7 @@ import { isArtifactTypeKey } from "../artifacts/identity";
 import {
   LIBRARY_IMPORT_ACCEPT,
   classifyLibraryImport,
+  importMediaType,
   importLibraryResourceFile,
   isOfficeNativeImportFile,
   projectDocxImportWithDurableImages,
@@ -1039,6 +1040,8 @@ export function SpectraShell({
     refreshInvitations,
   } = useShareInvitations(invitationCollection);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const importsRunning = useRef(0);
+  const importsRefresh = useRef<number | undefined>(undefined);
   // Files another page handed over ("Copy into Library" on School) import here.
   const importLibraryFileRef = useRef<((file: File, parentNodeId?: string | null) => Promise<unknown>) | null>(null);
   useEffect(() => {
@@ -2890,7 +2893,13 @@ export function SpectraShell({
 
   function openArtifactById(artifactId: string, mode: "split" | "tab" = "split") {
     void requestArtifactOpen(artifactId, "push", mode)
-      .catch(() => toast.error("That artifact could not be opened."));
+      .catch(() => sayNotOpened(artifactId, mode));
+  }
+
+  function sayNotOpened(artifactId: string, mode: "split" | "tab" = "split") {
+    toast.error("This artifact didn't open.", {
+      action: { label: "Try again", onClick: () => openArtifactById(artifactId, mode) },
+    });
   }
 
   /**
@@ -2953,7 +2962,7 @@ export function SpectraShell({
           ) !== routeArtifactId
         )
           return;
-        toast.error("That artifact could not be loaded. Try again.");
+        sayNotOpened(routeArtifactId, full ? "tab" : "split");
       });
     // openArtifactPanel is a render-local function; the guard ref, not the dep
     // list, is what keeps this to one open per id.
@@ -3212,7 +3221,7 @@ export function SpectraShell({
     historyMode: "push" | "replace" | "none" = "push",
   ) {
     void requestArtifactOpen(artifact._id, historyMode)
-      .catch(() => toast.error("That artifact could not be opened."));
+      .catch(() => sayNotOpened(artifact._id));
   }
 
   function openResolvedArtifactPanel(
@@ -3281,7 +3290,7 @@ export function SpectraShell({
 
   function openArtifactTab(artifact: SpectraArtifact) {
     void requestArtifactOpen(artifact._id, "push", "tab")
-      .catch(() => toast.error("That artifact could not be opened."));
+      .catch(() => sayNotOpened(artifact._id, "tab"));
   }
 
   function openResolvedArtifactTab(artifact: SpectraArtifact, historyMode: "push" | "replace" | "none") {
@@ -3441,7 +3450,7 @@ export function SpectraShell({
         }
         replaceWorkspaceLocation(entry.workspaceId, entry.artifactId);
         void requestArtifactOpen(entry.artifactId, "none", entry.kind === "artifact-tab" ? "tab" : "split")
-          .catch(() => toast.error("That artifact could not be opened."));
+          .catch(() => sayNotOpened(entry.artifactId!, entry.kind === "artifact-tab" ? "tab" : "split"));
         return;
       }
       studio.closeStudio();
@@ -3730,6 +3739,12 @@ export function SpectraShell({
     }
   }
 
+  /** The Library shows each file by itself; what else reads the overview hears once, after the last. */
+  function refreshAfterImports() {
+    window.clearTimeout(importsRefresh.current);
+    importsRefresh.current = window.setTimeout(() => void loadOverview(selectedWorkspaceId, true), 800);
+  }
+
   /**
    * Bring a file into the Library, keeping the original bytes.
    *
@@ -3752,6 +3767,7 @@ export function SpectraShell({
     let importJobId: string | null = null;
     let pendingOfficeArtifactId: string | null = null;
     setBusyKey("library:import");
+    importsRunning.current += 1;
     const creation = beginCreation({ type: classification.blueprintKey ?? "work" });
     try {
       const titleHint = file.name.replace(/\.[^.]+$/, "") || "Untitled file";
@@ -3769,13 +3785,17 @@ export function SpectraShell({
           parentNodeId: placementParentId,
           title: titleHint,
         });
+        if (options.quiet) {
+          creation.land();
+          refreshAfterImports();
+          return imported.artifactId;
+        }
         const refreshed = await loadOverview(selectedWorkspaceId, true);
         const resource = refreshed?.artifacts.find(
           (work) => work._id === imported.artifactId,
         );
         if (resource) creation.land();
-        if (!options.quiet)
-          toast.success(
+        toast.success(
             selectedWorkspaceId ? `${titleHint} added to this workspace.` : `${titleHint} added to your Library.`,
             resource ? { action: { label: "Open", onClick: () => openArtifactPanel(resource) } } : undefined,
           );
@@ -3830,6 +3850,17 @@ export function SpectraShell({
         !officeProjection
           ? await projectDocxImportWithDurableImages(file, created.artifactId)
           : officeProjection?.content ?? importedContent;
+      // A Spectra package is its content; there is no other original to keep.
+      if (portable) {
+        if (options.quiet) refreshAfterImports();
+        else await loadOverview(selectedWorkspaceId, true);
+        creation.land();
+        if (!options.quiet)
+          toast.success(selectedWorkspaceId ? `${title} added to this workspace.` : `${title} added to your Library.`, {
+            action: { label: "Open", onClick: () => openArtifactById(created.artifactId) },
+          });
+        return created.artifactId;
+      }
       const digest = await crypto.subtle.digest("SHA-256", originalBuffer);
       const sha256 = [...new Uint8Array(digest)]
         .map((byte) => byte.toString(16).padStart(2, "0"))
@@ -3839,7 +3870,7 @@ export function SpectraShell({
         typeKey: blueprintKey,
         format: classification.nativeFormat || file.type || "binary",
         name: file.name,
-        mimeType: file.type || "application/octet-stream",
+        mimeType: importMediaType(file),
         bytes: file.size,
         sha256,
       });
@@ -3853,11 +3884,9 @@ export function SpectraShell({
           ? officeProjection.fidelityReport
           : [
               {
-                scope: portable ? "package" : "original",
+                scope: "original",
                 level: "exact",
-                message: portable
-                  ? "Spectra restored the package content and preserved the uploaded package bytes exactly."
-                  : "Original file preserved for the artifact editor import pipeline.",
+                message: "Original file preserved for the artifact editor import pipeline.",
               },
             ],
         unsupportedFeatures: officeProjection?.unsupportedFeatures ?? [],
@@ -3876,7 +3905,8 @@ export function SpectraShell({
           importJobId: beginning.jobId,
         }).catch(() => undefined);
       }
-      await loadOverview(selectedWorkspaceId, true);
+      if (options.quiet) refreshAfterImports();
+      else await loadOverview(selectedWorkspaceId, true);
       creation.land();
       // The overview is summary-only and carries no document body: opening
       // goes through requestArtifactOpen, which hydrates the committed import
@@ -3913,19 +3943,21 @@ export function SpectraShell({
         ) ||
         (error instanceof Error &&
           /IMPORT_SNAPSHOT_TOO_LARGE|too large to open/i.test(error.message));
-      toast.error(
-        durableFailed
-          ? error instanceof Error
-            ? error.message
-            : "This Office file is too large to import into the editor without crashing the tab."
-          : describeFailure(error, { fallback: "Could not import this file." })
-              .message,
-      );
+      const unknown = "Could not import this file.";
+      const reason = durableFailed
+        ? error instanceof Error
+          ? error.message
+          : "This Office file is too large to import into the editor without crashing the tab."
+        : describeFailure(error, { fallback: unknown }).message;
+      // The caller names what didn't come in; only a reason worth knowing is said here, once.
+      if (!options.quiet) toast.error(reason);
+      else if (reason !== unknown) toast.error(`${file.name}: ${reason}`, { id: "library-import-failed" });
       return null;
     } finally {
       // Landed already, or nothing was made: its skeleton goes.
       creation.cancel();
-      setBusyKey(null);
+      importsRunning.current -= 1;
+      if (importsRunning.current <= 0) setBusyKey(null);
       if (importInputRef.current) importInputRef.current.value = "";
     }
   }

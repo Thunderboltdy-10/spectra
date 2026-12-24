@@ -17,6 +17,8 @@ type IsolatedProps = {
   children: ReactNode;
   /** What shows instead. A function can say different things for offline and for any other failure. */
   fallback?: ReactNode | ((failure: IsolatedFailure) => ReactNode);
+  /** Milliseconds until a part that nobody can press "Try again" on is drawn again; each failure in a row waits twice as long. */
+  returnsAfter?: number;
 };
 type IsolatedState = { failed: boolean; offline: boolean };
 
@@ -28,6 +30,9 @@ function failedOffline(error: unknown) {
 
 /** Swallows a subtree failure so a bad query cannot blank the whole product. */
 export class IsolatedErrorBoundary extends Component<IsolatedProps, IsolatedState> {
+  private failures = 0;
+  private returning: ReturnType<typeof setTimeout> | undefined;
+
   constructor(props: IsolatedProps) {
     super(props);
     this.state = { failed: false, offline: false };
@@ -39,6 +44,9 @@ export class IsolatedErrorBoundary extends Component<IsolatedProps, IsolatedStat
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     if (!this.state.offline) console.error("[IsolatedErrorBoundary]", error, info.componentStack);
+    if (this.props.returnsAfter === undefined) return;
+    clearTimeout(this.returning);
+    this.returning = setTimeout(this.recover, this.props.returnsAfter * 2 ** Math.min(this.failures++, 7));
   }
 
   componentDidMount() {
@@ -47,6 +55,7 @@ export class IsolatedErrorBoundary extends Component<IsolatedProps, IsolatedStat
 
   componentWillUnmount() {
     window.removeEventListener("online", this.recover);
+    clearTimeout(this.returning);
   }
 
   recover = () => {
@@ -77,9 +86,22 @@ export class IsolatedErrorBoundary extends Component<IsolatedProps, IsolatedStat
   }
 }
 
-/** Full-screen recovery shared by the client boundary and the app router's
- * error.tsx, so a server-rendered failure looks the same as a client one. */
-export function ErrorScreen({ error, onRetry }: { error?: unknown; onRetry: () => void }) {
+/**
+ * Something drawn around the page (the rail, a note, a watcher). When it fails
+ * it steps out and comes back by itself: the page and the work in it stay.
+ */
+export function AroundThePage({ children }: { children: ReactNode }) {
+  return (
+    <IsolatedErrorBoundary fallback={null} returnsAfter={2_000}>
+      {children}
+    </IsolatedErrorBoundary>
+  );
+}
+
+/** Recovery shared by the client boundary and the app router's error.tsx, so a
+ * server-rendered failure looks the same as a client one. Full screen, or the
+ * page's own area when the rail around it still works. */
+export function ErrorScreen({ error, onRetry, inPage = false }: { error?: unknown; onRetry: () => void; inPage?: boolean }) {
   // React lazy and the module runtime retain failed imports. Resetting a
   // boundary or refetching a route cannot replace that rejected module payload.
   const needsReload =
@@ -88,7 +110,7 @@ export function ErrorScreen({ error, onRetry }: { error?: unknown; onRetry: () =
       readConvexError(error).message || "",
     );
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-[var(--bg-primary)] p-8 text-[var(--text-primary)]">
+    <div className={`flex flex-col items-center justify-center gap-5 p-8 text-[var(--text-primary)] ${inPage ? "h-full min-h-0 flex-1 overflow-auto" : "min-h-dvh bg-[var(--bg-primary)]"}`}>
       <LivePrism width="104px" mode="problem" interactive label="Spectra. Drag to spin it." />
       <div className="max-w-md text-center">
         <h1 className="text-title font-semibold">Something went wrong</h1>

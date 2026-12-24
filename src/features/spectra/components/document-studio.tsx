@@ -133,6 +133,7 @@ import {
   useSheetFit,
 } from "./document-status-rail";
 import { editNoteText } from "../editor/note-text-edit";
+import { documentChromeKey } from "../editor/document-chrome-key";
 import { DragHandle } from "../editor/drag-handle";
 import { CodeBlockCopy } from "../editor/code-block-copy";
 import {
@@ -546,6 +547,7 @@ function DocumentInlinePanel({
   value,
   placeholder,
   multiline = false,
+  lines = false,
   confirmLabel,
   onChange,
   onCancel,
@@ -557,12 +559,32 @@ function DocumentInlinePanel({
   value: string;
   placeholder: string;
   multiline?: boolean;
+  /** One box for each line the text already has: the lines are the file's own, so none is added or run together. */
+  lines?: boolean;
   confirmLabel: string;
   onChange: (value: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
   children?: ReactNode;
 }) {
+  const line = (text: string, change: (next: string) => void, index?: number, of = 1) => (
+    <input
+      key={index}
+      autoFocus={!index}
+      value={text}
+      placeholder={placeholder}
+      aria-label={of > 1 ? `${label}, line ${(index ?? 0) + 1}` : label}
+      onChange={(event) => change(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          onConfirm();
+        }
+        if (event.key === "Escape") onCancel();
+      }}
+    />
+  );
+  const rows = lines ? value.split("\n") : [value];
   return (
     <div
       className="spectra-document-inline-panel"
@@ -586,21 +608,12 @@ function DocumentInlinePanel({
             if (event.key === "Escape") onCancel();
           }}
         />
+      ) : rows.length > 1 ? (
+        <div className="spectra-document-inline-lines">
+          {rows.map((text, index) => line(text, (next) => onChange(rows.with(index, next).join("\n")), index, rows.length))}
+        </div>
       ) : (
-        <input
-          autoFocus
-          value={value}
-          placeholder={placeholder}
-          aria-label={label}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              onConfirm();
-            }
-            if (event.key === "Escape") onCancel();
-          }}
-        />
+        line(value, onChange)
       )}
       {children}
       <button type="button" onClick={onCancel}>
@@ -1353,7 +1366,8 @@ export function DocumentStudio({
       },
       onSelectionUpdate: ({ editor }) => {
         const { from, to, empty } = editor.state.selection;
-        setSelectedText(empty ? null : editor.state.doc.textBetween(Math.min(from, to), Math.max(from, to), "\n"));
+        const picked = empty ? null : editor.state.doc.textBetween(Math.min(from, to), Math.max(from, to), "\n");
+        startTransition(() => setSelectedText(picked));
         const ranges: Array<{
           blockId: string;
           startOffset: number;
@@ -1419,11 +1433,12 @@ export function DocumentStudio({
     ],
   );
 
-  // TipTap 3 no longer re-renders on every transaction, so the work bar read a
-  // stale selection: selecting a picture never opened the Image tab, and bold,
-  // alignment or the Table tab lagged a click behind. One render per frame keeps
-  // them current without re-rendering per keystroke burst.
-  const [, setSelectionTick] = useState(0);
+  // TipTap 3 no longer re-renders on every transaction, so the studio draws
+  // again when what its bars show about the caret changes (documentChromeKey):
+  // a picture opens the Image tab, bold lights up. A letter changes none of it.
+  const [, setChromeKey] = useState("");
+  const findOpenRef = useLatest(findOpen);
+  const documentVersion = useRef(0);
   // Enter after a styled Word paragraph follows the style's own "next".
   useEffect(() => {
     const storage = (editor?.storage as unknown as Record<string, { nextStyle?: Map<string, string | null>; defaultStyle?: string | null }> | undefined)?.spectraParagraphFrame;
@@ -1446,9 +1461,12 @@ export function DocumentStudio({
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
+        if (editor.isDestroyed) return;
         // The bars follow the caret at low priority: React may drop a frame of
-        // this big tree to keep the next keystroke on time (DOC-1).
-        startTransition(() => setSelectionTick((tick) => tick + 1));
+        // this big tree to keep the next keystroke on time (DOC-1). An open
+        // find bar follows every change to the words it searches.
+        const key = `${documentChromeKey(editor)}${findOpenRef.current ? documentVersion.current += 1 : ""}`;
+        startTransition(() => setChromeKey(key));
       });
     };
     editor.on("transaction", schedule);
@@ -1456,7 +1474,7 @@ export function DocumentStudio({
       editor.off("transaction", schedule);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [editor]);
+  }, [editor, findOpenRef]);
 
   // The academic lists (revisions, comments, notes, citations) are read from
   // the whole document. Built on every render they cost a big document a
@@ -1467,7 +1485,11 @@ export function DocumentStudio({
     let timer = 0;
     const settle = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => setSettledDoc((version) => version + 1), ACADEMIC_SETTLE_MS);
+      // Words that arrive before anyone types (the page opening) are read at once.
+      timer = window.setTimeout(
+        () => startTransition(() => setSettledDoc((version) => version + 1)),
+        editorReadyForUserChanges.current ? ACADEMIC_SETTLE_MS : 0,
+      );
     };
     editor.on("update", settle);
     return () => {
@@ -1907,11 +1929,12 @@ export function DocumentStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, editor?.isInitialized, wordConflictKeyText]);
 
-  const editorText = editor?.getText({ blockSeparator: "\n" }) ?? "";
-  const wordCount = editorText.trim()
-    ? editorText.trim().split(/\s+/).length
-    : 0;
-  const characterCount = editorText.replace(/\n/g, "").length;
+  // Counted once the typing settles: every word, on every letter, is a full read of a long essay.
+  const { words: wordCount, characters: characterCount } = useMemo(() => {
+    const text = editor && !editor.isDestroyed ? editor.getText({ blockSeparator: "\n" }) : "";
+    return { words: text.trim() ? text.trim().split(/\s+/).length : 0, characters: text.replace(/\n/g, "").length };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settledDoc is the document's settled version
+  }, [editor, settledDoc]);
   const selectedCounts = selectedText?.trim()
     ? { words: selectedText.trim().split(/\s+/).length, characters: selectedText.replace(/\n/g, "").length }
     : null;
@@ -2168,7 +2191,7 @@ export function DocumentStudio({
       downloadDocumentText(
         `${safeTitle}.txt`,
         "text/plain;charset=utf-8",
-        editorText,
+        editor.getText({ blockSeparator: "\n" }),
       );
     } else if (format === "pdf") {
       await printDocument(safeTitle);
@@ -4165,6 +4188,7 @@ export function DocumentStudio({
               chromeDraft.slot === "header" ? "Page header" : "Page footer"
             }
             detail="Shown on every page of the page canvas and in a printed copy."
+            lines
             value={chromeDraft.text}
             placeholder={
               chromeDraft.slot === "header"

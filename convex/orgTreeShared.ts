@@ -1367,7 +1367,7 @@ export async function renameNode(
       // A personal placement is its owner's name. Only the artifact owner
       // controls the shared artifact title; a reader may rename their node.
       if (artifact?.ownerAccountId === node.accountId) {
-        // A native file's listing name is its own thing; see listingNameForNativeWork.
+        // A native file's listing name is its own thing; see listingNameOf.
         const from = artifact.renamedFromTitle ?? artifact.title;
         await ctx.db.patch(artifactId, {
           title: name,

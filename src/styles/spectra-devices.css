@@ -690,6 +690,12 @@ a.device-browser-name:hover {
   align-items: center;
   gap: 2px;
 }
+/* The folders right here, before every other place. */
+.place-in-beside:not(:empty) {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
 
 .place-in-choice {
   display: flex;

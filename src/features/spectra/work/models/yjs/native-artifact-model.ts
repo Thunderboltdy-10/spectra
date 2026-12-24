@@ -14,6 +14,8 @@ import {
 import { documentContentToProseMirrorJson } from "../../../lenses/document-projection";
 import { workYjsAdapter } from "./registry";
 import { codeStructureKey, codeYjsAdapter } from "./code-adapter";
+import { DOCUMENT_YJS_FRAGMENT } from "./document-adapter";
+import { takeBlockIds } from "./document-fragment-sync";
 import { plainToY, shareUnchanged, workMeta, workRoot, yToPlain } from "./shared";
 import { workYjsOrigins } from "./origins";
 import type { WorkActorIdentity, WorkYjsAdapter } from "./contracts";
@@ -625,6 +627,22 @@ function projectedThroughAdapter(adapter: WorkYjsAdapter, content: unknown) {
   } finally {
     scratch.destroy();
   }
+}
+
+/**
+ * A live document takes the projection of the Word file written from it, in
+ * place: every paragraph keeps its words and the cursors in it, and gains what
+ * ties it to the file.
+ */
+export function takeWordProjection(document: Y.Doc, content: unknown, actor: WorkActorIdentity) {
+  const current = readNativeArtifactYjsDocument(document, "document");
+  if (!current) throw new Error("NATIVE_WORK_METADATA_INVALID");
+  const plan = planNativeArtifactYjsMutation(document, "document", { ...current, content }, actor);
+  document.transact(() => {
+    takeBlockIds(document.getXmlFragment(DOCUMENT_YJS_FRAGMENT), documentContentToProseMirrorJson(content));
+    plan.apply();
+  }, workYjsOrigins(actor).migration);
+  return plan.regions;
 }
 
 export function planNativeArtifactYjsMutation(

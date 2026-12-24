@@ -7,6 +7,7 @@ import {
   presentSync,
   replicaDisclosure,
   selectSyncTruth,
+  type PresentSyncInput,
 } from "../bridge/status";
 import { humanizePublicFailure } from "../bridge/humanize";
 
@@ -130,8 +131,8 @@ describe("sync presentation (P1.I3)", () => {
     expect(presentation.detail).not.toMatch(/folder-paused|retry/i);
   });
 
-  it("says queued and where the file lives when Bridge is down during a native write", () => {
-    const presentation = presentSync({
+  it("is saved when only the file waits for its computer, and never offline", () => {
+    const away = {
       replicas: [
         { kind: "local", state: "pending" },
         { kind: "cloud", state: "current", lastVerifiedAt: 1 },
@@ -141,11 +142,11 @@ describe("sync presentation (P1.I3)", () => {
       nativeActivity: true,
       nativeBridgeAvailable: false,
       online: true,
-    });
-    expect(presentation.label).toBe("Queued");
-    expect(presentation.detail).toContain("on your computer");
-    expect(presentation.detail).toContain("Changes sync once it is");
-    expect(presentation.ready).toBe(false);
+    } satisfies PresentSyncInput;
+    expect(presentSync(away)).toMatchObject({ key: "file-away", state: "saved", label: "Saved", ready: true });
+    expect(presentSync(away).detail).toContain("catches up when Spectra for desktop is open on its computer");
+    // What was typed a moment ago is still on its way into Spectra.
+    expect(presentSync({ ...away, dirty: true })).toMatchObject({ key: "saving", state: "saving" });
   });
 
   it("does not call a This-PC file Unavailable when the local copy is current", () => {

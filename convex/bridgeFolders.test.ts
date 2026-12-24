@@ -259,3 +259,57 @@ describe("a folder changed in the Library", () => {
     expect(await t.run((ctx) => ctx.db.query("bridgeFolderOps").collect())).toEqual([]);
   });
 });
+
+describe("a work made in or moved into a synced folder", () => {
+  const make = (asUser: Awaited<ReturnType<typeof seed>>["asUser"], title: string, parentNodeId?: Id<"orgNodes">, blueprintKey: "document" | "quiz" = "document") =>
+    asUser.mutation(api.spectraArtifacts.create, { blueprintKey, title, source: "manual", ...(parentNodeId ? { parentNodeId } : {}) });
+
+  it("gets its file on the computer, in the folder it sits in, until the file is on its way", async () => {
+    const t = setupTest();
+    const { asUser, rootId, deviceId, mountId, accountId } = await seed(t, null);
+    const { nodeId: labs } = await asUser.mutation(api.orgTree.createFolder, { name: "Labs", parentId: rootId });
+    // Named otherwise in Spectra: the file still goes to the folder it stands for.
+    await t.run((ctx) => ctx.db.patch(labs as Id<"orgNodes">, { name: "Lab work" }));
+    const made = await make(asUser, "Titration", labs as Id<"orgNodes">);
+    const loose = await make(asUser, "Field notes");
+    const waiting = () => asUser.query(api.bridgeSync.waitingForDisk, { deviceId: String(deviceId) });
+    expect(await waiting()).toMatchObject([{ artifactId: made.artifactId, mountId, folderPath: ["Labs"] }]);
+
+    const node = await t.run(async (ctx) => (await ctx.db.query("orgNodes").collect()).find((row) => row.sourceId === String(loose.artifactId))!);
+    await asUser.mutation(api.orgTree.move, { nodeIds: [node._id], parentId: rootId });
+    expect((await waiting()).map((work) => work.artifactId)).toContain(loose.artifactId);
+    // Moved out again before it was written: it stays only in Spectra.
+    await asUser.mutation(api.orgTree.move, { nodeIds: [node._id], parentId: null });
+    expect((await waiting()).map((work) => work.artifactId)).toEqual([made.artifactId]);
+
+    const payloadRef = await t.run(async (ctx) => ctx.db.insert("payloadObjects", {
+      accountId, storageId: await ctx.storage.store(new Blob(["Titration"])), hash: "c".repeat(64), bytes: 9, mediaType: "application/octet-stream", refCount: 1, state: "active", createdAt: Date.now(), verifiedAt: Date.now(),
+    }));
+    await asUser.mutation(api.replicas.createLocalReplica, {
+      workId: made.artifactId as Id<"spectraArtifacts">, mountId, relativePath: "Labs/Titration.docx", payloadRef: String(payloadRef), contentHash: "c".repeat(64), nativeFormat: "docx", fidelityMap: {},
+    });
+    expect(await waiting()).toEqual([]);
+    // Another work of the same name there gets a file of its own.
+    expect(await asUser.mutation(api.replicas.createLocalReplica, {
+      workId: loose.artifactId as Id<"spectraArtifacts">, mountId, relativePath: "Labs/Titration.docx", payloadRef: String(payloadRef), contentHash: "c".repeat(64), nativeFormat: "docx", fidelityMap: {},
+    })).toMatchObject({ state: "pending", relativePath: "Labs/Titration (2).docx" });
+    // The computer takes it, and it is still wanted when it asks again just before writing.
+    const { request: claimed } = await t.mutation(api.bridgeSync.claimWrite, { credential });
+    expect(claimed).toMatchObject({ relativePath: "Labs/Titration.docx" });
+    expect(await t.mutation(api.bridgeSync.refreshWriteClaim, {
+      credential, requestId: claimed!.requestId, claimGeneration: claimed!.claimGeneration, claimToken: claimed!.claimToken,
+    })).toEqual({ valid: true });
+    expect(await t.run(async (ctx) => (await ctx.db.query("orgNodes").collect()).filter((row) => row.toDiskAt !== undefined))).toEqual([]);
+  });
+
+  it("stays in Spectra when it has no file other apps open, or moves stay in Spectra", async () => {
+    const t = setupTest();
+    const { asUser, rootId, deviceId, mountId, accountId } = await seed(t, null);
+    await make(asUser, "Unit 9", rootId, "quiz");
+    await t.run((ctx) => ctx.db.insert("syncPolicies", {
+      accountId, scopeKind: "mount", scopeId: String(mountId), ...policyForChoice("sync-folder"), structure: "independent", createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    await make(asUser, "Essay", rootId);
+    expect(await asUser.query(api.bridgeSync.waitingForDisk, { deviceId: String(deviceId) })).toEqual([]);
+  });
+});

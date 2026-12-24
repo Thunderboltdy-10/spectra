@@ -69,6 +69,21 @@ async function seed(t: ReturnType<typeof setupTest>, files: number, syncDeletes 
 afterEach(() => vi.useRealTimers());
 
 describe("a delete on the computer", () => {
+  it("counts the moment it happens too, not only in the next full look at the folder", async () => {
+    const t = setupTest();
+    const world = await seed(t, 30);
+    const seen = (n: number) => t.mutation(api.bridgeSync.reportChanges, {
+      credential, mountId: world.mountId,
+      changes: [{ journalId: `op_${n.toString(16).padStart(32, "0")}`, resourceId: key(n), op: "unavailable", relativePath: `File ${n}.docx` }],
+    });
+    await seen(1);
+    await seen(1);
+    expect((await world.rows()).map((row) => [row.workId, row.state])).toEqual([[world.works[0], "pending"]]);
+    await world.settle();
+    expect(await world.live(world.works[0]!)).toBe(false);
+    expect(await world.live(world.works[1]!)).toBe(true);
+  });
+
   it("goes to Spectra's Trash with a notice, and Restore brings it back on both sides", async () => {
     const t = setupTest();
     const world = await seed(t, 30);

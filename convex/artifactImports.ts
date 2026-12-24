@@ -27,6 +27,9 @@ const SUPPORTED_IMPORT_MIME_TYPES = new Set([
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   "application/pdf",
   "text/plain",
+  "text/csv",
+  "text/tab-separated-values",
+  "text/markdown",
 ]);
 
 function cleanMimeType(value: string) {

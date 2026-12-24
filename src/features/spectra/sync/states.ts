@@ -72,6 +72,7 @@ export function cueFromPresentation(presentation: SyncPresentation): SyncCue {
       return { state: presentation.action?.kind === "sign-in" ? "no-access" : "waiting", why };
     case "offline":
     case "unavailable":
+    case "file-away":
       return { state: "waiting", why };
     case "saving":
     case "syncing":

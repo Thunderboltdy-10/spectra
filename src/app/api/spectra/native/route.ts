@@ -8,17 +8,19 @@ import { fetchVerifiedNativePayload, uploadNativePayload, ensureImportedNativePa
 import { createSpectraPackage, SPECTRA_PACKAGE_TYPES } from "@/features/spectra/lenses/spectra-package";
 import { resolveRequestedMount } from "@/features/spectra/bridge/mount-selection";
 import { checkpointArtifactDurableContent } from "@/lib/convex-server";
+import { liveRoomOf, tieLiveDocumentToWord } from "@/lib/word-original-server";
 import { exportDocxCopy, type DocxPageSetup } from "@/features/spectra/lenses/docx-adapter";
 import { docxLens } from "@/features/spectra/lenses/docx-lens";
 import { bindDocxProjectionSource, compactDocxProjectionForStorage, documentContentToProseMirrorJson } from "@/features/spectra/lenses/document-projection";
 import { docxStyleCatalogueSchema } from "@/features/spectra/lenses/projection-contracts";
 import { resolveArtifactAssetBytes } from "@/features/spectra/lenses/asset-resolver-server";
 import { storedFidelityMap } from "../../../../../shared/fidelity-map-storage";
-import { NATIVE_MEDIA_TYPES } from "../../../../../shared/native-formats";
+import { isSyncableNativeFormat, NATIVE_MEDIA_TYPES } from "../../../../../shared/native-formats";
+import { fileStemOf } from "../../../../../shared/native-filename";
 
 export const runtime = "nodejs";
 
-type ArtifactTruth = { _id: Id<"spectraArtifacts">; blueprintKey: string; title: string; content?: unknown };
+type ArtifactTruth = { _id: Id<"spectraArtifacts">; blueprintKey: string; title: string; nativeFormat?: string; content?: unknown };
 type ActiveMount = {
   _id: Id<"bridgeMounts">;
   deviceId: Id<"bridgeDevices">;
@@ -40,7 +42,7 @@ const mediaTypes: Record<string, string> = { ...NATIVE_MEDIA_TYPES };
 
 function artifactId(value: string) { return value as Id<"spectraArtifacts">; }
 function safeBaseName(value: string) {
-  return value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").replace(/[. ]+$/g, "").trim() || "Spectra artifact";
+  return fileStemOf(value) || "Spectra artifact";
 }
 
 async function verifiedPayload(workId: Id<"spectraArtifacts">) {
@@ -53,14 +55,8 @@ async function verifiedPayload(workId: Id<"spectraArtifacts">) {
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
-/**
- * A document made in Spectra gets a Word file: its export becomes the retained
- * original, and the document takes that file's projection as its own, so from
- * here on it is Word-backed like any document opened from Word.
- */
-async function adoptSpectraDocument(workId: Id<"spectraArtifacts">) {
-  // The latest words from the live log, not the last checkpoint.
-  await checkpointArtifactDurableContent(String(workId));
+/** The document as a Word file, with its page, styles and pictures. */
+async function writeWordFile(workId: Id<"spectraArtifacts">) {
   const artifact = await convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>("spectraArtifacts:get", { artifactId: workId });
   const content = record(artifact.content);
   const styles = docxStyleCatalogueSchema.safeParse(content.styles);
@@ -78,22 +74,43 @@ async function adoptSpectraDocument(workId: Id<"spectraArtifacts">) {
     ...(styles.success ? { styles: styles.data } : {}),
     resolveAsset: async ({ assetId }) => (assetId ? (await resolveArtifactAssetBytes(assetId as Id<"artifactAssets">)).bytes : undefined),
   });
-  const payload = copy.bytes;
-  const hash = await sha256Payload(payload);
-  const uploaded = await uploadNativePayload(workId, payload, hash, "docx");
-  await convexMutation("replicas:attachPortablePayload", { workId, payloadRef: uploaded.payloadRef, contentHash: hash, nativeFormat: "docx" });
-  const opened = await docxLens.open(payload, "strict-native");
-  const projection = bindDocxProjectionSource(opened.projection, String(workId), hash);
-  await convexMutation("replicas:activateLens", {
-    workId,
-    payloadHash: hash,
-    content: compactDocxProjectionForStorage(projection),
-    fidelityMap: storedFidelityMap(opened.fidelityMap),
-    semanticDigest: projection.nativeBinding.semanticDigest,
-    nativeFormat: "docx",
-    adoptsSpectraDocument: true,
-  });
-  return { truth: { url: null, bytes: payload.byteLength, hash, mediaType: mediaTypes.docx!, payloadRef: uploaded.payloadRef, nativeFormat: "docx" }, payload };
+  return copy.bytes;
+}
+
+/**
+ * A document made in Spectra gets a Word file: its export becomes the retained
+ * original, and the document takes that file's projection as its own, so from
+ * here on it is Word-backed like any document opened from Word.
+ */
+async function adoptSpectraDocument(workId: Id<"spectraArtifacts">) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    // Read before the words, so any written after it are noticed below.
+    const room = await liveRoomOf(workId);
+    // The latest words from the live log, not the last checkpoint.
+    await checkpointArtifactDurableContent(String(workId));
+    const payload = await writeWordFile(workId);
+    const hash = await sha256Payload(payload);
+    const uploaded = await uploadNativePayload(workId, payload, hash, "docx");
+    const opened = await docxLens.open(payload, "strict-native");
+    const projection = bindDocxProjectionSource(opened.projection, String(workId), hash);
+    const content = compactDocxProjectionForStorage(projection);
+    const tied = room ? await tieLiveDocumentToWord(room, content, hash) : undefined;
+    // More was written meanwhile: the file is written again with it.
+    if (tied?.state === "moved") continue;
+    await convexMutation("replicas:attachPortablePayload", { workId, payloadRef: uploaded.payloadRef, contentHash: hash, nativeFormat: "docx" });
+    await convexMutation("replicas:activateLens", {
+      workId,
+      payloadHash: hash,
+      content: tied?.state === "tied" ? tied.content : content,
+      fidelityMap: storedFidelityMap(opened.fidelityMap),
+      semanticDigest: projection.nativeBinding.semanticDigest,
+      nativeFormat: "docx",
+      adoptsSpectraDocument: true,
+      ...(tied?.state === "tied" ? { liveAlready: true } : {}),
+    });
+    return { truth: { url: null, bytes: payload.byteLength, hash, mediaType: mediaTypes.docx!, payloadRef: uploaded.payloadRef, nativeFormat: "docx" }, payload };
+  }
+  throw new Error("NATIVE_DOCUMENT_BUSY: This document is still being written. Try again in a moment.");
 }
 
 async function ensurePortablePayload(
@@ -102,10 +119,11 @@ async function ensurePortablePayload(
 ) {
   await ensureImportedNativePayload(workId);
   const existing = await verifiedPayload(workId);
-  if (existing) return existing;
   const artifact = await (artifactPromise ?? convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>("spectraArtifacts:get", { artifactId: workId }));
+  // A Word file the document never took as its own (that step failed) is not kept up to date, so it is written again.
+  if (existing && !(artifact.blueprintKey === "document" && existing.truth.nativeFormat === "docx" && !isSyncableNativeFormat(artifact.nativeFormat))) return existing;
   // Only a document made in Spectra: one opened from Word keeps waiting for its own file.
-  if (artifact.blueprintKey === "document" && !record(record(artifact.content).nativeBinding).format) return adoptSpectraDocument(workId);
+  if (artifact.blueprintKey === "document" && (existing || !record(record(artifact.content).nativeBinding).format)) return adoptSpectraDocument(workId);
   if (!SPECTRA_PACKAGE_TYPES.includes(artifact.blueprintKey as (typeof SPECTRA_PACKAGE_TYPES)[number])) throw new Error("NATIVE_PAYLOAD_UNAVAILABLE");
   const payload = createSpectraPackage({ artifactType: artifact.blueprintKey as (typeof SPECTRA_PACKAGE_TYPES)[number], schemaVersion: 1, createdByVersion: "spectra-n5", content: artifact.content ?? {} });
   const hash = await sha256Payload(payload);
@@ -185,7 +203,7 @@ async function handlePost(request: Request) {
       { workId: Id<"spectraArtifacts">; mountId: Id<"bridgeMounts">; relativePath: string; payloadRef: string; contentHash: string; nativeFormat: string; fidelityMap: unknown },
       { state: "pending" | "existing"; replicaId: string; requestId: string | null }
     >("replicas:createLocalReplica", { workId, mountId: mount._id, relativePath, payloadRef: retained.truth.payloadRef, contentHash: retained.truth.hash, nativeFormat: extension, fidelityMap: {} });
-    return NextResponse.json({ ...result, relativePath });
+    return NextResponse.json({ relativePath, ...result });
   } catch (error) {
     return NextResponse.json({ error: "NATIVE_MATERIALIZATION_FAILED", message: error instanceof Error ? error.message : "The file could not be saved to the selected Bridge folder." }, { status: 400 });
   }

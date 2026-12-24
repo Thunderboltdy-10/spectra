@@ -223,6 +223,15 @@ async function policyAt(ctx: MutationCtx, accountId: Id<"accounts">, kind: Scope
     .unique();
 }
 
+/** The same thing under a new id (a folder on a computer set up again) keeps the rule it had. */
+export async function copyOverride(ctx: MutationCtx, accountId: Id<"accounts">, kind: ScopeKind, from: string, to: string) {
+  const own = await policyAt(ctx, accountId, kind, from);
+  if (!own || (await policyAt(ctx, accountId, kind, to))) return;
+  const { _id: _id, _creationTime: _creationTime, ...values } = own;
+  const now = Date.now();
+  await ctx.db.insert("syncPolicies", { ...values, scopeId: to, createdAt: now, updatedAt: now });
+}
+
 /** Set a scope's own policy, recording the change once per idempotency key. */
 export async function writeOverride(
   ctx: MutationCtx,

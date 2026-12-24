@@ -21,9 +21,20 @@ export type UnwrittenRegion = { regionId: string; text: string; reason: string }
 const ATTEMPTS = 24;
 const PROBED_REGIONS = 48;
 
+/** The header and footer are set aside like a block when Word has one laid out in a way the new words don't fit. */
+const CHROME = { "page:header": "header", "page:footer": "footer" } as const;
+const chromeIds = Object.keys(CHROME) as Array<keyof typeof CHROME>;
+const chromeText = (projection: DocxProjection, id: keyof typeof CHROME) => projection.pageSetup?.[CHROME[id]] ?? "";
+
+/** `projection` with the header and footer that `ids` name as `source` has them. */
+function chromeFrom(source: DocxProjection, projection: DocxProjection, ids: ReadonlySet<string>): DocxProjection["pageSetup"] {
+  if (!projection.pageSetup) return projection.pageSetup;
+  return { ...projection.pageSetup, ...Object.fromEntries(chromeIds.filter((id) => ids.has(id)).map((id) => [CHROME[id], chromeText(source, id)])) };
+}
+
 function changedBlocks(base: DocxProjection, requested: DocxProjection) {
   const before = new Map(base.blocks.map((block) => [block.id, block]));
-  const changed: string[] = [];
+  const changed: string[] = requested.pageSetup ? chromeIds.filter((id) => chromeText(base, id) !== chromeText(requested, id)) : [];
   for (const block of requested.blocks) {
     const old = before.get(block.id);
     before.delete(block.id);
@@ -55,7 +66,7 @@ function settingAside(base: DocxProjection, requested: DocxProjection, aside: Re
     placeAfterNeighbour(blocks, base.blocks, index);
     kept.add(block.id);
   });
-  return { ...requested, blocks };
+  return { ...requested, blocks, ...(requested.pageSetup ? { pageSetup: chromeFrom(base, requested, aside) } : {}) };
 }
 
 /** What Word now holds, with the parts it couldn't take put back as asked for. */
@@ -71,7 +82,7 @@ export function withUnwritten(written: DocxProjection, requested: DocxProjection
     placeAfterNeighbour(blocks, requested.blocks, index);
     present.add(block.id);
   });
-  return { ...written, blocks };
+  return { ...written, blocks, ...(written.pageSetup ? { pageSetup: chromeFrom(requested, written, aside) } : {}) };
 }
 
 /**
@@ -117,7 +128,8 @@ export async function writeDocx(input: {
     const target = settingAside(base, requested, left);
     try {
       const written = await attempt(target, aside.size ? operationsFor(target) : input.operations, left);
-      const texts = new Map([...base.blocks, ...requested.blocks].map((block) => [block.id, block.text]));
+      const texts = new Map<string, string>([...base.blocks, ...requested.blocks].map((block) => [block.id, block.text]));
+      for (const id of chromeIds) texts.set(id, chromeText(requested, id));
       return { ...written, unwritten: [...aside].map(([regionId, reason]): UnwrittenRegion =>
         ({ regionId, reason, text: (texts.get(regionId) ?? "").replace(/\s+/g, " ").trim().slice(0, 80) })) };
     } catch (error) {

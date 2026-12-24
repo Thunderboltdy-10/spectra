@@ -285,6 +285,7 @@ export function humanizePublicFailure(
   const app = application.trim() || "Office";
   // A failure the server hid from us has no words worth showing.
   if (REDACTED.test(raw)) return INTERNAL_FAILURE;
+  if (/\btimed out\b/i.test(raw)) return "Spectra took too long to answer. Try again in a moment.";
   for (const entry of CODE_MESSAGES) {
     if (entry.test.test(raw)) return entry.message(app);
   }

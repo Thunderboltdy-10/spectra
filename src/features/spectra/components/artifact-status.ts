@@ -60,6 +60,8 @@ export type ArtifactStatusInput = {
   syncTarget?: string;
   /** The last write to the file (or read of it) did not work. */
   fileProblem?: { message: string; retrying: boolean };
+  /** The computer that has the file can't be reached from here: its name, and whether it misses the latest changes. */
+  fileAway?: { computer?: string; behind: boolean };
   /** Changes the file can't hold, kept in Spectra. */
   unwritten?: number;
   /** Spectra is writing to the desktop file right now. */
@@ -68,7 +70,7 @@ export type ArtifactStatusInput = {
   incoming?: "file" | "spectra";
   /** Spectra and the desktop file both changed (the native conflict). */
   nativeConflict?: boolean;
-  /** Clashing paragraphs shown in place in the document, when every clash is. */
+  /** Clashing paragraphs still to choose, when every one is shown in place in the document. */
   conflictParagraphs?: number;
   /** A draft kept on this device overlaps a newer change and waits for review. */
   draftReview?: boolean;
@@ -161,7 +163,6 @@ function stateOf(input: ArtifactStatusInput): ArtifactStatusState {
     if (replicas.some(replicaHasNativeLock)) return "waitingOffice";
     if (retrying(replicas)) return "problem";
     if (presentation.key === "access") return "saving";
-    if (presentation.label === "Queued" || presentation.label === "Not running") return "offline";
     if (presentation.key === "syncing" || input.nativeActivity) return "syncing";
     return "saving";
   }
@@ -173,6 +174,8 @@ function stateOf(input: ArtifactStatusInput): ArtifactStatusState {
 
 /** The file on this computer is older than what Spectra holds. */
 function fileIsBehind(input: ArtifactStatusInput) {
+  // Its computer is off: the file catches up by itself, and nothing done here would bring it forward.
+  if (input.fileAway) return false;
   const locals = input.replicas.filter((replica) => replica.kind === "local" && replica.state !== "unavailable");
   const local = locals.find((replica) => replica.here) ?? locals[0];
   return Boolean(input.officeApplication && local?.state === "behind");
@@ -193,11 +196,11 @@ function fileHome(input: ArtifactStatusInput) {
   return locals.some((replica) => replica.here) ? "this computer" : "your computer";
 }
 
-/** "Syncing to Word", "Syncing from Spectra": which way, and with what. */
+/** "Syncing to Word", "Syncing from Word": which way, when a file is what syncs. */
 function syncingWords(input: ArtifactStatusInput) {
-  if (input.incoming && !input.nativeActivity)
-    return `Syncing from ${(input.incoming === "file" ? fileHome(input) : undefined) ?? "Spectra"}`;
-  return `Syncing to ${fileHome(input) ?? "Spectra"}`;
+  const home = fileHome(input);
+  if (input.incoming && !input.nativeActivity) return input.incoming === "file" && home ? `Syncing from ${home}` : "Catching up";
+  return home ? `Syncing to ${home}` : "Saving";
 }
 
 function wordsOf(state: ArtifactStatusState, input: ArtifactStatusInput) {
@@ -206,7 +209,7 @@ function wordsOf(state: ArtifactStatusState, input: ArtifactStatusInput) {
     case "saved":
       return undefined;
     case "saving":
-      return input.presentation.key === "access" ? input.presentation.label : syncingWords(input);
+      return input.presentation.key === "access" ? input.presentation.label : "Saving";
     case "syncing":
       // The file's name is the title beside it; the sentence names it.
       return syncingWords(input);
@@ -239,7 +242,7 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
   // computers (OneDrive), the other one's copy may be older or elsewhere.
   const present = input.replicas.filter((replica) => replica.kind === "local" && replica.state !== "unavailable");
   const local = present.find((replica) => replica.here) ?? present[0];
-  const onThisComputer = Boolean(local?.here) || !present.some((replica) => replica.here !== undefined);
+  const onThisComputer = Boolean(local?.here) || (!input.fileAway && !present.some((replica) => replica.here !== undefined));
   const fileName = fileNameOf(local?.relativePath);
   const trail = folderTrailOf(input.folderLabel, local?.relativePath);
   const verified = input.replicas
@@ -249,12 +252,14 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
   const times = input.savedAt === undefined ? verified : [...verified, input.savedAt];
   const savedAt = times.length ? Math.max(...times) : undefined;
   const ago = savedAt === undefined ? undefined : savedAgo(savedAt, input.now);
-  const computer = onThisComputer ? "this computer" : "your other computer";
+  const computer = onThisComputer ? "this computer" : (input.fileAway?.computer ?? (input.fileAway ? "your computer" : "your other computer"));
   const where = local ? (trail ? `on ${computer} in ${trail}` : `on ${computer}`) : undefined;
 
   const sentence = (() => {
     if (state === "saved") {
       const saved = ago ? `Saved ${ago}` : "Saved";
+      if (local && input.fileAway && (input.fileAway.behind || local.state !== "current"))
+        return `${saved} in Spectra. ${fileName ?? "The file"} on ${computer} catches up when Spectra for desktop is open there.`;
       return where && local?.state === "current" ? `${saved}, and ${where}.` : `${saved}.`;
     }
     if (state === "fileBehind") {
@@ -293,7 +298,7 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
   if (ago) facts.push({ label: "Last saved", value: ago });
   if (fileName) facts.push({ label: "Desktop file", value: fileName });
   if (where) {
-    const place = onThisComputer ? "This computer" : "Your other computer";
+    const place = `${computer.charAt(0).toUpperCase()}${computer.slice(1)}`;
     facts.push({ label: "Where", value: trail ? `${place} · ${trail}` : place });
   }
   if (input.unwritten)
@@ -305,12 +310,13 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
     if (can[kind] && !actions.some((action) => action.kind === kind)) actions.push({ kind, label });
   };
   if (state === "versions") {
-    if (input.nativeConflict) {
-      offer("keep-spectra", "Keep this version");
-      offer("keep-office", `Keep the ${app} version`);
-    }
+    // Looking comes first: nothing is lost by it. One version for everything is the shortcut under it.
     if (input.draftReview) offer("review-draft", "Review the draft");
-    else offer("compare", "Compare");
+    else offer("compare", input.conflictParagraphs ? (input.conflictParagraphs === 1 ? "Show it" : "Show the next one") : "Compare");
+    if (input.nativeConflict) {
+      offer("keep-spectra", "Use Spectra's version");
+      offer("keep-office", `Use ${app}'s version`);
+    }
   }
   if (state === "fileBehind") offer("retry", `Update the ${app} file`);
   else if (state === "problem" && input.fileProblem) offer("retry", "Try again");
@@ -326,8 +332,8 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
   return {
     state,
     glyph: GLYPH[state],
-    // Being dealt with is not yet a failure.
-    hue: state === "problem" && (input.fileProblem?.retrying || retrying(input.replicas)) ? "var(--warning)" : HUE[state],
+    // The work is safe in Spectra when only its file is behind, so that is never the red of a failure.
+    hue: state === "problem" && (input.fileProblem && input.presentation.key !== "error" || retrying(input.replicas)) ? "var(--warning)" : HUE[state],
     words: wordsOf(state, input),
     running: state === "saving" || state === "syncing" || (state === "problem" && (retrying(input.replicas) || Boolean(input.fileProblem?.retrying))),
     sentence,

@@ -51,6 +51,42 @@ export function classifyLibraryImport(file: { name: string; type: string }): {
   return { kind: "resource", nativeFormat };
 }
 
+const MEDIA_TYPES: Record<string, string> = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  md: "text/markdown",
+  markdown: "text/markdown",
+};
+
+/**
+ * What the original is kept as, from its name. Browsers can't be asked: with
+ * Excel installed a CSV says it is an Excel file, and Markdown often says nothing.
+ */
+export function importMediaType(file: { name: string }): string {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return MEDIA_TYPES[extension] ?? "text/plain";
+}
+
+/** Files brought in at once: enough to be quick, few enough that a slow connection keeps up. */
+const IMPORTS_AT_ONCE = 3;
+
+/** Runs `bring` for each, a few at a time; the answers come back in the order given. */
+export async function bringEach<T, R>(items: readonly T[], bring: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await bring(items[index]!, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(IMPORTS_AT_ONCE, items.length) }, lane));
+  return results;
+}
+
 /** OOXML natives that Import routes through the Spectra office lens. */
 const OFFICE_NATIVE_EXTENSIONS = new Set(["docx", "xlsx", "pptx"]);
 

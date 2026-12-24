@@ -8,7 +8,11 @@ import { moveWorkToCloud } from "./device-works";
 /** A work still being written (by a person or the AI) waits this long after its last change. */
 const QUIET_MS = 60_000;
 
+/** How often a refused file is asked for again in one visit: the reason (still being written, a moment offline) is usually gone by then. */
+const RETRIES = 3;
+
 const asked = new Set<string>();
+const refused = new Map<string, number>();
 
 /*
  * With new files syncing both ways, a work made in Spectra inside a synced
@@ -40,13 +44,21 @@ export function NewWorksToDisk({ deviceId }: { deviceId: string }) {
         continue;
       }
       asked.add(key);
-      const write = () =>
-        fetch("/api/spectra/native", {
+      const write = async () => {
+        const answer = await fetch("/api/spectra/native", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ artifactId: work.artifactId, deviceId, mountId: work.mountId, folderPath: work.folderPath }),
         });
-      // Asked once per visit either way: a move that can't happen now waits for the next one.
+        const tries = (refused.get(key) ?? 0) + 1;
+        if (answer.ok || tries >= RETRIES) return;
+        refused.set(key, tries);
+        window.setTimeout(() => {
+          asked.delete(key);
+          setTick((value) => value + 1);
+        }, QUIET_MS);
+      };
+      // A move online that can't happen now waits for the next visit.
       void (work.kept ? moveWorkToCloud(work.artifactId).then(write) : write()).catch(() => undefined);
     }
     if (soonest === Infinity) return;

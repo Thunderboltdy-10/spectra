@@ -173,23 +173,23 @@ export function ConflictStage({
         {fills ? <IconButton icon={<ArrowLeft className="size-4" />} label="Back to the document" onClick={onClose} size="compact" /> : null}
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-caption font-semibold text-[var(--text-primary)]">
-            {count === 1 ? `${application} and Spectra both changed this part` : `${application} and Spectra both changed ${count} parts`}
+            {count === 1 ? `Changed here and in ${application}` : `${count} parts changed here and in ${application}`}
           </h2>
           <p className="truncate text-micro text-[var(--text-tertiary)]">
             {onChoose && count > 1
-              ? `Choose a version for each part, or one for all of them. ${done} of ${count} chosen.`
-              : "Choose which version to keep."}
+              ? `Nothing was overwritten. ${done} of ${count} chosen.`
+              : "Nothing was overwritten. Choose which to keep."}
           </p>
         </div>
-        {onUseAll ? (
+        {onUseAll && (count > 1 || !onChoose) ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => onUseAll("word")}>
               {busy === "word" ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              {count > 1 ? `Use ${application}'s for all` : `Use ${application}'s`}
+              {count > 1 ? `All ${application}'s` : `Use ${application}'s`}
             </Button>
             <Button variant="primary" size="sm" disabled={busy !== null} onClick={() => onUseAll("spectra")}>
               {busy === "spectra" ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              {count > 1 ? "Use Spectra's for all" : "Use Spectra's"}
+              {count > 1 ? "All Spectra's" : "Use Spectra's"}
             </Button>
           </div>
         ) : null}

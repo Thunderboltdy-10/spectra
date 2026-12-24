@@ -7,6 +7,7 @@ import { makeFunctionReference } from "convex/server";
 import { artifactScopeDigest, artifactWriteReceipt } from "./spectraArtifactWriteScope";
 import { canonicalArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
 import { internalMutation, mutation } from "./orgNodeMutation";
+import { markForDisk } from "./bridgeFolders";
 import { v, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -2358,6 +2359,8 @@ export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof c
       mayShare: true,
     });
     const nodeId = placementNode._id;
+    // Made inside a folder synced with a computer: it gets its file there too.
+    if (placementNode.parentId && !keptOnDevice) await markForDisk(ctx, actor.accountId, placementNode.parentId, [placementNode]);
     if (args.workspaceId) {
       await ctx.db.patch(args.workspaceId, {
         updatedAt: now,

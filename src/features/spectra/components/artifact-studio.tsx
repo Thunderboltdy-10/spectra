@@ -112,6 +112,8 @@ import { useEditorFieldMoments } from "./editor-field-moments";
 import { beginCreation, useLifeLanding, useLifeReturn } from "../life/use-life";
 import { artifactStatusOf, type ArtifactStatusActionKind } from "./artifact-status";
 import { humanizeNativeError, humanizePublicFailure } from "../bridge/humanize";
+import { openTitleOf } from "../../../../shared/native-filename";
+import { useFileTitle } from "./use-file-title";
 import { useBridgeHealth } from "../bridge/use-bridge";
 import { useSettledTransportState } from "../collaboration/use-settled-transport-state";
 import { documentContentFromJson } from "./document-content";
@@ -1569,7 +1571,9 @@ export function documentJsonFromContent(
       (block) =>
         typeof block.id === "string" &&
         block.id &&
-        !existingIds.has(block.id),
+        !existingIds.has(block.id) &&
+        // The later items of a list live inside it; the list itself is the one to look for.
+        !existingIds.has(String(record(block.attrs).listItemOf)),
     );
     if (!missingNativeBlocks) {
     const protectedIds = new Set(
@@ -2951,6 +2955,7 @@ function ArtifactStudioEditor({
     nativeConflict?.regionIds.length &&
       nativeConflict.regionIds.every((regionId) => inPlaceConflicts.some((conflict) => conflict.regionId === regionId)),
   );
+  const conflictsLeft = inPlaceConflicts.filter((conflict) => !conflict.chosen).length || inPlaceConflicts.length;
   // Outside the page (a part the editor can't place), each clash is still
   // chosen on its own when the server has both versions of every part.
   const conflictsByPart = Boolean(
@@ -5612,11 +5617,12 @@ function ArtifactStudioEditor({
     replicaTruth?.replicas.find(
       (replica) => replica.kind === "local" && replica.deviceId === bridge.status?.deviceId,
     ) ?? replicaTruth?.replicas.find((replica) => replica.kind === "local");
-  const statusFolderLabel = statusLocalReplica?.mountId
-    ? activeBridgeMounts?.find(
-        (mount) => mount._id === statusLocalReplica.mountId,
-      )?.rootLabel
+  const statusMount = statusLocalReplica?.mountId
+    ? activeBridgeMounts?.find((mount) => mount._id === statusLocalReplica.mountId)
     : undefined;
+  const statusFolderLabel = statusMount?.rootLabel;
+  // Not while the first look for the Bridge is still on its way.
+  const statusFileAway = Boolean(statusLocalReplica) && bridge.checked && bridge.reachability !== "connected";
   // The work's file on this computer: a local copy in a folder selected here.
   const statusLocalFile = useMemo(() => {
     for (const replica of replicaTruth?.replicas ?? []) {
@@ -5715,9 +5721,12 @@ function ArtifactStudioEditor({
         fileProblem: nativeWriteError
           ? { message: humanizeNativeError(nativeWriteError, nativeOfficeApplication), retrying: nativeWriteRetrying }
           : undefined,
+        ...(statusFileAway ? {
+          fileAway: { computer: statusMount?.deviceName, behind: (savedHereAt ?? 0) > (statusLocalReplica?.lastVerifiedAt ?? 0) },
+        } : {}),
         unwritten: nativeUnwritten,
         nativeConflict: Boolean(nativeConflict),
-        conflictParagraphs: allConflictsInPlace ? nativeConflict?.regionIds.length : undefined,
+        conflictParagraphs: allConflictsInPlace ? conflictsLeft : undefined,
         draftReview: live.recovery.state === "review_required",
         savedAt: Math.max(artifact.updatedAt, savedHereAt ?? 0),
         now: statusNow || Date.now(),
@@ -5744,6 +5753,7 @@ function ArtifactStudioEditor({
       live.recovery.state,
       nativeConflict,
       allConflictsInPlace,
+      conflictsLeft,
       nativeMaterialization,
       statusIncoming,
       nativeOfficeApplication,
@@ -5755,7 +5765,10 @@ function ArtifactStudioEditor({
       readOnly,
       replicaTruth?.replicas,
       savedHereAt,
+      statusFileAway,
       statusFolderLabel,
+      statusLocalReplica?.lastVerifiedAt,
+      statusMount?.deviceName,
       statusLocalFile,
       statusNow,
     ],
@@ -5803,7 +5816,13 @@ function ArtifactStudioEditor({
       return;
     }
     if (kind === "compare") {
-      if (nativeConflict?.previews?.length) {
+      if (allConflictsInPlace) {
+        const open = inPlaceConflicts.find((conflict) => !conflict.chosen) ?? inPlaceConflicts[0];
+        const slip = Array.from(document.querySelectorAll<HTMLElement>(".spectra-word-conflict"))
+          .find((element) => element.dataset.regionId === open?.regionId);
+        slip?.scrollIntoView({ block: "center", behavior: "smooth" });
+        slip?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+      } else if (nativeConflict?.previews?.length) {
         setConflictStageOpen((open) => !open);
       } else {
         setPaneKind("history");
@@ -5935,13 +5954,18 @@ function ArtifactStudioEditor({
   /* A task heads its own page with its title and what the school asked, so
      the header does not say them twice. */
   const headedByTask = artifact.blueprintKey === "planner_task";
+  const fileTitle = useFileTitle(artifact);
+  const openTitle = openTitleOf(title, artifact.title, artifact.nativeFormat);
   const identityBlock = (
     <div className="spectra-artifact-identity">
       <textarea
         ref={markCutTitle}
-        value={presencePreview?.title ?? title}
+        value={presencePreview?.title ?? (fileTitle.writing ? title : openTitle)}
         readOnly={readOnly}
-        onChange={(event) => changeBase({ title: event.target.value })}
+        onChange={(event) => {
+          fileTitle.write();
+          changeBase({ title: event.target.value });
+        }}
         rows={1}
         onFocus={() => {
           setActiveCommentRegionId("metadata:title");
@@ -5961,7 +5985,10 @@ function ArtifactStudioEditor({
           event.preventDefault();
           event.currentTarget.blur();
         }}
-        onBlur={(event) => void (event.currentTarget.scrollLeft = 0)}
+        onBlur={(event) => {
+          event.currentTarget.scrollLeft = 0;
+          fileTitle.done(event.currentTarget.value);
+        }}
         className="spectra-artifact-title min-h-6 resize-none overflow-hidden bg-transparent font-display font-semibold leading-tight text-[var(--text-primary)] outline-none [field-sizing:content]"
         placeholder="Untitled artifact"
       />
@@ -6304,70 +6331,6 @@ function ArtifactStudioEditor({
           }
         >
           {liveConflict.message}
-        </StudioNote>
-      ) : null}
-      {nativeConflict && allConflictsInPlace ? (
-        <StudioNote
-          artifactId={artifact._id}
-          identity={`in-place:${conflictIdentity}`}
-          tone="warning"
-          quiet
-          actions={
-            <button
-              type="button"
-              onClick={() => {
-                const open = inPlaceConflicts.find((conflict) => !conflict.chosen) ?? inPlaceConflicts[0];
-                if (!open) return;
-                const slip = Array.from(document.querySelectorAll<HTMLElement>(".spectra-word-conflict"))
-                  .find((element) => element.dataset.regionId === open.regionId);
-                slip?.scrollIntoView({ block: "center", behavior: "smooth" });
-                slip?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-              }}
-            >
-              {nativeConflict.regionIds.length === 1 ? "Show it" : "Show the next one"}
-            </button>
-          }
-        >
-          {nativeConflict.regionIds.length === 1
-            ? `${nativeOfficeApplication} and Spectra both changed one paragraph.`
-            : `${nativeOfficeApplication} and Spectra both changed ${nativeConflict.regionIds.length} paragraphs.`}
-          {inPlaceConflicts.length > 1 ? (
-            <ol
-              className="version-pips"
-              aria-label={`${inPlaceConflicts.filter((conflict) => conflict.chosen).length} of ${inPlaceConflicts.length} chosen`}
-            >
-              {inPlaceConflicts.map((conflict) => (
-                <li key={conflict.regionId} data-chosen={conflict.chosen} />
-              ))}
-            </ol>
-          ) : null}
-        </StudioNote>
-      ) : nativeConflict ? (
-        // Rests in the mark beside the title; the comparison opens over the page.
-        <StudioNote
-          artifactId={artifact._id}
-          identity={`conflict:${conflictIdentity}`}
-          role="alert"
-          tone="warning"
-          quiet
-          actions={
-            nativeConflict.previews?.length ? (
-              <button type="button" onClick={() => setConflictStageOpen(true)}>
-                Compare
-              </button>
-            ) : (
-              <>
-                <button type="button" disabled={conflictBusy !== null} onClick={() => keepForAllConflicts("spectra")}>
-                  Keep Spectra&apos;s version
-                </button>
-                <button type="button" disabled={conflictBusy !== null} onClick={() => keepForAllConflicts("word")}>
-                  Keep {nativeOfficeApplication}&apos;s version
-                </button>
-              </>
-            )
-          }
-        >
-          {nativeConflict.message}
         </StudioNote>
       ) : null}
       {isCollaborativeArtifact &&

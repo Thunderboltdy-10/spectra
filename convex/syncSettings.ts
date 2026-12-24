@@ -6,7 +6,7 @@ import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identity
 import { computeEffectivePolicy, writeOverride } from "./syncPolicy";
 import { recordAnswer, recordedAnswer } from "./syncDecisions";
 import { applySettings, settingsFromPolicy, type DeleteAnswer, type SyncSettings } from "../shared/sync-protocol";
-import { BRIDGE_EXCLUSION_CHOICES, skippedKinds, withKindsIn, type SyncPolicyValues } from "../shared/sync-policy";
+import { BRIDGE_EXCLUSION_CHOICES, skippedKinds, withFolderSync, withKindsIn, type SyncPolicyValues } from "../shared/sync-policy";
 
 /*
  * Sync settings (docs/workspace/02-sync.md, "Sync settings"): the same five
@@ -57,10 +57,11 @@ function policyValues(policy: SyncPolicyValues): SyncPolicyValues {
 
 async function computerSettings(ctx: Reader, accountId: Id<"accounts">, mount: Doc<"bridgeMounts">) {
   const scope = String(mount._id);
-  const [policy, onDelete] = await Promise.all([
+  const [stored, onDelete] = await Promise.all([
     computeEffectivePolicy(ctx as QueryCtx, accountId, { mount: scope }),
     recordedAnswer(ctx, accountId, [{ kind: "mount", id: scope }], "delete") as Promise<DeleteAnswer | null>,
   ]);
+  const policy = withFolderSync(stored, mount);
   return { policy, settings: settingsFromPolicy(policy, onDelete), skipped: skippedKinds(policy.excludeGlobs) };
 }
 
@@ -171,7 +172,7 @@ async function writeSetting(
   change: Partial<Omit<SyncSettings, "onDelete">>,
   idempotencyKey: string,
 ) {
-  const policy = await computeEffectivePolicy(ctx, accountId, { mount: String(mount._id) });
+  const policy = withFolderSync(await computeEffectivePolicy(ctx, accountId, { mount: String(mount._id) }), mount);
   await writeOverride(ctx, accountId, {
     scopeKind: "mount",
     scopeId: String(mount._id),
@@ -194,7 +195,7 @@ export const bringKindsIn = mutation({
     if (kinds.length === 0 || kinds.length > BRIDGE_EXCLUSION_CHOICES.length) throw new Error("SYNC_KINDS_INVALID");
     const computer = await computerMountAt(ctx, actor.accountId, nodeId);
     if (!computer) throw new Error("SYNCED_FOLDER_NOT_FOUND");
-    const policy = await computeEffectivePolicy(ctx, actor.accountId, { mount: String(computer._id) });
+    const policy = withFolderSync(await computeEffectivePolicy(ctx, actor.accountId, { mount: String(computer._id) }), computer);
     const excludeGlobs = withKindsIn(policy.excludeGlobs, kinds);
     if (excludeGlobs.length === policy.excludeGlobs.length) return { changed: false };
     await writeOverride(ctx, actor.accountId, {
@@ -219,6 +220,10 @@ export const turnOnNewSync = mutation({
     const computer = await computerMountAt(ctx, actor.accountId, nodeId);
     if (!computer) throw new Error("SYNCED_FOLDER_NOT_FOUND");
     await ctx.db.patch(computer._id, { syncDeletes: true, updatedAt: Date.now() });
+    // A rule of its own (kinds of file, when to sync) kept the old answer for moves: folders follow from now on.
+    const policy = await computeEffectivePolicy(ctx, actor.accountId, { mount: String(computer._id) });
+    if (policy.source.kind === "mount" && policy.structure === "independent")
+      await writeSetting(ctx, actor.accountId, computer, { moves: "at-source-too" }, `folders:${computer._id}:${Date.now()}`);
     return { on: true };
   },
 });

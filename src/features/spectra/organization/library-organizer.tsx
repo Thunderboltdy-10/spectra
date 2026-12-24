@@ -24,7 +24,7 @@ import { WORKSPACE_INKS, workspaceInk } from "./node-identity";
 import { copyWorkHere } from "./shared-works";
 import { SharedWithMe, useSharedWithMeWork } from "../sharing/shared-with-me";
 import { connectionHref } from "../connections/model";
-import { movedWords, undoMove, useWorkspaceTransfer, type Destination } from "./workspace-transfer";
+import { movedWords, placeNameOnPage, undoMove, useWorkspaceTransfer, type Destination } from "./workspace-transfer";
 import { MoveToPicker } from "./move-to-picker";
 import { useFileDrop } from "./file-drop";
 import { PlacesDock } from "./places-dock";
@@ -41,7 +41,7 @@ import { useNow } from "@/hooks/use-now";
 import { presentSync, replicaHasNativeLock } from "../bridge/status";
 import { useProductOnline } from "../bridge/use-product-online";
 import { LibrarySyncStrip } from "../bridge/library-sync-strip";
-import { FolderIssuesProvider } from "../bridge/folder-issues";
+import { FolderIssuesProvider, useLibraryBridge } from "../bridge/folder-issues";
 import { ArtifactComposer } from "./artifact-composer";
 import { cueFromPresentation, type SyncCue, type SyncSource } from "@/features/spectra/sync/states";
 import {
@@ -400,6 +400,8 @@ function LibraryOrganizerBody({
       }>
     | undefined
   >(undefined);
+  const bridge = useLibraryBridge();
+  const computerHere = !bridge?.checked || bridge.reachability === "connected";
   const syncByWorkId = useMemo(() => {
     const replicaPresentations = replicaRows;
     const map = new Map<string, { cue: SyncCue; source?: SyncSource }>();
@@ -409,6 +411,7 @@ function LibraryOrganizerBody({
         openConflictCount: row.openConflictCount,
         replicaPendingCount: row.pendingCount,
         online: productOnline,
+        nativeBridgeAvailable: computerHere || !row.replicas.some((replica) => replica.kind === "local"),
       });
       map.set(row.workId, {
         cue: cueFromPresentation(presentation),
@@ -416,7 +419,7 @@ function LibraryOrganizerBody({
       });
     }
     return map;
-  }, [productOnline, replicaRows]);
+  }, [computerHere, productOnline, replicaRows]);
   const actions = useTreeActions();
   const workUnits = useWorkUnitActions();
   const actionsRef = useRef(actions);
@@ -1003,15 +1006,14 @@ function LibraryOrganizerBody({
       neighbours?: { beforeSiblingId?: string; afterSiblingId?: string },
     ) => {
       // A place outside this list (the places dock) names itself on the page.
-      const destination = parentId
-        ? (nodesById.get(parentId)?.name ?? document.querySelector<HTMLElement>(`[data-drop-node="${CSS.escape(parentId)}"][data-shelf-name]`)?.dataset.shelfName)
-        : floorLabel;
+      const destination = () => (parentId ? (nodesById.get(parentId)?.name ?? placeNameOnPage(parentId)) : floorLabel);
+      const named = destination();
       void run("That move did not go through.", async () => {
         const result = await actions.move(nodeIds, parentId, neighbours);
         // "Add A to B" (LIFE.md, send): the folder that took it in pulses.
         if (!neighbours) sendInto(dropTarget(parentId));
         if (!neighbours)
-          toast.success(movedWords(nodeIds.map((nodeId) => ({ name: nodesById.get(nodeId)?.name ?? "That item" })), destination ?? floorLabel), {
+          toast.success(movedWords(nodeIds.map((nodeId) => ({ name: nodesById.get(nodeId)?.name ?? "That item" })), named ?? destination()), {
             action: undoMove(actions, result.previous),
           });
       });
@@ -1502,7 +1504,8 @@ function LibraryOrganizerBody({
       ) : null}
     </>
   );
-  /* What the open folder syncs with leads its contents. */
+  /* What the open folder syncs with leads its contents. Its key can't be the folder's id alone: the shelf beside it is
+     keyed by that, and React keeps the old line of every folder left behind when two siblings share one. */
   const origin = !inFolder ? null : disconnectedHere && path ? (
     <DisconnectedFolderBanner
       nodeId={path.node.nodeId}
@@ -1511,7 +1514,7 @@ function LibraryOrganizerBody({
       onRemove={() => trashNodes([path.node.nodeId])}
     />
   ) : inFolder && !onlyWhat && currentParentId && !trashedHere && !searching && path?.node.kind === "folder" ? (
-    <FolderOrigin key={currentParentId} nodeId={currentParentId} name={path.node.name} />
+    <FolderOrigin key={`origin:${currentParentId}`} nodeId={currentParentId} name={path.node.name} />
   ) : null;
   const emptyState = sharedWithMe.size ? null : (
     <EmptyState
@@ -1531,7 +1534,7 @@ function LibraryOrganizerBody({
       data-card-size={cardSize}
       data-spectra-section="contents"
       data-shelf-here={inFolder ? (currentParentId ?? "root") : undefined}
-      data-shelf-name={path?.node.nodeId === currentParentId ? path?.node.name : floorLabel}
+      data-shelf-name={path?.node.nodeId === currentParentId ? path?.node.name : currentParentId ? undefined : floorLabel}
       onPointerDown={shelfBox}
     >
       {heading}

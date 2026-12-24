@@ -75,11 +75,11 @@ describe("the status control's states", () => {
     expect(saved.sentence.startsWith("Saved 2 min")).toBe(false);
   });
 
-  it("says which way a sync goes while a save runs, and the glyph keeps filling", () => {
+  it("says Saving while a save runs, whatever holds the file, and the glyph keeps filling", () => {
     const saving = status({ dirty: true });
     expect(saving.state).toBe("saving");
     expect(saving.glyph).toBe("saving");
-    expect(saving.words).toBe("Syncing to Spectra");
+    expect(saving.words).toBe("Saving");
     expect(saving.running).toBe(true);
   });
 
@@ -100,7 +100,17 @@ describe("the status control's states", () => {
     const replicas = [{ kind: "cloud" as const, state: "current" as const }, LOCAL];
     expect(status({ replicas, nativeActivity: true, nativeBridgeAvailable: true }, { officeApplication: "Word" }).words).toBe("Syncing to Word");
     expect(status({ replicas }, { officeApplication: "Word", incoming: "file" }).words).toBe("Syncing from Word");
-    expect(status({}, { incoming: "spectra" }).words).toBe("Syncing from Spectra");
+    expect(status({}, { incoming: "spectra" }).words).toBe("Catching up");
+  });
+
+  it("stays quiet while the file's computer is off, and says when the file catches up", () => {
+    const replicas = [{ kind: "cloud" as const, state: "current" as const, lastVerifiedAt: NOW - 120_000 }, { ...LOCAL, state: "pending" as const }];
+    const away = status({ replicas, nativeBridgeAvailable: false }, { officeApplication: "Word", folderLabel: "Documents", fileAway: { computer: "Ana's laptop", behind: false } });
+    expect([away.state, away.words, away.running]).toEqual(["saved", undefined, false]);
+    expect(away.sentence).toBe("Saved 2 min ago in Spectra. Essay.docx on Ana's laptop catches up when Spectra for desktop is open there.");
+    expect(away.facts).toContainEqual({ label: "Where", value: "Ana's laptop · Documents › Biology" });
+    const same = status({ replicas: [replicas[0]!, LOCAL], nativeBridgeAvailable: false }, { officeApplication: "Word", fileAway: { computer: "Ana's laptop", behind: false } });
+    expect(same.sentence).toBe("Saved 2 min ago, and on Ana's laptop in Biology.");
   });
 
   it("waits for Office in the needs-you hue, and says where the file is open", () => {
@@ -146,16 +156,16 @@ describe("the status control's states", () => {
       .toBe("3 paragraphs need a choice");
   });
 
-  it("shows Two versions in the problem hue, with keep and compare first", () => {
+  it("shows Two versions in the problem hue, with comparing first and one whole version under it", () => {
     const versions = status({ replicas: [LOCAL] }, { nativeConflict: true, officeApplication: "Word" });
     expect(versions.state).toBe("versions");
     expect(versions.glyph).toBe("versions");
     expect(versions.hue).toBe("var(--danger)");
     expect(versions.words).toBe("Two versions");
     expect(versions.actions.slice(0, 3).map((action) => action.label)).toEqual([
-      "Keep this version",
-      "Keep the Word version",
       "Compare",
+      "Use Spectra's version",
+      "Use Word's version",
     ]);
   });
 

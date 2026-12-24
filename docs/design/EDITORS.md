@@ -45,13 +45,17 @@ happening, a short word or two appears beside it:
 | State | Glyph | Words while it happens |
 | --- | --- | --- |
 | Saved, nothing pending | The saved glyph, quiet in ink | None |
-| Saving | Saving (the cloud fills) | "Saving" |
+| Saving | Saving (the cloud fills), after 3.5 seconds | "Saving", after 10 seconds |
+| Saved in Spectra, its file on a computer that is off | The saved glyph, quiet in ink; the sentence says the file catches up when that computer is back | None |
 | Offline, kept on this device | Offline | "Offline" (it stays while offline) |
-| Sending to or from the desktop file | Syncing (arrows turn) | "Updating *Essay.docx*" |
+| Sending to or from the desktop file | Syncing (arrows turn), after 3.5 seconds | "Syncing to Word" or "Syncing from Word", after 10 seconds |
 | Waiting for Office to release the file | Waiting for Office, in the needs-you hue | "Open in Word" |
 | Read only | Read only | "Read only" |
 | Two versions | Two versions, in the problem hue | "Two versions" |
+| Saved in Spectra, but Word can't take a change | Problem, in the needs-you hue | "Not in Word yet" |
 | Problem | Problem | One plain line, for example "Couldn't save. Retrying" |
+
+An ordinary save never says anything: words push the buttons beside them, and typing should not move the header.
 
 - **Hover** shows a sentence in a tooltip: "Saved 2 min ago, and on your laptop in *Documents › Biology*."
 - **Click** opens a small popover with the details and the actions that state allows:

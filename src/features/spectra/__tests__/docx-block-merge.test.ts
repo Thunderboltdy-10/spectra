@@ -108,6 +108,8 @@ describe("choosing per paragraph", () => {
     expect(chosen.projection.blocks.map((block) => block.text)).toEqual(["Word, rewritten.", "Word again.", "Mine again."]);
     expect(chosen.projection.blocks[1]!.id).toBe(second!.id);
     expect(chosen.projection.blocks[2]!.id).not.toBe(second!.id);
+    // The kept copy is written like the paragraph it follows, so an item of a numbered list stays one.
+    expect(chosen.insertLike.get(chosen.projection.blocks[2]!.id)).toEqual({ likeRegionId: second!.id });
   });
 });
 

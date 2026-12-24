@@ -2,6 +2,7 @@ import * as z from "zod";
 import { wordNoteOperationSchemas, wordReviewOperationSchemas, type WordTextAnchor } from "../../lenses/docx-academic-schema";
 import { docxProjectionBlockSchema, type DocxRichInline, type DocxProjectionBlock } from "../../lenses/projection-contracts";
 import { documentContentToProseMirrorJson, documentBlocksFromJson } from "../../lenses/document-projection";
+import { writtenParagraphId } from "../../lenses/written-block-ids";
 import { wordCitationOperationSchemas, wordCitationLabel, wordBibliographyText, type WordSource, type WordCitationInline } from "../../lenses/docx-citation-schema";
 import { authoredSemanticValue } from "../../../../../shared/document-projection.mjs";
 
@@ -35,12 +36,6 @@ function visible(item: DocxRichInline): string {
 
 function body(block: DocxProjectionBlock): DocxRichInline[] {
   return block.inlineContent ?? [{ kind: "text", text: block.text }];
-}
-
-function nativeNewParagraphId(seed: string) {
-  let hash = 0x811c9dc5;
-  for (const character of `spectra-docx-insert:${seed}`) { hash ^= character.charCodeAt(0); hash = Math.imul(hash, 0x01000193); }
-  return `docx:paragraph:${((hash >>> 0) & 0x7fffffff).toString(16).padStart(8, "0")}`;
 }
 
 function split(content: DocxRichInline[], offset: number): [DocxRichInline[], DocxRichInline[]] {
@@ -195,7 +190,7 @@ export function applyDocumentAcademicOperations(value: unknown, input: unknown) 
       else {
         const after = operation.afterRegionId ? blocks.findIndex((block) => block.id === operation.afterRegionId) : blocks.length - 1;
         if (operation.afterRegionId && after < 0) throw new Error("The bibliography insertion anchor no longer exists.");
-        const paragraphId = (seed: string) => source.nativeBinding ? nativeNewParagraphId(seed) : seed;
+        const paragraphId = (seed: string) => source.nativeBinding ? writtenParagraphId(seed) : seed;
         let seed = "bibliography"; while (blocks.some((block) => block.id === paragraphId(seed))) seed += "-new";
         const id = paragraphId(seed);
         blocks.splice(after + 1, 0, { id, type: "paragraph", text: item.text, inlineContent: [item], attrs: { paragraphFormat: { alignment: "left", lineSpacing: 1, spacingAfterPoints: 0, indentLevel: 0, border: null, shading: null } } });

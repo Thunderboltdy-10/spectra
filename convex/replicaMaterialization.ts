@@ -144,21 +144,32 @@ export async function queueMaterializationInTransaction(
       };
       input.baseRevision = local.revision;
     }
+  } else if ((local.state === "diverged" || local.state === "ahead") && local.revision === input.baseRevision) {
+    // A choice between two versions is written over the file's own, while the
+    // cloud copy still holds the one from before both changed. Name that copy,
+    // so the finished write is known to follow it.
+    const cloud = await ctx.db.query("workReplicas")
+      .withIndex("by_work_kind", (q) => q.eq("workId", args.workId).eq("kind", "cloud"))
+      .first();
+    if (cloud?.revision && cloud.revision !== input.baseRevision) cloudBaseRevision = cloud.revision;
   }
   let nativeReceipt: NativeSaveReceipt | undefined;
   if (receiptArg !== undefined) {
+    // The file moved on after this was made from it. Nothing is wrong with the
+    // edit: its caller makes it again from what the file holds now.
+    const heldNow = local.contentHash ?? local.revision;
+    const madeFrom = (receiptArg as { basePayloadHash?: unknown } | null)?.basePayloadHash;
+    if (/^[a-f0-9]{64}$/.test(heldNow) && typeof madeFrom === "string" && madeFrom !== heldNow)
+      throw new Error("MATERIALIZATION_BASE_STALE");
     nativeReceipt = validateNativeSaveReceipt(receiptArg, {
       artifactId: String(args.workId),
       baseRevision: input.baseRevision,
       targetRevision: input.contentHash,
       resultPayloadHash: input.contentHash,
       target: { regionIds: input.regionIds, partNames: input.partNames },
-      basePayloadHash: /^[a-f0-9]{64}$/.test(local.contentHash ?? local.revision) ? (local.contentHash ?? local.revision) : undefined,
+      basePayloadHash: /^[a-f0-9]{64}$/.test(heldNow) ? heldNow : undefined,
       nativeFormat: local.nativeFormat,
     });
-    const expectedBaseHash = local.contentHash ?? local.revision;
-    if (/^[a-f0-9]{64}$/.test(expectedBaseHash) && nativeReceipt.basePayloadHash !== expectedBaseHash)
-      throw new Error("NATIVE_RECEIPT_BASE_MISMATCH");
   }
   const policy = await computeEffectivePolicy(ctx, actor.accountId, {
     account: String(actor.accountId),

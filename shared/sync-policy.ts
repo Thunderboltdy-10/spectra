@@ -169,6 +169,17 @@ export function resolveEffectivePolicy(
   };
 }
 
+/**
+ * A folder whose folders and deletes sync (`bridgeMounts.syncDeletes`) follows moves too, unless a rule of its own
+ * says otherwise. Worked out when read, so a later choice for every folder still reaches this one.
+ */
+export function withFolderSync(policy: EffectiveSyncPolicy, mount: { syncDeletes?: boolean } | null | undefined): EffectiveSyncPolicy {
+  if (!mount?.syncDeletes || policy.structure !== "independent") return policy;
+  if (policy.source.kind !== "default" && policy.source.kind !== "account") return policy;
+  const neverWritten = policy.protectedOriginal || policy.contentDirection === "local-to-spectra";
+  return { ...policy, structure: neverWritten ? "mirror-from-disk" : "mirror-both" };
+}
+
 /** A choice never to write to files on the computer is recorded under this key. */
 export const NEVER_WRITES_KEY = "devices:native-writes:never:";
 

@@ -17,6 +17,7 @@ import { RouteSidePanelHost } from "@/features/spectra/components/route-side-pan
 import { ViewportReferencePicker } from "@/features/spectra/components/viewport-reference-picker";
 import { IslandHost } from "@/features/spectra/island/island-host";
 import { spectraObjectKey, useSpectraContextStore } from "@/stores/spectra-context-store";
+import { AroundThePage } from "@/components/global-error-boundary";
 import { artifactIdFromSpectraLocation } from "@/features/spectra/pages/shell-location";
 import { ProductOfflineBanner } from "@/features/spectra/bridge/product-offline-banner";
 import { BridgeConnection, BridgeDiscoveryMount } from "@/features/spectra/bridge/bridge-discovery-mount";
@@ -109,9 +110,9 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
       />
       <KeyboardShortcutsHelp />
       {ownWindow ? <SignedInContinue /> : null}
-      <UniversalKBarMount />
+      <AroundThePage><UniversalKBarMount /></AroundThePage>
       {ownWindow ? <DesktopOpenListener /> : null}
-      {rail === "side" ? <Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /> : null}
+      {rail === "side" ? <AroundThePage><Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></AroundThePage> : null}
       <div
         data-shell-sheet=""
         data-tabbed={workTabs ? "" : undefined}
@@ -135,16 +136,16 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
         {/* The computer's Bridge answers Spectra's own window, not one inside another app's page. */}
         {ownWindow ? (
           <>
-            <ProductOfflineBanner />
-            <BridgeDiscoveryMount />
-            <BridgeConnection />
+            <AroundThePage><ProductOfflineBanner /></AroundThePage>
+            <AroundThePage><BridgeDiscoveryMount /></AroundThePage>
+            <AroundThePage><BridgeConnection /></AroundThePage>
           </>
         ) : null}
-        <LivePulseMount />
-        <ActivityBeat />
-        <AutocorrectMount />
-        <AppChoreographyMount />
-        <ViewportReadinessMount />
+        <AroundThePage><LivePulseMount /></AroundThePage>
+        <AroundThePage><ActivityBeat /></AroundThePage>
+        <AroundThePage><AutocorrectMount /></AroundThePage>
+        <AroundThePage><AppChoreographyMount /></AroundThePage>
+        <AroundThePage><ViewportReadinessMount /></AroundThePage>
         <ScrollMemory />
         <PageFind />
         <WindowDropGuard />
@@ -156,21 +157,21 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
           <SideDropZone />
           <ViewportReferencePicker />
         </div>
-        {island ? <IslandHost /> : null}
-        <Tray />
-        <WorkUnitsMount />
-        {ownWindow ? <SchoolSetupMount /> : null}
-        <TaskMoveMount />
-        <SchoolTaskCardHost />
+        {island ? <AroundThePage><IslandHost /></AroundThePage> : null}
+        <AroundThePage><Tray /></AroundThePage>
+        <AroundThePage><WorkUnitsMount /></AroundThePage>
+        {ownWindow ? <AroundThePage><SchoolSetupMount /></AroundThePage> : null}
+        <AroundThePage><TaskMoveMount /></AroundThePage>
+        <AroundThePage><SchoolTaskCardHost /></AroundThePage>
         {ownWindow ? (
           <>
-            <FirstRunMount />
-            <HelpMount />
-            <SetupMount />
+            <AroundThePage><FirstRunMount /></AroundThePage>
+            <AroundThePage><HelpMount /></AroundThePage>
+            <AroundThePage><SetupMount /></AroundThePage>
           </>
         ) : null}
-        <ConnectSheetMount />
-        <SourceWalksMount />
+        <AroundThePage><ConnectSheetMount /></AroundThePage>
+        <AroundThePage><SourceWalksMount /></AroundThePage>
         </main>
         </div>
         <RouteSidePanelHost />

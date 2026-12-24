@@ -5,7 +5,7 @@ import path from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ErrorScreen, GlobalErrorBoundary, IsolatedErrorBoundary } from "@/components/global-error-boundary";
+import { AroundThePage, ErrorScreen, GlobalErrorBoundary, IsolatedErrorBoundary } from "@/components/global-error-boundary";
 import { SPECTRA_REQUEST_UNREACHABLE } from "@/features/spectra/data/request";
 import RouteError from "@/app/error";
 
@@ -241,5 +241,27 @@ describe("IsolatedErrorBoundary", () => {
       </IsolatedErrorBoundary>,
     );
     expect(screen.getByText("Library failed")).toBeTruthy();
+  });
+});
+
+describe("AroundThePage", () => {
+  it("lets a part that fails step out and come back, with the page as it was", () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let failing = true;
+    const Note = () => {
+      if (failing) throw new Error("timed out");
+      return <p>Note</p>;
+    };
+    render(<><StatefulChild /><AroundThePage><Note /></AroundThePage></>);
+    fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "kept" } });
+    expect(screen.queryByText("Note")).toBeNull();
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(screen.queryByText("Note")).toBeNull();
+    failing = false;
+    act(() => vi.advanceTimersByTime(4_000));
+    expect(screen.getByText("Note")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Draft").value).toBe("kept");
+    vi.useRealTimers();
   });
 });

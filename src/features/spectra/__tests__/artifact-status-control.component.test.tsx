@@ -90,8 +90,13 @@ describe("the status control", () => {
   it("slides words out while something happens and back in when it is done", () => {
     const { rerender } = render(<ArtifactStatusControl status={SAVING} onAction={() => {}} />);
     const control = screen.getByRole("button", { name: "Status: Saving" });
-    expect(control.querySelector(".spectra-status-words")?.textContent).toBe("Saving");
+    // Opening on a work still settling: the glyph moves, and words wait until it takes long.
+    expect(control.querySelector(".spectra-status-words")).toBeNull();
     expect(control.querySelector('[data-icon="saving"]')?.getAttribute("data-animate")).toBe("true");
+    act(() => {
+      vi.advanceTimersByTime(10_100);
+    });
+    expect(control.querySelector(".spectra-status-words")?.textContent).toBe("Saving");
 
     rerender(<ArtifactStatusControl status={SAVED} onAction={() => {}} />);
     // The words stay while they slide back into the glyph.
@@ -121,11 +126,18 @@ describe("the status control", () => {
     act(() => {
       vi.advanceTimersByTime(3_600);
     });
+    expect(screen.getByRole("button", { name: "Status: Saving" }).querySelector(".spectra-status-words")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(6_500);
+    });
     expect(screen.getByRole("button", { name: "Status: Saving" }).querySelector(".spectra-status-words")?.textContent).toBe("Saving");
   });
 
   it("announces what is happening, and stays quiet when saved", () => {
     const { rerender } = render(<ArtifactStatusControl status={SAVING} onAction={() => {}} />);
+    act(() => {
+      vi.advanceTimersByTime(10_100);
+    });
     expect(screen.getByRole("status").textContent).toBe("Saving");
     rerender(<ArtifactStatusControl status={SAVED} onAction={() => {}} />);
     expect(screen.getByRole("status").textContent).toBe("");

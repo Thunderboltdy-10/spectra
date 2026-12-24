@@ -47,6 +47,18 @@ export const checkpointHead = query({
   },
 });
 
+/** Where a work's live document stands, or null before anyone has written in it. */
+export const liveRoom = query({
+  args: { artifactId: v.id("spectraArtifacts") },
+  handler: async (ctx, args) => {
+    const { actor, policyVersion } = await authority(ctx, args.artifactId, true);
+    const room = await ctx.db.query("collaborationRooms").withIndex("by_artifact_partition", q => q.eq("artifactId", args.artifactId).eq("partitionKey", "root")).unique();
+    if (!room || room.status === "closed" || room.nextSequence <= 1) return null;
+    return { artifactId: args.artifactId, accountId: actor.accountId, policyVersion, partitionKey: "root", roomId: room._id,
+      schemaVersion: room.schemaVersion, nextSequence: room.nextSequence };
+  },
+});
+
 const adoptArgs = {
   artifactId: v.id("spectraArtifacts"),
   storageId: v.optional(v.id("_storage")),

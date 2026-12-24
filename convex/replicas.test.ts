@@ -761,6 +761,9 @@ describe("replica truth machine", () => {
     expect(await t.run(ctx => ctx.db.get(fixture.workId))).toMatchObject({ content: projection, nativeFormat: "docx" });
     // Now Word-backed: a second adoption is refused.
     await expect(adopt()).rejects.toThrow("LENS_ADOPTION_UNSAFE");
+    // Brought in as Markdown, it has no Word file of its own yet.
+    await t.run(ctx => ctx.db.patch(fixture.workId, { nativeFormat: "md" }));
+    expect(await adopt()).toMatchObject({ activated: true });
   });
 
   it("commits cloud native bytes once and fences stale materializations without replacing authored content", async () => {
@@ -1100,6 +1103,38 @@ describe("replica truth machine", () => {
     expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({ state: "verified" });
     expect(await t.run((ctx) => ctx.db.get(fixture.localId))).toMatchObject({ revision: nextHash, state: "current" });
     expect(await t.mutation(internal.fileCatchUp.run, { deviceId: fixture.deviceId })).toBe(0);
+  });
+
+  it("settles a choice between two versions once the file holds it", async () => {
+    const t = setupTest();
+    const fixture = await seedWork(t);
+    const asUser = t.withIdentity(identity);
+    // Word saved its own version while Spectra's copy stayed on the shared one.
+    const wordHash = "d".repeat(64);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(fixture.localId, { revision: wordHash, contentHash: wordHash, state: "diverged" });
+      await ctx.db.patch(fixture.cloudId, { state: "diverged" });
+      await ctx.db.insert("syncConflicts", {
+        accountId: fixture.accountId, workId: fixture.workId, replicaIds: [fixture.localId, fixture.cloudId],
+        localRevision: wordHash, spectraRevision: baseHash, regionIds: ["body"], partNames: [], state: "open", createdAt: Date.now(),
+      });
+    });
+    const queued = await queueNative(asUser, {
+      workId: fixture.workId, payloadRef: String(fixture.nextPayloadId), contentHash: nextHash, baseRevision: wordHash,
+      fidelityMap: { entries: [] }, regionIds: ["body"], partNames: ["word/document.xml"],
+    });
+    const requestId = requireWriteRequestId(queued.requestId);
+    await asUser.mutation(api.replicas.resolveExternalConflict, { workId: fixture.workId, resolution: "spectra", requestId });
+    // The same clash was noticed once more while the choice was on its way.
+    await t.run((ctx) => ctx.db.insert("syncConflicts", {
+      accountId: fixture.accountId, workId: fixture.workId, replicaIds: [fixture.localId, fixture.cloudId],
+      localRevision: wordHash, spectraRevision: nextHash, regionIds: ["body"], partNames: [], state: "open", createdAt: Date.now(),
+    }));
+    await t.mutation(api.bridgeSync.completeWrite, { credential: bridgeCredential, requestId, outcome: "verified", actualRevision: nextHash });
+    expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({ state: "verified", cloudBaseRevision: baseHash });
+    expect(await t.run((ctx) => ctx.db.get(fixture.localId))).toMatchObject({ revision: nextHash, state: "current" });
+    expect(await t.run((ctx) => ctx.db.get(fixture.cloudId))).toMatchObject({ revision: nextHash, state: "current" });
+    expect(await t.run((ctx) => ctx.db.query("syncConflicts").collect())).toMatchObject([{ state: "resolved-spectra" }, { state: "resolved-merged" }]);
   });
 
   it("keeps an external upload and its exact replay on the same replica truth", async () => {
@@ -2994,8 +3029,9 @@ describe("replica truth machine", () => {
       expect.soft(dense.calls).toBe(sparse.calls);
       expect.soft(dense.documentsReturned).toBe(sparse.documentsReturned);
       const range = dense.reads.filter(read => read.table === "syncConflicts" && read.operation === "take");
-      expect(range).toHaveLength(1);
-      expect(range[0]).toMatchObject({ documentsReturned: 1, postIndexFilter: false });
+      // The one this write settles, and a verified write's look for others it made moot.
+      expect(range.map(read => read.documentsReturned)).toEqual(outcome === "verified" ? [1, 0] : [1]);
+      expect(range[0]).toMatchObject({ postIndexFilter: false });
     }
   });
 

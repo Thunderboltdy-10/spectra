@@ -5,6 +5,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changedRanges, wordDiff } from "../collaboration/word-diff";
 import { compareConflictRuns, equationHtml, splitByChanges, type ConflictPiece } from "../components/conflict-runs";
 import type { TextSpan } from "../collaboration/word-diff";
+import { idAmong } from "../lenses/written-block-ids";
 
 /*
  * A paragraph Word and Spectra both changed, shown where it is.
@@ -42,14 +43,23 @@ const CHOICE_LABEL: Record<WordConflictChoice, (application: string) => string> 
   both: () => "Keeping both",
 };
 
+const LISTS = new Set(["bulletList", "orderedList", "listItem"]);
+
+/** The paragraph a region stands for. Word numbers each list item on its own, so a list's id is its first item's, and an item's id its first paragraph's. */
 function findBlock(doc: ProseMirrorNode, blockId: string) {
   let found: { node: ProseMirrorNode; pos: number } | null = null;
+  let within = false;
+  const wanted = new Set([blockId]);
   doc.descendants((node, pos) => {
     if (found) return false;
-    if (node.attrs.blockId === blockId && (node.isTextblock || node.type.name === "heading")) {
+    const own = node.attrs.blockId;
+    // A paragraph written in Spectra goes by another id in the Word file.
+    const named = own === blockId || (typeof own === "string" && Boolean(idAmong({ id: own, type: "paragraph" }, wanted)));
+    if ((named || within) && node.isTextblock) {
       found = { node, pos };
       return false;
     }
+    if (named && LISTS.has(node.type.name)) within = true;
     return true;
   });
   return found as { node: ProseMirrorNode; pos: number } | null;

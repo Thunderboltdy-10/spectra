@@ -46,7 +46,8 @@ export function walkChoices(event: KeyboardEvent<HTMLElement>) {
 
 /**
  * Where to move folders and works: every place, General and the folders
- * inside them, opened a level at a time, or found by name. The things being
+ * inside them, opened a level at a time, or found by name. The folders beside
+ * the things being moved come first: that is where most moves go. The things being
  * moved, and the folders inside them, cannot be chosen; where they are now
  * shows as Here.
  */
@@ -66,9 +67,12 @@ export function MoveToPicker({
 }) {
   const [term, setTerm] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const typing = useRef(false);
   const found = useTreeSearch(term, CONTAINERS);
   const moving = new Set(nodes.map((node) => node.nodeId));
   const here = new Set(nodes.map((node) => node.parentId).filter((id): id is string => Boolean(id)));
+  const beside = here.size === 1 && nodes.every((node) => node.parentId) ? [...here][0]! : null;
   const onlyFolders = nodes.every((node) => node.kind === "folder");
   const atTop = nodes.every((node) => node.parentId === null);
   const title = `${asks[0]} ${nodes.length === 1 ? nodes[0]?.name : `${nodes.length} items`} ${asks[1]}`;
@@ -84,14 +88,20 @@ export function MoveToPicker({
         side="bottom"
         sideOffset={2}
         className="place-in-menu place-in-menu--search"
-        // Opened from a menu that hands focus back as it closes: that is not leaving.
-        onFocusOutside={(event) => event.preventDefault()}
+        // Opened from a menu that hands focus back as it closes: that is not leaving,
+        // and what is typed next is a name to find.
+        onFocusOutside={(event) => {
+          event.preventDefault();
+          if (!typing.current) fieldRef.current?.querySelector("input")?.focus();
+        }}
         aria-label={title}
       >
         <p className="px-2 pb-1 pt-1.5 text-micro text-[var(--text-tertiary)]">{title}</p>
         <div
+          ref={fieldRef}
           className="px-1 pb-1"
           onKeyDown={(event) => {
+            typing.current = true;
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
             listRef.current?.querySelector<HTMLButtonElement>("[role='menuitem']:not(:disabled)")?.focus();
@@ -118,6 +128,11 @@ export function MoveToPicker({
                     <span className="min-w-0 truncate">Top of the Library</span>
                     {atTop ? <span className="ml-auto shrink-0 text-micro text-[var(--text-tertiary)]">Here</span> : null}
                   </button>
+                </div>
+              ) : null}
+              {beside ? (
+                <div className="place-in-beside">
+                  <ContainerRows parentId={beside} depth={0} skip={moving} quiet onChoose={choose} />
                 </div>
               ) : null}
               <ContainerRows parentId={null} depth={0} skip={moving} here={here} onChoose={choose} />

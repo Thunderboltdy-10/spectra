@@ -1294,13 +1294,26 @@ export function readArtifactResponse(artifactId: string, signal?: AbortSignal, r
   });
 }
 
+/** A read that failed on the way or on the server is asked for once more before anyone hears of it. */
+const READ_AGAIN_MS = 700;
+
+export async function readArtifactTwice(artifactId: string, signal?: AbortSignal, request: typeof requestSpectra = requestSpectra) {
+  const first = await readArtifactResponse(artifactId, signal, request).catch((error: unknown) => {
+    if (signal?.aborted || !(error instanceof TypeError)) throw error;
+    return null;
+  });
+  if (first && first.status < 500) return first;
+  await new Promise((resolve) => setTimeout(resolve, READ_AGAIN_MS));
+  return readArtifactResponse(artifactId, signal, request);
+}
+
 export async function getSpectraArtifact(artifactId: string, options?: { signal?: AbortSignal }) {
-  const { artifact } = await readJson<{ artifact: SpectraArtifact }>(await readArtifactResponse(artifactId, options?.signal));
+  const { artifact } = await readJson<{ artifact: SpectraArtifact }>(await readArtifactTwice(artifactId, options?.signal));
   return { artifact: await withDeviceBody(artifact) };
 }
 
 export async function getSpectraArtifactForDeepLink(artifactId: string, options?: { signal?: AbortSignal }) {
-  const response = await readArtifactResponse(artifactId, options?.signal);
+  const response = await readArtifactTwice(artifactId, options?.signal);
   if (response.status === 404) return { artifact: null };
   if (response.status === 403) {
     const payload = await response.clone().json().catch(() => null);

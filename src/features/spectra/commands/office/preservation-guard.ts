@@ -62,6 +62,8 @@ export type PreservationViolation = {
 /** Evidence computed from both packages, never from caller-supplied JSON. */
 export type PreservationProof = {
   removedParts: readonly string[];
+  /** The header or footer parts whose words this save was asked to change: a promise about them is not broken by it. */
+  editedParts?: readonly string[];
   scopes: readonly {
     partName: string;
     pathPattern: string;
@@ -124,6 +126,7 @@ export function preservationViolations(input: PreservationInput): PreservationVi
 
   const violations: PreservationViolation[] = [];
   const removedParts = new Set(input.proof?.removedParts.map(normalize));
+  const editedParts = new Set(input.proof?.editedParts?.map(normalize));
   const unchangedScopes = new Set(input.proof?.scopes.filter(scope => scope.unchanged)
     .map(scope => scopeKey(scope.partName, scope.pathPattern, scope.namespaceUri, scope.scopeMode)));
   for (const part of input.parts) {
@@ -134,6 +137,7 @@ export function preservationViolations(input: PreservationInput): PreservationVi
     const key = normalize(part.name);
     const removed = part.note === "only in expected package";
     if (removed && removedParts.has(key)) continue;
+    if (!removed && editedParts.has(key)) continue;
     // All claims participate. Report one reason per part after finding a failed
     // claim, so declaration order cannot turn a failed save into a successful one.
     const claim = removed

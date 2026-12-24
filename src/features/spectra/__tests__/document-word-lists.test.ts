@@ -46,6 +46,15 @@ describe("Word numbered lists open numbered on every path", () => {
     expect(shape(documentJsonFromContent({ blocks, tiptap }, "Worksheet") as never)).toEqual(expected);
   });
 
+  it("keeps the numbers of a saved list in the first paint, whose later items live inside it", () => {
+    const tiptap = { type: "doc", content: [{ type: "orderedList", attrs: { blockId: "docx:paragraph:00000001", start: 1 }, content: ["One", "Two"].map((text) => ({ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })) }] };
+    const saved = [
+      { id: "docx:paragraph:00000001", type: "list", text: "One", attrs: {} },
+      { id: "docx:paragraph:00000002", type: "list", text: "Two", attrs: { listItemOf: "docx:paragraph:00000001" } },
+    ];
+    expect(shape(documentJsonFromContent({ blocks: saved, tiptap }, "Method") as never)).toEqual([["orderedList", 1, null, null, [[null, "One"], [null, "Two"]]]]);
+  });
+
   it("reads every grouped item back as its own Word paragraph", () => {
     const json = documentContentToProseMirrorJson({ blocks }) as DocumentJsonNode;
     expect(documentBlocksFromJson(json).map((block) => [block.id, block.text])).toEqual(blocks.map((block) => [block.id, block.text]));

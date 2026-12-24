@@ -401,7 +401,7 @@ describe("DOCX preservation lens", () => {
     expect(update.projection.blocks.at(-1)?.attrs?.paragraphFormat).toBeUndefined();
     expect(update.operations).toContainEqual(expect.objectContaining({
       kind: "insert-paragraph",
-      regionId: bibliography.id,
+      regionId: expect.stringMatching(/^docx:paragraph:[0-9a-f]{8}$/),
       text: bibliography.text,
     }));
   });
@@ -443,7 +443,7 @@ describe("DOCX preservation lens", () => {
     );
 
     expect(projection.blocks).toHaveLength(opened.projection.blocks.length + 1);
-    expect(projection.blocks.at(-1)).toEqual(added);
+    expect(projection.blocks.at(-1)).toEqual({ ...added, id: expect.stringMatching(/^docx:paragraph:[0-9a-f]{8}$/) });
 
     const output = await docxLens.materialize({
       projection,

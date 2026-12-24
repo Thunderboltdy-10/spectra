@@ -36,6 +36,12 @@ describe("D01 upload and saved-work boundaries", () => {
     expect(() => verifyContentSignature("text/plain", bytes)).not.toThrow();
   });
 
+  it("keeps the original of a CSV and of Markdown, as of Word and text", async () => {
+    const t = convexTest(schema, modules); const f = await fixture(t);
+    for (const [format, mimeType] of [["csv", "text/csv"], ["tsv", "text/tab-separated-values"], ["md", "text/markdown"], ["txt", "text/plain"]] as const)
+      await expect(t.withIdentity(owner).mutation(api.artifactImports.begin, { artifactId: f.artifactId, typeKey: "document", format, name: `a.${format}`, mimeType, bytes: 3, sha256: "b".repeat(64) })).resolves.toMatchObject({ jobId: expect.any(String) });
+  });
+
   it("finalizes an uploaded original through the trusted metadata path", async () => {
     const t = convexTest(schema, modules); const f = await fixture(t);
     const bytes = new Uint8Array([1, 2, 3]);

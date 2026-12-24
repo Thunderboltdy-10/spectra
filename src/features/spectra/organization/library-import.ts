@@ -6,7 +6,7 @@ import { uploadArtifactAsset } from "../data/api";
 import { artifactBlobSha256 } from "../components/artifact-studio-file-utils";
 import { requestSpectra } from "../data/request";
 
-export { classifyLibraryImport, isOfficeNativeImportFile } from "./import-kinds";
+export { classifyLibraryImport, importMediaType, isOfficeNativeImportFile } from "./import-kinds";
 
 function imagePixelDimensions(
   bytes: Uint8Array,

@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { canonicalSemanticValue } from "../../../../../../shared/canonical-json";
 import type { DocumentJsonNode } from "../../../lenses/document-projection";
+import { idAmong } from "../../../lenses/written-block-ids";
 
 /**
  * Bring a y-prosemirror fragment to a ProseMirror JSON document with the
@@ -11,7 +12,61 @@ import type { DocumentJsonNode } from "../../../lenses/document-projection";
  * projection that already matches the room writes nothing at all.
  */
 export function syncFragmentToJson(fragment: Y.XmlFragment, document: DocumentJsonNode) {
+  takeWordIds(fragment, document.content ?? []);
   syncChildren(fragment, document.content ?? []);
+}
+
+/** A block written here comes back from its Word file under the file's id: the same block, so it keeps its words and the cursors in them. */
+function takeWordIds(fragment: Y.XmlFragment, content: readonly DocumentJsonNode[]) {
+  const blocks = fragment.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+  const idOf = (block: Y.XmlElement) => blockIdOf(block.getAttributes());
+  const open = new Set(content.map((node) => blockIdOf(node.attrs)).filter(Boolean));
+  for (const block of blocks) open.delete(idOf(block));
+  for (const block of blocks) {
+    if (!open.size) return;
+    const id = idAmong({ id: idOf(block), type: block.nodeName }, open);
+    if (!id) continue;
+    block.setAttribute("blockId", id);
+    open.delete(id);
+  }
+}
+
+/**
+ * Gives each block of the fragment the id its twin in `document` has, twins
+ * being blocks of the same kind with the same words. A sync after it then
+ * keeps those blocks, with the words and cursors in them, although every id
+ * is new: what happens when a document's own Word file becomes its original.
+ */
+export function takeBlockIds(fragment: Y.XmlFragment, document: DocumentJsonNode) {
+  takeChildIds(fragment, document.content ?? []);
+}
+
+function takeChildIds(parent: Y.XmlFragment | Y.XmlElement, content: readonly DocumentJsonNode[]) {
+  const desired = desiredChildren(content);
+  const current = parent.toArray().filter((child): child is YChild =>
+    child instanceof Y.XmlText || child instanceof Y.XmlElement);
+  const pairs = alignKeys(
+    current.map((child) => child instanceof Y.XmlText ? "#text" : `${child.nodeName}#${wordsIn(child)}`),
+    desired.map((child) => child.kind === "text" ? "#text" : `${child.node.type}#${wordsOf(child.node)}`),
+  );
+  for (const [currentIndex, desiredIndex] of pairs) {
+    const element = current[currentIndex]!;
+    const twin = desired[desiredIndex]!;
+    if (!(element instanceof Y.XmlElement) || twin.kind !== "element") continue;
+    const id = blockIdOf(twin.node.attrs);
+    if (id && element.getAttribute("blockId") !== id) element.setAttribute("blockId", id);
+    takeChildIds(element, twin.node.content ?? []);
+  }
+}
+
+function wordsIn(node: YChild): string {
+  if (node instanceof Y.XmlText)
+    return (node.toDelta() as Array<{ insert?: unknown }>).map((part) => typeof part.insert === "string" ? part.insert : "").join("");
+  return node.toArray().map((child) => child instanceof Y.XmlText || child instanceof Y.XmlElement ? wordsIn(child) : "").join("");
+}
+
+function wordsOf(node: DocumentJsonNode): string {
+  return node.type === "text" ? node.text ?? "" : (node.content ?? []).map(wordsOf).join("");
 }
 
 type Run = { text: string; attributes: Record<string, unknown> };

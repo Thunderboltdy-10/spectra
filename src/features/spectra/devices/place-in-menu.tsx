@@ -15,6 +15,7 @@ export function ContainerRows({
   depth,
   skip,
   here,
+  quiet = false,
   onChoose,
 }: {
   parentId: string | null;
@@ -22,11 +23,14 @@ export function ContainerRows({
   skip: ReadonlySet<string>;
   /** Where the things being placed are now: shown, not chosen. */
   here?: ReadonlySet<string>;
+  /** Shown above another list: with nothing in it, it takes no room and says nothing. */
+  quiet?: boolean;
   onChoose: (node: TreeNode) => void;
 }) {
   const { nodes, status } = useTreeContainers(parentId, true);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const shown = nodes.filter((node) => !skip.has(node.nodeId));
+  if (!shown.length && quiet) return null;
   if (!shown.length && depth === 0)
     return (
       <p className="px-2 py-1.5 text-caption text-[var(--text-secondary)]">

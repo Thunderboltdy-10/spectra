@@ -8,6 +8,7 @@ import {
   decideStructureOperation,
   collisionSafeRelativePath,
   initialStructureRequestState,
+  withFolderSync,
 } from "../shared/sync-policy";
 import { z } from "zod";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -113,7 +114,7 @@ export async function enqueueStructureRequest(
   const mount = await ctx.db.get(replica.mountId);
   const device = await ctx.db.get(replica.deviceId);
   if (!mount || mount.state !== "active" || !device || device.state !== "active") return null;
-  const policy = await computeEffectivePolicy(ctx, accountId, { account: String(accountId), mount: String(mount._id), item: String(workId) });
+  const policy = withFolderSync(await computeEffectivePolicy(ctx, accountId, { account: String(accountId), mount: String(mount._id), item: String(workId) }), mount);
   let decision = decideStructureOperation(policy.structure, "spectra-to-disk");
   if (mount.selectedFile && kind !== "delete") decision = "ignore";
   if (decision === "ask") {
@@ -187,7 +188,7 @@ export const request = mutation({
     if (mount.selectedFile && (source !== mount.selectedFile || (target !== undefined && target !== mount.selectedFile)))
       throw new Error("This file was selected on its own. Choose its folder to allow moving or renaming files on disk.");
     if ((args.kind === "move" || args.kind === "rename") && !target) throw new Error("STRUCTURE_TARGET_REQUIRED");
-    const policy = await computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: String(mount._id), item: String(args.workId) });
+    const policy = withFolderSync(await computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: String(mount._id), item: String(args.workId) }), mount);
     let decision = decideStructureOperation(policy.structure, "spectra-to-disk");
     if (decision === "ask") {
       const remembered = await rememberedDecision(ctx, actor.accountId, { nodeId: args.nodeId, workId: args.workId, mountId: mount._id }, "spectra-to-disk");

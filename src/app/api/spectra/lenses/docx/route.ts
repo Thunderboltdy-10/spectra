@@ -389,13 +389,17 @@ export function mergeDocxProjections(
     mergeRegion: mergeDocxBlock,
   });
   // "Keep both": Word's paragraph stays where it was, Spectra's follows it as a new one.
+  // It is written with Word's paragraph's own look, so a numbered item stays one.
+  const insertLike = new Map<string, { likeRegionId: string }>();
   const kept = typeof resolution === "object"
     ? merged.value.flatMap((block) => {
         const conflict = resolution.regions[block.id] === "both"
           ? merged.conflicts.find((candidate) => candidate.id === block.id)
           : undefined;
         if (!conflict?.ours || !conflict.theirs) return [block];
-        return [conflict.theirs, { ...conflict.ours, id: `block_${crypto.randomUUID()}` }];
+        const id = `block_${crypto.randomUUID()}`;
+        if (conflict.ours.type !== "table" && conflict.theirs.type !== "table") insertLike.set(id, { likeRegionId: conflict.theirs.id });
+        return [conflict.theirs, { ...conflict.ours, id }];
       })
     : merged.value;
   return {
@@ -411,6 +415,7 @@ export function mergeDocxProjections(
     conflicts: merged.conflicts,
     spectraChanged: merged.changedByOurs,
     externalChanged: merged.changedByTheirs,
+    insertLike,
   };
 }
 
@@ -428,6 +433,7 @@ function wholeDocxVersion(base: DocxProjection, current: DocxProjection, externa
     conflicts: [] as MergeConflict<DocxProjection["blocks"][number]>[],
     spectraChanged: changedRegions(base, current),
     externalChanged: changedRegions(base, external),
+    insertLike: new Map<string, { likeRegionId: string }>(),
   };
 }
 
@@ -440,7 +446,7 @@ function conflictPreview(conflict: MergeConflict<DocxProjection["blocks"][number
   const ours = conflict.ours ? readableBlock(conflict.ours) : undefined;
   const theirs = conflict.theirs ? readableBlock(conflict.theirs) : undefined;
   const fits = (block: ReturnType<typeof readableBlock> | undefined) =>
-    block && ["paragraph", "heading"].includes(block.type) && JSON.stringify(block).length <= IN_PLACE_PREVIEW_LIMIT;
+    block && ["paragraph", "heading", "list"].includes(block.type) && JSON.stringify(block).length <= IN_PLACE_PREVIEW_LIMIT;
   const inPlace = fits(ours) && fits(theirs);
   return {
     regionId: conflict.id,
@@ -696,7 +702,7 @@ async function handlePost(request: Request) {
         payload: local.payload,
         opened: externalOpened,
         projection: resolved.projection,
-        operations: docxOperationsBetween(externalOpened.projection, resolved.projection),
+        operations: docxOperationsBetween(externalOpened.projection, resolved.projection, resolved.insertLike),
         options: nativeWriteOptions,
       });
       const hash = await sha256Payload(output);

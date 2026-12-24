@@ -8,7 +8,7 @@ import { useFolderOf } from "./new-folder";
 import { useShelfSelection } from "./shelf-selection";
 import { treeFailureMessage, useTreeActions } from "./tree-client";
 import { useWorkUnitActions } from "../work-units/use-work-units";
-import { undoMove } from "./workspace-transfer";
+import { placeNameOnPage, undoMove } from "./workspace-transfer";
 
 /*
  * Dragging cards on a shelf (LIBRARY.md, "Folders"). The card itself follows
@@ -75,7 +75,11 @@ export function useShelfGather(): ShelfGather {
       }
     };
 
+    // A press on a card is never the start of selecting text.
+    const noSelection = (event: Event) => event.preventDefault();
+
     const finish = (cancelled: boolean) => {
+      document.removeEventListener("selectstart", noSelection);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -125,6 +129,7 @@ export function useShelfGather(): ShelfGather {
       finish(true);
     };
 
+    document.addEventListener("selectstart", noSelection);
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
@@ -185,10 +190,14 @@ function useShelfMoveInto() {
   return (carried: readonly string[], placeId: string) => {
     const nodeIds = carried.filter((id) => id !== placeId);
     if (!nodeIds.length) return;
-    const name = document.querySelector<HTMLElement>(`[data-shelf-place="${CSS.escape(placeId)}"],[data-shelf-here="${CSS.escape(placeId)}"]`)?.dataset.shelfName;
+    const before = placeNameOnPage(placeId);
     actions
       .move(nodeIds, placeId === "root" ? null : placeId)
-      .then((result) => toast.success(`Moved${nodeIds.length > 1 ? ` ${nodeIds.length} items` : ""}${name ? ` to ${name}` : ""}.`, { action: undoMove(actions, result.previous) }))
+      .then((result) => {
+        // A folder opened under the drag may still have been unread when it was let go.
+        const name = before ?? placeNameOnPage(placeId);
+        toast.success(`Moved${nodeIds.length > 1 ? ` ${nodeIds.length} items` : ""}${name ? ` to ${name}` : ""}.`, { action: undoMove(actions, result.previous) });
+      })
       .catch((error) => toast.error(treeFailureMessage(error, "That move did not go through.")));
   };
 }

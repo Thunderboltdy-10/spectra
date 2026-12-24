@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { liveConflicts } from "./agreedConflicts";
 import { computerMayWrite } from "./sourcesShared";
 import { withLiveVector } from "./artifactLiveState";
 import { externalReconciliationArgs, recordExternalConflict } from "./nativeReconciliation";
@@ -12,7 +13,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identityShared";
-import { placeSourceNode, subtreeNodes } from "./orgTreeShared";
+import { findPrimaryNode, placeSourceNode, subtreeNodes } from "./orgTreeShared";
 import { z } from "zod";
 import {
   activeReplicaWriteTarget,
@@ -41,6 +42,7 @@ import {
 import { bridgeWriteForSyncOperation, bridgeWriteForTarget, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
 
 import { validateContentAdoption } from "./collaborationDurablePayload";
+import { collaborationGatewayOrigin } from "./collaborationPolicyPush";
 import {
   queueMaterializationArgs,
   commitCloudMaterializationArgs,
@@ -459,26 +461,6 @@ export const transitionStorageStrategy = mutation({
   },
 });
 
-/**
- * The open conflicts that still ask for a choice. Once the cloud and the
- * conflict's desktop copy hold the same revision again, it was merged.
- */
-function liveConflicts(
-  conflicts: Doc<"syncConflicts">[],
-  replicas: ReadonlyArray<Pick<Doc<"workReplicas">, "_id" | "kind" | "state" | "revision">>,
-) {
-  const cloud = replicas.find((replica) => replica.kind === "cloud" && replica.state === "current");
-  if (!cloud) return conflicts;
-  const agreed = new Set(
-    replicas
-      .filter((replica) => replica.kind === "local" && replica.state === "current" && replica.revision === cloud.revision)
-      .map((replica) => String(replica._id)),
-  );
-  return conflicts.filter(
-    (conflict) => conflict.localRevision !== cloud.revision && !conflict.replicaIds.some((id) => agreed.has(String(id))),
-  );
-}
-
 async function visibleReplicasForWork(ctx: QueryCtx, workId: Id<"spectraArtifacts">, accountId: Id<"accounts">) {
   const cloud = await ctx.db.query("workReplicas")
     .withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "cloud")).first();
@@ -873,6 +855,8 @@ export const activateLens = mutation({
     textIndex: v.optional(v.string()),
     /** A document made in Spectra takes the Word file written from it as its own. */
     adoptsSpectraDocument: v.optional(v.boolean()),
+    /** Its live document already holds this content, put there as an edit: whoever has it open keeps their place. */
+    liveAlready: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
@@ -896,7 +880,9 @@ export const activateLens = mutation({
     const now = Date.now();
     const nextBlueprintKey = input.blueprintKey ?? "document";
     const adopts = args.adoptsSpectraDocument === true;
-    if (adopts && (work.blueprintKey !== "document" || work.nativeFormat))
+    const liveAlready = adopts && args.liveAlready === true;
+    // One brought in as text or Markdown is a Spectra document too: it has no Word file of its own.
+    if (adopts && (work.blueprintKey !== "document" || (work.nativeFormat && isSyncableNativeFormat(work.nativeFormat))))
       throw new Error("LENS_ADOPTION_UNSAFE");
     // A type change, or a Spectra document becoming Word-backed, starts the
     // live head again from the Word file's projection.
@@ -908,7 +894,7 @@ export const activateLens = mutation({
     if (!changesArtifactType && work.liveStateVectorHash)
       return { activated: false, workId: args.workId };
     const nextSchemaVersion = nativeSchemaVersionFor(nextBlueprintKey) ?? 1;
-    if (changesArtifactType) {
+    if (changesArtifactType && !liveAlready) {
       const room = await ctx.db.query("collaborationRooms")
         .withIndex("by_artifact_partition", (q) =>
           q.eq("artifactId", args.workId).eq("partitionKey", "root"),
@@ -950,14 +936,12 @@ export const activateLens = mutation({
       resourceClass: "artifact",
       nativeFormat: input.nativeFormat,
       compatibilityProfile: "strict-native",
-      content: args.content,
-      schemaVersion: nextSchemaVersion,
-      contentHash: input.semanticDigest,
+      ...(liveAlready ? {} : { content: args.content, schemaVersion: nextSchemaVersion, contentHash: input.semanticDigest }),
       syncState: changesArtifactType ? "synchronizing" : work.syncState,
       lastSynchronizedAt: changesArtifactType
         ? undefined
         : work.lastSynchronizedAt,
-      textIndex: input.textIndex ?? (Array.isArray(args.content?.blocks)
+      textIndex: liveAlready ? work.textIndex : input.textIndex ?? (Array.isArray(args.content?.blocks)
         ? args.content.blocks.map((block: { text?: unknown }) => typeof block?.text === "string" ? block.text : "").join("\n").slice(0, 200_000)
         : work.textIndex),
       // Taking its Spectra form is not an edit.
@@ -997,6 +981,9 @@ export const activateLens = mutation({
         projectionBaseFidelityMap: storedFidelityMap(args.fidelityMap),
         updatedAt: now,
       })));
+    // Rooms open on it take the edit in now rather than at their next sweep.
+    if (liveAlready && collaborationGatewayOrigin())
+      await ctx.scheduler.runAfter(0, internal.collaborationPolicyPush.notify, { artifactIds: [args.workId] });
     return { activated: true, workId: args.workId };
   },
 });
@@ -1189,6 +1176,20 @@ export const forkProtectedPending = mutation({
   },
 });
 
+/** Two works of one name in one folder get a file each, named as Windows names a second one: "Essay (2).docx". */
+async function freeRelativePath(ctx: MutationCtx, mount: Doc<"bridgeMounts">, workId: Id<"spectraArtifacts">, relativePath: string) {
+  const [, stem, extension] = /^(.*?)(\.[^./\\]+)?$/.exec(relativePath)!;
+  for (let count = 1; count <= 100; count += 1) {
+    const path = count === 1 ? relativePath : `${stem} (${count})${extension ?? ""}`;
+    const taken = await ctx.db.query("workReplicas")
+      .withIndex("by_device_mount_path", (q) => q.eq("deviceId", mount.deviceId).eq("mountId", mount._id).eq("relativePath", path))
+      .filter((q) => q.neq(q.field("workId"), workId))
+      .first();
+    if (!taken) return path;
+  }
+  throw new Error("NATIVE_FILE_NAME_TAKEN");
+}
+
 export const createLocalReplica = mutation({
   args: {
     workId: v.id("spectraArtifacts"),
@@ -1219,15 +1220,16 @@ export const createLocalReplica = mutation({
     if (!payload || payload.accountId !== actor.accountId || payload.state !== "active" || payload.hash !== input.contentHash) throw new Error("MATERIALIZATION_PAYLOAD_INVALID");
     const locals = await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", args.workId).eq("kind", "local")).take(20);
     const existing = locals.find((candidate) => candidate.mountId === mount._id && candidate.relativePath === input.relativePath);
+    if (!existing && !mount.selectedFile) input.relativePath = await freeRelativePath(ctx, mount, args.workId, input.relativePath);
     if (mount.selectedFile && (!existing || input.relativePath !== mount.selectedFile))
       throw new Error("Choose a synced folder to save a new file on this computer.");
     if (isOneNoteFormat(input.nativeFormat) || mount.provider === "onenote") throw new Error("ONENOTE_NOT_A_FILE");
     if (existing?.state === "current" && existing.contentHash === input.contentHash)
-      return { state: "existing" as const, replicaId: existing._id, requestId: null };
+      return { state: "existing" as const, replicaId: existing._id, requestId: null, relativePath: input.relativePath };
     if (existing) {
       const activeRequest = (await ctx.db.query("bridgeWriteRequests").withIndex("by_work_created", (q) => q.eq("workId", args.workId)).order("desc").take(50))
         .find((request) => request.replicaId === existing._id && (request.state === "pending" || request.state === "claimed") && request.contentHash === input.contentHash);
-      if (activeRequest) return { state: "pending" as const, replicaId: existing._id, requestId: activeRequest._id };
+      if (activeRequest) return { state: "pending" as const, replicaId: existing._id, requestId: activeRequest._id, relativePath: input.relativePath };
     }
     const now = Date.now();
     const localResourceId = existing?.localResourceId ?? `lr_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -1238,12 +1240,16 @@ export const createLocalReplica = mutation({
       fidelityMap: storedFidelityMap(args.fidelityMap), preservedCarryVersion: 1, compatibilityProfile: work.compatibilityProfile ?? "strict-native",
       updatedAt: now,
     });
+    // Its file is on its way: no longer waiting for one.
+    const node = await findPrimaryNode(ctx, actor.accountId, "work", String(args.workId));
+    if (node?.toDiskAt !== undefined) await ctx.db.patch(node._id, { toDiskAt: undefined });
     if (existing) await ctx.db.patch(existing._id, {
       deviceId: mount.deviceId, mountId: mount._id, localResourceId, relativePath: input.relativePath,
       nativeFormat: input.nativeFormat, state: "pending", unavailableReason: undefined, errorCode: undefined, errorMessage: undefined, errorAt: undefined,
       fidelityMap: storedFidelityMap(args.fidelityMap), preservedCarryVersion: 1, compatibilityProfile: work.compatibilityProfile ?? "strict-native", updatedAt: now,
     });
-    const baseRevision = existing?.revision ?? `new:${args.workId}`;
+    // The replica's own: a write is taken only while the two still match (bridgeSync.refreshWriteClaim).
+    const baseRevision = existing?.revision ?? `new:${input.contentHash}`;
     const idempotencyKey = await deriveSyncIdempotencyKey({
       workId: String(args.workId),
       target: localMaterializationTarget(String(mount._id), input.relativePath),
@@ -1261,7 +1267,7 @@ export const createLocalReplica = mutation({
       expiresAt: now + BRIDGE_WRITE_EXPIRES_MS, createdAt: now, updatedAt: now,
     });
     await ctx.db.insert("syncOperations", { accountId: actor.accountId, workId: args.workId, replicaId, idempotencyKey, direction: "cloud-to-local", revisionBefore: baseRevision, revisionAfter: input.contentHash, state: "pending", actorKind: "restore", createdAt: now, updatedAt: now });
-    return { state: "pending" as const, replicaId, requestId };
+    return { state: "pending" as const, replicaId, requestId, relativePath: input.relativePath };
   },
 });
 
@@ -1294,7 +1300,9 @@ export const attachPortablePayload = mutation({
     if (cloud) {
       if (cloud.payloadRef === input.payloadRef && cloud.contentHash === input.contentHash)
         return { state: "existing" as const, replicaId: cloud._id };
-      if (cloud.payloadRef && cloud.contentHash && cloud.contentHash !== input.contentHash) {
+      // A document whose own Word file never became its original (that step failed) simply gets the newer file.
+      const neverTaken = work.blueprintKey === "document" && !(work.nativeFormat && isSyncableNativeFormat(work.nativeFormat));
+      if (!neverTaken && cloud.payloadRef && cloud.contentHash && cloud.contentHash !== input.contentHash) {
         const existingConflict = await ctx.db.query("syncConflicts")
           .withIndex("by_work_account_state", (q) => q.eq("workId", args.workId).eq("accountId", actor.accountId).eq("state", "open"))
           .filter((q) => q.and(q.eq(q.field("localRevision"), input.contentHash), q.eq(q.field("spectraRevision"), cloud.revision)))

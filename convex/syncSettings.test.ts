@@ -39,7 +39,7 @@ async function seed(t: ReturnType<typeof setupTest>, { syncDeletes = true } = {}
     });
     const rootOrgNodeId = await ctx.db.insert("orgNodes", { accountId, schoolId, parentId: null, kind: "folder", name: "School", orderKey: "a", createdAt: now, updatedAt: now });
     const mountId = await ctx.db.insert("bridgeMounts", {
-      accountId, deviceId, rootLabel: "School", grantId: "grant_settings", rootKey: "s".repeat(64), rootOrgNodeId, state: "active", fileCount: 3,
+      accountId, deviceId, rootLabel: "School", grantId: "grant_settings", rootKey: "e".repeat(64), rootOrgNodeId, state: "active", fileCount: 3,
       doubleSyncRisk: false, lastScanId: crypto.randomUUID(), lastScanAt: now, createdAt: now, updatedAt: now, syncDeletes: syncDeletes || undefined,
     });
     const connectionId = await ctx.db.insert("cloudConnections", {
@@ -65,7 +65,7 @@ async function seed(t: ReturnType<typeof setupTest>, { syncDeletes = true } = {}
       });
     });
   const requests = () => t.run((ctx) => ctx.db.query("bridgeFsRequests").collect());
-  return { ...ids, works, me, waitFor, requests };
+  return { ...ids, credential, works, me, waitFor, requests };
 }
 
 describe("a computer's synced folder", () => {
@@ -108,8 +108,50 @@ describe("a computer's synced folder", () => {
     const t = setupTest();
     const world = await seed(t, { syncDeletes: false });
     expect((await world.me.query(api.syncSettings.forNode, { nodeId: world.rootOrgNodeId }))?.legacy).toBe(true);
+    // A choice about something else had stored the old answer for moves with it.
+    await world.me.mutation(api.syncSettings.change, { nodeId: world.rootOrgNodeId, setting: { key: "when", value: "only-sync-now" }, idempotencyKey: "before" });
     await world.me.mutation(api.syncSettings.turnOnNewSync, { nodeId: world.rootOrgNodeId });
-    expect((await world.me.query(api.syncSettings.forNode, { nodeId: world.rootOrgNodeId }))?.legacy).toBe(false);
+    const after = await world.me.query(api.syncSettings.forNode, { nodeId: world.rootOrgNodeId });
+    expect(after?.legacy).toBe(false);
+    expect(after?.settings).toMatchObject({ moves: "at-source-too", when: "only-sync-now" });
+  });
+
+  it("starts a folder added now with moves and deletes following, and never offers it the new sync", async () => {
+    const t = setupTest();
+    const world = await seed(t, { syncDeletes: false });
+    const add = (grantId: string, rootKey: string, extra = {}) => t.mutation(api.bridgeSync.registerMount, {
+      credential: world.credential, rootLabel: "Physics EE", grantId, rootKey, scanId: crypto.randomUUID(), fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [], ...extra,
+    });
+    const mount = async (id: Id<"bridgeMounts">) => (await t.run((ctx) => ctx.db.get(id)))!;
+    const added = await mount(await add("grant_a1", "a".repeat(64)));
+    const settings = async () => await world.me.query(api.syncSettings.forNode, { nodeId: added.rootOrgNodeId! });
+    expect(await settings()).toMatchObject({ legacy: false, settings: { moves: "at-source-too", onDelete: null } });
+    // Its answers are read, not copied: a later choice for every folder still reaches it.
+    await t.run((ctx) => ctx.db.insert("syncPolicies", {
+      accountId: world.accountId, scopeKind: "account", scopeId: String(world.accountId), ...POLICY_PRESETS.both, contentDirection: "local-to-spectra", discovery: "ask", createdAt: 1, updatedAt: 1,
+    }));
+    expect((await settings())?.settings).toMatchObject({ newFiles: "show-under-new", moves: "at-source-too" });
+    // One file picked on its own keeps its place on the computer.
+    expect((await mount(await add("grant_b1", "b".repeat(64), { rootLabel: "Essay.docx", selectedFile: "Essay.docx" }))).syncDeletes).toBeUndefined();
+  });
+
+  it("keeps its settings when the computer is set up again", async () => {
+    const t = setupTest();
+    const world = await seed(t);
+    await world.me.mutation(api.syncSettings.change, { nodeId: world.rootOrgNodeId, setting: { key: "moves", value: "only-in-spectra" }, idempotencyKey: "mine" });
+    const credential = `sync-settings-again-${crypto.randomUUID()}`;
+    await t.run(async (ctx) => {
+      const { _id, _creationTime, ...device } = (await ctx.db.get(world.deviceId))!;
+      await ctx.db.patch(_id, { state: "revoked" });
+      const credentialHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(credential))), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      await ctx.db.insert("bridgeDevices", { ...device, credentialHash, pairedAt: _creationTime });
+    });
+    const again = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "School", grantId: "grant_c1", rootKey: "e".repeat(64), scanId: crypto.randomUUID(), fileCount: 3, doubleSyncRisk: false, ownerLockPaths: [],
+    }).then((id) => t.run((ctx) => ctx.db.get(id)));
+    expect(again).toMatchObject({ rootOrgNodeId: world.rootOrgNodeId, syncDeletes: true });
+    await t.run((ctx) => ctx.db.patch(world.mountId, { state: "revoked" }));
+    expect((await world.me.query(api.syncSettings.forNode, { nodeId: world.rootOrgNodeId }))?.settings.moves).toBe("only-in-spectra");
   });
 
   it("brings PDFs and images into an older folder that still leaves them out, and nothing else", async () => {

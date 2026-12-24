@@ -68,7 +68,7 @@ export type StudioPresentationState =
   | "error";
 
 export type SyncPresentation = {
-  key: SyncTruth["key"] | "read-only" | "live" | "access" | "device" | "file-gone";
+  key: SyncTruth["key"] | "read-only" | "live" | "access" | "device" | "file-gone" | "file-away";
   state: StudioPresentationState;
   label: string;
   detail: string;
@@ -442,20 +442,21 @@ export function presentSync(input: PresentSyncInput): SyncPresentation {
         ready: false,
       };
     }
-    if (input.nativeBridgeAvailable === false) {
-      const queued = queuedCount(input) || activityPending(input);
+    // The work is safe in Spectra: only its file waits, for the computer that
+    // has it. Nothing here needs the person, so nothing calls for them.
+    const unsent = Boolean(input.dirty) || (input.queuedChangeCount ?? 0) > 0;
+    if (input.nativeBridgeAvailable === false && !unsent) {
       return {
-        key: truth.key,
-        state: "pending",
-        label: queued > 0 ? "Queued" : "Not running",
-        detail:
-          queued > 0
-            ? "This file is on your computer, which isn't connected right now. Changes sync once it is."
-            : "This file is on your computer. Connect it from Devices to open it here.",
-        tone: "warning",
-        ready: false,
+        key: "file-away",
+        state: "saved",
+        label: "Saved",
+        detail: "Saved in Spectra. The file catches up when Spectra for desktop is open on its computer.",
+        tone: "neutral",
+        ready: true,
       };
     }
+    if (input.nativeBridgeAvailable === false)
+      return { key: "saving", state: "saving", label: "Saving…", detail: "Saving your latest changes.", tone: "neutral", ready: false };
     return {
       ...truth,
       state: truth.key === "syncing" ? "pending" : "saving",

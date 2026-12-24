@@ -1009,7 +1009,9 @@ export function useArtifactNativeSync({
 
   return {
     nativeWriteError,
-    nativeWriteRetrying: Boolean(nativeMaterializationRetry || reconcileRetry),
+    // The slow tries are for a file that can't take this edit yet: the reason
+    // is what to show then, not a retry that will most likely say it again.
+    nativeWriteRetrying: Boolean((nativeMaterializationRetry && !nativeMaterializationRetry.slow) || reconcileRetry),
     nativeUnwritten: nativeUnwritten?.artifactId === artifactId ? nativeUnwritten.count : 0,
     retryNativeWrite,
     nativeMaterialization: currentNativeMaterialization,

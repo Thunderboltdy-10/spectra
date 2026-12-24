@@ -525,6 +525,14 @@
   font-size: var(--text-caption);
 }
 
+.spectra-document-inline-lines {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .spectra-document-inline-panel :is(input, textarea):focus-visible {
   border-color: var(--type-document);
   outline: none;

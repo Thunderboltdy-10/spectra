@@ -15,9 +15,11 @@ import {
   wordListShell as sharedWordListShell,
   CELL_PARAGRAPH_BREAK,
 } from "../../../../shared/document-projection.mjs";
+import { withItsLines } from "./chrome-text";
 import { equationNodeToLatex, latexToEquation } from "./equation-interchange";
 import { directFormatBlocks } from "./direct-run-format";
 import { settlePageSetup } from "./page-geometry";
+import { idsForFile } from "./written-block-ids";
 import {
   docxProjectionBlockSchema,
   docxProjectionSchema,
@@ -1008,6 +1010,7 @@ function expandNewDocxListBlocks<T extends { id: string; type: string; text: str
   return blocks.flatMap((block) => {
     const list = block.type === "list" && !baseIds.has(block.id) ? lists.get(block.id) : undefined;
     if (!list) return [block];
+    const { inlineContent: _whole, ...own } = block as T & { inlineContent?: unknown };
     const items: T[] = [];
     const visit = (node: TiptapNode, level: number) => {
       const format = node.type === "orderedList" ? "decimal" : "bullet";
@@ -1018,9 +1021,9 @@ function expandNewDocxListBlocks<T extends { id: string; type: string; text: str
             const inlineContent = tiptapInline(child.content);
             const text = inlineContent.map((part) => part.text).join("");
             const rich = inlineContent.some((part) => part.format || part.href);
-            items.push({ ...block, id: items.length ? `${block.id}-item-${items.length}` : block.id, text,
-              ...(rich ? { inlineContent } : { inlineContent: undefined }),
-              attrs: { ...(block.attrs ?? {}), list: { format, level: Math.min(level, 8), group: block.id } } });
+            items.push({ ...own, id: items.length ? `${block.id}-item-${items.length}` : block.id, text,
+              ...(rich ? { inlineContent } : {}),
+              attrs: { ...(block.attrs ?? {}), list: { format, level: Math.min(level, 8), group: block.id } } } as unknown as T);
           } else if (child.type === "bulletList" || child.type === "orderedList") visit(child, level + 1);
         }
       }
@@ -1064,9 +1067,10 @@ function untouchedAfterEditorTrip(base: DocxProjection) {
       ) as Array<{ id: string; type: string; attrs?: Record<string, unknown> }>,
       base.styles,
     );
-    return new Map(trip.map((block) => [block.id, comparableBlock(block)]));
+    return new Map(trip.map((block) => [block.id, { attrs: block.attrs ?? {}, runs: Boolean((block as { inlineContent?: unknown }).inlineContent),
+      compared: comparableBlock(block) }]));
   } catch {
-    return new Map<string, string>();
+    return new Map<string, { attrs: Record<string, unknown>; runs: boolean; compared: string }>();
   }
 }
 
@@ -1137,10 +1141,88 @@ function withoutRepeatedAnchors(blocks: DocxProjection["blocks"], known: Readonl
   });
 }
 
+type ChromeSetup = NonNullable<DocxProjection["pageSetup"]>;
+
+function withChromeLines(before: ChromeSetup | undefined, after: ChromeSetup): ChromeSetup {
+  const slots = (["header", "footer"] as const).filter((slot) => after[slot] !== undefined && before?.[slot]);
+  return slots.length
+    ? { ...after, ...Object.fromEntries(slots.map((slot) => [slot, withItsLines(before![slot]!, after[slot]!)])) }
+    : after;
+}
+
+type ContentBlock = { id: string; type: string; attrs?: Record<string, unknown> };
+
+/** The file's id for each block of `value` that Spectra wrote; a new list is matched item by item, once it is split into them. */
+export function wordIdsOf(value: unknown, base: DocxProjection): Map<string, string> {
+  const blocks = (value as { blocks?: unknown } | null)?.blocks;
+  if (!Array.isArray(blocks)) return new Map();
+  const named = blocks.flatMap((block) => {
+    const { id, type } = (block ?? {}) as { id?: unknown; type?: unknown };
+    return typeof id === "string" && typeof type === "string" ? [{ id, type }] : [];
+  });
+  return idsForFile(named.filter((block) => block.type !== "list"), new Map(base.blocks.map((block) => [block.id, block])),
+    named.map((block) => block.id));
+}
+
+/** `value` with its blocks named as the file names them, in whatever refers to one. */
+function namedAsInFile(value: unknown, base: DocxProjection): unknown {
+  const ids = wordIdsOf(value, base);
+  if (!ids.size) return value;
+  const named = (id: unknown) => (typeof id === "string" ? ids.get(id) ?? id : id);
+  const source = value as { blocks: Array<Record<string, unknown> | null>; nativeIntent?: { operations?: unknown } };
+  const operation = (entry: unknown) => {
+    const { order, ...rest } = (entry ?? {}) as Record<string, unknown>;
+    for (const key of ["regionId", "afterRegionId", "likeRegionId"]) if (key in rest) rest[key] = named(rest[key]);
+    return { ...rest, ...(order === undefined ? {} : { order: Array.isArray(order) ? order.map(named) : order }) };
+  };
+  return {
+    ...source,
+    blocks: source.blocks.map((block) => block && ids.has(block.id as string) ? { ...block, id: named(block.id) } : block),
+    ...(source.nativeIntent ? { nativeIntent: Array.isArray(source.nativeIntent.operations)
+      ? { ...source.nativeIntent, operations: source.nativeIntent.operations.map(operation) }
+      : operation(source.nativeIntent) } : {}),
+  };
+}
+
+/** A new list's items as the file has them: each its own Word paragraph, in the one Word list. */
+function listItemsAsInFile<T extends ContentBlock>(blocks: T[], baseById: ReadonlyMap<string, DocxProjection["blocks"][number]>) {
+  type WordList = { numId?: unknown; level?: unknown; format?: unknown };
+  // A bulleted list made numbered is another list: Word gets new items for it.
+  const sorted = <B extends ContentBlock>({ id, type, attrs }: B) =>
+    ({ id, type: type === "list" ? `list:${(attrs?.list as WordList | undefined)?.format === "bullet" ? "bullet" : "number"}` : type });
+  const items = blocks.filter((block) => block.type === "list" && isNewDocxList(block.attrs?.list));
+  const ids = items.length
+    ? idsForFile(items.map(sorted), new Map([...baseById].map(([id, block]) => [id, sorted(block)])), blocks.map((block) => block.id))
+    : new Map<string, string>();
+  if (!ids.size) return { blocks, likes: new Map<string, { likeRegionId: string; listLevel: number }>() };
+  const wordListOf = (id: string | undefined) => baseById.get(id ?? "")?.attrs?.list as WordList | undefined;
+  const written = new Map<string, string>();
+  for (const block of blocks) {
+    const id = ids.get(block.id);
+    if (id && isNewDocxList(block.attrs?.list) && wordListOf(id)?.numId && !written.has(block.attrs.list.group)) written.set(block.attrs.list.group, id);
+  }
+  const likes = new Map<string, { likeRegionId: string; listLevel: number }>();
+  return {
+    likes,
+    blocks: blocks.map((block) => {
+      const id = ids.get(block.id);
+      if (!id || !isNewDocxList(block.attrs?.list)) return block;
+      const { level, group } = block.attrs.list;
+      const inWord = wordListOf(id);
+      if (inWord) return { ...block, id, attrs: { ...block.attrs, list: { ...inWord, level } } };
+      const like = written.get(group);
+      if (!like) return { ...block, id };
+      likes.set(id, { likeRegionId: like, listLevel: level });
+      return { ...block, id, attrs: { ...block.attrs, list: { ...wordListOf(like), level } } };
+    }),
+  };
+}
+
 export function docxProjectionFromContent(
-  value: unknown,
+  requested: unknown,
   base: DocxProjection,
 ) {
+  const value = namedAsInFile(requested, base);
   // A linked file can be opened before its semantic projection has ever been
   // activated. Convex legitimately carries `null` in that state; the native
   // projection we just read is the only safe starting point.
@@ -1149,7 +1231,7 @@ export function docxProjectionFromContent(
   const untouched = untouchedAfterEditorTrip(base);
   const isUntouched = (block: unknown) => {
     const id = (block as { id?: unknown } | null)?.id;
-    return typeof id === "string" && baseById.has(id) && untouched.get(id) === comparableBlock(block);
+    return typeof id === "string" && baseById.has(id) && untouched.get(id)?.compared === comparableBlock(block);
   };
   // Formats compare by how the text looks: a run stored with its style's own
   // font (older content) is the same run as one stored without it.
@@ -1175,10 +1257,11 @@ export function docxProjectionFromContent(
         }
       : value;
   const parsedContent = documentContentSchema.parse(wordRepresentableBlocks(withUntouched));
-  const parsed = { ...parsedContent, blocks: expandNewDocxListBlocks(parsedContent.blocks,
-    parsedContent.tiptap, new Set(base.blocks.map((block) => block.id))) };
+  const listed = listItemsAsInFile(expandNewDocxListBlocks(parsedContent.blocks,
+    parsedContent.tiptap, new Set(base.blocks.map((block) => block.id))), baseById);
+  const parsed = { ...parsedContent, blocks: listed.blocks };
   // Enter in a Word list makes a paragraph shaped like its neighbour item.
-  const insertLike = new Map<string, { likeRegionId: string; listLevel?: number }>();
+  const insertLike = new Map<string, { likeRegionId: string; listLevel?: number }>(listed.likes);
   const mergeBlock = (requested: DocxProjection["blocks"][number]) => {
     const previous = baseById.get(requested.id);
     const root = typeof requested.attrs?.listItemOf === "string" ? baseById.get(requested.attrs.listItemOf) : undefined;
@@ -1212,9 +1295,13 @@ export function docxProjectionFromContent(
     if (previous && isReadOnlyProjectionPrefix(previous, incoming))
       return previous;
     // A new block has nothing to carry, but its equations may still name OMML by reference.
+    // Words that had a look of their own and now come without runs lost that look.
+    const plain = previous && incoming.type !== "table" && !incoming.inlineContent && incoming.text && untouched.get(previous.id)?.runs
+      ? { ...incoming, inlineContent: [{ kind: "text" as const, text: incoming.text }] }
+      : incoming;
     const recovered = restoreDocxBlockCarryMetadata(
-      previous ?? { ...incoming, inlineContent: undefined, richRows: undefined },
-      incoming,
+      previous ?? { ...plain, inlineContent: undefined, richRows: undefined },
+      plain,
     );
     const inlineContent = canonicalRichContent(recovered.inlineContent);
     const blockEquation = inlineContent?.find((item) => item.kind === "equation");
@@ -1243,7 +1330,8 @@ export function docxProjectionFromContent(
     const normalizedRichRows =
       recovered.type === "table" &&
       recovered.rows &&
-      !recovered.richRows
+      !recovered.richRows &&
+      !(previous?.rows && isExactly(previous.rows, recovered.rows))
         ? recovered.rows.map((row) =>
             row.map((cell) => [{ kind: "text" as const, text: cell }]),
           )
@@ -1255,6 +1343,10 @@ export function docxProjectionFromContent(
     const { inlineContent: _previousInline, ...previousWithoutInline } = previous ?? ({} as Partial<DocxProjection["blocks"][number]>);
     const attrs = previous?.attrs || incoming.attrs ? { ...(previous?.attrs ?? {}), ...(incoming.attrs ?? {}) } : undefined;
     if (attrs && previous) {
+      // What the editor says of the paragraph as it stands is not a change to it.
+      const asRead = untouched.get(previous.id)?.attrs;
+      for (const key of Object.keys(attrs))
+        if (previous.attrs?.[key] === undefined && asRead && isExactly(asRead[key], attrs[key])) delete attrs[key];
       const defaultStyle = catalogue?.defaultStyleId ?? "Normal";
       // A heading made body text in the editor takes the document's own body
       // style; the heading's style must not ride along on the old attributes.
@@ -1328,7 +1420,7 @@ export function docxProjectionFromContent(
     blocks: withoutRepeatedAnchors(blocks, baseById),
     outline: parsed.outline ?? base.outline,
     ...(parsed.pageSetup
-      ? { pageSetup: settlePageSetup(base.pageSetup, parsed.pageSetup) }
+      ? { pageSetup: withChromeLines(base.pageSetup, settlePageSetup(base.pageSetup, parsed.pageSetup)) }
       : base.pageSetup ? { pageSetup: base.pageSetup } : {}),
     nativeBinding: base.nativeBinding,
   });

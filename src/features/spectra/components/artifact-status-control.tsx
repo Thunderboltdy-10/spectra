@@ -43,6 +43,8 @@ const WORDS_OUT_MS = 200;
  * file catching up with it: typing stays calm.
  */
 const QUIET_SAVE_MS = 3_500;
+/** One that takes this long says so in words; until then the glyph alone moves, and nothing beside it does. */
+const WORDS_AFTER_MS = 10_000;
 
 export function ArtifactStatusControl({
   status: given,
@@ -133,7 +135,7 @@ export function ArtifactStatusControl({
                 data-primary={index === 0 && (status.state === "versions" || status.state === "problem") ? "true" : undefined}
                 onClick={() => {
                   onAction(action.kind);
-                  if (action.kind !== "compare") setOpen(false);
+                  setOpen(false);
                 }}
               >
                 {action.label}
@@ -148,23 +150,29 @@ export function ArtifactStatusControl({
 
 /**
  * Each keypress saves, and a desktop copy follows, within a few seconds.
- * Showing that for every one would flicker and contradict "Last saved": it
- * shows only once it takes a while. Until then the status stays Saved.
+ * Showing that for every one would flicker and contradict "Last saved": the
+ * glyph shows it only once it takes a while, and words come later still, as
+ * they push the buttons beside them. Until then the status stays Saved.
  */
 function useQuietSaves(status: ArtifactStatus): ArtifactStatus {
   const saving = status.state === "saving" || status.state === "syncing";
   const [calm, setCalm] = useState<ArtifactStatus | null>(saving ? null : status);
-  const [slow, setSlow] = useState(false);
+  const [slow, setSlow] = useState<false | "glyph" | "words">(false);
   useEffect(() => {
     if (!saving) setCalm(status);
   }, [saving, status]);
   useEffect(() => {
     setSlow(false);
     if (!saving) return;
-    const timer = window.setTimeout(() => setSlow(true), QUIET_SAVE_MS);
-    return () => window.clearTimeout(timer);
+    const glyph = window.setTimeout(() => setSlow("glyph"), QUIET_SAVE_MS);
+    const words = window.setTimeout(() => setSlow("words"), WORDS_AFTER_MS);
+    return () => {
+      window.clearTimeout(glyph);
+      window.clearTimeout(words);
+    };
   }, [saving]);
-  return saving && !slow && calm?.state === "saved" ? calm : status;
+  if (!saving || slow === "words") return status;
+  return !slow && calm?.state === "saved" ? calm : { ...status, words: undefined };
 }
 
 /** True for a moment after the state changes, so the glyph plays its change once. */

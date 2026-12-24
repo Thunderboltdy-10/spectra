@@ -25,8 +25,14 @@ const COPYABLE = new Set(["document", "flashcard_deck", "quiz", "presentation", 
 /** More than this in one duplicate is better done as a move, or in parts. */
 const MOST_COPIED = 200;
 
-export function movedWords(nodes: readonly { name: string }[], to: string) {
-  return nodes.length === 1 ? `${nodes[0]!.name} moved to ${to}.` : `${nodes.length} items moved to ${to}.`;
+export function movedWords(nodes: readonly { name: string }[], to: string | undefined) {
+  return `${nodes.length === 1 ? nodes[0]!.name : `${nodes.length} items`} moved${to ? ` to ${to}` : ""}.`;
+}
+
+/** What a folder or workspace shown on the page is called; nothing while the one just opened is still being read. */
+export function placeNameOnPage(placeId: string) {
+  const id = CSS.escape(placeId);
+  return document.querySelector<HTMLElement>(`:is([data-shelf-place="${id}"], [data-shelf-here="${id}"], [data-drop-node="${id}"])[data-shelf-name]`)?.dataset.shelfName;
 }
 
 /**

@@ -12,6 +12,7 @@ import { FolderDetails } from "./folder-details";
 import { useHub } from "./hub-context";
 import { officeApp, type HubPlace } from "./hub-model";
 import { PlaceInMenu } from "./place-in-menu";
+import { SyncSettingsDialog } from "../sync/sync-settings";
 import { EMPTY_BACKLOG, files as fileCount, type FolderBacklog, type SyncBacklog } from "./sync-backlog";
 
 /*
@@ -112,6 +113,7 @@ export function FolderMenu({
 }) {
   const hub = useHub();
   const [placing, setPlacing] = useState(false);
+  const [settings, setSettings] = useState(false);
   const nodeId = place?.nodeId ?? folder.rootNodeId;
   const working = busy?.endsWith(`:${folder.id}`) ?? false;
   if (!nodeId && !act) return null;
@@ -124,7 +126,7 @@ export function FolderMenu({
           <DropdownMenuTrigger asChild>
             <IconButton icon={working ? <Icon name="syncing" size={16} animate /> : "more"} label={`More for ${folder.name}`} size="compact" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onCloseAutoFocus={(event) => (placing ? event.preventDefault() : undefined)}>
+          <DropdownMenuContent align="end" onCloseAutoFocus={(event) => (placing || settings ? event.preventDefault() : undefined)}>
             {nodeId ? (
               <>
                 <DropdownMenuItem asChild>
@@ -152,6 +154,12 @@ export function FolderMenu({
                   <Icon name={folder.paused ? "play" : "pause"} size={16} />
                   {folder.paused ? "Resume syncing" : "Pause syncing"}
                 </DropdownMenuItem>
+                {folder.rootNodeId && folder.kind !== "onenote" ? (
+                  <DropdownMenuItem onSelect={() => window.setTimeout(() => setSettings(true), 0)}>
+                    <Icon name="settings" size={16} />
+                    Sync settings…
+                  </DropdownMenuItem>
+                ) : null}
                 {folder.kind === "onenote" && hub.here?.onenote?.available ? (
                   <DropdownMenuItem onSelect={() => hub.openNotebooks(folder.name)}>
                     <Icon name="onenote" size={16} />
@@ -166,6 +174,7 @@ export function FolderMenu({
             ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
+        <SyncSettingsDialog nodeId={settings ? folder.rootNodeId ?? null : null} onClose={() => setSettings(false)} />
       </span>
     </PlaceInMenu>
   );

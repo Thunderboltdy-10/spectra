@@ -12,7 +12,7 @@ import { moveNode, renameNode, trashNode } from "./orgTreeShared";
 import { computeEffectivePolicy } from "./syncPolicy";
 import { recordedAnswer } from "./syncDecisions";
 import { patchReplica } from "./replicaProjectionBase";
-import { decideStructureOperation } from "../shared/sync-policy";
+import { decideStructureOperation, withFolderSync } from "../shared/sync-policy";
 import { CATCH_UP_AFTER_MS, massChangeHeld, safeSourceName, sourceRetryAt } from "../shared/sync-protocol";
 import { BRIDGE_WRITE_EXPIRES_MS } from "../shared/replica-truth";
 import { settleNeedsYou } from "./needsYou";
@@ -80,10 +80,36 @@ export async function diskPlaceOf(ctx: Reader, accountId: Id<"accounts">, node: 
 }
 
 async function structureDecision(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, mount: Mount) {
-  const policy = await computeEffectivePolicy(ctx, accountId, { account: String(accountId), mount: String(mount._id) });
+  const policy = withFolderSync(await computeEffectivePolicy(ctx, accountId, { account: String(accountId), mount: String(mount._id) }), mount);
   // A read-only source is never written.
   if (policy.contentDirection === "local-to-spectra") return "ignore" as const;
   return decideStructureOperation(policy.structure, "spectra-to-disk");
+}
+
+/** Work types with a file other apps open: documents (as Word) and Office files. */
+const WORK_TYPES_WITH_A_FILE = new Set(["document", "sheets", "presentation"]);
+
+/** Whether what Spectra puts in this synced folder is made on the computer too, without asking. */
+async function madeOnDisk(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, mount: Mount) {
+  return (await structureDecision(ctx, accountId, mount)) === "propagate";
+}
+
+/**
+ * Works made in, or moved into, a synced folder that have no file yet are
+ * marked for one; the browser on that computer then asks for it
+ * (bridgeSync.waitingForDisk). Moved out again before that, the mark goes.
+ * Give it everything that landed in one place: the place is read once.
+ */
+export async function markForDisk(ctx: MutationCtx, accountId: Id<"accounts">, parentId: Id<"orgNodes"> | null, nodes: Doc<"orgNodes">[]) {
+  const works = nodes.filter((node) => node.kind === "work" && node.typeKey && WORK_TYPES_WITH_A_FILE.has(node.typeKey));
+  if (!works.length) return;
+  const parent = parentId ? await ctx.db.get(parentId) : null;
+  const place = parent && parent.accountId === accountId ? await diskPlaceOf(ctx, accountId, parent) : null;
+  const wanted = place ? await madeOnDisk(ctx, accountId, place.mount) : false;
+  for (const node of works) {
+    if (!wanted && node.toDiskAt === undefined) continue;
+    await ctx.db.patch(node._id, { toDiskAt: wanted ? Date.now() : undefined });
+  }
 }
 
 async function liveOp(ctx: Reader, nodeId: Id<"orgNodes">) {
@@ -349,7 +375,7 @@ export const report = mutation({
     // Waiting to learn whether it is a folder already synced online (sourcePlaces.ts): no folders yet, the Bridge reports again.
     if ((mount.placingUntil ?? 0) > Date.now()) return { again: true, renamed: 0, made: 0, trashed: 0 };
     if (args.folders.length > FOLDER_REPORT_CAP) throw new Error("BRIDGE_FOLDER_REPORT_TOO_LARGE");
-    const policy = await computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: String(mount._id) });
+    const policy = withFolderSync(await computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: String(mount._id) }), mount);
     const movesFollow = policy.structure === "mirror-from-disk" || policy.structure === "mirror-both";
     const reported = args.folders
       .map((folder) => ({ path: folder.path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, ""), folderId: folder.folderId }))

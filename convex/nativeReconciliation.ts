@@ -1,4 +1,5 @@
 import { v, type ObjectType } from "convex/values";
+import { settleAgreedConflicts } from "./agreedConflicts";
 import { setLiveVector, withLiveVector } from "./artifactLiveState";
 import { query } from "./functions";
 import { internalMutation } from "./orgNodeMutation";
@@ -326,6 +327,7 @@ export const commit = internalMutation({
       await ctx.db.patch(conflict._id, { state: input.resolution === "local" ? "resolved-local" : "resolved-merged",
         resolvedAt: now, updatedAt: now });
     }
+    await settleAgreedConflicts(ctx, actor.accountId, input.workId);
     return { state: "applied" as const, duplicate: false, receipt: committedReceipt };
   },
 });

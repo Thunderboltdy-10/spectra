@@ -63,6 +63,14 @@ describe("a paragraph Word and Spectra both changed, shown where it is", () => {
     expect(slip.textContent).toContain("Keeping both");
   });
 
+  it("finds a list item by the id Word's numbered paragraph has: the list's for the first, the item's after", () => {
+    editor.commands.setContent('<ol data-block-id="n-one"><li data-block-id="li-one"><p>First step.</p></li><li data-block-id="n-two"><p>Second step.</p></li></ol>');
+    for (const [regionId, text] of [["n-one", "First step."], ["n-two", "Second step."]] as const) {
+      editor.view.dispatch(editor.state.tr.setMeta(wordConflictKey, { application: "Word", conflicts: [{ regionId, external: { text: "Word's step." } }] }));
+      expect(editor.view.dom.querySelector(".spectra-word-conflict")?.nextElementSibling?.textContent).toBe(text);
+    }
+  });
+
   it("follows the paragraph as the document changes, and clears when resolved", () => {
     show();
     editor.commands.insertContentAt(0, "<p>A new opening.</p>");

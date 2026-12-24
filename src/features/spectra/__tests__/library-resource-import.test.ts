@@ -5,9 +5,33 @@ import {
   LIBRARY_IMPORT_ACCEPT,
   classifyLibraryImport,
   documentContentFromImportedPlainText,
+  importMediaType,
   isOfficeNativeImportFile,
   projectLibraryImportContent,
 } from "../organization/library-import";
+import { bringEach } from "../organization/import-kinds";
+
+describe("Bringing in several files", () => {
+  it("keeps each original as what its name says, whatever the browser calls it", () => {
+    expect(importMediaType({ name: "timings.CSV" })).toBe("text/csv");
+    expect(importMediaType({ name: "log.md" })).toBe("text/markdown");
+    expect(importMediaType({ name: "model.py" })).toBe("text/plain");
+    expect(importMediaType({ name: "IA.docx" })).toContain("wordprocessingml");
+  });
+
+  it("brings a few at a time and answers in the order given", async () => {
+    let running = 0;
+    let most = 0;
+    const answers = await bringEach([5, 1, 4, 2, 3], async (value) => {
+      most = Math.max(most, ++running);
+      await new Promise((resolve) => setTimeout(resolve, value));
+      running -= 1;
+      return value * 10;
+    });
+    expect(answers).toEqual([50, 10, 40, 20, 30]);
+    expect(most).toBe(3);
+  });
+});
 
 describe("Library Import resource citizens (D29)", () => {
   it("classifies PDFs and images as resources, not documents", () => {

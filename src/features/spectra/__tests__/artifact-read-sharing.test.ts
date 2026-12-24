@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readArtifactAhead, readArtifactResponse } from "../data/api";
+import { readArtifactAhead, readArtifactResponse, readArtifactTwice } from "../data/api";
 
 afterEach(() => vi.useRealTimers());
 
@@ -27,6 +27,22 @@ describe("reading a work", () => {
     await expect(stopped).rejects.toBeDefined();
     finish(new Response("{}"));
     expect((await kept).ok).toBe(true);
+  });
+
+  it("asks once more when the server or the connection failed, and only then", async () => {
+    vi.useFakeTimers();
+    const answers: Array<() => Promise<Response>> = [
+      async () => new Response("{}", { status: 500 }), async () => new Response("{}"),
+      async () => { throw new TypeError("Failed to fetch"); }, async () => new Response("{}"),
+      async () => new Response("{}", { status: 404 }),
+    ];
+    const request = vi.fn(() => answers.shift()!());
+    for (const [status, asked] of [[200, 2], [200, 4], [404, 5]]) {
+      const read = readArtifactTwice("d1", undefined, request);
+      await vi.runAllTimersAsync();
+      expect((await read).status).toBe(status);
+      expect(request).toHaveBeenCalledTimes(asked);
+    }
   });
 
   it("opens with the answer asked for ahead, then goes to the server again", async () => {

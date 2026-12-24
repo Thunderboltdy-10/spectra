@@ -9,6 +9,7 @@ import { api } from "../../../../convex/_generated/api";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { createKeptWork } from "../bridge/device-works";
 import { FileViewer } from "../files/file-viewer";
+import { settleLabels } from "../widgets/figure-labels";
 import { downloadDocumentBlob } from "./artifact-studio-file-utils";
 
 /*
@@ -241,7 +242,7 @@ function SvgFigure({ code, complete, caption }: { code: string; complete: boolea
   // Only a figure that arrives while the reply is being written draws itself in.
   const live = useRef(!complete);
   const [open, setOpen] = useState<{ url: string; title: string; markup: string; width: number; height: number; paper: string } | null>(null);
-  const svg = useMemo(() => cleanFigure(finishedPart(code, complete)), [code, complete]);
+  const svg = useMemo(() => cleanFigure(complete ? settleLabels(code) : finishedPart(code, complete)), [code, complete]);
 
   useLayoutEffect(() => {
     const node = host.current;

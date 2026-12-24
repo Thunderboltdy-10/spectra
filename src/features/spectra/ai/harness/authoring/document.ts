@@ -21,6 +21,7 @@ import { closestText, locateAll, resolveRanges, spliceRanges } from "./locate";
 import { pagesNote } from "./page-estimate";
 import { withContents, withCountedCaptions } from "./word-parts";
 import { FigureError, plainFigure } from "../../../widgets/figure";
+import { settleLabels } from "../../../widgets/figure-labels";
 import { AuthoringError, type IdFactory, defaultIdFactory, record, truncate } from "./shared";
 
 /*
@@ -207,15 +208,20 @@ export function documentFromMarkdown(
       at += span - 1;
       continue;
     }
+    if (parsed.type !== "visual") {
+      entries.push({ node: parsed });
+      continue;
+    }
+    const html = settleLabels(String(parsed.attrs?.html ?? ""));
     // A Word file keeps a figure as a picture (word-figures.ts), so it has to be one that can be drawn.
-    if (wordFile && parsed.type === "visual") {
+    if (wordFile) {
       try {
-        plainFigure(String(parsed.attrs?.html ?? ""));
+        plainFigure(html);
       } catch (error) {
         throw error instanceof FigureError ? new AuthoringError(`The visual${parsed.attrs?.title ? ` "${String(parsed.attrs.title)}"` : ""}: ${error.message}`) : error;
       }
     }
-    entries.push({ node: parsed });
+    entries.push({ node: { ...parsed, attrs: { ...parsed.attrs, html } } });
   }
   // A rewritten block is still the block it replaced: the old block of the
   // same kind in the same place between unchanged neighbours keeps its id and

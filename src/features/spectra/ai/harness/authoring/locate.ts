@@ -18,12 +18,22 @@ const FOLDED: Record<string, string> = {
   "\u2013": "-", "\u2014": "-", "\u2212": "-", "\u00A0": " ", "\u2026": "...",
 };
 
-function fold(value: string, mode: LocateMode) {
+/** The number or bullet a line opens with. */
+const LIST_MARK = /^[ \t]*(?:\d{1,3}[.)]|[-*+])[ \t]+/;
+
+function fold(value: string, mode: LocateMode, unnumbered = false) {
   const chars: string[] = [];
   const origin: number[] = [];
   const ends: number[] = [];
   let inSpace = false;
   for (let index = 0; index < value.length; index++) {
+    if (unnumbered && (index === 0 || value[index - 1] === "\n")) {
+      const mark = LIST_MARK.exec(value.slice(index, index + 40));
+      if (mark) {
+        index += mark[0].length - 1;
+        continue;
+      }
+    }
     let char = value[index]!;
     const from = index;
     if (/\s/.test(char)) {
@@ -113,9 +123,29 @@ export function locateAll(haystack: string, needle: string, mode: LocateMode): T
   const wanted = fold(needle, mode).text;
   if (!wanted) return [];
   const folded = fold(haystack, mode);
-  return occurrences(folded.text, wanted).map((start) => {
+  const loose = occurrences(folded.text, wanted).map((start) => {
     const range = { start: folded.origin[start]!, end: folded.ends[start + wanted.length - 1]! };
-    return mode === "prose" ? wholeMarks(haystack, range) : range;
+    return mode === "prose" ? withListMark(haystack, wholeMarks(haystack, range), needle) : range;
+  });
+  return loose.length || mode === "code" ? loose : unnumberedPlaces(haystack, needle);
+}
+
+/** A quote that took in the first item's mark takes in the one that is there, however it is written. */
+function withListMark(haystack: string, range: TextRange, needle: string): TextRange {
+  if (!LIST_MARK.test(needle)) return range;
+  const line = haystack.lastIndexOf("\n", range.start - 1) + 1;
+  const mark = LIST_MARK.exec(haystack.slice(line, range.start));
+  return mark && line + mark[0].length === range.start ? { ...range, start: line } : range;
+}
+
+/** Items quoted with a number or bullet the list doesn't show for them: a miscount, not another item. */
+function unnumberedPlaces(haystack: string, needle: string): TextRange[] {
+  if (!needle.split("\n").some((line) => LIST_MARK.test(line))) return [];
+  const wanted = fold(needle, "prose", true).text;
+  if (!wanted) return [];
+  const folded = fold(haystack, "prose", true);
+  return occurrences(folded.text, wanted).map((at) => {
+    return withListMark(haystack, wholeMarks(haystack, { start: folded.origin[at]!, end: folded.ends[at + wanted.length - 1]! }), needle);
   });
 }
 

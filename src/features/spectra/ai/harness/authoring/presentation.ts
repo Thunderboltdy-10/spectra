@@ -31,6 +31,7 @@ import {
   type PresentationSlide,
   type PresentationTextRun,
 } from "../../../presentation/model";
+import { settleLabels } from "../../../widgets/figure-labels";
 import { notFoundMessage } from "./locate";
 import { AuthoringError, type IdFactory, defaultIdFactory, isPlaceholder, record, text, truncate } from "./shared";
 
@@ -208,7 +209,7 @@ function visualObject(spec: VisualSpec, ordinal: number, ids: IdFactory, label: 
       if (!/^(<\?xml[^>]*>\s*)?<(svg|!doctype|html|div|canvas|style|script)[\s>]/i.test(code))
         throw new AuthoringError(`${label}: visual.code must start with <svg or be an HTML page.`);
       const object = newObject("embed", ordinal, ids);
-      object.content = { diagram: { code } };
+      object.content = { diagram: { code: settleLabels(code) } };
       object.altText = spec.alt?.trim() || "Diagram";
       return object;
     }

@@ -35,6 +35,17 @@ describe("finding where a document edit lands", () => {
     expect(text).toBe("Yes");
   });
 
+  it("finds list items quoted with the wrong numbers, and keeps the list's own", () => {
+    const list = "## Method\n\n1. Set up the baths.\n2. Mix.\n3. Every 30 seconds, move one drop.\n4. Stop when it stays yellow.\n\nResults follow.";
+    const placed = applyDocumentEdits(list, [{ op: "insert", after: "5. Every 30 seconds, move one drop.\n6. Stop when it stays yellow.", markdown: "The set-up is shown here." }]);
+    expect(placed).toContain("4. Stop when it stays yellow.\n\nThe set-up is shown here.\n\nResults follow.");
+    expect(applyDocumentEdits(list, [{ op: "replace", find: "5. Every 30 seconds, move one drop.", replace: "3. Every 20 seconds, move one drop." }]))
+      .toContain("2. Mix.\n3. Every 20 seconds, move one drop.\n4. Stop");
+    expect(applyDocumentEdits("- one\n- two\n- three", [{ op: "replace", find: "* two", replace: "- second" }])).toBe("- one\n- second\n- three");
+    // Words that aren't there are still not found.
+    expect(() => applyDocumentEdits(list, [{ op: "replace", find: "5. Boil it.", replace: "x" }])).toThrow(/is not in/);
+  });
+
   it("says what is closest when the text is not there", () => {
     expect(() => applyDocumentEdits(base, [{ op: "replace", find: "A second paragraph that went on", replace: "x" }])).toThrow(
       /The closest text is: "A second paragraph/,

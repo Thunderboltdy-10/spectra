@@ -239,6 +239,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
       if (!current.canEdit) return { ok: false, content: `*${current.title}* ${current.readOnlyReason ?? "is shared with the user as read-only"}, so it cannot be edited.` };
       if (!isAuthoredType(current.type)) return { ok: false, content: `${current.type} cannot be edited here.` };
       let authored: AuthoredContent;
+      const pictures: string[] = [];
       try {
         authored = authorEdit(current.type, current.content, healed(current.type, args.operations), { timeZone: session.backend.timeZone });
         checkWrite(current.type, authored, session.prompt);
@@ -247,6 +248,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
             ...authored,
             content: await withFiguresDrawn(authored.content, (figure) => {
               if (!session.backend.drawFigure) throw new AuthoringError("This document is a Word file, and a figure can't be drawn into it here. Draw it in the thread, or put it in a Spectra document.");
+              pictures.push(figure.title);
               return session.backend.drawFigure(current.id, figure, ctx.signal);
             }),
           };
@@ -300,7 +302,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
       rememberTitle(session, current.id, title, current.type);
       return {
         ok: true,
-        content: `${updated?.desktopFilePending ? `Saved *${title}* in Spectra. ${DESKTOP_FILE_PENDING}` : `Saved *${title}*.`}${leftOutNote(updated?.leftOutOfFile)}${failuresNote(authored)}\n${authored.readback}${problemsNote(authored)}${await buildNote(session, current.type, authored.content)}${current.type === "document" ? lengthNote(authored.content, session.prompt) : ""}`,
+        content: `${updated?.desktopFilePending ? `Saved *${title}* in Spectra. ${DESKTOP_FILE_PENDING}` : `Saved *${title}*.`}${leftOutNote(updated?.leftOutOfFile)}${pictureNote(pictures)}${failuresNote(authored)}\n${authored.readback}${problemsNote(authored)}${await buildNote(session, current.type, authored.content)}${current.type === "document" ? lengthNote(authored.content, session.prompt) : ""}`,
         artifacts: [{ id: current.id, type: current.type, title, action: "edited", change: authored.summary, ...(updated?.region ? { region: updated.region } : {}) }],
         doneLabel: `Edited *${title}*`,
         change: changeCount(current.type, current.content, authored.content),
@@ -312,6 +314,11 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
 /** F12: what the reply may claim about a file on the computer that Bridge has not written yet. */
 export const DESKTOP_FILE_PENDING =
   "It goes on to the file on their computer by itself, usually within seconds, so leave the file out of the reply unless they asked about it. If they did, say it is saved in Spectra and on its way to the file: never that the file has it already, and never a guess at what it waits for.";
+
+/** A figure in a Word file is a picture from then on, so its SVG is no longer there to edit. */
+const pictureNote = (titles: string[]) => (titles.length
+  ? `\nDrawn into the Word file as ${titles.length === 1 ? "a picture" : "pictures"}: ${titles.map((title) => `"${title}"`).join(", ")}. The code is not in the document any more: to change one, write a whole new \`\`\`visual fence in its place.`
+  : "");
 
 /** Parts the linked Office file can't hold: said once, so the reply never calls the file complete. */
 const leftOutNote = (parts: string[] | undefined) => (parts?.length

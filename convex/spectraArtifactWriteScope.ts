@@ -303,15 +303,15 @@ export async function assertAiArtifactWriteAdmission(ctx: MutationCtx, args: Adm
   return assertAdmissionEvidence(ctx, admission, evidence);
 }
 
-/** Where a saved result left what was asked for, to make the refusal debuggable. */
+/** Where a saved result left what was asked for, to make the refusal debuggable. Empty when only the order of the fields differs. */
 function firstContentDifference(want: unknown, got: unknown, path = ""): string {
-  if (JSON.stringify(want) === JSON.stringify(got)) return "";
+  if (Object.is(want, got)) return "";
   if (want && got && typeof want === "object" && typeof got === "object") {
     for (const key of new Set([...Object.keys(want), ...Object.keys(got)])) {
       const found = firstContentDifference((want as Record<string, unknown>)[key], (got as Record<string, unknown>)[key], `${path}/${key}`);
       if (found) return found;
     }
-    return path || "/";
+    return "";
   }
   if (typeof want === "string" && typeof got === "string") {
     let at = 0;

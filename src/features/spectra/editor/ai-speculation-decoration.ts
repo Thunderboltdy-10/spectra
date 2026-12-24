@@ -169,7 +169,9 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
     const glyphs = glyphsOf(block.node, block.pos);
     const held = glyphs.map((glyph) => glyph.char).join("");
     if (held === target.text || (target.over && !target.over.includes(held))) continue;
-    const hunks = hunksByLine(held, target.text);
+    // Written so far, word by word to its end: everything after that point is still to come.
+    const reaching = held.startsWith(target.text);
+    const hunks = reaching ? [{ start: target.text.length, removed: held.slice(target.text.length), inserted: "" }] : hunksByLine(held, target.text);
     // A table gaining or losing cells is shown as the room has it: words drawn in would land in the wrong cell.
     if (!hunks && block.node.type.name === "table") continue;
     const end = block.pos + block.node.nodeSize - 1;
@@ -193,6 +195,15 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
         if (glyphs[index]!.pos !== null) return glyphs[index]!.pos! + 1;
       return Math.min(end, block.pos + 1);
     };
+    // What is drawn further on (an equation, a caption's number) is not there yet either.
+    if (reaching) {
+      const reached = positionAt(target.text.length);
+      block.node.descendants((node, offset) => {
+        const pos = block.pos + 1 + offset;
+        if (node.isInline && node.isLeaf && !node.isText && pos >= reached)
+          decorations.push(Decoration.node(pos, pos + node.nodeSize, { class: "spectra-ai-unwritten", [UNWRITTEN_ATTRIBUTE]: "true" }));
+      });
+    }
     for (const hunk of hunks) {
       // Not yet written here: hidden, run by run.
       let runFrom: number | null = null;

@@ -11,7 +11,7 @@ import {
   buildArtifactLivePreviewBeats,
   type AiStreamBeat,
 } from "./interaction-choreography";
-import { blocksOf, editBlocks, idsInRoom, namesOf, withTablesRead, wordsOnPage, type EditBlocks } from "./room-blocks";
+import { blocksOf, editBlocks, idsInRoom, lettersWritten, namesOf, withTablesRead, type EditBlocks } from "./room-blocks";
 import type { DocumentStage, DocumentStageBlock } from "./types";
 import type { ActorIdentity, InteractionAct } from "./interaction-model";
 
@@ -421,8 +421,8 @@ export function documentStage(
     }
     // A work set into the page has no words of its own to write.
     if (isWork) continue;
-    const [from, to] = [start ? wordsOnPage(start) : "", wordsOnPage(end)];
-    if (!start || from !== to) say({ state: "writing", text: current ? wordsOnPage(current) : from, from, to });
+    const { from, to, text } = lettersWritten(start, current, end);
+    if (!start || from !== to) say({ state: "writing", text, from, to });
   }
   if (!blocks.length && !carry) return undefined;
   let flightMs: number | undefined;

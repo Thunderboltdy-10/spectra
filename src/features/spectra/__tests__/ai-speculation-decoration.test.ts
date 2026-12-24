@@ -11,6 +11,7 @@ import type { ArtifactLiveValue } from "../collaboration/artifact-yjs-model";
 import { resolveTargetElement } from "../collaboration/interaction-geometry";
 import { documentStage, performanceBeats, performancePatches, type AiPerformance } from "../collaboration/performance";
 import { documentSchemaExtensions } from "../editor/document-extensions";
+import { documentContentToProseMirrorJson } from "../../../../shared/document-projection.mjs";
 
 /** The text a reader sees: hidden words left out, drawn-in words included. */
 function visible(element: Element): string {
@@ -50,7 +51,9 @@ describe("a collaborator's words while they are still writing", () => {
     // The room already has the finished line; the writer is half way through typing it.
     show([{ index: 1, text: "Third plain line, ed" }]);
     expect(visible(block(1))).toBe("Third plain line, ed");
-    // Drawn-in words keep the marks around them.
+    // Words the room does not have are drawn in, with the marks around them.
+    show([{ index: 1, text: "Third bold line, edited again." }]);
+    expect(visible(block(1))).toBe("Third bold line, edited again.");
     expect(block(1).querySelector("strong .spectra-ai-written, .spectra-ai-written strong")).not.toBeNull();
     // Old words still on their screen are drawn back in.
     show([{ index: 0, text: "First old line." }]);
@@ -163,5 +166,57 @@ describe("a cell of a document's table", () => {
     expect(at).toMatchObject({ precision: "exact" });
     expect(at!.element).toBe(host.querySelectorAll("td")[3]);
     editor.destroy();
+  });
+});
+
+describe("things drawn into a paragraph, while the AI writes it", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  const plain = { id: "p0", type: "paragraph", text: "The mean times." };
+  const field = (instruction: string, text: string) => ({ kind: "field", fieldId: "f1", instruction, text, xml: "<w:fieldRuns/>" });
+  const contents = { id: "toc", type: "paragraph", text: "Method\nResults", inlineContent: [field('TOC \\o "1-3" \\h', "Method\nResults")] };
+  const caption = { id: "cap", type: "paragraph", text: "Table 1: Variables and how they are controlled.",
+    inlineContent: [{ kind: "text", text: "Table " }, field("SEQ Table \\* ARABIC", "1"), { kind: "text", text: ": Variables and how they are controlled." }] };
+  const sum = { id: "sum", type: "paragraph", text: "So m = 4 grams in all.", inlineContent: [{ kind: "text", text: "So " }, { kind: "equation", latex: "m = 4" }, { kind: "text", text: " grams in all." }] };
+
+  /** What a reader sees of one block at each step of the edit that adds it. */
+  const watched = (added: Record<string, unknown> & { id: string }) => {
+    const value = (blocks: unknown[]): ArtifactLiveValue => ({ title: "IA", tags: [], content: { blocks } });
+    const [base, desired] = [value([plain]), value([plain, added])];
+    const performance = { artifactId: "a1", typeKey: "document", seed: 3, tempo: 1, regionIds: [], actor: { id: "x", kind: "ai", name: "Ada's AI" }, ...performancePatches(base, desired) } as unknown as AiPerformance;
+    const beats = performanceBeats(performance, base);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const editor = new Editor({ element: host, extensions: [...documentSchemaExtensions(), AiSpeculationDecoration], content: documentContentToProseMirrorJson(desired.content) });
+    const seen = beats.map((_, index) => {
+      const block = documentStage(performance, beats, index, base)?.blocks.find((entry) => entry.id === added.id);
+      if (!block) return "?";
+      if (block.state !== "writing") return block.state;
+      editor.view.dispatch(editor.state.tr.setMeta(aiSpeculationKey, [{ blockId: block.id, text: block.text, paced: true, over: [block.from, block.to] }]));
+      const element = host.querySelector(`[data-block-id="${added.id}"]`)!;
+      expect(element.querySelector(".spectra-ai-written")).toBeNull();
+      const hidden = element.querySelectorAll(":scope > [data-spectra-unwritten]:not(:has([data-spectra-unwritten]))");
+      return `${visible(element)}${[...hidden].some((node) => node.hasAttribute("data-word-field") || node.hasAttribute("data-latex")) ? " (drawn part still to come)" : ""}`;
+    });
+    editor.destroy();
+    return [...new Set(seen)];
+  };
+
+  it("has a contents page appear whole, with no words of its own beside it", () => {
+    const seen = watched(contents);
+    expect(seen.length).toBeLessThanOrEqual(2);
+    expect(seen.at(-1)!.split("Method").length).toBeLessThanOrEqual(2);
+  });
+
+  it("types the words around a caption's number and an equation, in order", () => {
+    for (const [block, first, whole] of [[caption, "Table ", caption.text], [sum, "So ", " grams in all."]] as const) {
+      const seen = watched(block);
+      expect(seen.length).toBeGreaterThan(3);
+      expect(seen.some((text) => text.startsWith(first) && text.length < whole.length)).toBe(true);
+      expect(seen.at(-1)).toContain(whole.slice(-14));
+      expect(seen.at(-1)).not.toContain("still to come");
+    }
   });
 });

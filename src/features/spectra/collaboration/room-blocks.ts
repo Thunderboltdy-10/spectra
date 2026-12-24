@@ -1,4 +1,5 @@
 import { firstIdInFile, idAmong } from "../lenses/written-block-ids";
+import { richInlineText } from "../../../../shared/document-projection.mjs";
 import type { ArtifactLiveValue } from "./artifact-yjs-model";
 
 /*
@@ -37,6 +38,40 @@ function rowsOf(record: Record<string, unknown>): string[][] | null {
 /** A block's words in the order the page has them, a line for each cell of a table (ai-speculation-decoration.ts reads them the same way). */
 export function wordsOnPage(block: RoomBlock): string {
   return rowsOf(block.record)?.map((row) => row.join("\n")).join("\n") ?? block.text;
+}
+
+/**
+ * What a block's text says for the things drawn in it rather than typed: an
+ * equation, a contents page, a caption's number, a citation. The page has them
+ * whole, not letter by letter.
+ */
+function drawnIn(block: RoomBlock): Array<[from: number, to: number]> {
+  if (block.type === "equation") return block.text ? [[0, block.text.length]] : [];
+  const content = block.record.inlineContent;
+  if (!Array.isArray(content)) return [];
+  const drawn: Array<[number, number]> = [];
+  let at = 0;
+  for (const item of content as Array<Record<string, unknown>>) {
+    const text = richInlineText([item]) as string;
+    if (block.text.slice(at, at + text.length) !== text) return [];
+    if (item.kind !== "text" && text) drawn.push([at, at + text.length]);
+    at += text.length;
+  }
+  return drawn;
+}
+
+const lettersOf = (text: string, drawn: ReadonlyArray<readonly [number, number]>) =>
+  drawn.reduceRight((rest, [from, to]) => rest.slice(0, from) + rest.slice(to), text);
+
+/** The letters of a block an edit changes: before it, after it, and as far as the hand has got. */
+export function lettersWritten(start: RoomBlock | undefined, current: RoomBlock | undefined, end: RoomBlock) {
+  const drawn = drawnIn(end);
+  const from = start ? lettersOf(wordsOnPage(start), drawnIn(start)) : "";
+  const to = lettersOf(wordsOnPage(end), drawn);
+  if (!current) return { from, to, text: from };
+  if (!drawn.length && from === (start ? wordsOnPage(start) : "")) return { from, to, text: wordsOnPage(current) };
+  // Written so far, up to where the next drawn thing stands; words changed around one land together.
+  return { from, to, text: end.text.startsWith(current.text) ? lettersOf(current.text, drawn) : from };
 }
 
 /**

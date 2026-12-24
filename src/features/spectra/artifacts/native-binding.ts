@@ -85,6 +85,21 @@ function wordsOfBlocks(blocks: unknown[]) {
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+/** What says which file a binding is for. */
+const FILE_IDENTITY = ["version", "format", "macroEnabled", "sourceArtifactId", "canvasWidthEmu", "canvasHeightEmu"] as const;
+
+/**
+ * Everything else in a binding is read off the file each time it is opened:
+ * its drawn objects, notes, comments and sources, which reader read it. A new
+ * chart or footnote adds to those lists by itself, and a later reader fills in
+ * more of them, so they never tell whether a writer's change was kept.
+ */
+function identityOfFile(binding: unknown) {
+  if (!binding || typeof binding !== "object") return binding;
+  const record = binding as Record<string, unknown>;
+  return Object.fromEntries(FILE_IDENTITY.flatMap((field) => (record[field] === undefined ? [] : [[field, record[field]]])));
+}
+
 /**
  * Some of what an Office file holds is the file's, not a writer's: a slide's
  * layout part and accessibility hints, a formula's cached result, the format
@@ -99,18 +114,20 @@ function wordsOfBlocks(blocks: unknown[]) {
  */
 export function withoutFileOwnedFields<T>(content: T): T {
   const format = nativeFormat(content);
-  const record = content as { slides?: unknown; sheets?: unknown; blocks?: unknown; pageSetup?: unknown };
+  const record = content as { slides?: unknown; sheets?: unknown; blocks?: unknown; pageSetup?: unknown; nativeBinding?: unknown };
+  const nativeBinding = identityOfFile(record?.nativeBinding);
   if (/^do[ct][xm]$/.test(format) && Array.isArray(record.blocks))
     return {
       words: wordsOfBlocks(record.blocks),
       pageSetup: record.pageSetup ?? null,
-      nativeBinding: (content as { nativeBinding?: unknown }).nativeBinding,
+      nativeBinding,
     } as T;
   if (/^p(?:pt|ot|ps|pa)[xm]$/.test(format) && Array.isArray(record.slides))
-    return { ...content, slides: record.slides.map(withoutFileOwnedSlide) };
+    return { ...content, nativeBinding, slides: record.slides.map(withoutFileOwnedSlide) };
   if (/^x(?:ls|lt|la)[xm]$/.test(format) && Array.isArray(record.sheets))
     return {
       ...content,
+      nativeBinding,
       sheets: record.sheets.map((sheet) => {
         const cells = (sheet as { cells?: unknown } | null)?.cells;
         if (!cells || typeof cells !== "object" || Array.isArray(cells)) return sheet;

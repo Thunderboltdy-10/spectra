@@ -127,7 +127,7 @@ calls for it, never for decoration.
 | Caption | A paragraph ending `{.caption}`, right after its table, chart or figure: `Table 1: Rate at each temperature {.caption}`. Tables and figures are numbered apart, in the order they stand. In a Word file the number is Word's own: a new one takes its place and the captions after it move on, so check that the sentences naming them ("Figure 2 shows…") still match. |
 | Footnote | `^[The note's words.]` where the reference goes. |
 | Page break | `[[page-break]]` on its own line, before a part that must start on a new page. |
-| Contents | `[[toc]]` on its own line, near the top of a long report, with `[[page-break]]` after it when it has a page of its own. It brings its own title, lists the headings and their page numbers, and keeps up with them, so never write the list out. |
+| Contents | `[[toc]]` on its own line, after the title (or the title page) and before the first section of a long report, with `[[page-break]]` after it when it has a page of its own. It brings its own title, lists the headings and their page numbers, and keeps up with them, so never write the list out. |
 | Alignment | A paragraph or heading ending `{.center}`, `{.right}` or `{.justify}`. |
 | Scripts | `H<sub>2</sub>O`, `m<sup>2</sup>`. Use `$...$` instead when it is maths. |
 | Text colour | `<span style="color: #C00000">text</span>`, only when colour carries meaning. |

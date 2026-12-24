@@ -135,3 +135,108 @@ it("retires a temporary override when the shared projection is normalised or edi
   expect(hook.result.current.nativeProjectionOverrideRef.current).toBeUndefined();
   expect(props.live.synchronize).toHaveBeenCalledTimes(1);
 });
+
+/** A Word work whose room still holds `unsaved` edits; the server answers every write with `answer`. */
+function writing(unsaved: number, options: { file?: boolean; answer?: Record<string, unknown> } = {}) {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    const { action } = JSON.parse(String(init.body)) as { action: string };
+    asked.push(action);
+    return new Response(JSON.stringify(action === "open" ? { state: "opened" } : options.answer ?? { state: "unchanged" }));
+  }));
+  const room = { unsaved };
+  const props = {
+    ...fixture({ blocks: [{ id: "p1", text: "Before" }] }, "Word"),
+    replicas: options.file === false ? undefined : [{ kind: "local" as const, state: "current" as const, revision: "r1" }],
+  } as Parameters<typeof useArtifactNativeSync>[0];
+  props.live = { ...props.live, unsynchronizedChanges: unsaved, transport: { getSyncSnapshot: () => ({ unsynchronizedChanges: room.unsaved }) } };
+  const type = (text: string) => {
+    const content = { blocks: [{ id: "p1", text }] };
+    props.live = { ...props.live, unsynchronizedChanges: room.unsaved, modelSnapshot: { initialized: true, validity: "valid", value: { content } } };
+    return { content };
+  };
+  const roomSaves = () => { room.unsaved = 0; props.live = { ...props.live, unsynchronizedChanges: 0 }; };
+  return { props, room, type, roomSaves, writes: () => asked.filter((action) => action === "materialize").length };
+}
+
+it.each([["with its file on a computer", true], ["kept only online", false]])(
+  "writes a Word file %s once the room has saved the edit, not before", async (_where, file) => {
+    const work = writing(0, { file });
+    const hook = renderHook(() => useArtifactNativeSync(work.props));
+    await act(async () => undefined);
+    const before = work.writes();
+    work.room.unsaved = 2;
+    const edit = work.type("Before and after");
+    hook.rerender();
+    // The editor's own save is done at once; the room still holds the words.
+    await act(async () => hook.result.current.queueNativeMaterialization(edit));
+    expect(work.writes()).toBe(before);
+    work.roomSaves();
+    hook.rerender();
+    await waitFor(() => expect(work.writes()).toBe(before + 1));
+    hook.rerender();
+    await act(async () => undefined);
+    expect(work.writes()).toBe(before + 1);
+  });
+
+it("keeps the file coming while someone types without a pause, and still writes the last words", async () => {
+  const work = writing(2);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+  try {
+    const hook = renderHook(() => useArtifactNativeSync(work.props));
+    const save = async (seconds: number, text: string) => {
+      clock.mockReturnValue(1_000_000 + seconds * 1_000);
+      const edit = work.type(text);
+      hook.rerender();
+      await act(async () => hook.result.current.queueNativeMaterialization(edit));
+    };
+    await save(0, "a"); await save(4, "a b"); await save(8, "a b c");
+    expect(work.writes()).toBe(0);
+    await save(11, "a b c d");
+    expect(work.writes()).toBe(1);
+    await save(14, "a b c d e");
+    expect(work.writes()).toBe(1);
+    // Nothing was typed after this, so only the room's save can bring the last words.
+    work.roomSaves();
+    hook.rerender();
+    await waitFor(() => expect(work.writes()).toBe(2));
+  } finally { clock.mockRestore(); }
+});
+
+it("does not take an answer from before the room saved for a write of these words", async () => {
+  const work = writing(2, { answer: { state: "cloud_saved" } });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+  try {
+    const hook = renderHook(() => useArtifactNativeSync(work.props));
+    const edit = work.type("The whole paragraph");
+    hook.rerender();
+    await act(async () => hook.result.current.queueNativeMaterialization(edit));
+    clock.mockReturnValue(1_011_000);
+    await act(async () => hook.result.current.queueNativeMaterialization(edit));
+    expect(work.writes()).toBe(1);
+    work.roomSaves();
+    hook.rerender();
+    await waitFor(() => expect(work.writes()).toBe(2));
+  } finally { clock.mockRestore(); }
+});
+
+it("writes the earlier text back when a long edit is undone after part of it reached the file", async () => {
+  const work = writing(0);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+  try {
+    const hook = renderHook(() => useArtifactNativeSync(work.props));
+    await waitFor(() => expect(work.writes()).toBe(1));
+    work.room.unsaved = 2;
+    for (const seconds of [0, 11]) {
+      clock.mockReturnValue(1_000_000 + seconds * 1_000);
+      const edit = work.type("Before and a long addition");
+      hook.rerender();
+      await act(async () => hook.result.current.queueNativeMaterialization(edit));
+    }
+    expect(work.writes()).toBe(2);
+    work.type("Before");
+    work.roomSaves();
+    hook.rerender();
+    await waitFor(() => expect(work.writes()).toBe(3));
+  } finally { clock.mockRestore(); }
+});

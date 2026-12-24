@@ -45,6 +45,8 @@ type NativeMaterializationRetry = {
 const SLOW_RETRIES_MS = [20_000, 90_000, 5 * 60_000];
 const QUICK_RETRIES = 8;
 const RECONCILE_RETRIES = 5;
+/** Typed without a pause, the room is never done saving: the file gets what is saved this often. */
+const WRITE_WHILE_TYPING_MS = 10_000;
 /** Waits before asking a busy choice again; three tries, then the reason shows. */
 export const RESOLUTION_BUSY_WAITS = [600, 1500, 3500] as const;
 
@@ -89,7 +91,7 @@ type NativeLive = {
     value: { content: unknown } | null;
   };
   unsynchronizedChanges: number;
-  transport?: { refreshRoom?(): void } | null;
+  transport?: { refreshRoom?(): void; getSyncSnapshot?(): { unsynchronizedChanges: number } } | null;
 };
 
 function isRetryableMaterializationError(error: unknown) {
@@ -199,6 +201,9 @@ export function useArtifactNativeSync({
   const lastPromotedLiveKeyRef = useRef<string | undefined>(undefined);
   const lastFailedPromotionKeyRef = useRef<string | undefined>(undefined);
   const nativeMaterializationInFlightRef = useRef(new Set<string>());
+  /** The work whose file waits for the room to save its last edits, and since when. */
+  const [writeWaits, setWriteWaits] = useState<string>();
+  const writeWaitsSinceRef = useRef<number | undefined>(undefined);
   /** Works OneNote holds as read-only: edits stay in Spectra, so none is sent again. */
   const nativeReadOnlyRef = useRef(new Set<string>());
   const requestNativeExport = useMutation(api.bridgeSync.requestExport);
@@ -237,6 +242,8 @@ export function useArtifactNativeSync({
     setNativeConflict(null);
     nativeMaterializationRetryAttemptsRef.current.clear();
     reconcileFailuresRef.current = 0;
+    setWriteWaits(undefined);
+    writeWaitsSinceRef.current = undefined;
   }, [artifactId]);
 
   useEffect(() => {
@@ -248,6 +255,8 @@ export function useArtifactNativeSync({
 
   const refreshRoomRef = useRef<(() => void) | undefined>(undefined);
   refreshRoomRef.current = () => live.transport?.refreshRoom?.();
+  const unsavedRef = useRef<() => number>(() => 0);
+  unsavedRef.current = () => live.transport?.getSyncSnapshot?.().unsynchronizedChanges ?? live.unsynchronizedChanges;
   const applyExternalProjection = useCallback(
     async (
       projection: unknown,
@@ -386,9 +395,28 @@ export function useArtifactNativeSync({
   const queueNativeMaterialization = useCallback(
     async (snapshot: { content?: unknown }) => {
       if (!nativeOfficeDocument) return;
-      if (nativeMaterializationInFlightRef.current.has(artifactId)) return;
+      if (nativeMaterializationInFlightRef.current.has(artifactId)) {
+        setWriteWaits(artifactId);
+        return;
+      }
+      // The room holds a person's edits for a few seconds before it saves them,
+      // and the server writes the file from what is saved. Asked sooner, it
+      // writes the file without them, so the write waits (the effect below).
+      const unsaved = unsavedRef.current() > 0;
+      if (unsaved) {
+        const now = Date.now();
+        writeWaitsSinceRef.current ??= now;
+        setWriteWaits(artifactId);
+        if (now - writeWaitsSinceRef.current < WRITE_WHILE_TYPING_MS) return;
+        writeWaitsSinceRef.current = now;
+      }
       nativeMaterializationInFlightRef.current.add(artifactId);
       const contentKey = nativeLiveContentKey(snapshot.content);
+      /** The file has this content, or, with some still to be saved, a part of it that no key names. */
+      const promoted = () => {
+        lastPromotedLiveKeyRef.current = unsaved ? undefined : contentKey;
+        lastFailedPromotionKeyRef.current = undefined;
+      };
       setNativeMaterialization({ state: "queueing", artifactId });
       setNativeMaterializationRetry(undefined);
       setNativeWriteError(undefined);
@@ -437,20 +465,14 @@ export function useArtifactNativeSync({
         ) {
           nativeMaterializationRetryAttemptsRef.current.delete(contentKey);
           if (activeArtifactIdRef.current !== artifactId) return;
-          lastPromotedLiveKeyRef.current = nativeLiveContentKey(
-            snapshot.content,
-          );
-          lastFailedPromotionKeyRef.current = undefined;
+          promoted();
           setNativeMaterialization(undefined);
           return;
         }
         if (result?.state === "conflicted") {
           nativeMaterializationRetryAttemptsRef.current.delete(contentKey);
           if (activeArtifactIdRef.current !== artifactId) return;
-          lastPromotedLiveKeyRef.current = nativeLiveContentKey(
-            snapshot.content,
-          );
-          lastFailedPromotionKeyRef.current = undefined;
+          promoted();
           setNativeMaterialization(undefined);
           setNativeConflict({
             regionIds: result.conflict?.regionIds ?? [],
@@ -467,8 +489,7 @@ export function useArtifactNativeSync({
           );
         nativeMaterializationRetryAttemptsRef.current.delete(contentKey);
         if (activeArtifactIdRef.current !== artifactId) return;
-        lastPromotedLiveKeyRef.current = nativeLiveContentKey(snapshot.content);
-        lastFailedPromotionKeyRef.current = undefined;
+        promoted();
         setNativeMaterialization({
           state: "pending",
           artifactId,
@@ -873,6 +894,36 @@ export function useArtifactNativeSync({
     nativeOfficeDocument,
     queueNativeMaterialization,
     recentOperations,
+  ]);
+
+  // The write that waited for the room to save. The promotion above asks for
+  // the same when a computer has the file; a work kept only online has no other.
+  useEffect(() => {
+    if (
+      writeWaits !== artifactId ||
+      dirty ||
+      live.unsynchronizedChanges > 0 ||
+      currentNativeMaterialization?.state === "queueing" ||
+      nativeMaterializationInFlightRef.current.has(artifactId)
+    )
+      return;
+    setWriteWaits(undefined);
+    writeWaitsSinceRef.current = undefined;
+    const saved = live.modelSnapshot.value;
+    if (
+      !saved ||
+      nativeLiveContentKey(saved.content) === lastPromotedLiveKeyRef.current
+    )
+      return;
+    void queueNativeMaterialization(saved);
+  }, [
+    artifactId,
+    currentNativeMaterialization?.state,
+    dirty,
+    live.modelSnapshot.value,
+    live.unsynchronizedChanges,
+    queueNativeMaterialization,
+    writeWaits,
   ]);
 
   useEffect(() => {

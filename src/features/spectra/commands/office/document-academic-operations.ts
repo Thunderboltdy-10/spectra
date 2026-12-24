@@ -5,9 +5,10 @@ import { documentContentToProseMirrorJson, documentBlocksFromJson } from "../../
 import { writtenParagraphId } from "../../lenses/written-block-ids";
 import { wordCitationOperationSchemas, wordCitationLabel, wordBibliographyText, type WordSource, type WordCitationInline } from "../../lenses/docx-citation-schema";
 import { authoredSemanticValue } from "../../../../../shared/document-projection.mjs";
+import { lazily } from "../../../../lib/lazily";
 
-export const documentAcademicOperationSchema = z.discriminatedUnion("kind", [...wordNoteOperationSchemas, ...wordReviewOperationSchemas, ...wordCitationOperationSchemas]);
-export const documentAcademicOperationsSchema = z.array(documentAcademicOperationSchema).min(1).max(100);
+export const documentAcademicOperationSchema = lazily(() => z.discriminatedUnion("kind", [...wordNoteOperationSchemas, ...wordReviewOperationSchemas, ...wordCitationOperationSchemas]));
+export const documentAcademicOperationsSchema = lazily(() => z.array(documentAcademicOperationSchema).min(1).max(100));
 export type DocumentAcademicOperation = z.infer<typeof documentAcademicOperationSchema>;
 
 function academicSemanticBlocks(value: unknown) {

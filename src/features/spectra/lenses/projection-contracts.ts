@@ -2,6 +2,7 @@ import * as z from "zod";
 import { placedChartSchema } from "./document-chart";
 import { wordNoteContentSchema, wordNoteOperationSchemas, wordCommentBoundarySchema, wordRevisionInlineSchema, wordReviewOperationSchemas } from "./docx-academic-schema";
 import { wordCitationInlineSchema, wordBibliographyInlineSchema, wordCitationOperationSchemas, wordSourceSchema } from "./docx-citation-schema";
+import { lazily } from "../../../lib/lazily";
 
 /** How a table's lines are drawn: every line, the rows only, the outside only, or none. */
 export const DOCX_TABLE_LINES = ["grid", "horizontal", "outer", "none"] as const;
@@ -14,7 +15,7 @@ const compatibilityProfileSchema = z.enum([
 ]);
 const semanticDigestSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
-const wordRevisionMarkSchema = z
+const wordRevisionMarkSchema = lazily(() => z
   .object({
     id: z.string().min(1).max(200),
     kind: z.enum(["ins", "del", "moveFrom", "moveTo"]),
@@ -22,9 +23,9 @@ const wordRevisionMarkSchema = z
     date: z.string().max(80).optional(),
     text: z.string().max(20_000),
   })
-  .strict();
+  .strict());
 
-const wordNoteSchema = z
+const wordNoteSchema = lazily(() => z
   .object({
     id: z.string().min(1).max(64),
     type: z.enum(["footnote", "endnote"]),
@@ -33,9 +34,9 @@ const wordNoteSchema = z
     content: wordNoteContentSchema.optional(),
     readOnlyReason: z.string().optional(),
   })
-  .strict();
+  .strict());
 
-const wordCommentSchema = z
+const wordCommentSchema = lazily(() => z
   .object({
     id: z.string().min(1).max(64),
     author: z.string().max(400).optional(),
@@ -45,7 +46,7 @@ const wordCommentSchema = z
     partName: z.string().optional(),
     readOnlyReason: z.string().optional(),
   })
-  .strict();
+  .strict());
 
 const nativeBindingBase = {
   version: z.literal(1),
@@ -59,7 +60,7 @@ const nativeBindingBase = {
   canvasHeightEmu: z.number().positive().optional(),
 };
 
-const docxRunFormatSchema = z
+const docxRunFormatSchema = lazily(() => z
   .object({
     bold: z.boolean().optional(),
     italic: z.boolean().optional(),
@@ -74,9 +75,9 @@ const docxRunFormatSchema = z
     smallCaps: z.boolean().nullable().optional(),
     allCaps: z.boolean().nullable().optional(),
   })
-  .strict();
+  .strict());
 
-const docxParagraphFormatSchema = z
+const docxParagraphFormatSchema = lazily(() => z
   .object({
     alignment: z.enum(["left", "center", "right", "justify"]).nullable().optional(),
     lineSpacing: z.number().nullable().optional(),
@@ -99,7 +100,7 @@ const docxParagraphFormatSchema = z
     /** Written only: the Word level (`w:ilvl`) a list paragraph moves to. */
     listLevel: z.number().int().min(0).max(8).optional(),
   })
-  .strict();
+  .strict());
 
 /**
  * Ordered content that Word keeps inside a paragraph or table cell.
@@ -110,7 +111,7 @@ const docxParagraphFormatSchema = z
  * part rather than copied into Convex; the authenticated route resolves it
  * from the retained DOCX payload at render time.
  */
-export const docxRichInlineSchema = z.discriminatedUnion("kind", [
+export const docxRichInlineSchema = lazily(() => z.discriminatedUnion("kind", [
   wordCommentBoundarySchema,
   wordRevisionInlineSchema,
   wordCitationInlineSchema,
@@ -191,9 +192,9 @@ export const docxRichInlineSchema = z.discriminatedUnion("kind", [
       readOnlyReason: z.string().optional(),
     })
     .strict(),
-]);
+]));
 
-export const docxProjectionBlockSchema = z
+export const docxProjectionBlockSchema = lazily(() => z
   .object({
     id: z.string().min(1).max(300),
     type: z.enum(["paragraph", "heading", "list", "table", "equation"]),
@@ -211,15 +212,15 @@ export const docxProjectionBlockSchema = z
       .optional(),
     attrs: z.record(z.string(), z.unknown()).optional(),
   })
-  .strict();
+  .strict());
 
-const docxStyleRoleSchema = z.enum([
+const docxStyleRoleSchema = lazily(() => z.enum([
   "normal", "title", "subtitle", "quote", "caption", "listParagraph",
   "heading1", "heading2", "heading3", "heading4", "heading5", "heading6",
-]);
+]));
 
 /** One Word paragraph style, resolved through basedOn, docDefaults and the theme. */
-export const docxStyleEntrySchema = z
+export const docxStyleEntrySchema = lazily(() => z
   .object({
     name: z.string().max(200),
     role: docxStyleRoleSchema.optional(),
@@ -244,19 +245,19 @@ export const docxStyleEntrySchema = z
     /** The line Word draws under the style's paragraphs, as under its classic Title. */
     ruleBelow: z.object({ widthPoints: z.number().positive().max(12), spacePoints: z.number().min(0).max(31), color: z.string().max(16).optional() }).strict().optional(),
   })
-  .strict();
+  .strict());
 export type DocxStyleEntry = z.infer<typeof docxStyleEntrySchema>;
 
 /** The document's look: its default paragraph style and the styles it uses. */
-export const docxStyleCatalogueSchema = z
+export const docxStyleCatalogueSchema = lazily(() => z
   .object({
     defaultStyleId: z.string().max(200),
     paragraph: z.record(z.string().max(200), docxStyleEntrySchema),
   })
-  .strict();
+  .strict());
 export type DocxStyleCatalogue = z.infer<typeof docxStyleCatalogueSchema>;
 
-export const docxProjectionSchema = z
+export const docxProjectionSchema = lazily(() => z
   .object({
     blocks: z.array(docxProjectionBlockSchema).max(100_000),
     outline: z
@@ -332,7 +333,7 @@ export const docxProjectionSchema = z
       })
       .passthrough(),
   })
-  .strict();
+  .strict());
 
 export type DocxProjectionBlock = z.infer<typeof docxProjectionBlockSchema>;
 export type DocxProjection = z.infer<typeof docxProjectionSchema>;
@@ -341,7 +342,7 @@ export type DocxRunFormat = z.infer<typeof docxRunFormatSchema>;
 export type DocxParagraphFormat = z.infer<typeof docxParagraphFormatSchema>;
 
 /** Ordinary Word tables only; keep allocation and topology bounded at ingress. */
-export const docxInsertTableOperationSchema = z.object({
+export const docxInsertTableOperationSchema = lazily(() => z.object({
   kind: z.literal("insert-table"),
   regionId: z.string().min(1).max(300).optional(),
   afterRegionId: z.string().nullable().optional(),
@@ -356,9 +357,9 @@ export const docxInsertTableOperationSchema = z.object({
     context.addIssue({ code: "custom", message: "A new Word table must be rectangular and contain at most 10,000 cells." });
   if (value.richRows && (value.richRows.length !== value.rows.length || value.richRows.some((row) => row.length !== columns)))
     context.addIssue({ code: "custom", message: "Rich Word table cells must match the requested row and column dimensions." });
-});
+}));
 
-export const docxOperationSchema = z.discriminatedUnion("kind", [
+export const docxOperationSchema = lazily(() => z.discriminatedUnion("kind", [
   ...wordNoteOperationSchemas,
   ...wordReviewOperationSchemas,
   ...wordCitationOperationSchemas,
@@ -485,14 +486,14 @@ export const docxOperationSchema = z.discriminatedUnion("kind", [
     slot: z.enum(["header", "footer"]),
     text: z.string().max(4_000),
   }).strict(),
-]);
-export const DOCX_LENS_DELTA_KINDS = docxOperationSchema.options.map(
+]));
+export const DOCX_LENS_DELTA_KINDS = lazily(() => docxOperationSchema.options.map(
   (operation) => operation.shape.kind.value,
-);
-export const docxSemanticDeltaSchema = z.union([
+), []);
+export const docxSemanticDeltaSchema = lazily(() => z.union([
   docxOperationSchema,
   z.object({ kind: z.literal("ai-edit"), operations: z.array(docxOperationSchema) }).strict(),
-]);
+]));
 export type DocxOperation = z.infer<typeof docxOperationSchema>;
 export type DocxSemanticDelta = z.infer<typeof docxSemanticDeltaSchema>;
 
@@ -503,7 +504,7 @@ export const xlsxCellValueSchema = z.union([
   z.null(),
   z.date(),
 ]);
-export const xlsxCellProjectionSchema = z
+export const xlsxCellProjectionSchema = lazily(() => z
   .object({
     id: z.string(),
     ref: z.string().regex(/^[A-Z]+[1-9][0-9]*$/),
@@ -515,9 +516,9 @@ export const xlsxCellProjectionSchema = z
     style: z.record(z.string(), z.unknown()).optional(),
     format: z.record(z.string(), z.unknown()).optional(),
   })
-  .strict();
+  .strict());
 
-export const xlsxTableProjectionSchema = z
+export const xlsxTableProjectionSchema = lazily(() => z
   .object({
     id: z.string(),
     name: z.string(),
@@ -532,9 +533,9 @@ export const xlsxTableProjectionSchema = z
     sort: z.object({ column: z.number().int().nonnegative(), direction: z.enum(["asc", "desc"]) }).strict().optional(),
     partName: z.string().optional(),
   })
-  .strict();
+  .strict());
 
-const xlsxChartSeriesProjectionSchema = z
+const xlsxChartSeriesProjectionSchema = lazily(() => z
   .object({
     name: z.string().optional(),
     categories: z.string().optional(),
@@ -543,28 +544,28 @@ const xlsxChartSeriesProjectionSchema = z
     chartType: z.enum(["column", "bar", "line", "area", "scatter"]).optional(),
     axis: z.enum(["primary", "secondary"]).optional(),
   })
-  .strict();
+  .strict());
 
-const xlsxAnchorPointSchema = z
+const xlsxAnchorPointSchema = lazily(() => z
   .object({ column: z.number().int().nonnegative(), row: z.number().int().nonnegative(), x: z.number(), y: z.number() })
-  .strict();
+  .strict());
 /**
  * Where a drawing sits by cell, as Excel stores it: the cell and pixel offset
  * of its top-left corner, and either its bottom-right corner or its size.
  * Read for placing an object over real column widths; never written back
  * (the writer places by `position`) and never part of the semantic digest.
  */
-export const xlsxDrawingAnchorSchema = z
+export const xlsxDrawingAnchorSchema = lazily(() => z
   .object({
     from: xlsxAnchorPointSchema,
     to: xlsxAnchorPointSchema.optional(),
     width: z.number().optional(),
     height: z.number().optional(),
   })
-  .strict();
+  .strict());
 const xlsxPositionSchema = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).strict();
 
-export const xlsxChartProjectionSchema = z
+export const xlsxChartProjectionSchema = lazily(() => z
   .object({
     id: z.string(),
     type: z.enum(["column", "bar", "line", "area", "pie", "scatter", "combo", "histogram"]),
@@ -582,10 +583,10 @@ export const xlsxChartProjectionSchema = z
     drawingPartName: z.string().optional(),
     anchorId: z.string().optional(),
   })
-  .strict();
+  .strict());
 
 const xlsxNativeRuleSchema = z.record(z.string(), z.unknown());
-export const xlsxSheetProjectionSchema = z
+export const xlsxSheetProjectionSchema = lazily(() => z
   .object({
     id: z.string(),
     name: z.string(),
@@ -628,8 +629,8 @@ export const xlsxSheetProjectionSchema = z
     /** The workbook relationship target, stable across worksheet reorder. */
     partName: z.string().optional(),
   })
-  .strict();
-export const xlsxProjectionSchema = z
+  .strict());
+export const xlsxProjectionSchema = lazily(() => z
   .object({
     sheets: z.array(xlsxSheetProjectionSchema),
     definedNames: z.array(
@@ -648,7 +649,7 @@ export const xlsxProjectionSchema = z
       })
       .strict(),
   })
-  .strict();
+  .strict());
 export type XlsxCellProjection = z.infer<typeof xlsxCellProjectionSchema>;
 export type XlsxTableProjection = z.infer<typeof xlsxTableProjectionSchema>;
 export type XlsxChartProjection = z.infer<typeof xlsxChartProjectionSchema>;
@@ -656,7 +657,7 @@ export type XlsxDrawingAnchor = z.infer<typeof xlsxDrawingAnchorSchema>;
 export type XlsxSheetProjection = z.infer<typeof xlsxSheetProjectionSchema>;
 export type XlsxProjection = z.infer<typeof xlsxProjectionSchema>;
 
-export const xlsxOperationSchema = z.discriminatedUnion("kind", [
+export const xlsxOperationSchema = lazily(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set-cell"), sheetId: z.string(), ref: z.string(), value: xlsxCellValueSchema }).strict(),
   z.object({ kind: z.literal("set-formula"), sheetId: z.string(), ref: z.string(), formula: z.string() }).strict(),
   z.object({ kind: z.literal("clear-cell"), sheetId: z.string(), ref: z.string() }).strict(),
@@ -678,18 +679,18 @@ export const xlsxOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("remove-chart"), sheetId: z.string(), chartId: z.string() }).strict(),
   z.object({ kind: z.literal("set-validations"), sheetId: z.string(), validations: z.array(xlsxNativeRuleSchema) }).strict(),
   z.object({ kind: z.literal("set-conditional-formats"), sheetId: z.string(), conditionalFormats: z.array(xlsxNativeRuleSchema) }).strict(),
-]);
-export const XLSX_LENS_DELTA_KINDS = xlsxOperationSchema.options.map(
+]));
+export const XLSX_LENS_DELTA_KINDS = lazily(() => xlsxOperationSchema.options.map(
   (operation) => operation.shape.kind.value,
-);
-export const xlsxSemanticDeltaSchema = z.union([
+), []);
+export const xlsxSemanticDeltaSchema = lazily(() => z.union([
   xlsxOperationSchema,
   z.object({ kind: z.literal("ai-edit"), operations: z.array(xlsxOperationSchema) }).strict(),
-]);
+]));
 export type XlsxOperation = z.infer<typeof xlsxOperationSchema>;
 export type XlsxSemanticDelta = z.infer<typeof xlsxSemanticDeltaSchema>;
 
-export const presentationObjectProjectionSchema = z
+export const presentationObjectProjectionSchema = lazily(() => z
   .object({
     id: z.string(),
     type: z.enum(["text", "shape", "image", "chart", "table", "embed", "video", "group"]),
@@ -730,19 +731,19 @@ export const presentationObjectProjectionSchema = z
       .strict()
       .optional(),
   })
-  .passthrough();
-export const pptxTransitionSchema = z.object({
+  .passthrough());
+export const pptxTransitionSchema = lazily(() => z.object({
   kind: z.enum(["none", "fade", "push", "dissolve"]),
   durationMs: z.number().int().min(0).max(4_294_967_295).optional(),
 }).strict().refine((transition) => transition.kind !== "none" || transition.durationMs === undefined, {
   message: "A transition duration requires an effect.",
-});
+}));
 export type PptxTransition = z.infer<typeof pptxTransitionSchema>;
 
 /** Goes up when the reader starts to say something it used to leave out. */
 export const PPTX_READING = 5;
 
-export const pptxSlideProjectionSchema = z
+export const pptxSlideProjectionSchema = lazily(() => z
   .object({
     id: z.string(),
     /** The slide's part, when its id is the page's own and doesn't name it. */
@@ -762,8 +763,8 @@ export const pptxSlideProjectionSchema = z
     speakerNotes: z.string(),
     notesPartName: z.string().optional(),
   })
-  .strict();
-export const pptxProjectionSchema = z
+  .strict());
+export const pptxProjectionSchema = lazily(() => z
   .object({
     slides: z.array(pptxSlideProjectionSchema),
     nativeBinding: z
@@ -786,22 +787,22 @@ export const pptxProjectionSchema = z
       })
       .strict(),
   })
-  .strict();
+  .strict());
 export type PptxSlideProjection = z.infer<typeof pptxSlideProjectionSchema>;
 export type PptxProjection = z.infer<typeof pptxProjectionSchema>;
 
-export const pptxImageAssetSchema = z.object({
+export const pptxImageAssetSchema = lazily(() => z.object({
   assetId: z.string().min(1).max(300),
   mediaType: z.enum(["image/png", "image/jpeg"]),
   sha256: semanticDigestSchema,
   name: z.string().max(500).optional(),
-}).strict();
+}).strict());
 export type PptxImageAsset = z.infer<typeof pptxImageAssetSchema>;
 
-const nativeParagraphsSchema = z.array(z.object({ runs: z.array(z.object({ text: z.string(), fontFamily: z.string().optional(), fontSizePt: z.number().positive().optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(), strike: z.boolean().optional(), color: z.string().optional(), hyperlink: z.union([z.string(), z.object({ kind: z.literal("external"), url: z.string() }).strict(), z.object({ kind: z.literal("slide"), slideId: z.string() }).strict()]).optional() }).strict()), alignment: z.enum(["left", "center", "right", "justify"]).optional(), level: z.number().int().nonnegative().optional(), bullet: z.enum(["none", "bullet", "numbered"]).optional(), checked: z.boolean().optional() }).strict());
+const nativeParagraphsSchema = lazily(() => z.array(z.object({ runs: z.array(z.object({ text: z.string(), fontFamily: z.string().optional(), fontSizePt: z.number().positive().optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(), strike: z.boolean().optional(), color: z.string().optional(), hyperlink: z.union([z.string(), z.object({ kind: z.literal("external"), url: z.string() }).strict(), z.object({ kind: z.literal("slide"), slideId: z.string() }).strict()]).optional() }).strict()), alignment: z.enum(["left", "center", "right", "justify"]).optional(), level: z.number().int().nonnegative().optional(), bullet: z.enum(["none", "bullet", "numbered"]).optional(), checked: z.boolean().optional() }).strict()));
 const tableLineSchema = z.object({ from: z.number().int().nonnegative(), fresh: z.literal(true).optional() }).strict();
 
-export const pptxOperationSchema = z.discriminatedUnion("kind", [
+export const pptxOperationSchema = lazily(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("insert-image"), slideId: z.string(), objectId: z.string().min(1).max(500), image: pptxImageAssetSchema, x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive(), rotation: z.number(), altText: z.string().max(500).optional(), readingOrder: z.number().int().nonnegative().optional() }).strict(),
   z.object({ kind: z.literal("replace-image"), slideId: z.string(), shapeId: z.string(), image: pptxImageAssetSchema }).strict(),
   z.object({ kind: z.literal("set-transition"), slideId: z.string(), transition: pptxTransitionSchema }).strict(),
@@ -850,20 +851,20 @@ export const pptxOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("add-slide"), slideId: z.string(), layoutPartName: z.string().optional(), title: z.string().optional(), text: z.array(z.string()).optional(), objects: z.array(presentationObjectProjectionSchema).optional(), blank: z.boolean().optional(), /** The layout's boxes to keep, each with the page's name for it. */ boxes: z.record(z.string(), z.string()).optional() }).strict(),
   z.object({ kind: z.literal("remove-slide"), slideId: z.string() }).strict(),
   z.object({ kind: z.literal("reorder-slides"), order: z.array(z.string()) }).strict(),
-]);
-export const PPTX_LENS_DELTA_KINDS = pptxOperationSchema.options.map(
+]));
+export const PPTX_LENS_DELTA_KINDS = lazily(() => pptxOperationSchema.options.map(
   (operation) => operation.shape.kind.value,
-);
-export const pptxSemanticDeltaSchema = z.union([
+), []);
+export const pptxSemanticDeltaSchema = lazily(() => z.union([
   pptxOperationSchema,
   z.object({ kind: z.literal("ai-edit"), operations: z.array(pptxOperationSchema) }).strict(),
-]);
+]));
 export type PptxOperation = z.infer<typeof pptxOperationSchema>;
 export type PptxSemanticDelta = z.infer<typeof pptxSemanticDeltaSchema>;
 
-export const nativeEditorIntentSchema = z.discriminatedUnion("format", [
+export const nativeEditorIntentSchema = lazily(() => z.discriminatedUnion("format", [
   z.object({ format: z.literal("docx"), operations: z.array(docxOperationSchema) }).strict(),
   z.object({ format: z.literal("xlsx"), operations: z.array(xlsxOperationSchema) }).strict(),
   z.object({ format: z.literal("pptx"), operations: z.array(pptxOperationSchema) }).strict(),
-]);
+]));
 export type NativeEditorIntent = z.infer<typeof nativeEditorIntentSchema>;

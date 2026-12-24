@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { CHART_COLORS } from "../sheets/chart-colors";
 import { chartSvg, type ChartAxis, type DrawnChart } from "./chart-svg";
+import { lazily } from "../../../lib/lazily";
 
 /**
  * A graph in a document: its kind, its words and its numbers. The page draws
@@ -9,7 +10,7 @@ import { chartSvg, type ChartAxis, type DrawnChart } from "./chart-svg";
  */
 
 const words = z.string().max(300);
-export const documentChartSchema = z
+export const documentChartSchema = lazily(() => z
   .object({
     type: z.enum(["column", "bar", "line", "area", "pie", "scatter"]),
     title: words.optional(),
@@ -35,15 +36,15 @@ export const documentChartSchema = z
     trendline: z.boolean().optional(),
     showLegend: z.boolean().optional(),
   })
-  .strict();
+  .strict());
 export type DocumentChart = z.infer<typeof documentChartSchema>;
 
 /** A graph as wide as a page's text and as tall as Word makes one. */
 export const DOCUMENT_CHART_SIZE = { widthEmu: 5_486_400, heightEmu: 3_200_400 };
 
-export const placedChartSchema = z
+export const placedChartSchema = lazily(() => z
   .object({ data: documentChartSchema, widthEmu: z.number().int().min(100_000).max(20_000_000), heightEmu: z.number().int().min(100_000).max(20_000_000) })
-  .strict();
+  .strict());
 export type PlacedChart = z.infer<typeof placedChartSchema>;
 
 const PLAIN_AXIS: ChartAxis = { reversed: false, deleted: false, gridlines: false };

@@ -1,7 +1,8 @@
 import * as z from "zod";
 import type { ArtifactBlueprint } from "../../core";
+import { lazily } from "../../../../lib/lazily";
 
-export const flashcardDeckContentSchema = z
+export const flashcardDeckContentSchema = lazily(() => z
   .object({
     cards: z
       .array(
@@ -78,7 +79,7 @@ export const flashcardDeckContentSchema = z
       .passthrough()
       .optional(),
   })
-  .passthrough();
+  .passthrough());
 
 export const flashcardDeckBlueprint: ArtifactBlueprint = {
   key: "flashcard_deck",

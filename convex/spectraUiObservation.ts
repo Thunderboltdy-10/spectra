@@ -2,7 +2,7 @@ import type { Infer } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { applicationOperationScope, applicationWriteReceipt } from "./spectraApplicationWriteScope";
-import { normalizeAiPreferencePatch } from "../src/features/spectra/settings/schema/preferences";
+import { normalizeAiPreferencePatch } from "../src/features/spectra/settings/schema/ai-preference-patch";
 import { SMART_COMPLETION_TARGET, smartCompletionValue } from "../src/features/spectra/actions/protocol/semantic-action";
 import { createRunItem } from "../src/features/spectra/actions/protocol/run-item";
 import type { vUiObservationFence, vUiObserverInterest, vUiObserverInterests } from "./spectraUiObservationSchema";

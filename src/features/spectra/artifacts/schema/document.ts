@@ -1,7 +1,8 @@
 import * as z from "zod";
 import type { ArtifactBlueprint } from "../../core";
+import { lazily } from "../../../../lib/lazily";
 
-export const documentContentSchema = z.object({
+export const documentContentSchema = lazily(() => z.object({
   blocks: z.array(z.object({
     id: z.string().trim().min(1),
     type: z.enum(["paragraph", "heading", "quote", "callout", "list", "math", "equation", "code", "task", "table"]),
@@ -52,7 +53,7 @@ export const documentContentSchema = z.object({
     .max(500)
     .optional(),
   bibliographyStyle: z.enum(["numeric", "author_date"]).optional(),
-}).passthrough();
+}).passthrough());
 
 export const documentBlueprint: ArtifactBlueprint = {
   key: "document",

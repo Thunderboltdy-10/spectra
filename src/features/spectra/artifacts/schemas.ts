@@ -7,6 +7,7 @@ import {
   inspectCodeNetworkOrigin,
   MAX_CODE_NETWORK_ORIGINS,
 } from "../code/network-policy";
+import { lazily } from "../../../lib/lazily";
 
 const id = z.string().trim().min(1).max(180);
 const text = z.string().max(250_000);
@@ -38,7 +39,7 @@ export {
   quizContentSchema,
 };
 
-export const agentContentSchema = z
+export const agentContentSchema = lazily(() => z
   .object({
     profile: z.object({
       purpose: z.string().max(4_000),
@@ -164,9 +165,9 @@ export const agentContentSchema = z
       .passthrough()
       .optional(),
   })
-  .strict();
+  .strict());
 
-export const timetableContentSchema = z
+export const timetableContentSchema = lazily(() => z
   .object({
     timezone: z.string().min(1).max(100),
     layers: z
@@ -284,9 +285,9 @@ export const timetableContentSchema = z
         });
       }
     });
-  });
+  }));
 
-const slideObjectSchema = z
+const slideObjectSchema = lazily(() => z
   .object({
     id,
     type: z.enum([
@@ -335,8 +336,8 @@ const slideObjectSchema = z
       .strict()
       .optional(),
   })
-  .strict();
-export const presentationContentSchema = z
+  .strict());
+export const presentationContentSchema = lazily(() => z
   .object({
     theme: z
       .object({
@@ -607,14 +608,14 @@ export const presentationContentSchema = z
         });
       }
     });
-  });
+  }));
 
-const sheetBorderEdgeSchema = z.object({
+const sheetBorderEdgeSchema = lazily(() => z.object({
   style: z.enum(["thin", "medium", "thick", "dashed", "dotted", "double", "hair"]),
   color: z.string().max(80).optional(),
-});
+}));
 
-const cellSchema = z.object({
+const cellSchema = lazily(() => z.object({
   value: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional(),
   formula: z.string().max(8_000).optional(),
   nativeFormulaSupport: z.enum(["recognized", "cached-only"]).optional(),
@@ -657,8 +658,8 @@ const cellSchema = z.object({
       importedAt: z.number().optional(),
     })
     .optional(),
-});
-export const sheetsContentSchema = z
+}));
+export const sheetsContentSchema = lazily(() => z
   .object({
     workbook: z.object({
       calculationMode: z.enum(["automatic", "manual"]),
@@ -838,9 +839,9 @@ export const sheetsContentSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict());
 
-export const codeContentSchema = z
+export const codeContentSchema = lazily(() => z
   .object({
     runtime: z.enum(["browser", "react", "python", "none"]),
     runtimeVersion: z.string().min(1).max(60).optional(),
@@ -1244,9 +1245,9 @@ export const codeContentSchema = z
         });
       }
     });
-  });
+  }));
 
-export const whiteboardContentSchema = z
+export const whiteboardContentSchema = lazily(() => z
   .object({
     zOrder: z.array(id).max(100_000).optional(),
     viewport: z
@@ -1467,7 +1468,7 @@ export const whiteboardContentSchema = z
           path: ["nodes", index, "frameId"],
         });
     });
-  });
+  }));
 
 export const artifactContentSchemas = {
   document: documentContentSchema,

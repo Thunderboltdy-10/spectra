@@ -19,7 +19,7 @@ import {
   coerceCommonPlanSchemaSlips,
   stripNonIntentContextFields,
 } from "./plan-diagnostics";
-import { normalizeAiPreferencePatch } from "../settings/schema/preferences";
+import { normalizeAiPreferencePatch } from "../settings/schema/ai-preference-patch";
 import { documentAcademicOperationsSchema } from "../commands/office/document-academic-operations";
 import { passageEditSchema } from "./passage-edit";
 import { createdDependencyIndex, mapOperationArtifactReferences } from "./dependencies";

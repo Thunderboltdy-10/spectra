@@ -37,6 +37,7 @@ import {
   type DocxRichInline,
 } from "./projection-contracts";
 import { isEquationLatexSupported } from "./equation-interchange";
+import { lazily } from "../../../lib/lazily";
 
 export type DocumentJsonNode = {
   type?: string;
@@ -323,14 +324,14 @@ export function documentContentToProseMirrorJson(
   return sharedDocumentContentToProseMirrorJson(content) as DocumentJsonNode;
 }
 
-const documentContentSchema = docxProjectionSchema
+const documentContentSchema = lazily(() => docxProjectionSchema
   .pick({ blocks: true, outline: true, pageSetup: true })
   .partial({ outline: true })
   .extend({
     nativeIntent: docxSemanticDeltaSchema.optional(),
     nativeProjectionComplete: z.literal(true).optional(),
   })
-  .passthrough();
+  .passthrough());
 
 function isExactly(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);

@@ -37,7 +37,7 @@ import { assertCreateContentNotHollow } from "@/features/spectra/operations/holl
 import type { ModelOperation } from "@/features/spectra/operations/schema";
 import { sameWorkspace } from "../../../../../../shared/same-workspace";
 import { encodeArtifactContentForStorage } from "../../../../../../shared/sheet-cells";
-import { normalizeAiPreferencePatch } from "@/features/spectra/settings/schema/preferences";
+import { normalizeAiPreferencePatch } from "@/features/spectra/settings/schema/ai-preference-patch";
 import type { TreeNode } from "@/features/spectra/organization/tree-client";
 import { trayItemOf, trayKey } from "@/features/spectra/tray/tray-items";
 import { smartCompletionValue, type UiObservationFence } from "@/features/spectra/actions/protocol/semantic-action";

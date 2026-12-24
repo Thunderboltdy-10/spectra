@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseModelOperation } from "../operations/schema";
-import { normalizeAiPreferencePatch } from "../settings/schema/preferences";
+import { normalizeAiPreferencePatch } from "../settings/schema/ai-preference-patch";
 
 describe("AI settings intent normalization", () => {
   it("maps common natural aliases onto persisted preference sections", () => {

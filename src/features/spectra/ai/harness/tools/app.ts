@@ -1,7 +1,8 @@
 import { embedShowProperties, parseEmbedShow } from "./embed-show";
 import { FOLLOW_ROUTES } from "../../../collaboration/follow-routes";
 import { patchTouchesAiPermissions } from "../../../settings/schema/ai-permissions";
-import { normalizeAiPreferencePatch, preferenceLayerValuesSchema } from "../../../settings/schema/preferences";
+import { normalizeAiPreferencePatch } from "../../../settings/schema/ai-preference-patch";
+import { preferenceLayerValuesSchema } from "../../../settings/schema/preferences";
 import { applicationCommandCategory } from "../../../../../../shared/ai-application-approval";
 import { MAX_MOVES, MAX_PLACES, MAX_RENAMES } from "../../../../../../shared/proposals";
 import { AI_SYNC_PURPOSES, SCHOOL_SYNC_KINDS, SCHOOL_SYNC_MODES } from "../../../../../../shared/school-sync";

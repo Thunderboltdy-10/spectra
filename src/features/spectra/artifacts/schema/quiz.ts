@@ -1,7 +1,8 @@
 import * as z from "zod";
 import type { ArtifactBlueprint } from "../../core";
+import { lazily } from "../../../../lib/lazily";
 
-const quizQuestionSchema = z
+const quizQuestionSchema = lazily(() => z
   .object({
     id: z.string().trim().min(1),
     prompt: z.string().max(100_000),
@@ -69,9 +70,9 @@ const quizQuestionSchema = z
   // matching pairs must remain synchronizable while a human or AI is visibly
   // composing them. Publish-time completeness is enforced by
   // validateQuizForPublishing instead of rejecting intermediate live state.
-  .passthrough();
+  .passthrough());
 
-export const quizContentSchema = z
+export const quizContentSchema = lazily(() => z
   .object({
     questions: z.array(quizQuestionSchema).min(1),
     settings: z
@@ -124,7 +125,7 @@ export const quizContentSchema = z
     published: z.boolean().optional(),
     publishedAt: z.number().optional(),
   })
-  .passthrough();
+  .passthrough());
 
 export const quizBlueprint: ArtifactBlueprint = {
   key: "quiz",

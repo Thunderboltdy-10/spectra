@@ -1,7 +1,8 @@
 import * as z from "zod";
 import type { ArtifactBlueprint } from "../../core";
+import { lazily } from "../../../../lib/lazily";
 
-export const plannerTaskContentSchema = z
+export const plannerTaskContentSchema = lazily(() => z
   .object({
     taskTitle: z.string().max(500).optional(),
     description: z.string().optional(),
@@ -139,7 +140,7 @@ export const plannerTaskContentSchema = z
         message: "Due time cannot be before start.",
       });
     }
-  });
+  }));
 
 export const plannerTaskBlueprint: ArtifactBlueprint = {
   key: "planner_task",

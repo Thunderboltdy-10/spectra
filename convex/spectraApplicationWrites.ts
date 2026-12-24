@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { makeFunctionReference } from "convex/server";
 import { mutation } from "./functions";
 import { getAuthenticatedActor } from "./identityShared";
-import { normalizeAiPreferencePatch } from "../src/features/spectra/settings/schema/preferences";
+import { normalizeAiPreferencePatch } from "../src/features/spectra/settings/schema/ai-preference-patch";
 import { patchTouchesAiPermissions } from "../src/features/spectra/settings/schema/ai-permissions";
 import { applicationApprovalScope, applicationOperationScope, applicationWriteReceipt } from "./spectraApplicationWriteScope";
 import { mapOperationArtifactReferences } from "../src/features/spectra/operations/dependencies";

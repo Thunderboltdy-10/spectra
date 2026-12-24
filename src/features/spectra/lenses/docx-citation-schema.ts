@@ -1,7 +1,8 @@
 import * as z from "zod";
 import { wordTextAnchorSchema } from "./docx-academic-schema";
+import { lazily } from "../../../lib/lazily";
 
-export const wordSourceSchema = z.object({
+export const wordSourceSchema = lazily(() => z.object({
   tag: z.string().regex(/^[^\s"\\]{1,64}$/u),
   sourceType: z.enum(["Book", "JournalArticle", "DocumentFromInternetSite", "Report", "Misc"]),
   title: z.string().max(2_000),
@@ -16,15 +17,15 @@ export const wordSourceSchema = z.object({
   pages: z.string().max(100).optional(),
   url: z.string().max(4_000).optional(),
   doi: z.string().max(400).optional(),
-}).strict();
+}).strict());
 
-export const wordSourceReferenceSchema = z.object({
+export const wordSourceReferenceSchema = lazily(() => z.object({
   sourceId: z.string().min(1).max(300),
   evidenceIds: z.array(z.string().min(1).max(300)).max(100),
   passages: z.array(z.object({ id: z.string().min(1).max(300), page: z.number().int().positive().optional(), startOffset: z.number().int().nonnegative().optional(), endOffset: z.number().int().nonnegative().optional(), excerpt: z.string().max(8_000), excerptHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(100),
-}).strict();
+}).strict());
 
-export const wordCitationInlineSchema = z.object({
+export const wordCitationInlineSchema = lazily(() => z.object({
   kind: z.literal("citation"),
   citationId: z.string().min(1).max(300),
   source: wordSourceSchema,
@@ -32,20 +33,20 @@ export const wordCitationInlineSchema = z.object({
   text: z.string().max(10_000),
   instruction: z.string().max(2_000).optional(),
   sourceRef: wordSourceReferenceSchema.optional(),
-}).strict();
+}).strict());
 
-export const wordBibliographyInlineSchema = z.object({
+export const wordBibliographyInlineSchema = lazily(() => z.object({
   kind: z.literal("bibliography"),
   sources: z.array(wordSourceSchema).max(500),
   text: z.string().max(100_000),
-}).strict();
+}).strict());
 
-export const wordCitationOperationSchemas = [
+export const wordCitationOperationSchemas = lazily(() => [
   z.object({ kind: z.literal("insert-word-citation"), anchor: wordTextAnchorSchema, citationId: z.string().min(1).max(300), source: wordSourceSchema, sourceHandle: z.object({ sourceId: z.string().min(1), evidenceIds: z.array(z.string().min(1)).min(1).max(100) }).strict().optional(), pages: z.string().max(100).optional() }).strict(),
   z.object({ kind: z.literal("edit-word-citation"), citationId: z.string().min(1).max(300), expectedText: z.string().max(10_000), source: wordSourceSchema, pages: z.string().max(100).optional() }).strict(),
   z.object({ kind: z.literal("remove-word-citation"), citationId: z.string().min(1).max(300), expectedText: z.string().max(10_000) }).strict(),
   z.object({ kind: z.literal("regenerate-word-bibliography"), regionId: z.string().min(1).max(300).optional(), expectedText: z.string().max(100_000).optional(), afterRegionId: z.string().min(1).max(300).optional() }).strict(),
-] as const;
+] as const, []);
 
 export type WordSource = z.infer<typeof wordSourceSchema>;
 export type WordCitationInline = z.infer<typeof wordCitationInlineSchema>;

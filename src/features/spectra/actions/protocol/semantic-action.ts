@@ -1,32 +1,33 @@
 import type { CollaborationPolicy } from "../../realtime/policies";
 import * as z from "zod";
+import { lazily } from "../../../../lib/lazily";
 
 export const SMART_COMPLETION_TARGET = "/settings/writing/smartCompletion";
 
 /** A server-derived action point, never a client-issued write permit. The
  * existing application operation and its receipt remain authoritative. */
-export const observedActionIdentitySchema = z.object({
+export const observedActionIdentitySchema = lazily(() => z.object({
   runId: z.string().min(1).max(200),
   executionId: z.string().min(1).max(200),
   operationId: z.string().min(1).max(200),
   operationDigest: z.string().regex(/^[a-f0-9]{64}$/),
   epoch: z.number().int().positive(),
   sequence: z.literal(0),
-}).strict();
+}).strict());
 
 export type ObservedActionIdentity = z.infer<typeof observedActionIdentitySchema>;
 
-export const settingsToggleActionSchema = observedActionIdentitySchema.extend({
+export const settingsToggleActionSchema = lazily(() => observedActionIdentitySchema.extend({
   kind: z.literal("settings_toggle"),
   target: z.literal(SMART_COMPLETION_TARGET),
   checked: z.boolean(),
   expiresAt: z.number().int().positive(),
-}).strict();
+}).strict());
 
 export type SettingsToggleAction = z.infer<typeof settingsToggleActionSchema>;
 
 export type UiObservationFence = Pick<ObservedActionIdentity, "epoch" | "operationDigest" | "sequence">;
-export const uiObservationSnapshotSchema = z.object({
+export const uiObservationSnapshotSchema = lazily(() => z.object({
   phase: z.enum(["waiting", "sealed", "headless", "committed"]),
   action: settingsToggleActionSchema.optional(),
   ownerClientId: z.string().min(1).max(120).optional(),
@@ -36,7 +37,7 @@ export const uiObservationSnapshotSchema = z.object({
     outcome: z.enum(["target_ready", "invisible", "released"]).optional(),
   }).strict()).max(8).optional(),
   result: z.unknown().optional(),
-}).strict();
+}).strict());
 export type UiObservationSnapshot = z.infer<typeof uiObservationSnapshotSchema>;
 
 /** Only this exact patch has a real control adapter. A larger settings command

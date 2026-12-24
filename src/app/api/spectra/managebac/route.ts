@@ -1064,6 +1064,7 @@ async function signedCommit(
   input: {
     operation:
             | "identity"
+      | "school-days"
       | "sync-page"
       | "quarantine"
       | "sync-fail"
@@ -1110,6 +1111,68 @@ async function signedCommit(
       await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
     }
   }
+}
+
+/** A read of the school's own, outside the student routes: absent where the school's ManageBac has none. */
+const schoolRoute = (name: string, path: string): ConnectorContext["capabilities"][number] => ({
+  _id: "",
+  category: "School",
+  name,
+  recordType: "school_calendar",
+  path,
+  purpose: "Which dates have school, and the timetable day of each.",
+  scope: "school",
+  minimumRole: "student",
+  pagination: "none",
+  changeStrategy: "full_reconciliation",
+  contractVersion: "v2p2",
+  normalization: { notFoundIsEmpty: true },
+});
+
+/**
+ * ManageBac's calendar for every programme the school teaches, this year and
+ * any already opened after it. Holidays are simply not among its dates.
+ */
+async function readSchoolDays(read: (route: ConnectorContext["capabilities"][number]) => Promise<unknown>) {
+  const school = object(object(await read(schoolRoute("School", "/v2p2/school"))).school);
+  const byProgram = object(object(await read(schoolRoute("School years", "/v2p2/school/academic-years"))).academic_years);
+  const today = new Date().toISOString().slice(0, 10);
+  const years: Array<{ programs: string[]; yearStartsOn: string; yearEndsOn: string; cycleLength: number; days: Array<{ date: string; cycleDay: number }> }> = [];
+  for (const value of (Array.isArray(school.enabled_programs) ? school.enabled_programs : []).slice(0, 12)) {
+    const program = object(value);
+    const code = string(program.code, 60);
+    if (!/^[a-z0-9_-]+$/i.test(code)) continue;
+    const listed = object(byProgram[code]).academic_years;
+    const open = (Array.isArray(listed) ? listed : [])
+      .map(object)
+      .filter((year) => string(year.ends_on, 10) >= today)
+      .sort((a, b) => string(a.starts_on, 10).localeCompare(string(b.starts_on, 10)))
+      .slice(0, 2);
+    for (const year of open) {
+      const id = identifier(year.id, 40);
+      if (!id || !/^\d+$/.test(id)) continue;
+      const calendar = object(object(await read(schoolRoute("School calendar", `/v2p2/school/programs/${code}/academic-years/${id}/calendar`))).calendar);
+      const days = (Array.isArray(calendar.dates) ? calendar.dates : []).slice(0, 400).flatMap((value) => {
+        const entry = object(value);
+        const date = string(entry.date, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+        // A school without a rotation goes by the weekday, Monday as day 1.
+        const cycleDay = Number(entry.rotation_day ?? new Date(`${date}T00:00:00Z`).getUTCDay());
+        return Number.isInteger(cycleDay) && cycleDay >= 1 && cycleDay <= 40 ? [{ date, cycleDay }] : [];
+      });
+      const cycleLength = Math.max(Number(calendar.rotation_cycle) || 5, ...days.map((day) => day.cycleDay));
+      if (days.length && cycleLength <= 40)
+        years.push({
+          programs: [code, string(program.name, 120)].filter(Boolean),
+          // The timetable names the same year, so its lessons find these days.
+          yearStartsOn: string(calendar.start_date ?? year.starts_on, 10),
+          yearEndsOn: string(calendar.end_date ?? year.ends_on, 10),
+          cycleLength,
+          days,
+        });
+    }
+  }
+  return years;
 }
 
 async function resolveIdentity(
@@ -1392,6 +1455,26 @@ async function runSync(
       return true;
     } catch {
       return false;
+    }
+  };
+  /** The school's calendar comes along with one sync every few hours. A student's own sync never fails for it. */
+  const copySchoolDays = async () => {
+    try {
+      const years = await readSchoolDays((route) => pacedFetch(route, {})).catch((error: unknown) => {
+        // The key isn't allowed to read it: noted, so every sync doesn't ask again.
+        if (error instanceof Error && error.message.startsWith("INTEGRATION_PERMISSION_DENIED")) return [];
+        throw error;
+      });
+      await signedCommit(actor, {
+        operation: "school-days",
+        integrationId: context.integration._id,
+        syncRunId: started.syncRunId,
+        payload: { years, ...(leaseAndSelection.leaseToken ? { leaseToken: leaseAndSelection.leaseToken } : {}) },
+        mutation: "managebac:saveSchoolDays",
+        serviceSubject: scheduled?.serviceSubject,
+      });
+    } catch (error) {
+      console.warn("The school calendar wasn't read; the next sync tries again.", error instanceof Error ? error.message : error);
     }
   };
   try {
@@ -1700,6 +1783,10 @@ async function runSync(
           skipped: `${reasonCode}: route quarantined for administrator review.`,
         });
       }
+    }
+    if (context.schoolDaysDue) {
+      context.schoolDaysDue = false;
+      await copySchoolDays();
     }
     if (heldPages) {
       const held = heldPages;

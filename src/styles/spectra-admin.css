@@ -2110,200 +2110,10 @@ a.admin-line:focus-visible {
   width: 64px;
 }
 
-/* School admin › ManageBac › School days: the year as one ribbon. */
+/* School admin › ManageBac: lesson times and school calendars. */
 .days-card {
   display: grid;
   gap: 18px;
-}
-.days-ribbon {
-  display: grid;
-  gap: 6px;
-}
-.days-ribbon-track {
-  position: relative;
-  height: 28px;
-  border-radius: var(--radius-control, 8px);
-  background: var(--bg-secondary);
-  overflow: hidden;
-}
-.days-ribbon-term {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--brand-primary) 26%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-primary) 40%, transparent);
-  transform-origin: left center;
-  animation: days-term-in var(--motion-slow, 420ms) var(--ease-out-expo, ease-out) both;
-}
-.days-ribbon-term[data-assumed] {
-  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--brand-primary) 14%, transparent) 0 6px, transparent 6px 12px);
-}
-.days-ribbon-off {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  min-width: 2px;
-  border-radius: 2px;
-  background: var(--card-paper, var(--bg-primary));
-  box-shadow: 0 0 0 1px var(--border-default);
-  transition: left var(--motion-base, 220ms) var(--ease-standard, ease), width var(--motion-base, 220ms) var(--ease-standard, ease);
-}
-.days-ribbon-off[data-from="calendar"] {
-  background: color-mix(in srgb, var(--accent-mint, var(--success)) 45%, var(--card-paper, var(--bg-primary)));
-}
-.days-ribbon-now {
-  position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--danger);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
-}
-.days-ribbon-months {
-  position: relative;
-  height: 14px;
-}
-.days-ribbon-months span {
-  position: absolute;
-  font-size: var(--text-micro);
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-@keyframes days-term-in {
-  from {
-    transform: scaleX(0);
-    opacity: 0;
-  }
-}
-
-.days-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  font-size: var(--text-micro);
-  color: var(--text-secondary);
-}
-.days-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.days-legend span::before {
-  content: "";
-  width: 12px;
-  height: 10px;
-  border-radius: 3px;
-}
-.days-legend [data-key="term"]::before {
-  background: color-mix(in srgb, var(--brand-primary) 26%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-primary) 40%, transparent);
-}
-.days-legend [data-key="off"]::before {
-  background: var(--card-paper, var(--bg-primary));
-  box-shadow: inset 0 0 0 1px var(--border-default);
-}
-.days-legend [data-key="calendar"]::before {
-  background: color-mix(in srgb, var(--accent-mint, var(--success)) 45%, var(--card-paper, var(--bg-primary)));
-}
-.days-legend [data-key="now"]::before {
-  width: 2px;
-  background: var(--danger);
-}
-
-.days-settings {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
-  border-radius: var(--radius-card, 12px);
-  border: 1px solid var(--border-subtle);
-}
-.days-setting {
-  display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-.days-setting > span {
-  font-size: var(--text-caption);
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-.days-stepper {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.days-stepper > button {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-control, 8px);
-  border: 1px solid var(--border-default);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  transition: background var(--motion-fast, 120ms) var(--ease-standard, ease);
-}
-.days-stepper > button:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-.days-stepper > button:disabled {
-  opacity: 0.4;
-}
-.days-stepper > button:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: 2px;
-}
-.days-stepper-count {
-  font-size: var(--text-caption);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-.days-cycle {
-  display: flex;
-  gap: 8px;
-}
-.days-cycle-week {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  transition: background var(--motion-base, 220ms) var(--ease-standard, ease);
-}
-.days-cycle-week[data-now] {
-  background: color-mix(in srgb, var(--brand-primary) 16%, transparent);
-}
-.days-cycle-week i {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 22px;
-  border-radius: 5px;
-  background: var(--bg-secondary);
-  font-style: normal;
-  font-size: var(--text-micro);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  animation: days-cell-in var(--motion-base, 220ms) var(--ease-spring, ease-out) both;
-}
-.days-cycle-week[data-now] i {
-  background: var(--card-paper, var(--bg-primary));
-  color: var(--text-primary);
-}
-@keyframes days-cell-in {
-  from {
-    transform: scale(0.6);
-    opacity: 0;
-  }
-}
-
-.days-lists {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 24px;
 }
 .days-rows {
   display: grid;
@@ -2336,22 +2146,6 @@ a.admin-line:focus-visible {
   font-size: var(--text-micro);
   color: var(--text-tertiary);
 }
-.days-row input {
-  height: 30px;
-  padding: 0 8px;
-  border-radius: var(--radius-control, 8px);
-  border: 1px solid var(--border-default);
-  background: var(--bg-primary);
-  font-size: var(--text-caption);
-  color: var(--text-primary);
-}
-.days-row input:focus-visible {
-  outline: none;
-  border-color: var(--brand-primary);
-}
-.days-row-input {
-  width: 140px;
-}
 .days-row-remove {
   display: grid;
   place-items: center;
@@ -2374,19 +2168,9 @@ a.admin-line:focus-visible {
     opacity: 0;
   }
 }
-.days-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
 @media (prefers-reduced-motion: reduce) {
-  .days-ribbon-term,
-  .days-cycle-week i,
   .days-row {
     animation: none;
-  }
-  .days-ribbon-off {
-    transition: none;
   }
 }
 
@@ -2578,41 +2362,3 @@ a.admin-line:focus-visible {
   }
 }
 
-.days-setting > :nth-child(n + 2) {
-  justify-self: start;
-}
-.days-setting > .spectra-segmented {
-  width: auto;
-}
-.days-legend [data-key="assumed"]::before {
-  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--brand-primary) 30%, transparent) 0 3px, transparent 3px 6px);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand-primary) 30%, transparent);
-}
-.days-card .days-subhead {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 4px 12px;
-  margin-bottom: 10px;
-}
-.days-subhead h3 {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  font-size: var(--text-ui);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.days-subhead h3 span {
-  font-weight: 400;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-.days-card .days-subhead p {
-  grid-column: 1 / -1;
-  max-width: 72ch;
-  margin: 0;
-  font-size: var(--text-caption);
-  color: var(--text-secondary);
-}

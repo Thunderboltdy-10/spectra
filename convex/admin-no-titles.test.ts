@@ -85,7 +85,7 @@ it("never returns a title or content to a school admin", async () => {
     admin.query(api.administration.people, {}),
     admin.query(api.administration.groups, {}),
     admin.query(api.limits.school, {}),
-    admin.query(api.lessons.schoolYear, {}),
+    admin.query(api.lessons.schoolPeriods, {}),
     admin.query(api.calendarLayers.schoolCalendars, {}),
   ]);
   const people = reads[1] as Array<{ name: string; aiShare?: number }>;

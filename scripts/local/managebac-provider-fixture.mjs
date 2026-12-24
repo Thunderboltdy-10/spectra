@@ -84,6 +84,25 @@ function taskPayload(classId, revision) {
   return { tasks: tasks[classId] ?? [], meta: { next_page: null } };
 }
 
+/** The running school year: every weekday but one holiday week, on a five-day rotation. */
+function schoolYear() {
+  const now = new Date();
+  const year = now.getUTCMonth() >= 7 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
+  return { id: 2026, name: `${year}-${year + 1}`, starts_on: `${year}-08-01`, ends_on: `${year + 1}-07-31` };
+}
+
+function schoolCalendarPayload() {
+  const { starts_on: start, ends_on: end } = schoolYear();
+  const holiday = [Date.parse(`${start.slice(0, 4)}-12-21`), Date.parse(`${start.slice(0, 4)}-12-27`)];
+  const dates = [];
+  for (let at = Date.parse(start); at <= Date.parse(end); at += 86_400_000) {
+    const weekday = new Date(at).getUTCDay();
+    if (weekday === 0 || weekday === 6 || (at >= holiday[0] && at <= holiday[1])) continue;
+    dates.push({ date: new Date(at).toISOString().slice(0, 10), rotation_day: weekday });
+  }
+  return { calendar: { start_date: start, end_date: end, calendar_type: "Rotation Cycle", rotation_cycle: 5, days_off: [0, 6], dates } };
+}
+
 function timetablePayload(classId, revision) {
   const title = classId === "202" ? "History HL" : revision > 1 ? "Mathematics HL — changed" : "Mathematics HL";
   return {
@@ -194,6 +213,12 @@ export function createManageBacProviderFixture({
               },
             ],
       });
+    if (url.pathname === "/v2p2/school")
+      return send(response, 200, { school: { name: "Fixture school", timezone: "Europe/Madrid", enabled_programs: [{ name: "IB Diploma", code: "diploma" }] } });
+    if (url.pathname === "/v2p2/school/academic-years")
+      return send(response, 200, { academic_years: { diploma: { academic_years: [schoolYear()] } } });
+    if (url.pathname === "/v2p2/school/programs/diploma/academic-years/2026/calendar")
+      return send(response, 200, schoolCalendarPayload());
     if (url.pathname === "/v2p2/students/9001/memberships")
       return send(response, 200, {
         memberships: url.searchParams.get("archived") === "true" ? [] : [

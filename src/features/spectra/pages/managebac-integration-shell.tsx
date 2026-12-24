@@ -1,12 +1,10 @@
 "use client";
 
 import "../../../styles/spectra-admin.css";
-import { SuggestInput, timeZoneSuggestions } from "@/components/ui/suggest-input";
 import { LedgerSkeleton } from "@/components/ui/page-skeletons";
-import { TimeField } from "@/components/ui/when-fields";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, CircleHelp, Clock3, Code2, FileClock, LoaderCircle, Play, RotateCcw, Save, Settings2, ShieldCheck, UserCheck, AlertTriangle, CalendarDays, ChevronRight, ExternalLink, FileText, Link2, LockKeyhole, Plus, RefreshCw, School, X, Fingerprint, ListChecks } from "@/components/icons/glyph-icons";
+import { BookOpen, CircleHelp, Clock3, Code2, FileClock, LoaderCircle, Play, RotateCcw, Settings2, ShieldCheck, UserCheck, AlertTriangle, CalendarDays, ChevronRight, ExternalLink, FileText, Link2, LockKeyhole, RefreshCw, School, X, Fingerprint, ListChecks } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -36,8 +34,6 @@ import {
   replaceSpectraManageBacManifest,
   resolveSpectraManageBacIdentity,
   syncSpectraManageBac,
-  upsertSpectraCalendarPeriodMap,
-  removeSpectraCalendarPeriodMap,
   type SpectraManageBacCapability,
   type SpectraManageBacIntegration,
   type SpectraManageBacOverview,
@@ -45,8 +41,8 @@ import {
   type SpectraManageBacSyncRun,
 } from "@/features/spectra/data/api";
 import { follow } from "@/features/spectra/data/follow";
+import { LessonTimes } from "@/features/spectra/administration/lesson-times";
 
-const ZONES = timeZoneSuggestions();
 
 type Tab =
   | "overview"
@@ -61,7 +57,7 @@ const tabs = [
   { id: "overview", label: "Overview", icon: "school" },
   { id: "classes", label: "Classes", icon: "library" },
   { id: "calendar", label: "Calendar", icon: "calendar" },
-  { id: "periods", label: "Period map", icon: "clock" },
+  { id: "periods", label: "Lesson times", icon: "clock" },
   { id: "tasks", label: "Tasks", icon: "checklist" },
   { id: "history", label: "Sync history", icon: "versions" },
   { id: "provenance", label: "Provenance", icon: "identity" },
@@ -495,115 +491,6 @@ function RecordsList({
   );
 }
 
-type PeriodMap = NonNullable<SpectraManageBacOverview["data"]["periodMaps"]>[number];
-
-function minutesFromTime(value: string) {
-  const [hours, minutes] = value.split(":").map(Number);
-  return (hours ?? 0) * 60 + (minutes ?? 0);
-}
-
-function timeFromMinutes(value: number) {
-  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
-}
-
-type PeriodTimes = Pick<PeriodMap, "periodKey" | "startMinutes" | "endMinutes" | "timezone" | "weekdays">;
-
-function nextPeriod(periods: PeriodTimes[]) {
-  const previous = periods.toSorted((a, b) => a.endMinutes - b.endMinutes).at(-1);
-  const nextId = Math.max(0, ...periods.map((period) => /^\d+$/.test(period.periodKey) ? Number(period.periodKey) : 0)) + 1;
-  const start = previous?.endMinutes ?? 8 * 60 + 30;
-  const end = start + (previous ? previous.endMinutes - previous.startMinutes : 50);
-  return {
-    periodKey: String(nextId),
-    label: `Period ${nextId}`,
-    start: start < 1440 ? timeFromMinutes(start) : "",
-    end: end <= 1439 ? timeFromMinutes(end) : "",
-    timezone: previous?.timezone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"),
-    weekdays: previous?.weekdays ?? [1, 2, 3, 4, 5],
-  };
-}
-
-export function PeriodMapPanel({
-  periodMaps,
-  busy,
-  onSave,
-  onRemove,
-}: {
-  periodMaps: PeriodMap[];
-  busy: string;
-  onSave: (period: {
-    periodKey: string;
-    label: string;
-    startMinutes: number;
-    endMinutes: number;
-    timezone: string;
-    weekdays: number[];
-  }) => Promise<unknown>;
-  onRemove: (periodMapId: string) => Promise<unknown>;
-}) {
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [draft, setDraft] = useState(() => nextPeriod(periodMaps));
-  const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  return (
-    <section className="min-w-0">
-        <header className="mb-4 flex items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2"><Clock3 size={14} className="text-[var(--ink-green)]" /><h2 className="text-body font-semibold">Verified school periods</h2></div>
-            <p className="mt-1 max-w-2xl text-micro leading-5 text-[var(--text-tertiary)]">Set the school’s lesson times. Saving a period updates the matching lessons in everyone’s Calendar.</p>
-          </div>
-          <button type="button" onClick={() => { if (!editorOpen) setDraft(nextPeriod(periodMaps)); setEditorOpen((open) => !open); }} className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" aria-expanded={editorOpen} aria-label={editorOpen ? "Close period editor" : "Add period"} title={editorOpen ? "Close period editor" : "Add period"}>
-            {editorOpen ? <X size={14} /> : <Plus size={14} />}
-          </button>
-        </header>
-        {periodMaps.length ? (
-          <div className="space-y-1">
-            {periodMaps.slice().sort((a, b) => a.startMinutes - b.startMinutes).map((period) => (
-              <article key={period._id} className="group flex items-center gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-[var(--bg-secondary)]">
-                <LifeKey id={`period:${period._id}`} />
-                <span className="grid size-8 shrink-0 place-items-center text-micro font-bold text-[var(--ink-green)]">{period.periodKey.slice(0, 3).toUpperCase()}</span>
-                <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><strong className="truncate text-micro">{period.label}</strong><StatusPill state="good">Verified</StatusPill></div><p className="mt-1 text-micro text-[var(--text-tertiary)]">{timeFromMinutes(period.startMinutes)}–{timeFromMinutes(period.endMinutes)} · {period.timezone} · {period.weekdays.map((day) => weekdays[day]).join(", ")}</p></div>
-                <button type="button" disabled={Boolean(busy)} onClick={() => void onRemove(period._id)} className="grid size-7 place-items-center rounded-md text-[var(--text-tertiary)] opacity-0 hover:bg-[color-mix(in_oklab,var(--accent-coral)_10%,var(--bg-elevated))] hover:text-[var(--accent-coral)] group-hover:opacity-100 focus:opacity-100 disabled:opacity-45" aria-label={`Remove ${period.label}`}><X size={13} /></button>
-              </article>
-            ))}
-          </div>
-        ) : <EmptyState icon={Clock3} title="No verified period map" detail="Events without exact timestamps remain partial until an administrator verifies their period schedule." />}
-      {editorOpen ? <form
-        aria-label="New period"
-        className="mt-4 rounded-xl border border-[var(--border-subtle)] p-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!draft.start || !draft.end || minutesFromTime(draft.end) <= minutesFromTime(draft.start)) {
-            toast.error("Choose a start and end time, with the end after the start.");
-            return;
-          }
-          const period = {
-            periodKey: draft.periodKey,
-            label: draft.label,
-            startMinutes: minutesFromTime(draft.start),
-            endMinutes: minutesFromTime(draft.end),
-            timezone: draft.timezone,
-            weekdays: draft.weekdays,
-          };
-          void onSave(period).then((saved) => {
-            if (saved !== false) setDraft(nextPeriod([...periodMaps.filter((item) => item.periodKey !== period.periodKey), period]));
-          });
-        }}
-      >
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <label className="text-micro font-medium text-[var(--text-secondary)]">Period ID<input required inputMode="numeric" value={draft.periodKey} onChange={(event) => setDraft((current) => ({ ...current, periodKey: event.target.value, label: current.label === `Period ${current.periodKey}` ? `Period ${event.target.value}` : current.label }))} className="mt-1 h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-primary)] px-2.5 text-micro outline-none focus:border-[var(--accent-mint)]" placeholder="1" /></label>
-          <label className="text-micro font-medium text-[var(--text-secondary)]">Label<input required value={draft.label} onChange={(event) => setDraft((current) => ({ ...current, label: event.target.value }))} className="mt-1 h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-primary)] px-2.5 text-micro outline-none focus:border-[var(--accent-mint)]" placeholder="Period 1" /></label>
-          <div className="text-micro font-medium text-[var(--text-secondary)]">Start<TimeField label="Start" stepMinutes={5} className="mt-1 w-full" value={draft.start} onChange={(time) => setDraft((current) => ({ ...current, start: time }))} /></div>
-          <div className="text-micro font-medium text-[var(--text-secondary)]">End<TimeField label="End" stepMinutes={5} className="mt-1 w-full" from={draft.start} value={draft.end} onChange={(time) => setDraft((current) => ({ ...current, end: time }))} /></div>
-        </div>
-        <label className="mt-3 block text-micro font-medium text-[var(--text-secondary)]">Time zone<SuggestInput required aria-label="Time zone" options={ZONES} value={draft.timezone} onChange={(timezone) => setDraft((current) => ({ ...current, timezone }))} className="mt-1 h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-primary)] px-2.5 text-micro" placeholder="Europe/Madrid" /></label>
-        <fieldset className="mt-3"><legend className="text-micro font-medium text-[var(--text-secondary)]">Weekdays</legend><div className="mt-1.5 flex flex-wrap gap-1">{weekdays.map((label, value) => <button key={label} type="button" aria-pressed={draft.weekdays.includes(value)} onClick={() => setDraft((current) => ({ ...current, weekdays: current.weekdays.includes(value) ? current.weekdays.filter((day) => day !== value) : [...current.weekdays, value].sort() }))} className={cn("h-7 rounded-md border px-2 text-micro font-semibold", draft.weekdays.includes(value) ? "border-[var(--accent-mint)] bg-[color-mix(in_oklab,var(--accent-mint)_8%,var(--bg-primary))] text-[var(--ink-green)]" : "border-[var(--border-default)] text-[var(--text-tertiary)]")}>{label}</button>)}</div></fieldset>
-        <button type="submit" disabled={Boolean(busy)} className="mt-4 inline-flex h-9 w-full max-w-60 items-center justify-center gap-2 rounded-md bg-[var(--accent-mint)] text-micro font-semibold text-white disabled:opacity-45"><Save size={13} />Verify period</button>
-        <p className="mt-3 text-micro leading-5 text-[var(--text-tertiary)]">The next period follows the previous one. Adjust the times for breaks.</p>
-      </form> : null}
-    </section>
-  );
-}
-
 export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boolean } = {}) {
   const [overview, setOverview] = useState<SpectraManageBacOverview | null>(
     null,
@@ -999,12 +886,7 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
                 emptyDetail="Lessons and school events from ManageBac show up in Calendar as their own layer. They never become tasks."
               />
             ) : tab === "periods" ? (
-              <PeriodMapPanel
-                periodMaps={data?.periodMaps ?? []}
-                busy={busy}
-                onSave={(period) => runAction(`period:${period.periodKey}`, () => upsertSpectraCalendarPeriodMap(period))}
-                onRemove={(periodMapId) => runAction(`period-remove:${periodMapId}`, () => removeSpectraCalendarPeriodMap(periodMapId))}
-              />
+              <LessonTimes />
             ) : tab === "tasks" ? (
               <RecordsList
                 records={tasks}
@@ -1031,12 +913,6 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
               />
             )}
           </div>
-          {embedded ? <PeriodMapPanel
-            periodMaps={data?.periodMaps ?? []}
-            busy={busy}
-            onSave={(period) => runAction(`period:${period.periodKey}`, () => upsertSpectraCalendarPeriodMap(period))}
-            onRemove={(periodMapId) => runAction(`period-remove:${periodMapId}`, () => removeSpectraCalendarPeriodMap(periodMapId))}
-          /> : null}
         </Body>
       </Main>
 

@@ -682,15 +682,6 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     reach: user("Linking or removing an outside calendar is the person's own choice."),
   },
   {
-    id: "calendar.school_days",
-    area: "calendar",
-    title: "Set school days",
-    description: "Say which days are school days, or correct which timetable week this is.",
-    keywords: ["holiday", "week a", "week b", "term", "no school"],
-    server: ["lessons:setSchoolDays", "lessons:correctWeek"],
-    reach: user("School days come from the school or from the person; the AI reads them."),
-  },
-  {
     id: "calendar.remove_event",
     area: "calendar",
     title: "Remove a calendar event",
@@ -1426,6 +1417,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "managebac:commitNormalizedPage": "ManageBac sync protocol.",
   "managebac:commitQuarantine": "ManageBac sync protocol.",
   "managebac:failSync": "ManageBac sync protocol.",
+  "managebac:saveSchoolDays": "ManageBac sync protocol.",
   "managebac:suspendSync": "ManageBac sync protocol.",
   "managebac:completeSync": "ManageBac sync protocol.",
   "managebac:migrateSourceIdentityKeys": "One-time data migration.",

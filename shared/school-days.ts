@@ -2,35 +2,13 @@ import { calendarLocalTimeToEpoch } from "./calendar-time";
 
 /*
  * School days and lessons (docs/workspace/04-calendar-tasks.md, "Lessons and
- * the Week 1 / Week 2 rhythm"). ManageBac names a cycle day and a period, never
- * a date. Cycle days count school days only: weekdays inside a term that are
- * not a day off. One expander turns the timetable into dated lessons for any
- * range, the same in the browser (the Calendar) and on the server (reminders,
- * the brief, the AI), so nothing is stored per date.
+ * the Week 1 / Week 2 rhythm"). ManageBac's timetable names a cycle day and a
+ * period, never a date; its calendar names the dates with school and the cycle
+ * day of each. One expander turns the two into dated lessons for any range, so
+ * nothing is stored per date and a holiday simply has none.
  */
 
 const DAY_MS = 86_400_000;
-/** A run of this many weekdays without school is a break the break rule applies to. */
-export const BREAK_WEEKDAYS = 5;
-
-export type BreakRule = "continue" | "restart";
-
-export type SchoolCalendar = {
-  /** The academic year, "YYYY-MM-DD". */
-  yearStartsOn: string;
-  yearEndsOn: string;
-  /** Terms inside the year; none known means every weekday of the year counts. */
-  terms?: ReadonlyArray<{ startsOn: string; endsOn: string }>;
-  /** Single days and ranges without school: holidays, days off. */
-  daysOff?: ReadonlyArray<{ startsOn: string; endsOn?: string }>;
-  /** Days in one rotation: 10 for a two-week timetable. */
-  cycleLength: number;
-  breakRule?: BreakRule;
-  /** "This week is Week 2", from the school admin: the week starting `weekOf` is that week, and later weeks count on from it. */
-  corrections?: ReadonlyArray<{ weekOf: string; week: number }>;
-  /** Cycle days the provider names for given dates; they win over counting. */
-  providerCycleDays?: Readonly<Record<string, number>>;
-};
 
 export type SchoolDay = { date: string; cycleDay: number };
 
@@ -40,11 +18,10 @@ const parseDay = (value: string | undefined) => {
   return Date.parse(`${value.slice(0, 10)}T00:00:00.000Z`);
 };
 const weekday = (epochDay: number) => new Date(epochDay).getUTCDay();
-const mondayOf = (epochDay: number) => epochDay - ((weekday(epochDay) + 6) % 7) * DAY_MS;
 
-/** How many school weeks one rotation spans: a 10-day cycle is Week 1 and Week 2. */
+/** How many school weeks one rotation spans: a 10-day cycle is Week 1 and Week 2. A cycle that isn't whole weeks has none to name. */
 export function cycleWeeks(cycleLength: number) {
-  return Math.max(1, Math.ceil(cycleLength / 5));
+  return cycleLength % 5 === 0 ? Math.max(1, cycleLength / 5) : 1;
 }
 
 /** "Week 2" for a cycle day; nothing for a one-week cycle. */
@@ -53,61 +30,39 @@ export function cycleWeekLabel(cycleDay: number | undefined, cycleLength: number
   return `Week ${Math.ceil(cycleDay / 5)}`;
 }
 
-/**
- * Every school day of the year with its cycle day. Counting starts at the
- * first school day (the first Monday of the year when no term dates are
- * known, as before). After a break of a week or more, "restart" goes back to
- * day 1; "continue" carries on where it stopped.
- */
-export function schoolDays(calendar: SchoolCalendar): SchoolDay[] {
-  const yearStart = parseDay(calendar.yearStartsOn);
-  if (yearStart === undefined) return [];
-  const yearEnd = parseDay(calendar.yearEndsOn) ?? yearStart + 365 * DAY_MS;
-  const cycle = Math.max(1, Math.min(40, Math.round(calendar.cycleLength) || 5));
-  const terms = (calendar.terms ?? [])
-    .map((term) => ({ from: parseDay(term.startsOn), to: parseDay(term.endsOn) }))
-    .filter((term): term is { from: number; to: number } => term.from !== undefined && term.to !== undefined && term.to >= term.from);
-  const off = new Set<number>();
-  for (const range of calendar.daysOff ?? []) {
-    const from = parseDay(range.startsOn);
-    const to = parseDay(range.endsOn) ?? from;
-    if (from === undefined || to === undefined) continue;
-    for (let day = from; day <= Math.min(to, from + 120 * DAY_MS); day += DAY_MS) off.add(day);
+/** A year kept small: the cycle day of each date from `yearStartsOn` on, 0 where there is no school. */
+export function packSchoolDays(yearStartsOn: string, days: readonly SchoolDay[]): number[] {
+  const start = parseDay(yearStartsOn);
+  const packed: number[] = [];
+  if (start === undefined) return packed;
+  for (const { date, cycleDay } of days) {
+    const at = parseDay(date);
+    const index = at === undefined ? -1 : (at - start) / DAY_MS;
+    if (index < 0 || index > 400 || !Number.isInteger(cycleDay) || cycleDay < 1) continue;
+    while (packed.length <= index) packed.push(0);
+    packed[index] = cycleDay;
   }
-  const corrections = new Map<number, number>();
-  for (const correction of calendar.corrections ?? []) {
-    const at = parseDay(correction.weekOf);
-    if (at !== undefined && correction.week >= 1) corrections.set(mondayOf(at), Math.min(correction.week, cycleWeeks(cycle)));
-  }
-  const inTerm = (day: number) => !terms.length || terms.some((term) => day >= term.from && day <= term.to);
-  // Without term dates, day 1 is the first Monday of the year, as it always was.
-  const first = terms.length ? Math.min(...terms.map((term) => term.from)) : yearStart + ((8 - weekday(yearStart)) % 7) * DAY_MS;
+  return packed;
+}
 
+export function unpackSchoolDays(yearStartsOn: string, packed: readonly number[]): SchoolDay[] {
+  const start = parseDay(yearStartsOn);
+  if (start === undefined) return [];
+  return packed.flatMap((cycleDay, index) => (cycleDay ? [{ date: dayKey(start + index * DAY_MS), cycleDay }] : []));
+}
+
+/**
+ * For a school whose ManageBac calendar hasn't been read: every weekday counts,
+ * from the first Monday of the year. Holidays aren't known, so none is left out.
+ */
+export function countedSchoolDays(year: { yearStartsOn: string; yearEndsOn: string; cycleLength: number }): SchoolDay[] {
+  const start = parseDay(year.yearStartsOn);
+  if (start === undefined) return [];
+  const end = parseDay(year.yearEndsOn) ?? start + 365 * DAY_MS;
+  const cycle = Math.max(1, Math.min(40, Math.round(year.cycleLength) || 5));
   const days: SchoolDay[] = [];
-  let index = 0; // school days counted so far in the rotation
-  let missedWeekdays = 0;
-  let correctedWeek: number | undefined;
-  for (let day = Math.max(first, yearStart); day <= yearEnd; day += DAY_MS) {
-    const dow = weekday(day);
-    if (dow === 0 || dow === 6) continue;
-    if (dow === 1) correctedWeek = corrections.get(day);
-    if (!inTerm(day) || off.has(day)) {
-      missedWeekdays += 1;
-      continue;
-    }
-    const date = dayKey(day);
-    if (missedWeekdays >= BREAK_WEEKDAYS && calendar.breakRule === "restart") index = 0;
-    missedWeekdays = 0;
-    if (correctedWeek !== undefined) {
-      // The first school day of a corrected week starts that week of the rotation.
-      index = (correctedWeek - 1) * 5;
-      correctedWeek = undefined;
-    }
-    const named = calendar.providerCycleDays?.[date];
-    if (named && named >= 1 && named <= cycle) index = named - 1;
-    days.push({ date, cycleDay: (index % cycle) + 1 });
-    index += 1;
-  }
+  for (let day = start + ((8 - weekday(start)) % 7) * DAY_MS; day <= end; day += DAY_MS)
+    if (weekday(day) !== 0 && weekday(day) !== 6) days.push({ date: dayKey(day), cycleDay: (days.length % cycle) + 1 });
   return days;
 }
 
@@ -201,17 +156,4 @@ export function expandLessons(input: {
 /** The cycle day of one date, if it is a school day. */
 export function cycleDayOn(days: readonly SchoolDay[], date: string) {
   return days.find((day) => day.date === date)?.cycleDay;
-}
-
-const HOLIDAY_WORDS = /\b(holiday|holidays|break|vacation|half[- ]?term|no school|day off|school closed|closure|recess|mid[- ]?term|bank holiday|inset|in-service|teacher training)\b/i;
-
-/** All-day events on a school calendar that mean no school (a holiday, half term, an INSET day). */
-export function daysOffFromEvents(events: ReadonlyArray<{ title: string; allDay: boolean; startAt: number; endAt: number }>) {
-  const ranges: Array<{ startsOn: string; endsOn: string }> = [];
-  for (const event of events) {
-    if (!event.allDay || !HOLIDAY_WORDS.test(event.title)) continue;
-    // An all-day event ends at the start of the day after its last day.
-    ranges.push({ startsOn: dayKey(event.startAt), endsOn: dayKey(Math.max(event.startAt, event.endAt - DAY_MS)) });
-  }
-  return ranges;
 }

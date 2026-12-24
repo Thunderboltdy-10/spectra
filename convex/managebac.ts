@@ -28,7 +28,7 @@ import {
   defaultArtifactSchemaVersion,
 } from "./spectraShared";
 import { upsertSourceCalendarItem } from "./calendarShared";
-import { retireLessonRows } from "./lessons";
+import { keepSchoolDays, retireLessonRows } from "./lessons";
 import { managebacPlainText as plainText, managebacPortalOrigin, managebacText as text } from "../shared/planner-provider-refresh";
 import { classIdentity } from "../shared/class-identity";
 import {
@@ -2096,6 +2096,9 @@ async function startStudentJob(
   };
 }
 
+/** The school's calendar is one for everybody, so one sync in a few hours looks at it, whoever's it is. */
+const SCHOOL_DAYS_EVERY_MS = 3 * 60 * 60_000;
+
 /** What the connector reads ManageBac with: the integration's verified routes, the student's mapping and classes. */
 function connectorContextWire(
   integration: Doc<"schoolIntegrations">,
@@ -2115,6 +2118,7 @@ function connectorContextWire(
       bootstrapVersion: integration.bootstrapVersion,
       status: integration.status,
     },
+    schoolDaysDue: Date.now() - (integration.schoolDaysReadAt ?? 0) >= SCHOOL_DAYS_EVERY_MS,
     capabilities: capabilities
       .filter((item) => item.permissionState === "read_only" && item.verificationStatus === "verified")
       .map((item) => ({
@@ -4922,6 +4926,53 @@ export const commitQuarantine = mutation({
       updatedAt: now,
     });
     return { quarantineId };
+  },
+});
+
+/**
+ * The school's own calendar, read beside a student's sync: which dates have
+ * school and the timetable day of each. Without `years` (the key isn't allowed
+ * to read it) only the look is noted, so the next few hours don't ask again.
+ */
+export const saveSchoolDays = mutation({
+  args: {
+    integrationId: v.id("schoolIntegrations"),
+    syncRunId: v.id("externalSyncRuns"),
+    serviceSubject: v.optional(v.string()),
+    leaseToken: v.optional(v.string()),
+    years: v.array(v.object({
+      programs: v.array(v.string()),
+      yearStartsOn: v.string(),
+      yearEndsOn: v.string(),
+      cycleLength: v.number(),
+      days: v.array(v.object({ date: v.string(), cycleDay: v.number() })),
+    })),
+    payloadDigest: v.string(),
+    timestamp: v.number(),
+    nonce: v.string(),
+    signature: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireActorOrService(ctx, args.serviceSubject);
+    const integration = await requireIntegration(ctx, actor, args.integrationId);
+    const syncRun = await ctx.db.get(args.syncRunId);
+    if (!syncRun || syncRun.integrationId !== integration._id || (syncRun.accountId && syncRun.accountId !== actor.accountId && actor.schoolRole !== "school_admin"))
+      throw new Error("INTEGRATION_SYNC_FORBIDDEN: Sync run mismatch.");
+    await assertCurrentSyncLease(ctx, syncRun, args.leaseToken);
+    const expectedDigest = await exactDigest({ years: args.years, ...(args.leaseToken ? { leaseToken: args.leaseToken } : {}) });
+    if (expectedDigest !== args.payloadDigest)
+      throw new Error("INTEGRATION_PAYLOAD_INVALID: The school calendar changed in transit.");
+    await verifyBridge(ctx, actor, {
+      operation: "school-days",
+      integrationId: args.integrationId,
+      syncRunId: args.syncRunId,
+      timestamp: args.timestamp,
+      nonce: args.nonce,
+      payloadDigest: args.payloadDigest,
+      signature: args.signature,
+    });
+    await ctx.db.patch(integration._id, { schoolDaysReadAt: Date.now() });
+    return { changed: await keepSchoolDays(ctx, integration.schoolId, args.years) };
   },
 });
 

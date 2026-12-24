@@ -35,3 +35,20 @@ test("ManageBac resource fixture serves bounded PDF and Office bytes with revoca
     await fixture.stop();
   }
 });
+
+test("ManageBac fixture has a school calendar with its holiday week left out", async () => {
+  const fixture = createManageBacProviderFixture();
+  const origin = await fixture.start();
+  try {
+    const read = async (path) => (await fetch(`${origin}${path}`, { headers: { "auth-token": token } })).json();
+    const [program] = (await read("/v2p2/school")).school.enabled_programs;
+    const [year] = (await read("/v2p2/school/academic-years")).academic_years[program.code].academic_years;
+    const { calendar } = await read(`/v2p2/school/programs/${program.code}/academic-years/${year.id}/calendar`);
+    const holiday = `${year.starts_on.slice(0, 4)}-12-2`;
+    assert.ok(calendar.dates.length > 200);
+    assert.equal(calendar.dates.some((day) => day.date >= `${holiday}1` && day.date <= `${holiday}7`), false);
+    assert.ok(calendar.dates.every((day) => day.rotation_day >= 1 && day.rotation_day <= 5));
+  } finally {
+    await fixture.stop();
+  }
+});

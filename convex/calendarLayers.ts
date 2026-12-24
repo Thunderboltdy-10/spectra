@@ -7,7 +7,6 @@ import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedAccount, getActiveMembership } from "./identityShared";
 import { CONNECTION_PALETTE } from "./connectionsShared";
 import { parseIcs, type OutsideEvent } from "../shared/outside-calendar";
-import { refreshCalendarDaysOff } from "./lessons";
 import { spendManualSync } from "./manualSyncs";
 
 /*
@@ -271,10 +270,9 @@ export const remove = mutation({
   handler: async (ctx, { layerId }) => {
     const layer = await ctx.db.get(layerId);
     if (layer?.schoolId) {
-      // A School calendar is the school admin's to take away; its days off go with it.
+      // A School calendar is the school admin's to take away.
       await schoolAdminOrThrow(ctx, layer.schoolId);
       await dropLayer(ctx, layer._id);
-      await refreshCalendarDaysOff(ctx, layer.schoolId);
       return;
     }
     const { layer: own } = await ownLayer(ctx, layerId);
@@ -643,7 +641,6 @@ export const replaceItems = internalMutation({
       ...(args.cursor !== undefined ? { cursor: args.cursor } : {}),
       ...(named ? { name: named } : {}),
     });
-    if (layer.schoolId) await refreshCalendarDaysOff(ctx, layer.schoolId);
   },
 });
 

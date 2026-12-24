@@ -42,6 +42,8 @@ export type ConnectorContext = {
     personalIdParameter?: string;
     normalization: unknown;
   }>;
+  /** The school's own calendar hasn't been looked at for a few hours. */
+  schoolDaysDue?: boolean;
   mapping: { status: string; providerUserId?: string };
   selection: { revision: number; selectedClassIds: string[] };
   actor: { accountId: string; email: string; schoolRole: string };

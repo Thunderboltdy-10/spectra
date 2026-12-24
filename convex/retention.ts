@@ -132,7 +132,7 @@ export const RETENTION = {
   calendarLayers: { class: "truth", by: "with:accounts", owner: "calendarLayers.ts", rule: "A calendar or task list switched on, until the person removes it or its account is disconnected; a school's links go with the school." },
   outsideItems: { class: "cache", by: "sweeper:calendar", due: "by_keep", owner: "calendarLayers.ts", rule: "Outside events from 30 days back to 180 ahead, undone outside tasks, and done ones for 30 days." },
   outsideItemLinks: { class: "truth", by: "with:accounts", owner: "calendarLayers.ts", rule: "What the person attached to an outside event, task or lesson, kept as long as they keep it." },
-  schoolDays: { class: "cache", by: "with:schools", owner: "lessons.ts", rule: "A school year's terms, days off and week corrections; re-read daily." },
+  schoolDays: { class: "cache", by: "with:schools", owner: "lessons.ts", rule: "A school year's days with school, copied from ManageBac's calendar; looked at again every few hours." },
   calendarFeeds: { class: "truth", by: "with:accounts", owner: "calendarLayers.ts", rule: "The secret link to Spectra's events, until reset or switched off." },
   calendarMigrations: { class: "trace", by: "with:accounts", owner: "calendar.ts", rule: "Old calendar works that were moved." },
   spectraWorkspaces: { class: "truth", by: "with:orgNodes", owner: "spectraWorkspaces.ts", rule: "Kept while the person keeps it; Trash for 30 days, then purged." },

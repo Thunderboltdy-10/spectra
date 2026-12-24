@@ -1267,6 +1267,8 @@ export default defineSchema({
     lastSyncAt: v.optional(v.number()),
     nextSyncAt: v.optional(v.number()),
     blockedReason: v.optional(v.string()),
+    /** When a sync last looked at the school's own calendar (managebac:saveSchoolDays). */
+    schoolDaysReadAt: v.optional(v.number()),
     /** Looks at a key ManageBac refused (managebac:lookAtRefusedKey): when the next one is, and how many found it still refused. */
     keyLook: v.optional(v.object({ at: v.number(), refused: v.number() })),
     rotationDueAt: v.optional(v.number()),
@@ -2405,23 +2407,27 @@ export default defineSchema({
   }).index("by_account_key", ["accountId", "key"]),
 
   /*
-   * One small row per school and academic year: the term dates, days off, the
-   * break rule and the admin's "This week is Week 2". Cycle days count school
-   * days only; lessons are worked out from this and the timetable, never
-   * stored per date.
+   * A school year's days, copied from ManageBac's own calendar: which dates
+   * have school, and each one's day of the timetable's cycle. One small row
+   * per school year, more only when programmes keep different calendars.
+   * Lessons are worked out from this and the timetable, never stored per date.
    */
   schoolDays: defineTable({
     schoolId: v.id("schools"),
     yearStartsOn: v.string(),
     yearEndsOn: v.string(),
-    terms: v.array(v.object({ startsOn: v.string(), endsOn: v.string() })),
-    daysOff: v.array(v.object({ startsOn: v.string(), endsOn: v.optional(v.string()), name: v.optional(v.string()), from: v.union(v.literal("admin"), v.literal("calendar")) })),
+    /** ManageBac's programmes this calendar is for, by code and by name ("diploma", "IB Diploma"). */
+    programs: v.optional(v.array(v.string())),
     cycleLength: v.number(),
-    breakRule: v.union(v.literal("continue"), v.literal("restart")),
-    corrections: v.array(v.object({ weekOf: v.string(), week: v.number(), at: v.number() })),
-    /** When the timetable, terms and days off were last read. */
+    /** The cycle day of each date from yearStartsOn on; 0 is a day without school (shared/school-days.ts). */
+    days: v.optional(v.array(v.number())),
     readAt: v.number(),
     updatedAt: v.number(),
+    // Set by hand until ManageBac's own calendar was read (December 2026). Nothing reads them; the first read replaces the row.
+    terms: v.optional(v.array(v.object({ startsOn: v.string(), endsOn: v.string() }))),
+    daysOff: v.optional(v.array(v.object({ startsOn: v.string(), endsOn: v.optional(v.string()), name: v.optional(v.string()), from: v.union(v.literal("admin"), v.literal("calendar")) }))),
+    breakRule: v.optional(v.union(v.literal("continue"), v.literal("restart"))),
+    corrections: v.optional(v.array(v.object({ weekOf: v.string(), week: v.number(), at: v.number() }))),
   }).index("by_school_year", ["schoolId", "yearStartsOn"]),
 
   /** The secret link that shows a person's Spectra events in another calendar. Reset makes a new one. */

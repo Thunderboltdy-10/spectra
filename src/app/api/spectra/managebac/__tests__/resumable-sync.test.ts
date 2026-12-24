@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "../../../../../../convex/schema";
 import { api } from "../../../../../../convex/_generated/api";
+import { unpackSchoolDays } from "../../../../../../shared/school-days";
 
 /*
  * A school whose ManageBac catalogue takes longer to read than one request
@@ -207,6 +208,69 @@ describe("resumable ManageBac sync", () => {
     expect((await state()).runs[0]).toMatchObject({ status: "failed", errorCode: "INTEGRATION_PROVIDER_UNAVAILABLE" });
     expect(await t.run((ctx) => ctx.db.query("externalQuarantineRecords").collect())).toEqual([]);
     expect((await t.run((ctx) => ctx.db.query("integrationCapabilities").first()))?.verificationStatus).toBe("verified");
+  });
+
+  /** The school's own answers beside one short page of classes; `asked` is every address read. */
+  function schoolAnswers(calendar: () => Response) {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const { pathname } = new URL(String(input));
+      asked.push(pathname);
+      if (pathname === "/v2p2/school") return Response.json({ school: { enabled_programs: [{ name: "IB Diploma", code: "diploma" }, { name: "High School", code: "hs" }] } });
+      if (pathname === "/v2p2/school/academic-years") {
+        const years = [
+          { id: 7, name: "2025-2026", starts_on: "2025-08-01", ends_on: "2026-07-31" },
+          { id: 8, name: "2026-2027", starts_on: "2026-08-01", ends_on: "2027-07-31" },
+        ];
+        return Response.json({ academic_years: { diploma: { academic_years: years }, hs: { academic_years: years }, myp: { academic_years: years } } });
+      }
+      if (pathname.endsWith("/calendar")) return calendar();
+      return Response.json({ classes: [{ id: 1, name: "Class 1" }], meta: { next_page: null } });
+    }));
+    return asked;
+  }
+  const calendarOf = (dates: Array<{ date: string; rotation_day?: number | null }>) => () =>
+    Response.json({ calendar: { start_date: "2026-08-01", end_date: "2027-07-31", rotation_cycle: 10, dates } });
+
+  it("copies the school's days from ManageBac beside a sync, and looks again only hours later", async () => {
+    const { t, sync, advance } = await setup();
+    const days = () => t.run((ctx) => ctx.db.query("schoolDays").collect());
+    let asked = schoolAnswers(calendarOf([{ date: "2026-10-09", rotation_day: 10 }, { date: "2026-10-13", rotation_day: 2 }]));
+    expect((await sync()).completion?.status).toBe("completed");
+    // The running year of the programmes the school teaches; the two share one calendar.
+    expect(asked.filter((path) => path.startsWith("/v2p2/school"))).toEqual([
+      "/v2p2/school", "/v2p2/school/academic-years",
+      "/v2p2/school/programs/diploma/academic-years/8/calendar", "/v2p2/school/programs/hs/academic-years/8/calendar",
+    ]);
+    const [row, ...others] = await days();
+    expect(others).toEqual([]);
+    expect(row).toMatchObject({ programs: ["diploma", "IB Diploma", "hs", "High School"], yearStartsOn: "2026-08-01", cycleLength: 10 });
+    expect(unpackSchoolDays(row!.yearStartsOn, row!.days!)).toEqual([{ date: "2026-10-09", cycleDay: 10 }, { date: "2026-10-13", cycleDay: 2 }]);
+
+    advance(60 * 60_000);
+    asked = schoolAnswers(calendarOf([]));
+    await sync();
+    expect(asked.some((path) => path.startsWith("/v2p2/school"))).toBe(false);
+
+    // Three hours on it looks again: a day was taken off, and a school without a rotation goes by weekday.
+    advance(3 * 60 * 60_000);
+    schoolAnswers(calendarOf([{ date: "2026-10-13", rotation_day: null }]));
+    await sync();
+    expect((await days()).map((next) => unpackSchoolDays(next.yearStartsOn, next.days!))).toEqual([[{ date: "2026-10-13", cycleDay: 2 }]]);
+  });
+
+  it("finishes the student's sync when the school calendar can't be read, and asks a refusing school only once", async () => {
+    const { t, sync } = await setup();
+    const readAt = async () => (await t.run((ctx) => ctx.db.query("schoolIntegrations").first()))?.schoolDaysReadAt;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    schoolAnswers(() => new Response("Bad gateway", { status: 502 }));
+    expect((await sync()).completion?.status).toBe("completed");
+    expect(await readAt()).toBeUndefined();
+    schoolAnswers(() => new Response("Forbidden", { status: 403 }));
+    expect((await sync()).completion?.status).toBe("completed");
+    expect(await readAt()).toBeDefined();
+    expect(await t.run((ctx) => ctx.db.query("schoolDays").collect())).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.query("externalQuarantineRecords").collect())).toEqual([]);
   });
 
   it("waits as long as ManageBac asks, and longer each time it is turned away at the same place", async () => {

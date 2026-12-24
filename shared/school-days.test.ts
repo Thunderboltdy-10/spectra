@@ -1,66 +1,45 @@
 import { describe, expect, it } from "vitest";
-import { cycleDayOn, cycleWeekLabel, daysOffFromEvents, expandLessons, schoolDays, type SchoolCalendar } from "./school-days";
+import { countedSchoolDays, cycleDayOn, cycleWeekLabel, expandLessons, packSchoolDays, unpackSchoolDays } from "./school-days";
 
-// 2026-08-31 is a Monday.
-const base: SchoolCalendar = {
-  yearStartsOn: "2026-08-01",
-  yearEndsOn: "2027-07-31",
-  terms: [{ startsOn: "2026-08-31", endsOn: "2026-12-18" }],
-  cycleLength: 10,
+// 2026-08-31 is a Monday. A two-week cycle with Monday 12 October off, as ManageBac's calendar gives it.
+const weekdays = (from: string, to: string) => {
+  const dates: string[] = [];
+  for (let at = Date.parse(from); at <= Date.parse(to); at += 86_400_000) if (![0, 6].includes(new Date(at).getUTCDay())) dates.push(new Date(at).toISOString().slice(0, 10));
+  return dates;
 };
-const weekOf = (days: ReturnType<typeof schoolDays>, date: string) => cycleWeekLabel(cycleDayOn(days, date), 10);
+const days = weekdays("2026-08-31", "2026-12-18")
+  .map((date, index) => ({ date, cycleDay: (index % 10) + 1 }))
+  .filter((day) => day.date !== "2026-10-12");
 
-describe("schoolDays", () => {
-  it("counts weekdays inside terms only", () => {
-    const days = schoolDays(base);
-    expect(days[0]).toEqual({ date: "2026-08-31", cycleDay: 1 });
-    expect(cycleDayOn(days, "2026-09-07")).toBe(6);
-    expect(cycleDayOn(days, "2026-09-05")).toBeUndefined();
-    expect(days.at(-1)!.date).toBe("2026-12-18");
+describe("a school year's days", () => {
+  it("come back as they were packed, holidays and weekends left out", () => {
+    const packed = packSchoolDays("2026-08-01", days);
+    expect(packed.slice(0, 31)).toEqual([...Array(30).fill(0), 1]);
+    expect(unpackSchoolDays("2026-08-01", packed)).toEqual(days);
+    expect(cycleDayOn(unpackSchoolDays("2026-08-01", packed), "2026-10-12")).toBeUndefined();
+    expect(cycleDayOn(unpackSchoolDays("2026-08-01", packed), "2026-10-13")).toBe(2);
   });
 
-  it("keeps the old rule without term dates: day 1 is the first Monday of the year", () => {
-    const days = schoolDays({ ...base, terms: [] });
-    expect(days[0]).toEqual({ date: "2026-08-03", cycleDay: 1 });
+  it("leave out dates before the year, far past it, or without a cycle day", () => {
+    expect(packSchoolDays("2026-08-01", [{ date: "2026-07-31", cycleDay: 1 }, { date: "2029-01-01", cycleDay: 1 }, { date: "2026-08-03", cycleDay: 0 }, { date: "nonsense", cycleDay: 1 }])).toEqual([]);
   });
 
-  it("continues the cycle after a holiday week: the week after shows the week that fell in the holiday", () => {
-    // Week 1 from 12 Oct, then a holiday week 19 Oct: without it that week would be Week 2.
-    const holiday = { ...base, daysOff: [{ startsOn: "2026-10-19", endsOn: "2026-10-23" }] };
-    expect(weekOf(schoolDays(base), "2026-10-12")).toBe("Week 1");
-    expect(weekOf(schoolDays(base), "2026-10-19")).toBe("Week 2");
-    expect(weekOf(schoolDays(holiday), "2026-10-19")).toBeUndefined();
-    expect(weekOf(schoolDays(holiday), "2026-10-26")).toBe("Week 2");
+  it("are counted from the first Monday when ManageBac's calendar isn't known", () => {
+    const counted = countedSchoolDays({ yearStartsOn: "2026-08-01", yearEndsOn: "2027-07-31", cycleLength: 10 });
+    expect(counted[0]).toEqual({ date: "2026-08-03", cycleDay: 1 });
+    expect(cycleDayOn(counted, "2026-08-10")).toBe(6);
+    expect(cycleDayOn(counted, "2026-08-08")).toBeUndefined();
+    expect(counted.at(-1)!.date).toBe("2027-07-30");
   });
 
-  it("starts again at Week 1 after a break when the school says so", () => {
-    const days = schoolDays({ ...base, breakRule: "restart", daysOff: [{ startsOn: "2026-10-12", endsOn: "2026-10-16" }] });
-    expect(cycleDayOn(days, "2026-10-19")).toBe(1);
-  });
-
-  it("a single day off moves the rotation by one day, not a week", () => {
-    const days = schoolDays({ ...base, daysOff: [{ startsOn: "2026-09-02" }] });
-    expect(cycleDayOn(days, "2026-09-02")).toBeUndefined();
-    expect(cycleDayOn(days, "2026-09-03")).toBe(3);
-  });
-
-  it("'This week is Week 2' moves every later week", () => {
-    const corrected = schoolDays({ ...base, corrections: [{ weekOf: "2026-10-14", week: 2 }] });
-    expect(weekOf(corrected, "2026-10-05")).toBe(weekOf(schoolDays(base), "2026-10-05"));
-    expect(cycleDayOn(corrected, "2026-10-12")).toBe(6);
-    expect(weekOf(corrected, "2026-10-19")).toBe("Week 1");
-    expect(weekOf(corrected, "2026-10-26")).toBe("Week 2");
-  });
-
-  it("follows the cycle day the provider names for a date", () => {
-    const days = schoolDays({ ...base, providerCycleDays: { "2026-09-01": 7 } });
-    expect(cycleDayOn(days, "2026-09-01")).toBe(7);
-    expect(cycleDayOn(days, "2026-09-02")).toBe(8);
+  it("names the week only where the cycle is whole weeks", () => {
+    expect(cycleWeekLabel(7, 10)).toBe("Week 2");
+    expect(cycleWeekLabel(3, 5)).toBeUndefined();
+    expect(cycleWeekLabel(6, 8)).toBeUndefined();
   });
 });
 
 describe("expandLessons", () => {
-  const days = schoolDays(base);
   const slots = [
     { id: "s1", cycleDay: 1, periodKey: "1", title: "Physics HL", location: "L2" },
     { id: "s2", cycleDay: 6, periodKey: "2", title: "Maths AA HL" },
@@ -79,7 +58,7 @@ describe("expandLessons", () => {
   });
 
   it("keeps the wall-clock time across a daylight-saving change", () => {
-    const lessons = expandLessons({ days, slots, periods, from: Date.parse("2026-10-05T00:00:00Z"), to: Date.parse("2026-11-01T00:00:00Z") });
+    const lessons = expandLessons({ days, slots, periods, from: Date.parse("2026-09-28T00:00:00Z"), to: Date.parse("2026-11-01T00:00:00Z") });
     const physics = lessons.filter((lesson) => lesson.slotId === "s1").map((lesson) => new Date(lesson.startAt).toISOString().slice(11, 16));
     expect(physics).toEqual(["06:00", "07:00"]);
   });
@@ -87,17 +66,9 @@ describe("expandLessons", () => {
   it("skips slots without a period time", () => {
     expect(expandLessons({ days, slots, periods: [], from: 0, to: Date.parse("2027-01-01") })).toEqual([]);
   });
-});
 
-describe("daysOffFromEvents", () => {
-  it("reads holidays from all-day school events, not ordinary ones", () => {
-    const day = (date: string) => Date.parse(`${date}T00:00:00Z`);
-    expect(
-      daysOffFromEvents([
-        { title: "Autumn half term", allDay: true, startAt: day("2026-10-19"), endAt: day("2026-10-24") },
-        { title: "Sports day", allDay: true, startAt: day("2026-10-02"), endAt: day("2026-10-03") },
-        { title: "Holiday party", allDay: false, startAt: day("2026-12-17"), endAt: day("2026-12-17") + 3_600_000 },
-      ]),
-    ).toEqual([{ startsOn: "2026-10-19", endsOn: "2026-10-23" }]);
+  it("has no lesson on a day ManageBac leaves out", () => {
+    const monday = expandLessons({ days, slots, periods, from: Date.parse("2026-10-12T00:00:00Z"), to: Date.parse("2026-10-13T00:00:00Z") });
+    expect(monday).toEqual([]);
   });
 });

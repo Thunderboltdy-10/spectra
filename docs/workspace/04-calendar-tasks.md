@@ -89,32 +89,28 @@ Off by default. In the Spectra layer's "⋯":
 
 ### Lessons and the Week 1 / Week 2 rhythm
 
-ManageBac's timetable names a cycle day and a period ("Day 7, period 3"), not a date. Today Spectra counts cycle days
-over every weekday from the first Monday of the school year and stores each lesson as a calendar row 14 days back and
-56 ahead. Holidays shift nothing, so after a break the weeks are wrong, and a timetable change leaves stale rows.
+ManageBac's timetable names a cycle day and a period ("Day 7, period 3"), not a date. Its school calendar names each
+date that has school and that date's cycle day. Lessons are the two put together, so nobody enters days, holidays or
+weeks:
 
-From now on:
-
-- **Only school days count.** A day is a school day when it is a weekday inside a term (ManageBac's term dates), is not
-  a holiday or a day off on the school's calendar (ManageBac's events marked as holidays, and the School · Calendar
-  links), and is not a day the school admin marked as off. Cycle days are counted over school days only, so a holiday
-  week moves Week 2 to the week after it.
-- **Dated lessons win.** When ManageBac gives dated lessons for a class (some schools publish them), those are used as
-  they are, including one-off changes and cancellations.
-- **After a break, ManageBac decides first.** Where ManageBac gives the cycle day for dates (its dated lessons, or a
-  day-of-cycle on its calendar), Spectra uses that, so whatever the school does after a break is followed. Only where
-  ManageBac gives neither does the school setting apply: **Continue the cycle** (default) or **Start again at Week 1**,
-  after each holiday of a week or more. Phase 5 starts by checking, on instance 8's school, which of these ManageBac
-  returns across a real holiday.
-- **A correction**: the school admin can say "This week is Week 2" in School admin › ManageBac (09); everything from
-  that week on counts from there. People see a quiet "Week 2" label in the Timetable view and on Home.
-- **Not stored as rows.** Spectra keeps the timetable slots, the period map and the school-day list (one small row per
-  school per year, `schoolDays`, new). The browser works out the lessons for the range on screen with one shared
+- **ManageBac says which days have school.** `GET /v2p2/school/programs/{code}/academic-years/{id}/calendar` lists the
+  dates of the year with their `rotation_day`. A date it leaves out (a weekend, a holiday, a day off added later) has no
+  lessons. The cycle day is ManageBac's own, so whatever the school does after a break is followed.
+- **Each programme has its calendar.** A class uses the one of its own programme. Programmes with the same days share
+  one row; a class that names no programme uses the first.
+- **Without it, every weekday counts**, from the first Monday of the school year: only until the first read, or where the
+  school's API key isn't allowed to read the calendar.
+- **Period times are the one thing entered by hand.** ManageBac's API gives a period's number but not when it starts
+  (looked for in its v2, v2p2 and v2p3 documentation and in a real school's answers). School admin › ManageBac lists
+  the periods the timetable uses, and the admin gives each a start and an end once (09). People see a quiet "Week 2"
+  label in the Timetable view and on Home.
+- **Not stored as rows.** Spectra keeps the timetable slots, the period times and the days with school (one small
+  row per school per year, `schoolDays`). The browser works out the lessons for the range on screen with one shared
   expander, the same the server uses for reminders, the brief and the AI. Notes and artifacts attached to a lesson are
   kept by class, cycle day, period and date (`outsideItemLinks`).
-- **Re-read daily**: the timetable, term dates and holidays are read from ManageBac once a day per school, and again
-  when someone opens Calendar more than 6 hours after the last read. A change is applied at once, for everyone in the
-  school, without touching anyone's own notes.
+- **Read again with the syncs**: a member's sync looks at the school's calendar when nobody's has for three hours, once
+  for the whole school. A change is applied at once, for everyone in the school, without touching anyone's own notes; the
+  same calendar again writes nothing. A calendar that can't be read never fails the member's sync.
 
 Today's per-date lesson rows in `calendarItems` are removed once the expander ships (10).
 
@@ -190,7 +186,7 @@ The device's overview cache in the browser follows these windows (today it keeps
 | Calendars and task lists switched on | `calendarLayers` (new): account (or the school, for School · Calendar layers, whose `outsideItems` every member can read), connection, kind (calendar or task list), the provider's id, name, colour, writable, shown, the sync cursor, the last full fetch, state |
 | Cached outside events and tasks | `outsideItems` (new): layer, provider id, shared calendar id, title, start, end, all day, time zone, location, a short description, status, due, done time, the series rule or the series it belongs to, the provider's version. No read models and no triggers: the page reads it by layer and date range and merges it with Spectra's items in the browser |
 | What the person attaches to outside events and tasks | `outsideItemLinks` (new): keyed by the provider's identity, so it survives the cache being swept |
-| Lessons and periods | Today's timetable records and period maps, plus `schoolDays` (new): per school and year, the school days with their cycle day, the break rule and the admin's correction. No per-date lesson rows |
+| Lessons and periods | Today's timetable records and period maps, plus `schoolDays` (new): per school, year and calendar, the days with school and their cycle day, copied from ManageBac. No per-date lesson rows |
 | Assignments and hand-ins | `assignments` and `handIns` (11) |
 | Pushes | `providerChannels` (03) |
 
@@ -214,8 +210,7 @@ app it came from and when. Copying the same event again updates it rather than a
   person attached or made as notes stay where they are in the Library; only the link to the event goes.
 - **A calendar link that stops answering.** The layer shows No access; its cached events stay until the window
   passes them.
-- **A school with no term dates in ManageBac.** Every weekday counts, as today, and School admin › ManageBac asks for
-  the term dates once.
+- **A school whose calendar in ManageBac is empty.** Every weekday counts until it is filled in there.
 - **A disconnected account.** Its layers leave Spectra (03).
 - **Several calendars named "Calendar".** The layer shows the account's nickname before the name.
 - **A school without periods.** No Timetable view.
@@ -245,7 +240,7 @@ app it came from and when. Copying the same event again updates it rather than a
 | Spectra's events reach other calendars only when the person asks; the secret link is recommended | Never write to someone's outside calendar unasked | None expected |
 | Tasks are items; ManageBac stops making an artifact per task | WORKSPACE decision 12 | None expected |
 | Lessons are worked out on the device from the timetable and the school days, never stored per date | Lessons change; fetch when needed | Timetable views slower than 300 ms |
-| Cycle days count school days only; the break rule defaults to continuing the cycle | Most IB schools continue the rotation after a holiday | A school's timetable office saying otherwise (the setting) |
+| School days, holidays and cycle days are copied from ManageBac, never set in Spectra | Pablo: one place to keep them, and it is already right there | A school that doesn't keep its calendar in ManageBac |
 | Done tasks go after 30 days; undone ones are never removed by themselves | Pablo's brief; losing a task to do is worse than clutter | None expected |
 | Duplicates are stacked, never deleted | No work is ever lost | None expected |
 
@@ -254,7 +249,7 @@ app it came from and when. Copying the same event again updates it rather than a
 - A Google account connected once shows its calendars as layers with no second connect.
 - An Outlook calendar and a ManageBac deadline appear side by side, each in its colour, nothing copied.
 - A ManageBac sync creates no Library nodes and no per-date lesson rows.
-- With a holiday week in the term dates, the week after it shows the cycle week that would have fallen in the
-  holiday (Continue the cycle), and "This week is Week 2" moves every later week.
+- A holiday in ManageBac's calendar shows no lessons, the week after it shows the cycle week ManageBac gives it, and a day
+  off added there empties that day in Spectra after the next read.
 - The Library list and artifact counts contain no tasks, events or emails.
 - Done tasks older than 30 days are gone, and the sweeper's counter shows it.

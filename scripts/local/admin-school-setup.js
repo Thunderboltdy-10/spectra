@@ -1,7 +1,6 @@
 // 09-admin.md, School admin: Set up your school on the Overview (a ring with
-// only the steps that apply), School days and School calendars under
-// ManageBac (the year as one ribbon, "This week is Week N"), and leaders for
-// groups. Reads what each shows; changes nothing it doesn't put back.
+// only the steps that apply), Lesson times and School calendars under
+// ManageBac, and leaders for groups. Reads what each shows; changes nothing it doesn't put back.
 //
 //   playwright-cli -s=spectra run-code --filename=scripts/local/admin-school-setup.js
 //
@@ -27,34 +26,16 @@ async (page) => {
 
   await page.goto(origin + "/admin?tab=integrations", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(3_500);
-  const days = page.locator(".days-card");
-  out.days = await days
-    .evaluate((card) => ({
-      terms: card.querySelectorAll(".days-ribbon-term").length,
-      daysOff: card.querySelectorAll(".days-ribbon-off").length,
-      today: Boolean(card.querySelector(".days-ribbon-now")),
-      cycle: card.querySelectorAll(".days-cycle-week i").length,
-      thisWeek: card.querySelector(".days-setting [role=radio][aria-checked=true]")?.textContent ?? null,
-      calendars: card.querySelectorAll(".days-cal-dot").length,
-    }))
+  const times = page.locator(".days-card").first();
+  out.lessonTimes = await times
+    .evaluate((card) =>
+      [...card.querySelectorAll(".days-row")].map((row) => [row.querySelector(".days-row-name").textContent, ...[...row.querySelectorAll("input")].map((input) => input.value)].join(" ")),
+    )
     .catch(() => null);
-  if (out.days) {
-    await days.scrollIntoViewIfNeeded();
-    await shot("admin-school-days");
-    // "This week is": choose the other week, see it lit, then put it back.
-    const weeks = days.locator(".days-setting").first().locator("[role=radio]");
-    const count = await weeks.count();
-    if (count >= 2 && out.days.thisWeek) {
-      const before = out.days.thisWeek;
-      const other = before.endsWith("1") ? 1 : 0;
-      await weeks.nth(other).click();
-      await page.waitForTimeout(1_200);
-      const lit = await days.locator(".days-cycle-week[data-now]").count();
-      const after = await days.locator(".days-setting [role=radio][aria-checked=true]").first().textContent();
-      await weeks.nth(other === 1 ? 0 : 1).click();
-      await page.waitForTimeout(1_000);
-      out.correctWeek = { before, after, lit, back: await days.locator(".days-setting [role=radio][aria-checked=true]").first().textContent() };
-    }
+  out.calendars = await page.locator(".days-cal-dot").count();
+  if (out.lessonTimes) {
+    await times.scrollIntoViewIfNeeded();
+    await shot("admin-lesson-times");
   }
 
   await page.goto(origin + "/admin?tab=groups", { waitUntil: "domcontentloaded" });

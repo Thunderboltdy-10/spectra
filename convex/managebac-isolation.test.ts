@@ -6,7 +6,7 @@ import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { unsettleForProjection } from "./externalRecordHeads";
-import { lessonsBetween } from "./lessons";
+import { keepSchoolDays, lessonsBetween } from "./lessons";
 import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -1963,6 +1963,59 @@ describe("school period timetable rebuilds", () => {
       expect(lesson.endAt - lesson.startAt).toBe(55 * 60_000);
       expect(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }).format(lesson.startAt)).toBe("08:55");
     }
+  });
+
+  // 16 to 20 November 2026 as ManageBac's calendar has it; `off` are the dates it leaves out.
+  const week = (off: string[] = [], shift = 0) => ({
+    programs: ["diploma", "IB Diploma"], yearStartsOn: "2026-08-01", yearEndsOn: "2027-07-31", cycleLength: 5,
+    days: ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"]
+      .map((date, index) => ({ date, cycleDay: ((index + shift) % 5) + 1 })).filter(day => !off.includes(day.date)),
+  });
+  const datesOf = async (t: ReturnType<typeof setupTest>, schoolId: Id<"schools">, accountId: Id<"accounts">) =>
+    (await lessonsOf(t, schoolId, accountId)).map(lesson => `${lesson.date} day ${lesson.cycleDay}`);
+
+  it("has lessons only on the dates ManageBac's calendar has, and follows it when a day off is added", async () => {
+    const t = setupTest(); const f = await seedSlots(t);
+    await t.withIdentity(admin).mutation(api.managebac.upsertCalendarPeriodMap, period);
+    const keep = (year: ReturnType<typeof week>) => t.run(ctx => keepSchoolDays(ctx, f.schoolId, [year]));
+    expect(await keep(week(["2026-11-18"]))).toBe(true);
+    expect(await datesOf(t, f.schoolId, f.aliceId)).toEqual(["2026-11-16 day 1", "2026-11-17 day 2", "2026-11-19 day 4", "2026-11-20 day 5"]);
+    // Wednesday is off, the weekend before leads into that week, and the holiday week after it is no week of the cycle.
+    const label = async (date: string) => (await t.withIdentity(alice).query(api.lessons.week, { date }));
+    expect([await label("2026-11-15"), await label("2026-11-18"), await label("2026-11-23")].map(entry => [entry?.cycleDay, entry?.schoolDay])).toEqual([[1, false], [4, false], [null, false]]);
+    // The same calendar again writes nothing, so no open page reads its lessons again.
+    const before = await t.run(ctx => ctx.db.query("schoolDays").collect());
+    expect(await keep(week(["2026-11-18"]))).toBe(false);
+    expect(await t.run(ctx => ctx.db.query("schoolDays").collect())).toEqual(before);
+    // A strike day appears in ManageBac.
+    expect(await keep(week(["2026-11-18", "2026-11-19"]))).toBe(true);
+    expect(await datesOf(t, f.schoolId, f.aliceId)).toEqual(["2026-11-16 day 1", "2026-11-17 day 2", "2026-11-20 day 5"]);
+    expect(await t.run(ctx => ctx.db.query("schoolDays").collect())).toHaveLength(1);
+    // An answer without dates says nothing: what was known stays.
+    expect(await keep({ ...week(), days: [] })).toBe(false);
+    expect(await datesOf(t, f.schoolId, f.aliceId)).toHaveLength(3);
+  });
+
+  it("gives each class the calendar of its own programme, and takes the place of days set by hand", async () => {
+    const t = setupTest(); const f = await seedSlots(t);
+    await t.withIdentity(admin).mutation(api.managebac.upsertCalendarPeriodMap, period);
+    await t.run(async ctx => {
+      const now = Date.now();
+      await ctx.db.insert("schoolDays", { schoolId: f.schoolId, yearStartsOn: "2026-08-01", yearEndsOn: "2027-07-31", cycleLength: 5, terms: [], daysOff: [{ startsOn: "2026-11-16", endsOn: "2026-11-20", from: "admin" }], breakRule: "continue", corrections: [], readAt: now, updatedAt: now });
+      for (const [accountId, program] of [[f.aliceId, "IB Diploma"], [f.bobId, "High School"]] as const) await ctx.db.insert("externalRecords", {
+        integrationId: f.integrationId, schoolId: f.schoolId, mappedAccountId: accountId, providerRecordId: `class-${program}`, providerRecordKey: `class:${program}`, recordType: "class",
+        classification: "personal", audienceScope: "mapped_user", providerClassId: "class-current", normalized: { name: "Class", program },
+        sourceHash: program, payloadVersion: "v2", sourceState: "available", tombstone: false, fetchedAt: now, createdAt: now, updatedAt: now,
+      });
+    });
+    // Days set by hand are not read any more: every weekday counts until the calendar comes.
+    expect(await datesOf(t, f.schoolId, f.aliceId)).toHaveLength(5);
+    await t.run(ctx => keepSchoolDays(ctx, f.schoolId, [week(["2026-11-16"]), { ...week(["2026-11-17"]), programs: ["hs", "High School"] }, { ...week(["2026-11-17"]), programs: ["myp"] }]));
+    const rows = await t.run(ctx => ctx.db.query("schoolDays").collect());
+    expect(rows.map(row => row.programs)).toEqual([["diploma", "IB Diploma"], ["hs", "High School", "myp"]]);
+    expect(rows.some(row => row.daysOff)).toBe(false);
+    expect((await datesOf(t, f.schoolId, f.aliceId))[0]).toBe("2026-11-17 day 2");
+    expect((await datesOf(t, f.schoolId, f.bobId)).slice(0, 2)).toEqual(["2026-11-16 day 1", "2026-11-18 day 3"]);
   });
 
   it("follows a changed time and weekdays, and stops when the period is removed", async () => {

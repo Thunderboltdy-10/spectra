@@ -270,8 +270,8 @@ Files: 04; 03 (calendar abilities).
 - **Layers** for Google, Outlook and calendar links: `calendarLayers`, `outsideItems` and `outsideItemLinks`.
 - **Keeping them current**: sync tokens and delta, repeating events expanded in the browser, far ranges fetched by the
   browser, and the 2,000-event cap.
-- **Lessons**: `schoolDays`, the shared lesson expander, school days only, the break rule and the Week 2 correction,
-  the daily re-read; per-date lesson rows removed.
+- **Lessons**: `schoolDays`, the shared lesson expander, the days copied from ManageBac's own
+  calendar and looked at again with the syncs; per-date lesson rows removed.
 - **The Tasks page**, task sources and retention windows. Hand-made single tasks become rows here, by the same
   undoable migration Phase 2 ran for ManageBac tasks.
 - **The Timetable view**; Spectra's events seen elsewhere (the secret link, or a "Spectra" calendar); the AI's
@@ -441,8 +441,8 @@ As shipped:
   Speed ranks Convex functions by average time per call; Limits shows the defaults, what is running now and Give more.
 - School admin: Set up your school on the Overview (a ring with only the steps that apply: profile, people, groups,
   school calendars); People shows each person's share of their AI allowance as a small meter; Groups have leaders,
-  chosen with a star beside each person (a leader is also a member); ManageBac holds School days (the year as one
-  ribbon of terms and days off, This week is Week N, days in a cycle, after a break) and School calendars; Usage is
+  chosen with a star beside each person (a leader is also a member); ManageBac holds Lesson times (each
+  period's start and end; days, holidays and weeks come from ManageBac by themselves) and School calendars; Usage is
   the same scope picker, split by person.
 - The no-titles test (`convex/admin-no-titles.test.ts`) reads every admin query against a school full of private
   titles; the allowance read is held to three documents. Archiving a group no longer empties it. The axe pass is

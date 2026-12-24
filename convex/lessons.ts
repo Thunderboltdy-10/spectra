@@ -3,29 +3,29 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
-import { internalMutation, mutation } from "./orgNodeMutation";
+import { internalMutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
 import { classIdentity } from "../shared/class-identity";
 import {
+  countedSchoolDays,
   cycleDayOn,
   cycleWeekLabel,
-  cycleWeeks,
-  daysOffFromEvents,
   dayKey,
   expandLessons,
-  schoolDays,
+  packSchoolDays,
+  unpackSchoolDays,
   type Lesson,
-  type SchoolCalendar,
+  type SchoolDay,
   type TimetableSlot,
 } from "../shared/school-days";
 
 /*
  * Lessons (docs/workspace/04-calendar-tasks.md, "Lessons and the Week 1 /
  * Week 2 rhythm"). ManageBac's timetable names a cycle day and a period, never
- * a date. Lessons are worked out when they are read, from the timetable, the
- * school's period times and its school days (`schoolDays`: terms, days off,
- * the break rule and "This week is Week 2"), with the one shared expander the
- * page, Home, reminders and the AI all use. No lesson is stored per date.
+ * a date; its calendar names each date with school and that date's cycle day.
+ * Lessons are worked out from the two when they are read, with the one shared
+ * expander the page, Home, reminders and the AI all use. No lesson is stored
+ * per date, so a holiday added in ManageBac empties its days at the next sync.
  */
 
 const DAY = 86_400_000;
@@ -57,7 +57,10 @@ function yearAround(at: number, records: readonly Doc<"externalRecords">[]) {
   return { startsOn: `${year}-08-01`, endsOn: `${year + 1}-07-31` };
 }
 
-/** A person's timetable: their slots with class names, the school's period times and its school days. */
+type SchoolYear = { cycleLength: number; days: SchoolDay[] };
+type Slot = TimetableSlot & { program?: string };
+
+/** A person's timetable: their slots with class names, the school's period times and the days there is school. */
 export async function readTimetable(ctx: Ctx, schoolId: Id<"schools">, accountId: Id<"accounts">, at = Date.now()) {
   const [records, classes, periods, choices] = await Promise.all([
     ctx.db.query("externalRecords").withIndex("by_account_type", (q) => q.eq("mappedAccountId", accountId).eq("recordType", "timetable")).take(600),
@@ -78,12 +81,15 @@ export async function readTimetable(ctx: Ctx, schoolId: Id<"schools">, accountId
     return !startsOn || startsOn === year.startsOn;
   });
   const names = new Map<string, string>();
+  const programs = new Map<string, string>();
   for (const row of classes) {
+    const program = text(record(row.normalized).program, 120);
+    if (row.providerClassId && program) programs.set(row.providerClassId, program);
     const name = text(record(row.normalized).name ?? record(row.normalized).title, 180);
     if (row.providerClassId && name && !names.has(row.providerClassId))
       names.set(row.providerClassId, classIdentity({ providerClassId: row.providerClassId, title: name }).name);
   }
-  const slots: TimetableSlot[] = [];
+  const slots: Slot[] = [];
   // A class synced twice is still one lesson in that period.
   const seen = new Set<string>();
   for (const row of live) {
@@ -101,31 +107,33 @@ export async function readTimetable(ctx: Ctx, schoolId: Id<"schools">, accountId
       title: (row.providerClassId && names.get(row.providerClassId)) || "Class",
       ...(row.providerClassId ? { classId: row.providerClassId } : {}),
       ...(text(normalized.location) ? { location: text(normalized.location) } : {}),
+      ...(row.providerClassId && programs.has(row.providerClassId) ? { program: programs.get(row.providerClassId) } : {}),
     });
   }
   const stored = await ctx.db
     .query("schoolDays")
     .withIndex("by_school_year", (q) => q.eq("schoolId", schoolId).eq("yearStartsOn", year.startsOn))
-    .unique();
-  // The longest cycle the timetable names (a two-week rotation is days 1 to 10).
-  const cycleLength = stored?.cycleLength ?? Math.max(5, ...slots.map((slot) => slot.cycleDay));
-  const calendar: SchoolCalendar = {
-    yearStartsOn: year.startsOn,
-    yearEndsOn: stored?.yearEndsOn ?? year.endsOn,
-    terms: stored?.terms ?? [],
-    daysOff: stored?.daysOff ?? [],
-    cycleLength,
-    breakRule: stored?.breakRule ?? "continue",
-    corrections: stored?.corrections ?? [],
-  };
+    .take(40);
+  const known = stored.flatMap((row) =>
+    row.days ? [{ programs: row.programs ?? [], cycleLength: row.cycleLength, days: unpackSchoolDays(row.yearStartsOn, row.days) }] : [],
+  );
+  let counted: SchoolYear | undefined;
+  /** The calendar of a class's programme; the school's first where the class names none. */
+  const yearOf = (program?: string): SchoolYear =>
+    known.find((row) => program && row.programs.includes(program)) ??
+    known[0] ??
+    (counted ??= (() => {
+      // The longest cycle the timetable names (a two-week rotation is days 1 to 10).
+      const cycleLength = Math.max(5, ...slots.map((slot) => slot.cycleDay));
+      return { cycleLength, days: countedSchoolDays({ yearStartsOn: year.startsOn, yearEndsOn: year.endsOn, cycleLength }) };
+    })());
   return {
     slots,
     periods: periods.map((period) => ({
       periodKey: period.periodKey, label: period.label, startMinutes: period.startMinutes, endMinutes: period.endMinutes,
       timezone: period.timezone, weekdays: period.weekdays,
     })),
-    calendar,
-    stored,
+    yearOf,
   };
 }
 
@@ -133,8 +141,14 @@ export async function readTimetable(ctx: Ctx, schoolId: Id<"schools">, accountId
 export async function lessonsBetween(ctx: Ctx, schoolId: Id<"schools">, accountId: Id<"accounts">, from: number, to: number) {
   const timetable = await readTimetable(ctx, schoolId, accountId, from);
   if (!timetable.slots.length || !timetable.periods.length) return [];
-  const days = schoolDays(timetable.calendar);
-  return expandLessons({ days, slots: timetable.slots, periods: timetable.periods, from, to: Math.min(to, from + 62 * DAY) });
+  const byYear = new Map<SchoolYear, Slot[]>();
+  for (const slot of timetable.slots) {
+    const year = timetable.yearOf(slot.program);
+    byYear.set(year, [...(byYear.get(year) ?? []), slot]);
+  }
+  return [...byYear]
+    .flatMap(([{ days }, slots]) => expandLessons({ days, slots, periods: timetable.periods, from, to: Math.min(to, from + 62 * DAY) }))
+    .sort((a, b) => a.startAt - b.startAt || a.title.localeCompare(b.title));
 }
 
 /** A lesson as the calendar shows any other item: read-only, from the school. */
@@ -188,160 +202,106 @@ export const week = query({
     if (!actor) return null;
     const timetable = await readTimetable(ctx, actor.schoolId, actor.accountId);
     if (!timetable.slots.length) return null;
-    const days = schoolDays(timetable.calendar);
+    const { days, cycleLength } = timetable.yearOf(timetable.slots[0]!.program);
     const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : dayKey(Date.now());
-    // Weekends and days off show the week of the coming school day.
-    const coming = days.find((entry) => entry.date >= day);
+    // A day off shows its own week's label and a weekend the week it leads into; a holiday week is no week of the cycle.
+    const at = Date.parse(`${day}T00:00:00Z`);
+    const weekday = new Date(at).getUTCDay() || 7;
+    const until = dayKey(at + (7 - weekday + (weekday > 5 ? 7 : 0)) * DAY);
+    const coming = days.find((entry) => entry.date >= day && entry.date <= until);
     const cycleDay = cycleDayOn(days, day) ?? coming?.cycleDay;
     return {
-      label: cycleWeekLabel(cycleDay, timetable.calendar.cycleLength) ?? null,
+      label: cycleWeekLabel(cycleDay, cycleLength) ?? null,
       cycleDay: cycleDay ?? null,
-      cycleLength: timetable.calendar.cycleLength,
+      cycleLength,
       schoolDay: cycleDayOn(days, day) !== undefined,
     };
   },
 });
 
-// -------------------------------------------------------- School admin › days
+// ------------------------------------------------- the days, from ManageBac
 
-/** The school's cycle from its timetable, for an admin who has no lessons of their own. */
-async function schoolCycleLength(ctx: Ctx, schoolId: Id<"schools">) {
-  const integration = await ctx.db.query("schoolIntegrations").withIndex("by_school_provider", (q) => q.eq("schoolId", schoolId).eq("provider", "managebac")).unique();
-  if (!integration) return undefined;
-  const rows = await ctx.db.query("externalRecords").withIndex("by_integration_type", (q) => q.eq("integrationId", integration._id).eq("recordType", "timetable")).take(200);
-  const days = rows.map((row) => Number(record(row.normalized).day)).filter((day) => Number.isInteger(day) && day >= 1);
-  return days.length ? Math.max(5, ...days) : undefined;
+export type ProviderYear = { programs: string[]; yearStartsOn: string; yearEndsOn: string; cycleLength: number; days: SchoolDay[] };
+
+/** Copies the school's calendar from ManageBac. Nothing is written when it is the same as before. */
+export async function keepSchoolDays(ctx: MutationCtx, schoolId: Id<"schools">, years: readonly ProviderYear[]) {
+  const at = Date.now();
+  const wanted = new Map<string, Array<{ programs: string[]; yearEndsOn: string; cycleLength: number; days: number[] }>>();
+  for (const year of years) {
+    const yearStartsOn = isoDay(year.yearStartsOn);
+    const yearEndsOn = isoDay(year.yearEndsOn);
+    const cycleLength = Math.round(year.cycleLength);
+    if (!yearStartsOn || !yearEndsOn || !(cycleLength >= 1 && cycleLength <= 40)) continue;
+    const days = packSchoolDays(yearStartsOn, year.days.filter((day) => day.cycleDay <= cycleLength));
+    // A calendar nobody has filled in says nothing about the year.
+    if (!days.length) continue;
+    const kept = wanted.get(yearStartsOn) ?? [];
+    // Programmes that share a calendar share its row.
+    const twin = kept.find((row) => row.yearEndsOn === yearEndsOn && row.cycleLength === cycleLength && row.days.join() === days.join());
+    if (twin) twin.programs = [...new Set([...twin.programs, ...year.programs])];
+    else kept.push({ programs: [...new Set(year.programs)], yearEndsOn, cycleLength, days });
+    wanted.set(yearStartsOn, kept);
+  }
+  let changed = false;
+  for (const [yearStartsOn, next] of wanted) {
+    const rows = await ctx.db.query("schoolDays").withIndex("by_school_year", (q) => q.eq("schoolId", schoolId).eq("yearStartsOn", yearStartsOn)).take(40);
+    const print = (row: { programs?: string[]; yearEndsOn: string; cycleLength: number; days?: number[] }) =>
+      JSON.stringify([[...(row.programs ?? [])].sort(), row.yearEndsOn, row.cycleLength, row.days ?? null]);
+    const have = new Set(rows.map(print));
+    const want = new Set(next.map(print));
+    for (const row of rows) {
+      if (want.has(print(row))) continue;
+      await ctx.db.delete(row._id);
+      changed = true;
+    }
+    for (const row of next) {
+      if (have.has(print(row))) continue;
+      await ctx.db.insert("schoolDays", { schoolId, yearStartsOn, ...row, readAt: at, updatedAt: at });
+      changed = true;
+    }
+  }
+  return changed;
 }
 
-async function adminOrThrow(ctx: Ctx) {
-  const actor = await getAuthenticatedActor(ctx);
-  if (!actor || actor.schoolRole !== "school_admin") throw new Error("SCHOOL_ADMIN_REQUIRED: Only your school's admin can change school days.");
-  return actor;
-}
+// ----------------------------------------------- School admin › lesson times
 
-/** The school days card in School admin › ManageBac: what Spectra counts now, and what the admin set. */
-export const schoolYear = query({
+/**
+ * The periods the school's timetable uses, each with its clock time once it has
+ * one. ManageBac shares which period a class is in but not when it starts, so
+ * the times are the one thing the school says itself.
+ */
+export const schoolPeriods = query({
   args: {},
   handler: async (ctx) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor || actor.schoolRole !== "school_admin") return null;
-    const timetable = await readTimetable(ctx, actor.schoolId, actor.accountId);
-    if (!timetable.slots.length) timetable.calendar.cycleLength = (await schoolCycleLength(ctx, actor.schoolId)) ?? timetable.calendar.cycleLength;
-    const stored = timetable.stored ?? await ctx.db.query("schoolDays").withIndex("by_school_year", (q) => q.eq("schoolId", actor.schoolId)).order("desc").first();
-    const calendar = stored
-      ? { ...timetable.calendar, yearStartsOn: stored.yearStartsOn, yearEndsOn: stored.yearEndsOn, terms: stored.terms, daysOff: stored.daysOff, cycleLength: stored.cycleLength, breakRule: stored.breakRule, corrections: stored.corrections }
-      : timetable.calendar;
-    const days = schoolDays(calendar);
-    const today = dayKey(Date.now());
-    const coming = days.find((entry) => entry.date >= today);
+    const [school, integration, times] = await Promise.all([
+      ctx.db.get(actor.schoolId),
+      ctx.db.query("schoolIntegrations").withIndex("by_school_provider", (q) => q.eq("schoolId", actor.schoolId).eq("provider", "managebac")).unique(),
+      ctx.db.query("calendarPeriodMaps").withIndex("by_school_updated", (q) => q.eq("schoolId", actor.schoolId)).take(100),
+    ]);
+    const slots = integration
+      ? await ctx.db.query("externalRecords").withIndex("by_integration_type", (q) => q.eq("integrationId", integration._id).eq("recordType", "timetable")).take(200)
+      : [];
+    const used = new Set(slots.flatMap((row) => (row.tombstone ? [] : [text(String(record(row.normalized).periodKey ?? record(row.normalized).period ?? ""), 120)])).filter(Boolean));
+    const byKey = new Map(times.map((row) => [row.periodKey, row]));
     return {
-      yearStartsOn: calendar.yearStartsOn,
-      yearEndsOn: calendar.yearEndsOn,
-      terms: [...(calendar.terms ?? [])],
-      daysOff: stored?.daysOff ?? [],
-      cycleLength: calendar.cycleLength,
-      breakRule: calendar.breakRule ?? "continue",
-      thisWeek: cycleWeekLabel(cycleDayOn(days, today) ?? coming?.cycleDay, calendar.cycleLength) ?? null,
-      corrected: (stored?.corrections ?? []).at(-1) ?? null,
-      saved: Boolean(stored),
+      timezone: school?.timezone ?? "UTC",
+      periods: [...new Set([...used, ...byKey.keys()])]
+        .sort((a, b) => Number(a) - Number(b) || a.localeCompare(b))
+        .map((periodKey) => {
+          const row = byKey.get(periodKey);
+          return {
+            periodKey,
+            used: used.has(periodKey),
+            ...(row
+              ? { id: row._id, label: row.label, startMinutes: row.startMinutes, endMinutes: row.endMinutes, timezone: row.timezone, weekdays: row.weekdays }
+              : {}),
+          };
+        }),
     };
   },
 });
-
-async function yearRow(ctx: MutationCtx, schoolId: Id<"schools">, accountId: Id<"accounts">) {
-  const timetable = await readTimetable(ctx, schoolId, accountId);
-  if (timetable.stored) return timetable.stored;
-  const at = Date.now();
-  const id = await ctx.db.insert("schoolDays", {
-    schoolId,
-    yearStartsOn: timetable.calendar.yearStartsOn,
-    yearEndsOn: timetable.calendar.yearEndsOn,
-    terms: [],
-    daysOff: [],
-    cycleLength: timetable.slots.length ? timetable.calendar.cycleLength : ((await schoolCycleLength(ctx, schoolId)) ?? timetable.calendar.cycleLength),
-    breakRule: "continue",
-    corrections: [],
-    readAt: at,
-    updatedAt: at,
-  });
-  return (await ctx.db.get(id))!;
-}
-
-const dayRange = v.object({ startsOn: v.string(), endsOn: v.optional(v.string()), name: v.optional(v.string()) });
-
-function checkDays(ranges: ReadonlyArray<{ startsOn: string; endsOn?: string }>) {
-  for (const range of ranges) {
-    if (!isoDay(range.startsOn) || (range.endsOn !== undefined && !isoDay(range.endsOn)) || (range.endsOn && range.endsOn < range.startsOn))
-      throw new Error("SCHOOL_DAYS_INVALID: Each range needs a start date on or before its end.");
-  }
-}
-
-/** Terms, days off and the break rule, from School admin. Every lesson after it moves at once. */
-export const setSchoolDays = mutation({
-  args: {
-    terms: v.optional(v.array(v.object({ startsOn: v.string(), endsOn: v.string() }))),
-    daysOff: v.optional(v.array(dayRange)),
-    breakRule: v.optional(v.union(v.literal("continue"), v.literal("restart"))),
-    cycleLength: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const actor = await adminOrThrow(ctx);
-    const row = await yearRow(ctx, actor.schoolId, actor.accountId);
-    if (args.terms) checkDays(args.terms);
-    if (args.daysOff) checkDays(args.daysOff);
-    if (args.cycleLength !== undefined && (!Number.isInteger(args.cycleLength) || args.cycleLength < 1 || args.cycleLength > 20))
-      throw new Error("SCHOOL_DAYS_INVALID: A cycle is 1 to 20 days.");
-    await ctx.db.patch(row._id, {
-      ...(args.terms ? { terms: [...args.terms].sort((a, b) => a.startsOn.localeCompare(b.startsOn)).slice(0, 8) } : {}),
-      ...(args.daysOff
-        ? {
-            daysOff: [
-              ...row.daysOff.filter((day) => day.from === "calendar"),
-              ...args.daysOff.slice(0, 80).map((day) => ({ ...day, from: "admin" as const })),
-            ],
-          }
-        : {}),
-      ...(args.breakRule ? { breakRule: args.breakRule } : {}),
-      ...(args.cycleLength ? { cycleLength: args.cycleLength } : {}),
-      updatedAt: Date.now(),
-    });
-  },
-});
-
-/** "This week is Week 2": everything from this week on counts from there. */
-export const correctWeek = mutation({
-  args: { week: v.number(), weekOf: v.optional(v.string()) },
-  handler: async (ctx, args) => {
-    const actor = await adminOrThrow(ctx);
-    const row = await yearRow(ctx, actor.schoolId, actor.accountId);
-    const weeks = cycleWeeks(row.cycleLength);
-    if (!Number.isInteger(args.week) || args.week < 1 || args.week > weeks) throw new Error(`SCHOOL_DAYS_INVALID: Pick a week from 1 to ${weeks}.`);
-    const weekOf = isoDay(args.weekOf) ?? dayKey(Date.now());
-    const corrections = [...row.corrections.filter((entry) => entry.weekOf !== weekOf), { weekOf, week: args.week, at: Date.now() }]
-      .sort((a, b) => a.weekOf.localeCompare(b.weekOf))
-      .slice(-12);
-    await ctx.db.patch(row._id, { corrections, updatedAt: Date.now() });
-  },
-});
-
-/** Holidays in the school's calendar links become days off (from: "calendar"); the admin's own stay. */
-export async function refreshCalendarDaysOff(ctx: MutationCtx, schoolId: Id<"schools">) {
-  const layers = await ctx.db.query("calendarLayers").withIndex("by_school", (q) => q.eq("schoolId", schoolId)).take(20);
-  const events: Array<{ title: string; allDay: boolean; startAt: number; endAt: number }> = [];
-  for (const layer of layers) {
-    const rows = await ctx.db.query("outsideItems").withIndex("by_layer_provider", (q) => q.eq("layerId", layer._id)).take(2_000);
-    for (const row of rows)
-      if (row.allDay && row.startAt !== undefined && row.endAt !== undefined && !row.repeats)
-        events.push({ title: row.title, allDay: true, startAt: row.startAt, endAt: row.endAt });
-  }
-  const found = daysOffFromEvents(events);
-  const rows = await ctx.db.query("schoolDays").withIndex("by_school_year", (q) => q.eq("schoolId", schoolId)).order("desc").take(2);
-  for (const row of rows) {
-    const inYear = found.filter((day) => day.startsOn <= row.yearEndsOn && (day.endsOn ?? day.startsOn) >= row.yearStartsOn);
-    const next = [...row.daysOff.filter((day) => day.from === "admin"), ...inYear.map((day) => ({ ...day, from: "calendar" as const }))];
-    if (JSON.stringify(next) !== JSON.stringify(row.daysOff)) await ctx.db.patch(row._id, { daysOff: next, readAt: Date.now(), updatedAt: Date.now() });
-  }
-}
 
 // ------------------------------------------------- retiring per-date lesson rows
 

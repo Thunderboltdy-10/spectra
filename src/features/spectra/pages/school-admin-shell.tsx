@@ -43,7 +43,8 @@ import { humanizePublicFailure } from "@/features/spectra/bridge/humanize";
 import { auditActionWords, auditTargetWords } from "@/features/spectra/administration/audit-words";
 import { ScopedUsage } from "@/features/spectra/administration/scoped-usage";
 import { SchoolLimits } from "@/features/spectra/administration/limits";
-import { SchoolDaysCard } from "@/features/spectra/administration/school-days";
+import { LessonTimes } from "@/features/spectra/administration/lesson-times";
+import { SchoolCalendars } from "@/features/spectra/administration/school-calendars";
 import { SchoolSetupCard } from "@/features/spectra/administration/school-setup";
 import { PeopleSurface } from "@/features/spectra/administration/people/people-surface";
 import { MessageDialog } from "@/features/spectra/administration/people/message-dialog";
@@ -616,7 +617,8 @@ export function SchoolAdminShell() {
           ) : (
             <div className="admin-page">
               <ManageBacIntegrationShell embedded />
-              <SchoolDaysCard />
+              <LessonTimes />
+              <SchoolCalendars />
             </div>
           )
         ) : tab === "governance" ? (

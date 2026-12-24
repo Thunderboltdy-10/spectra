@@ -78,7 +78,7 @@ for this school.
 | **Groups** | Classes from ManageBac (as today) and groups the admin makes (clubs, teams, year groups). Each group is a workspace (11). The admin adds members and **leaders**: a club's student leader, a sports coach. ManageBac teachers lead their classes by themselves |
 | **Messages** | As today: to the school, a group or a person |
 | **Usage** | The school's statistics with Split by (people), the same charts as the superadmin's Usage, never titles. Limits are shown read-only, with "Ask for more", which sends a request to the superadmin |
-| **ManageBac** | As today, plus the timetable settings (04): After a break (Continue the cycle · Start again at Week 1, used only when ManageBac gives no cycle day), "This week is Week 2", days off, and the term dates when ManageBac has none |
+| **ManageBac** | As today, plus **Lesson times**: the periods the timetable uses, each with a start and an end, the one thing ManageBac doesn't share (04). School days, holidays and weeks come from ManageBac and are not set here. School calendars below it |
 | **Agents** | As today, with "Times used" counting the last 30 days, as its label says |
 | **School profile, Feedback, Activity log** | As today |
 
@@ -119,7 +119,7 @@ apply:
 5. **Allow Spectra in Microsoft**, when the school uses Microsoft 365: one button opens Microsoft's admin consent page;
    on return the school records the tenant. The tenant experiment (WORKSPACE) decides whether this step is required
    or optional.
-6. School calendars: paste .ics links (term dates, school events); each becomes **School · Calendar**, a layer every
+6. School calendars: paste .ics links with school events; each becomes **School · Calendar**, a layer every
    member sees and can hide (04).
 
 Google and Microsoft give no way to read whether IT did their part, so their state comes from results: "Not needed

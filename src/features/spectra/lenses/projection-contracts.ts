@@ -79,6 +79,10 @@ const docxParagraphFormatSchema = z
   .object({
     alignment: z.enum(["left", "center", "right", "justify"]).nullable().optional(),
     lineSpacing: z.number().nullable().optional(),
+    /** Read from the file: an exact or at-least line height, which `lineSpacing` (a multiple) can't say. */
+    lineHeightPoints: z.number().positive().optional(),
+    /** Read from the file: no space between paragraphs of the same style, as Word's list styles ask. */
+    contextualSpacing: z.literal(true).optional(),
     spacingAfterPoints: z.number().nullable().optional(),
     spacingBeforePoints: z.number().nullable().optional(),
     indentLevel: z.number().nullable().optional(),
@@ -236,6 +240,8 @@ export const docxStyleEntrySchema = z
     spacingAfterPoints: z.number().min(0).max(1_600).optional(),
     indentLeftPoints: z.number().min(-1_600).max(1_600).optional(),
     firstLineIndentPoints: z.number().min(-1_600).max(1_600).optional(),
+    /** The line Word draws under the style's paragraphs, as under its classic Title. */
+    ruleBelow: z.object({ widthPoints: z.number().positive().max(12), spacePoints: z.number().min(0).max(31), color: z.string().max(16).optional() }).strict().optional(),
   })
   .strict();
 export type DocxStyleEntry = z.infer<typeof docxStyleEntrySchema>;

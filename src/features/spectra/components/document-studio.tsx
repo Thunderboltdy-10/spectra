@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { exportFileNames } from "../files/export-plan";
+import { offerPrinting } from "../files/printers";
 import { Autocorrect } from "../editor/autocorrect";
 import { applyProofFix, ignoreProofFinding, PROOF_KIND_LABEL, Proofing, proofFindingAt, proofFindings, refreshProofing, type ProofFinding } from "../editor/proofing";
 import { ProofingReview } from "../editor/proofing-review";
@@ -2149,13 +2151,14 @@ export function DocumentStudio({
   }
 
   /** The document as it reads here, on its own page size and margins, through the printer ("Save as PDF"). */
-  async function printDocument(name = title.trim() || "Spectra document") {
+  async function printDocument(name = exportFileNames([title], "pdf")[0]!.replace(/\.pdf$/, "")) {
     const inner = editor?.view.dom as HTMLElement | undefined;
     const root = inner?.closest<HTMLElement>(".spectra-document-studio");
     if (!inner || !root) throw new Error("The document is not on the page yet.");
     const read = (name: string, fallback: string) => root.style.getPropertyValue(name).trim() || fallback;
-    const { printAsPdf } = await import("../files/print-pdf");
+    const { printAsPdf, runningHeads } = await import("../files/print-pdf");
     await printAsPdf({
+      extraCss: runningHeads(chromeTemplates, { header: twipsCss(geometry.header), footer: twipsCss(geometry.footer), font: getComputedStyle(inner).fontFamily }),
       root,
       inner,
       title: name,
@@ -2166,6 +2169,10 @@ export function DocumentStudio({
       },
     });
   }
+
+  const printDocumentRef = useRef(printDocument);
+  printDocumentRef.current = printDocument;
+  useEffect(() => offerPrinting(artifactId, () => printDocumentRef.current()), [artifactId]);
 
   async function exportDocument(
     format: "docx" | "pdf" | "html" | "md" | "txt",

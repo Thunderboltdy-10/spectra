@@ -192,7 +192,7 @@ export function authoredSemanticValue(value, parentKey) {
       // A carried field's XML is how it is written back, not what it means.
       // Its id is where Word reopens it, so a field added in Spectra reopens under a new one.
       if (source.kind === "field" && (key === "xml" || key === "fieldId")) return [];
-      if (key === "nativePath" || key === "nativeReadOnly" || key === "wordCharts" || key === "nativeStyleId" || key === "readOnlyReason" || key === "number" || key === "cellStyles" || key === "cellShading" || key === "borders" || key === "cellPadding")
+      if (key === "nativePath" || key === "nativeReadOnly" || key === "wordCharts" || key === "nativeStyleId" || key === "readOnlyReason" || key === "number" || key === "cellStyles" || key === "cellShading" || key === "borders" || key === "cellPadding" || key === "cellSpacing" || key === "lineHeightPoints" || key === "contextualSpacing")
         return [];
       // Inline runs are the authored formatting source. attrs.format is a
       // resolved native convenience value and would otherwise disagree with a
@@ -484,8 +484,12 @@ export function imageParagraphAlignment(node) {
   return wrap === "break" ? "center" : wrap === "right" ? "right" : undefined;
 }
 
-/** A paragraph format as the editor's node attributes. Defaults write nothing. */
-export function paragraphAttrsFromFormat(value) {
+/**
+ * A paragraph format as the editor's node attributes. Defaults write nothing,
+ * unless `exact`: a Word paragraph set single, or with no space after it, says
+ * so where its style would give it more.
+ */
+export function paragraphAttrsFromFormat(value, exact = false) {
   const format = record(value);
   const number = (key) => {
     const size = Number(format[key]);
@@ -498,9 +502,9 @@ export function paragraphAttrsFromFormat(value) {
   const firstLine = number("firstLineIndentPoints");
   return {
     ...(ALIGNED.has(format.alignment) ? { textAlign: format.alignment } : {}),
-    ...(line > 0 && line !== 1 ? { lineSpacing: line } : {}),
-    ...(after > 0 ? { spacingAfter: after } : {}),
-    ...(before > 0 ? { spacingBefore: before } : {}),
+    ...(line > 0 && (line !== 1 || (exact && !format.lineHeightPoints)) ? { lineSpacing: line } : {}),
+    ...(after > 0 || (exact && format.spacingAfterPoints === 0) ? { spacingAfter: after } : {}),
+    ...(before > 0 || (exact && format.spacingBeforePoints === 0) ? { spacingBefore: before } : {}),
     ...(indent !== 0 ? { indentLevel: indent } : {}),
     ...(firstLine !== 0 ? { firstLineIndent: firstLine } : {}),
     ...(typeof format.border === "string" && format.border !== "none"
@@ -581,20 +585,29 @@ function marksFromRunFormat(value) {
  * save then writes that back over the file.
  */
 function withBlockFormatting(node, blockAttrs) {
-  const paragraph = paragraphAttrsFromFormat(record(blockAttrs).paragraphFormat);
+  const format = record(record(blockAttrs).paragraphFormat);
+  const paragraph = paragraphAttrsFromFormat(format, true);
   if (!Object.keys(paragraph).length) return node;
   if (node.type === "paragraph" || node.type === "heading")
     return { ...node, attrs: { ...node.attrs, ...paragraph } };
   // Lists and quotes hold their text a level down, and a list's own indent is its
-  // depth, so only the alignment carries through to their paragraphs.
-  if ((node.type === "bulletList" || node.type === "blockquote") && paragraph.textAlign) {
-    const align = (child) =>
+  // depth, so only the alignment and the space around lines carry through.
+  if (node.type === "bulletList" || node.type === "orderedList" || node.type === "blockquote") {
+    const { textAlign, lineSpacing, spacingAfter, spacingBefore } = paragraph;
+    const own = {
+      ...(textAlign ? { textAlign } : {}),
+      ...(lineSpacing === undefined ? {} : { lineSpacing }),
+      ...(spacingAfter === undefined ? {} : { spacingAfter }),
+      ...(spacingBefore === undefined ? {} : { spacingBefore }),
+      ...(format.contextualSpacing === true ? { closeUp: true } : {}),
+    };
+    const dress = (child) =>
       child?.type === "paragraph"
-        ? { ...child, attrs: { ...child.attrs, textAlign: paragraph.textAlign } }
+        ? { ...child, attrs: { ...child.attrs, ...own } }
         : Array.isArray(child?.content)
-          ? { ...child, content: child.content.map(align) }
+          ? { ...child, content: child.content.map(dress) }
           : child;
-    return { ...node, content: node.content.map(align) };
+    return { ...node, content: node.content.map(dress) };
   }
   return node;
 }
@@ -641,10 +654,14 @@ function tableLook(attrs) {
     attrs.cellPadding.every((value) => typeof value === "number" && value >= 0 && value <= 72)
     ? { cellPadding: attrs.cellPadding.map((value) => `${value}pt`).join(" ") }
     : {};
+  // Before, after and line, as the page writes them; "-" where the table's style says nothing.
+  const given = attrs.cellSpacing && typeof attrs.cellSpacing === "object" ? attrs.cellSpacing : undefined;
+  const spacing = given && ["before", "after", "line"].map((name) => typeof given[name] === "number" && given[name] >= 0 && given[name] <= 200 ? `${given[name]}` : "-");
   return {
     ...(attrs.borders === "none" ? { borderless: true } : TABLE_LINES.includes(attrs.borders) ? { lines: attrs.borders } : {}),
     ...(typeof attrs.borderColor === "string" && /^[0-9A-F]{6}$/i.test(attrs.borderColor) ? { lineColor: `#${attrs.borderColor.toUpperCase()}` } : {}),
     ...padding,
+    ...(spacing ? { cellSpacing: spacing.join(" ") } : {}),
   };
 }
 
@@ -1540,7 +1557,9 @@ function carriedParagraphFormat(node) {
   const attrs = record(node?.attrs);
   const imageAlignment = ALIGNED.has(attrs.textAlign) ? undefined : imageParagraphAlignment(node);
   const format = paragraphFormatFromAttrs(imageAlignment ? { ...attrs, textAlign: imageAlignment } : attrs);
-  return Object.keys(paragraphAttrsFromFormat(format)).length
+  // Single spacing and no space, chosen for the paragraph, are formatting too.
+  const chosen = ["lineSpacing", "spacingAfter", "spacingBefore"].some((key) => typeof attrs[key] === "number");
+  return chosen || Object.keys(paragraphAttrsFromFormat(format)).length
     ? { paragraphFormat: format }
     : {};
 }

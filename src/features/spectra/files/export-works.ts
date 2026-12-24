@@ -4,6 +4,7 @@ import { getArtifactAssets, getSpectraArtifact, type SpectraArtifact } from "../
 import { requestSpectra } from "../data/request";
 import type { DocumentJsonNode } from "../lenses/document-projection";
 import { exportFileNames, exportPlan, OFFICE_EXTENSION, type ExportFormat, type ExportKind, type ExportPacking, type ExportWork } from "./export-plan";
+import { printerOf } from "./printers";
 
 /*
  * The writers behind "Export" in the Library. Each work is read once, then
@@ -61,16 +62,43 @@ async function wordBytes(json: Json) {
   return new Uint8Array(copy.bytes);
 }
 
+async function loadedDeck({ work, artifact }: Loaded) {
+  const [{ normalizePresentationContent }, { assets }] = await Promise.all([
+    import("../presentation/model"),
+    getArtifactAssets(work.artifactId).catch(() => ({ assets: [] })),
+  ]);
+  return { deck: normalizePresentationContent(artifact.content), assets };
+}
+
+/** A work kept as an Office file is that file; one made anew from the page would lose what only the file holds. */
+async function keptFile({ work, artifact }: Loaded) {
+  if (artifact.nativeFormat !== OFFICE_EXTENSION[work.kind as ExportKind]) return undefined;
+  const response = await requestSpectra(`/api/spectra/native?artifactId=${encodeURIComponent(work.artifactId)}`, { cache: "no-store" }).catch(() => undefined);
+  return response?.ok ? new Uint8Array(await response.arrayBuffer()) : undefined;
+}
+
+/**
+ * Prints one work as it reads: the open one from its own page, a deck from
+ * wherever it is. False where only a made file will do.
+ */
+export async function printWork(work: ExportWork) {
+  const print = printerOf(work.artifactId);
+  if (print) return print().then(() => true);
+  if (work.kind !== "presentation") return false;
+  const loaded = await load(work);
+  const [{ deck, assets }, { printDeck }] = await Promise.all([loadedDeck(loaded), import("./deck-pages")]);
+  await printDeck(deck, assets, loaded.artifact.title || work.title);
+  return true;
+}
+
 async function officeBytes(loaded: Loaded): Promise<Uint8Array> {
   const kind = loaded.work.kind as ExportKind;
+  const kept = await keptFile(loaded);
+  if (kept) return kept;
   if (kind === "document") return wordBytes(await documentJson(loaded));
   if (kind === "presentation") {
-    const [{ normalizePresentationContent }, { buildPresentationPptx }, { assets }] = await Promise.all([
-      import("../presentation/model"),
-      import("../presentation/io"),
-      getArtifactAssets(loaded.work.artifactId).catch(() => ({ assets: [] })),
-    ]);
-    return bytesOf(await buildPresentationPptx(normalizePresentationContent(loaded.artifact.content), assets));
+    const [{ deck, assets }, { buildPresentationPptx }] = await Promise.all([loadedDeck(loaded), import("../presentation/io")]);
+    return bytesOf(await buildPresentationPptx(deck, assets));
   }
   const [{ normalizeSheetsContent }, { xlsxLens }, { xlsxProjectionFromContent }, office] = await Promise.all([
     import("../sheets/model"),
@@ -312,17 +340,13 @@ async function pdfSection(book: PdfBook, loaded: Loaded, notes: string[] = []) {
   const kind = loaded.work.kind as ExportKind;
   const title = loaded.artifact.title || loaded.work.title || "Untitled";
   if (kind === "presentation") {
-    const [{ normalizePresentationContent }, { renderPresentationSlide }, { assets }] = await Promise.all([
-      import("../presentation/model"),
-      import("../presentation/io"),
-      getArtifactAssets(loaded.work.artifactId).catch(() => ({ assets: [] })),
-    ]);
-    const deck = normalizePresentationContent(loaded.artifact.content);
-    const height = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
-    for (const slide of deck.slides) {
-      const canvas = await renderPresentationSlide(slide, deck, assets, 1.5);
-      book.page([1_000, height], "landscape").addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 1_000, height, undefined, "FAST");
-    }
+    const [{ deck, assets }, { deckPictures, slidePageHeight, unseenWords }] = await Promise.all([loadedDeck(loaded), import("./deck-pages")]);
+    const height = slidePageHeight(deck);
+    await deckPictures(deck, assets, 2, ({ canvas, words }) => {
+      const pdf = book.page([1_000, height], "landscape");
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 1_000, height, undefined, "FAST");
+      unseenWords(pdf, words);
+    });
     return;
   }
   book.page(A4, "portrait");

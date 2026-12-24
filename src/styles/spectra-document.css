@@ -683,7 +683,18 @@
     break-after: avoid;
   }
 
-  .spectra-document-studio .ProseMirror :is(p, li, tr, img) {
+  .spectra-document-studio .ProseMirror :is(tr, img) {
     break-inside: avoid;
+  }
+
+  /* As in Word, a paragraph runs on to the next page two lines at a time, a
+     table's heading row is never left alone and stands again on each page. */
+  .spectra-document-studio .ProseMirror :is(p, li) {
+    orphans: 2;
+    widows: 2;
+  }
+  .spectra-document-studio .ProseMirror thead {
+    display: table-header-group;
+    break-after: avoid;
   }
 }

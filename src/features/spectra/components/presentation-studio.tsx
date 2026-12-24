@@ -1,5 +1,7 @@
 "use client";
 
+import { exportFileNames } from "../files/export-plan";
+import { offerPrinting } from "../files/printers";
 import { SuggestInput, type Suggestion } from "@/components/ui/suggest-input";
 import { SheetRangeInput } from "./sheet-range-input";
 import { IslandMark } from "@/components/ui/island-marks";
@@ -126,8 +128,6 @@ import {
 } from "../data/api";
 import {
   buildPresentationOdp,
-  buildPresentationPdf,
-  buildPresentationPngArchive,
   buildPresentationPptx,
   importPresentationFile,
   pictureBytes,
@@ -397,16 +397,6 @@ function cloneDeck<T>(value: T): T {
 
 function downloadBlob(blob: Blob, name: string) {
   downloadDocumentBlob(name, blob);
-}
-
-function presentationFileStem(value: string) {
-  return (
-    value
-      .trim()
-      .replace(/[^a-zA-Z0-9._-]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 120) || "spectra-presentation"
-  );
 }
 
 function presentationHyperlinkValue(object: PresentationObject) {
@@ -2354,34 +2344,43 @@ export function PresentationStudio({
     }
   }
 
+  const deckTitle = artifacts.find((artifact) => artifact._id === artifactId)?.title.trim() || deck.slides[0]?.title || "Presentation";
+  const printSlides = async () => {
+    const { printDeck } = await import("../files/deck-pages");
+    await printDeck(refreshPresentationLinkedCharts(deckRef.current, artifacts).deck, assets, exportFileNames([deckTitle], "pdf")[0]!.replace(/\.pdf$/, ""), artifacts);
+  };
+  const printSlidesRef = useRef(printSlides);
+  printSlidesRef.current = printSlides;
+  useEffect(() => offerPrinting(artifactId, () => printSlidesRef.current()), [artifactId]);
+
   async function exportPresentation(format: "pptx" | "odp" | "pdf" | "png") {
     setIoError(undefined);
     setIoMessage(undefined);
     setIoBusy(`Building ${format.toUpperCase()} export`);
     try {
+      if (format === "pdf") return await printSlides();
       const linked = refreshPresentationLinkedCharts(deck, artifacts);
       const linkedWarning = linked.unavailable.length
         ? " One or more linked Sheets sources were unavailable; their last saved chart values were exported."
         : "";
       const exportDeck = linked.deck;
-      const stem = presentationFileStem(
-        exportDeck.slides[0]?.title ?? "presentation",
-      );
+      const [name] = exportFileNames([deckTitle], format === "png" ? "slides.zip" : format);
       const blob =
         format === "pptx"
-          ? await buildPresentationPptx(exportDeck, assets)
+          ? deck.nativeBinding
+            // The deck is a PowerPoint file already: a copy of it, with all that only the file holds.
+            ? (await (await import("../files/export-works")).exportWorks([{ artifactId, title: deckTitle, kind: "presentation" }], { format: "office", packing: "one", name: deckTitle })).blob
+            : await buildPresentationPptx(exportDeck, assets)
           : format === "odp"
             ? buildPresentationOdp(exportDeck)
-            : format === "pdf"
-              ? await buildPresentationPdf(exportDeck, assets)
-              : await buildPresentationPngArchive(exportDeck, assets);
-      downloadBlob(blob, `${stem}.${format === "png" ? "slides.zip" : format}`);
+            : await (await import("../files/deck-pages")).deckPngArchive(exportDeck, assets, artifacts);
+      downloadBlob(blob, name!);
       setIoMessage(
         `${format === "pptx"
-          ? "Exported to PowerPoint. Text, shapes, charts, tables and notes stay editable there, and diagrams come across as pictures."
+          ? deck.nativeBinding ? "Exported a copy of the PowerPoint file." : "Exported to PowerPoint. Text, shapes, charts, tables and notes stay editable there, and diagrams come across as pictures."
           : format === "odp"
             ? "OpenDocument export contains editable slide text frames; media, live embeds, and advanced motion require the Spectra source for full fidelity."
-            : "Static export completed from the current synchronized scene."}${linkedWarning}`,
+            : "Each slide is a picture in the zip."}${linkedWarning}`,
       );
     } catch (error) {
       setIoError(
@@ -2817,7 +2816,7 @@ export function PresentationStudio({
       busy: Boolean(ioBusy),
       open: () => importInputRef.current?.click(),
     },
-    print: () => window.print(),
+    print: () => void printSlides(),
     zoom: {
       zoom: stageZoom,
       setZoom: setStageZoom,

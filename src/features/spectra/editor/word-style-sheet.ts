@@ -43,11 +43,30 @@ export function wordFontStack(family: string | undefined) {
 
 const SAFE_COLOR = /^[0-9a-f]{6}$/i;
 
-/** Word "single" spacing is the font's own line height, a little over its size. */
-const SINGLE_LINE = 1.17;
+/**
+ * Word's "single" spacing is the font's own line, ascent, descent and gap, over
+ * its size. Pages only come out as long as Word's when each font brings its own.
+ */
+const SINGLE_LINES: Record<string, number> = {
+  calibri: 1.2207,
+  cambria: 1.1724,
+  "times new roman": 1.1499,
+  arial: 1.1499,
+  helvetica: 1.1499,
+  "courier new": 1.1328,
+  georgia: 1.1362,
+  verdana: 1.2153,
+  tahoma: 1.207,
+  garamond: 1.125,
+  "segoe ui": 1.3301,
+  "trebuchet ms": 1.1611,
+};
+const singleLine = (family: string | undefined) => SINGLE_LINES[family?.toLocaleLowerCase() ?? ""] ?? 1.17;
 
 function declarations(style: DocxStyleEntry, base?: DocxStyleEntry) {
   const lines: string[] = [];
+  const single = singleLine(style.fontFamily ?? base?.fontFamily);
+  if (base && single !== singleLine(base.fontFamily)) lines.push(`--single-line: ${single}`);
   const font = wordFontStack(style.fontFamily);
   if (font && style.fontFamily !== base?.fontFamily) lines.push(`font-family: ${font}`);
   if (style.fontSizePoints && style.fontSizePoints !== base?.fontSizePoints) lines.push(`font-size: ${style.fontSizePoints}pt`);
@@ -58,12 +77,14 @@ function declarations(style: DocxStyleEntry, base?: DocxStyleEntry) {
   if (style.alignment !== base?.alignment)
     lines.push(`text-align: ${style.alignment === "distribute" ? "justify" : style.alignment ?? "left"}`);
   if (style.lineHeightPoints) lines.push(`line-height: ${style.lineHeightPoints}pt`);
-  else if (!base || style.lineSpacing !== base.lineSpacing || base.lineHeightPoints)
-    lines.push(`line-height: ${((style.lineSpacing ?? 1) * SINGLE_LINE).toFixed(3)}`);
+  else if (!base || style.lineSpacing !== base.lineSpacing || base.lineHeightPoints || single !== singleLine(base.fontFamily))
+    lines.push(`line-height: ${((style.lineSpacing ?? 1) * single).toFixed(3)}`);
   if (style.spacingBeforePoints !== base?.spacingBeforePoints || !base) lines.push(`margin-top: ${style.spacingBeforePoints ?? 0}pt`);
   if (style.spacingAfterPoints !== base?.spacingAfterPoints || !base) lines.push(`margin-bottom: ${style.spacingAfterPoints ?? 0}pt`);
   if (style.indentLeftPoints !== base?.indentLeftPoints) lines.push(`margin-left: ${style.indentLeftPoints ?? 0}pt`);
   if (style.firstLineIndentPoints !== base?.firstLineIndentPoints) lines.push(`text-indent: ${style.firstLineIndentPoints ?? 0}pt`);
+  const rule = style.ruleBelow;
+  if (rule) lines.push(`border-bottom: ${rule.widthPoints}pt solid ${rule.color && SAFE_COLOR.test(rule.color) ? `#${rule.color}` : "currentColor"}`, `padding-bottom: ${rule.spacePoints}pt`);
   return lines;
 }
 
@@ -92,16 +113,27 @@ export function wordStyleSheet(catalogue: DocxStyleCatalogue | undefined, scope:
   const rules: string[] = [];
   const root = `:where(${scope})`;
   const font = wordFontStack(base.fontFamily);
-  const leading = base.lineHeightPoints ? `${base.lineHeightPoints}pt` : ((base.lineSpacing ?? 1) * SINGLE_LINE).toFixed(3);
+  const leading = base.lineHeightPoints ? `${base.lineHeightPoints}pt` : ((base.lineSpacing ?? 1) * singleLine(base.fontFamily)).toFixed(3);
   rules.push(
     `${root} { ${[
       ...(font ? [`--prose-font: ${font}`, `--prose-heading-font: ${font}`, `font-family: ${font}`] : []),
       ...(base.fontSizePoints ? [`--prose-size: ${base.fontSizePoints}pt`, `font-size: ${base.fontSizePoints}pt`] : []),
       `--prose-leading: ${leading}`,
+      `--single-line: ${singleLine(base.fontFamily)}`,
+      `--paragraph-before: ${base.spacingBeforePoints ?? 0}pt`,
+      `--paragraph-after: ${base.spacingAfterPoints ?? 0}pt`,
       `line-height: ${leading}`,
     ].join("; ")}; }`,
   );
   rules.push(`${root} :where(p, li > p) { ${declarations(base).join("; ")}; }`);
+  // A list's space is its paragraphs' own; one that closes up keeps only the space after its last item.
+  rules.push(`${root} :where(ul, ol, li) { margin: 0; }`);
+  rules.push(`${root} li > p[data-close-up] { margin-top: 0 !important; margin-bottom: 0 !important; }`);
+  rules.push(`${root} > :where(ul, ol):has(> li > p[data-close-up]) { margin-top: var(--paragraph-before); margin-bottom: var(--paragraph-after); }`);
+  rules.push(`${root} :where(li)::marker { color: inherit; }`);
+  // The paragraphs in a table's cells take its style's spacing: none and single lines in Word's own
+  // "Table Grid", which a table made here is given too.
+  rules.push(`${root} :where(td, th) > :where(p) { margin-top: var(--cell-before, 0pt); margin-bottom: var(--cell-after, 0pt); line-height: var(--cell-line, var(--single-line)); }`);
   // Word's table lines are the text's colour, not a soft rule, and a header
   // row carries no fill Word didn't give it.
   rules.push(`${root} :where(td, th) { border-color: color-mix(in oklab, var(--text-primary) 72%, transparent); padding: var(--cell-padding, 0 5.4pt); }`);

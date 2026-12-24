@@ -72,6 +72,29 @@ function resolveStyle(document: Document, styleId: string): Omit<DocxStyleEntry,
   };
 }
 
+/** The line a style draws under its paragraphs, its own or its nearest ancestor's. */
+function ruleBelowOf(id: string, byId: ReadonlyMap<string, XmlElement>): Pick<DocxStyleEntry, "ruleBelow"> {
+  const seen = new Set<string>();
+  for (let next: string | undefined = id; next && !seen.has(next);) {
+    seen.add(next);
+    const element = byId.get(next);
+    const borders = element?.find(WML_NAMESPACE, "pPr")?.find(WML_NAMESPACE, "pBdr");
+    if (borders) {
+      const line = borders.find(WML_NAMESPACE, "bottom");
+      const eighths = Number(attr(line, "sz"));
+      if (!line || ["none", "nil"].includes(attr(line, "val") ?? "none") || !(eighths > 0)) return {};
+      const color = attr(line, "color");
+      return { ruleBelow: {
+        widthPoints: Math.min(12, eighths / 8),
+        spacePoints: Math.max(0, Math.min(31, Number(attr(line, "space")) || 0)),
+        ...(color && /^[0-9a-f]{6}$/iu.test(color) ? { color } : {}),
+      } };
+    }
+    next = attr(element?.find(WML_NAMESPACE, "basedOn"), "val");
+  }
+  return {};
+}
+
 /** The catalogue for the styles the body uses plus the built-in roles the editor can apply. */
 export function docxStyleCatalogue(document: Document, usedStyleIds: Iterable<string>): DocxStyleCatalogue | undefined {
   const styles = document._internal().styles()?.doc.root;
@@ -111,10 +134,34 @@ export function docxStyleCatalogue(document: Document, usedStyleIds: Iterable<st
       ...(role ? { role } : {}),
       ...(next && (byId.has(next) || next === defaultId) ? { next } : {}),
       ...resolveStyle(document, id),
+      ...ruleBelowOf(id, byId),
     };
     if (Object.keys(paragraph).length >= 200) break;
   }
   return { defaultStyleId: defaultId, paragraph };
+}
+
+/** Whether paragraphs with these properties close up to neighbours of their own style, else as `inherited`. */
+export function closesUp(properties: XmlElement | undefined, inherited: boolean) {
+  const own = properties?.find(WML_NAMESPACE, "contextualSpacing");
+  return own ? !["0", "false", "off"].includes(attr(own, "val") ?? "1") : inherited;
+}
+
+/** The styles whose paragraphs take no space between one another ("Don't add space between paragraphs of the same style"), through basedOn. */
+export function closeUpStyles(document: Document) {
+  const byId = new Map(
+    (document._internal().styles()?.doc.root.elements() ?? []).flatMap((element) => {
+      const id = attr(element, "styleId");
+      return element.localName === "style" && attr(element, "type") === "paragraph" && id ? [[id, element] as const] : [];
+    }),
+  );
+  const answer = (id: string | undefined, seen = new Set<string>()): boolean => {
+    const element = id ? byId.get(id) : undefined;
+    if (!element || seen.has(id!)) return false;
+    seen.add(id!);
+    return closesUp(element.find(WML_NAMESPACE, "pPr"), answer(attr(element.find(WML_NAMESPACE, "basedOn"), "val"), seen));
+  };
+  return new Set([...byId.keys()].filter((id) => answer(id)));
 }
 
 /** Each paragraph style's role, by Word's built-in name first and then by its outline level through basedOn. */

@@ -139,6 +139,9 @@ export const SectionBreak = Node.create({
   },
 });
 
+/** One indent step: half an inch, Word's default tab, in points. */
+const INDENT_STEP = 36;
+
 const FRAMED_TYPES = ["paragraph", "heading", "blockquote"] as const;
 
 /** A style Spectra names itself: the built-in caption, or one a writer saved ("style:…"). */
@@ -240,11 +243,12 @@ export const ParagraphFrame = Extension.create<Record<string, never>, { nextStyl
           spacingAfter: {
             default: null,
             parseHTML: (element) => {
-              const value = Number(element.getAttribute("data-spacing-after"));
-              return Number.isFinite(value) && value > 0 ? value : null;
+              const value = Number(element.getAttribute("data-spacing-after") ?? NaN);
+              return Number.isFinite(value) && value >= 0 ? value : null;
             },
+            // No space is a choice too: the paragraph's style may give it some.
             renderHTML: (attributes) =>
-              attributes.spacingAfter
+              typeof attributes.spacingAfter === "number"
                 ? {
                     "data-spacing-after": String(attributes.spacingAfter),
                     style: `margin-bottom:${attributes.spacingAfter}pt`,
@@ -258,11 +262,11 @@ export const ParagraphFrame = Extension.create<Record<string, never>, { nextStyl
           spacingBefore: {
             default: null,
             parseHTML: (element) => {
-              const value = Number(element.getAttribute("data-spacing-before"));
-              return Number.isFinite(value) && value > 0 ? value : null;
+              const value = Number(element.getAttribute("data-spacing-before") ?? NaN);
+              return Number.isFinite(value) && value >= 0 ? value : null;
             },
             renderHTML: (attributes) =>
-              attributes.spacingBefore
+              typeof attributes.spacingBefore === "number"
                 ? {
                     "data-spacing-before": String(attributes.spacingBefore),
                     style: `margin-top:${attributes.spacingBefore}pt`,
@@ -275,16 +279,16 @@ export const ParagraphFrame = Extension.create<Record<string, never>, { nextStyl
               const value = Number(element.getAttribute("data-first-line"));
               return Number.isFinite(value) && value !== 0 ? value : null;
             },
-            renderHTML: (attributes) =>
-              attributes.firstLineIndent
-                ? {
-                    "data-first-line": String(attributes.firstLineIndent),
-                    style:
-                      attributes.firstLineIndent > 0
-                        ? `text-indent:${attributes.firstLineIndent}pt`
-                        : `text-indent:${attributes.firstLineIndent}pt;padding-left:${-attributes.firstLineIndent}pt`,
-                  }
-                : {},
+            renderHTML: (attributes) => {
+              const first = Number(attributes.firstLineIndent);
+              if (!first) return {};
+              // A hanging line hangs back out of the paragraph's own indent, as in Word; only one without any needs room made.
+              const room = Math.max(0, -first - Math.max(0, Number(attributes.indentLevel) || 0) * INDENT_STEP);
+              return {
+                "data-first-line": String(first),
+                style: `text-indent:${first}pt${room ? `;padding-left:${room}pt` : ""}`,
+              };
+            },
           },
           // From Word: this paragraph only holds a page break, or starts a new page.
           pageBreak: {
@@ -326,9 +330,17 @@ export const ParagraphFrame = Extension.create<Record<string, never>, { nextStyl
               attributes.lineSpacing
                 ? {
                     "data-line-spacing": String(attributes.lineSpacing),
-                    style: `line-height:${attributes.lineSpacing}`,
+                    // The number other apps read; the page takes it as Word does,
+                    // a multiple of the font's own line (spectra-prose.css).
+                    style: `line-height:${attributes.lineSpacing};--line-spacing:${attributes.lineSpacing}`,
                   }
                 : {},
+          },
+          // From Word: a list's items close up to one another, whatever space their style asks for.
+          closeUp: {
+            default: null,
+            parseHTML: (element) => (element.hasAttribute("data-close-up") ? true : null),
+            renderHTML: (attributes) => (attributes.closeUp ? { "data-close-up": "true" } : {}),
           },
           // The named style. One attribute, so a caption stays a caption when
           // it is copied, and a style a writer defines is a name the document
@@ -350,13 +362,13 @@ export const ParagraphFrame = Extension.create<Record<string, never>, { nextStyl
   addCommands() {
     /** Applies one paragraph property to every framed block in the selection. */
     const patch =
-      (attributes: Record<string, unknown>) =>
+      (attributes: Record<string, unknown> | ((attrs: Record<string, unknown>) => Record<string, unknown>)) =>
       ({ state, tr, dispatch }: CommandProps) => {
         const { from, to } = state.selection;
         let touched = false;
         state.doc.nodesBetween(from, to, (node, position) => {
           if (!FRAMED_TYPES.includes(node.type.name as (typeof FRAMED_TYPES)[number])) return;
-          tr.setNodeMarkup(position, undefined, { ...node.attrs, ...attributes });
+          tr.setNodeMarkup(position, undefined, { ...node.attrs, ...(typeof attributes === "function" ? attributes(node.attrs) : attributes) });
           touched = true;
         });
         if (touched && dispatch) dispatch(tr);
@@ -365,11 +377,16 @@ export const ParagraphFrame = Extension.create<Record<string, never>, { nextStyl
     return {
       setParagraphBorder: (border: string) => patch({ frameBorder: border === "none" ? null : border }),
       setParagraphShading: (shading: string | null) => patch({ frameShading: shading }),
-      setParagraphSpacing: (points: number) => patch({ spacingAfter: points > 0 ? points : null }),
-      setParagraphSpacingBefore: (points: number) => patch({ spacingBefore: points > 0 ? points : null }),
-      setParagraphFirstLine: (points: number) => patch({ firstLineIndent: points !== 0 ? points : null }),
+      setParagraphSpacing: (points: number) => patch({ spacingAfter: points >= 0 ? points : null }),
+      setParagraphSpacingBefore: (points: number) => patch({ spacingBefore: points >= 0 ? points : null }),
+      // Word keeps a hanging line as an indent the first line comes back out of, so the two move together.
+      setParagraphFirstLine: (points: number) => patch((attrs) => {
+        const steps = (value: unknown) => Math.ceil(Math.max(0, -Number(value) || 0) / INDENT_STEP);
+        const level = (Number(attrs.indentLevel) || 0) + steps(points) - (Number(attrs.indentLevel) > 0 ? steps(attrs.firstLineIndent) : 0);
+        return { firstLineIndent: points !== 0 ? points : null, indentLevel: level || null };
+      }),
       setParagraphLineSpacing: (multiple: number) =>
-        patch({ lineSpacing: multiple > 0 && multiple !== 1 ? multiple : null }),
+        patch({ lineSpacing: multiple > 0 ? multiple : null }),
       setParagraphStyle: (style: string | null) => patch({ blockStyle: style }),
       // A paragraph that takes a Word style takes all of it: the spacing and
       // alignment the old style or a direct format decided are dropped, as

@@ -99,18 +99,16 @@ export function shortcutMatchesEvent(
   if (!shortcut) return false;
   const value = shortcut.toLowerCase();
   const needsModifier = value.includes("mod+");
-  const needsShift = value.includes("shift+");
   const needsAlt = value.includes("alt+");
-  const modified = event.metaKey || event.ctrlKey || event.altKey;
   // A shortcut without a modifier belongs to whatever has focus. Firing
-  // "Bold" because someone typed the letter b is the worst kind of surprise.
-  if (!needsModifier && !needsAlt && !modified) return false;
-  const key = value.split("+").at(-1);
+  // "Bold" because someone typed the letter b is the worst kind of surprise,
+  // and so is the pointer's P answering Ctrl+P in Print's place.
+  if (!needsModifier && !needsAlt) return false;
   return (
-    (!needsModifier || event.metaKey || event.ctrlKey) &&
-    event.shiftKey === needsShift &&
-    (!needsAlt || event.altKey) &&
-    event.key.toLowerCase() === key
+    (event.metaKey || event.ctrlKey) === needsModifier &&
+    event.altKey === needsAlt &&
+    event.shiftKey === value.includes("shift+") &&
+    event.key.toLowerCase() === value.split("+").at(-1)
   );
 }
 

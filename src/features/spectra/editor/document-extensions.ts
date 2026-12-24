@@ -42,6 +42,18 @@ import { WordChart } from "./word-chart";
 /** How a table's lines are drawn: every line, the rows only, the outside only, or none. */
 export const TABLE_LINES: readonly unknown[] = ["grid", "horizontal", "outer", "none"];
 const HEX = /^#[0-9a-f]{6}$/i;
+const CELL_SPACING = ["--cell-before", "--cell-after", "--cell-line"] as const;
+
+/** A table's `cellSpacing` as the page draws it. "-" is where Word's table style says nothing, so the page's own spacing holds. */
+function cellSpacingStyle(value: unknown): Partial<Record<(typeof CELL_SPACING)[number], string>> {
+  if (typeof value !== "string" || !/^(?:-|[\d.]+)(?: (?:-|[\d.]+)){2}$/.test(value)) return {};
+  const [before, after, line] = value.split(" ");
+  return {
+    "--cell-before": before === "-" ? "var(--paragraph-before)" : `${before}pt`,
+    "--cell-after": after === "-" ? "var(--paragraph-after)" : `${after}pt`,
+    "--cell-line": line === "-" ? "var(--prose-leading)" : `calc(${line} * var(--single-line))`,
+  };
+}
 
 /** A cell's fill from Word, drawn as its background. */
 function cellFill(this: { parent?: () => Record<string, unknown> }) {
@@ -93,6 +105,11 @@ class WordTableView extends TableView {
       : "";
     if (padding) this.table.style.setProperty("--cell-padding", padding);
     else this.table.style.removeProperty("--cell-padding");
+    const spacing = cellSpacingStyle(node.attrs.cellSpacing);
+    for (const name of CELL_SPACING) {
+      if (spacing[name]) this.table.style.setProperty(name, spacing[name]);
+      else this.table.style.removeProperty(name);
+    }
   }
 }
 
@@ -169,6 +186,15 @@ export function documentSchemaExtensions(options: DocumentSchemaOptions = {}): A
               typeof attributes.cellPadding === "string" && /^(?:[\d.]+pt ?){4}$/.test(attributes.cellPadding)
                 ? { style: `--cell-padding: ${attributes.cellPadding}` }
                 : {},
+          },
+          // What Word's table style says of the paragraphs in the cells: before and after in points, and the line.
+          cellSpacing: {
+            default: null,
+            parseHTML: (element: HTMLElement) => element.getAttribute("data-cell-spacing"),
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const style = Object.entries(cellSpacingStyle(attributes.cellSpacing));
+              return style.length ? { "data-cell-spacing": attributes.cellSpacing, style: style.map(([name, value]) => `${name}: ${value}`).join("; ") } : {};
+            },
           },
           // The lines chosen for this table, and their colour.
           lines: {

@@ -135,6 +135,11 @@
     font-size: 0.72em;
   }
 
+  /* A paragraph's own line spacing counts lines as Word does: multiples of the font's line, not of its size. */
+  .spectra-prose [data-line-spacing] {
+    line-height: calc(var(--line-spacing) * var(--single-line, 1.17)) !important;
+  }
+
   /* -- Lists and checklists ----------------------------------------------- */
 
   .spectra-prose :where(ul, ol) {

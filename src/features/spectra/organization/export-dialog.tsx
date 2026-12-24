@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
+import { printerOf } from "../files/printers";
 import { exportPlan, OFFICE_EXTENSION, skippedWords, type ExportFormat, type ExportKind, type ExportPacking, type ExportWork } from "../files/export-plan";
 
 /*
@@ -13,6 +14,9 @@ import { exportPlan, OFFICE_EXTENSION, skippedWords, type ExportFormat, type Exp
  * their Office files, in one file or a zip. The choice is two pictures, not a
  * form: the paper they become, and whether it is one sheet or a bundle.
  */
+
+/** Works that print themselves as they read: a deck, or a document that is open. */
+const printable = (work: ExportWork) => work.kind === "presentation" || printerOf(work.artifactId) !== undefined;
 
 export function ExportDialog({ works, name, onClose }: { works: readonly ExportWork[]; name: string; onClose: () => void }) {
   const [format, setFormat] = useState<ExportFormat>("pdf");
@@ -29,7 +33,9 @@ export function ExportDialog({ works, name, onClose }: { works: readonly ExportW
     if (busy || !plan.ready.length) return;
     setProgress({ done: 0, total: plan.ready.length });
     try {
-      const { exportWorks } = await import("../files/export-works");
+      const { exportWorks, printWork } = await import("../files/export-works");
+      // One work reads best from the browser's own printer: its words stay words, sharp at any size.
+      if (format === "pdf" && plan.ready.length === 1 && (await printWork(plan.ready[0]!))) return onClose();
       const result = await exportWorks(works, { format, packing: packed, name, onProgress: (done, total) => setProgress({ done, total }) });
       downloadDocumentBlob(result.name, result.blob);
       setFinished(true);
@@ -69,6 +75,7 @@ export function ExportDialog({ works, name, onClose }: { works: readonly ExportW
               <PackOption active={packed === "zip"} onSelect={() => setPacking("zip")} icon={<Archive aria-hidden />} label="A zip, one file each" />
             </div>
           ) : null}
+          {format === "pdf" && plan.ready.length === 1 && printable(plan.ready[0]!) ? <p className="export-note">Your browser’s print window opens. Choose “Save as PDF” there.</p> : null}
           {many && !plan.canBeOne ? <p className="export-note">Only documents join into one Office file, so these go in a zip.</p> : null}
           {skippedWords(plan.skipped) ? <p className="export-note">{skippedWords(plan.skipped)}</p> : null}
         </div>

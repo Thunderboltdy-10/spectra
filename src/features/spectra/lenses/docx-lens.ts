@@ -15,7 +15,7 @@ import { latexToEquation } from "./equation-interchange";
 import { stableHex, writtenBlockHex } from "./written-block-ids";
 import { docxOperationsBetween } from "./document-projection";
 import { crossReferenceAnchor, internalAnchor, isCrossReferenceAnchor } from "./word-bookmarks";
-import { docxStyleCatalogue, paragraphStyleRoles, wordListCounter } from "./docx-styles";
+import { closeUpStyles, closesUp, docxStyleCatalogue, paragraphStyleRoles, wordListCounter } from "./docx-styles";
 import { blockStyle, directFormatBlocks, styleParagraphValue } from "./direct-run-format";
 import { CHROME_DISTANCE_TWIPS, MARGIN_TWIPS, MAX_PAGE_TWIPS, PAGE_SIZES_TWIPS, nearestMargins, nearestPaper, type PageGeometry } from "./page-geometry";
 import type {
@@ -1395,6 +1395,59 @@ function cellPaddingOf(table: { element: XmlElement; rows(): readonly { cells():
   return padding.every((value) => value >= 0 && value <= 72) ? { cellPadding: padding } : {};
 }
 
+/**
+ * What a table's style says of the paragraphs in its cells: the space before and
+ * after in points, and the line as a multiple of single. Word puts a table style
+ * over the document's defaults and under what the default paragraph style says.
+ */
+function cellSpacingOf(document: Document, table: { element: XmlElement }) {
+  const attribute = (element: XmlElement | undefined, name: string) => element?.getAttributeNs(WML_NAMESPACE, name) ?? undefined;
+  const styles = document._internal().styles()?.doc.root.elements().filter((element) => element.localName === "style" && element.namespaceUri() === WML_NAMESPACE) ?? [];
+  const byDefault = (type: string) => styles.find((style) => attribute(style, "type") === type && ["1", "true", "on"].includes(attribute(style, "default") ?? ""));
+  const spacingOf = (style: XmlElement | undefined) => style?.find(WML_NAMESPACE, "pPr")?.find(WML_NAMESPACE, "spacing");
+  const normal = spacingOf(byDefault("paragraph"));
+  const said: Record<string, string | undefined> = {};
+  const seen = new Set<string>();
+  let styleId = attribute(table.element.find(WML_NAMESPACE, "tblPr")?.find(WML_NAMESPACE, "tblStyle"), "val") ?? attribute(byDefault("table"), "styleId");
+  while (styleId && !seen.has(styleId)) {
+    seen.add(styleId);
+    const style = styles.find((element) => attribute(element, "styleId") === styleId);
+    for (const name of ["before", "after", "line", "lineRule"]) said[name] ??= attribute(spacingOf(style), name);
+    styleId = attribute(style?.find(WML_NAMESPACE, "basedOn"), "val");
+  }
+  const number = (name: string, per: number, most: number) => {
+    const value = Number(said[name]) / per;
+    return said[name] === undefined || attribute(normal, name) !== undefined || !(value >= 0 && value <= most) ? undefined : Math.round(value * 100) / 100;
+  };
+  const before = number("before", 20, 200), after = number("after", 20, 200);
+  const line = (said.lineRule ?? "auto") === "auto" ? number("line", 240, 6) : undefined;
+  return { cellSpacing: { ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }), ...(line ? { line } : {}) } };
+}
+
+/** Gives a new table Word's own "Table Grid", as Word does, adding the style to a file that has none. */
+export function giveTableGrid(document: Document, table: XmlElement) {
+  const styles = document._internal().styles();
+  const properties = table.find(WML_NAMESPACE, "tblPr");
+  if (!styles || !properties || properties.find(WML_NAMESPACE, "tblStyle")) return;
+  const attribute = (element: XmlElement | undefined, name: string) => element?.getAttributeNs(WML_NAMESPACE, name) ?? undefined;
+  const known = styles.doc.root.elements().filter((element) => element.localName === "style" && attribute(element, "type") === "table");
+  let id = attribute(known.find((style) => attribute(style.find(WML_NAMESPACE, "name"), "val")?.toLowerCase() === "table grid"), "styleId");
+  if (!id) {
+    id = "TableGrid";
+    if (styles.doc.root.elements().some((element) => attribute(element, "styleId") === id)) return;
+    const parent = attribute(known.find((style) => ["1", "true", "on"].includes(attribute(style, "default") ?? "")), "styleId");
+    const line = (side: string) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`;
+    styles.doc.root.appendChild(parseXml(
+      `<w:style xmlns:w="${WML_NAMESPACE}" w:type="table" w:styleId="${id}"><w:name w:val="Table Grid"/>${parent ? `<w:basedOn w:val="${parent}"/>` : ""}<w:uiPriority w:val="39"/>` +
+      `<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:tblPr><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map(line).join("")}</w:tblBorders></w:tblPr></w:style>`,
+    ).root);
+    document._internal().markDirty(styles);
+  }
+  const style = new XmlElement("tblStyle", properties.prefix);
+  properties.insertBefore(style, properties.children[0] ?? null);
+  style.setAttributeNs(WML_NAMESPACE, "val", id);
+}
+
 const LINE_SIDES = { grid: ["top", "left", "bottom", "right", "insideH", "insideV"], horizontal: ["top", "bottom", "insideH"], outer: ["top", "left", "bottom", "right"], none: [] } as const;
 
 /**
@@ -1931,6 +1984,7 @@ async function insertTable(
   const operation = docxInsertTableOperationSchema.parse(input);
   const paraId = insertedRegionId(document, operation.regionId);
   const table = document.addTable(operation.rows.length, operation.rows[0]!.length);
+  giveTableGrid(document, table.element);
   for (const [rowIndex, row] of table.rows().entries()) {
     for (const [columnIndex, cell] of row.cells().entries()) {
       const rich = operation.richRows?.[rowIndex]?.[columnIndex];
@@ -3717,6 +3771,9 @@ function projectedParagraphFormat(paragraph: Paragraph): DocxParagraphFormat | u
       resolved.lineSpacing && resolved.lineSpacing.rule === "auto"
         ? Number((resolved.lineSpacing.value / 240).toFixed(2))
         : 1,
+    ...(resolved.lineSpacing && resolved.lineSpacing.rule !== "auto" && resolved.lineSpacing.value > 0
+      ? { lineHeightPoints: resolved.lineSpacing.value / 20 }
+      : {}),
     spacingAfterPoints:
       resolved.spacingAfterTwips === null ? 0 : Math.round(resolved.spacingAfterTwips / 20),
     spacingBeforePoints:
@@ -4461,6 +4518,7 @@ async function projectDocumentPass(
   const carriedFieldNodes = new Set<XmlElement>();
   const bodyChildren = topLevelFlow(document.body());
   const styleRoles = paragraphStyleRoles(document);
+  const closeUp = closeUpStyles(document);
   const countList = wordListCounter();
   const topLevelTables = new Map(
     document
@@ -4536,7 +4594,10 @@ async function projectDocumentPass(
       const listNumber = list ? countList(list) : undefined;
       const charts = wordChartsIn(document, element);
       const runFormat = readOnly ? undefined : uniformRunFormat(paragraph);
-      const paragraphFormat = readOnly ? undefined : projectedParagraphFormat(paragraph);
+      const ownFormat = readOnly ? undefined : projectedParagraphFormat(paragraph);
+      const paragraphFormat = ownFormat && list && closesUp(paragraph.element.find(WML_NAMESPACE, "pPr"), closeUp.has(styleId ?? "Normal"))
+        ? { ...ownFormat, contextualSpacing: true as const }
+        : ownFormat;
       const meaningfulRichContent = richContent.filter(
         (item) => item.kind !== "text" || Boolean(item.text.trim()),
       );
@@ -4668,6 +4729,7 @@ async function projectDocumentPass(
             ...cellShadingOf(table),
             ...tableLinesOf(table),
             ...cellPaddingOf(table),
+            ...cellSpacingOf(document, table),
             ...tableBordersOf(document, table),
             ...cellSpansOf(table),
           },
@@ -5071,6 +5133,8 @@ export async function docxProjectionReadbackDigest(
       if (intent.attrs?.cellStyles === undefined) delete attrs.cellStyles;
       if (intent.attrs?.borders === undefined) delete attrs.borders;
       if (intent.attrs?.borderColor === undefined) delete attrs.borderColor;
+      // Read from Word's table style for the page only; nobody asks for it.
+      if (intent.attrs?.cellSpacing === undefined) delete attrs.cellSpacing;
       if (intent.attrs?.columnCount === undefined && attrs.columnCount === block.rows?.[0]?.length) delete attrs.columnCount;
     }
     // Where Word put a new paragraph is its own business.

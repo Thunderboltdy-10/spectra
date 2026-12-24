@@ -6,6 +6,8 @@
  * PDF" asks where to keep it and under what name.
  */
 
+import type { PageChromeTemplates } from "../components/document-page-chrome";
+
 /** How long fonts and pictures may take before the page is printed as it is. */
 const SETTLE_MS = 8_000;
 
@@ -23,10 +25,16 @@ function copyLine(root: HTMLElement, inner: HTMLElement) {
   const line: HTMLElement[] = [];
   for (let node: HTMLElement | null = inner.parentElement; node && node !== root; node = node.parentElement) line.unshift(node);
   if (!root.contains(inner)) throw new Error("The work is not on the page.");
-  const top = root.cloneNode(false) as HTMLElement;
+  const shell = (node: HTMLElement) => {
+    const copy = node.cloneNode(false) as HTMLElement;
+    // The desk behind the paper stays on screen; on paper it would show as hairlines between pages.
+    copy.style.setProperty("background", "none", "important");
+    return copy;
+  };
+  const top = shell(root);
   let parent = top;
   for (const level of line) {
-    const copy = level.cloneNode(false) as HTMLElement;
+    const copy = shell(level);
     parent.appendChild(copy);
     parent = copy;
   }
@@ -44,8 +52,42 @@ function copyLine(root: HTMLElement, inner: HTMLElement) {
   body.querySelectorAll("[contenteditable]").forEach((node) => node.removeAttribute("contenteditable"));
   // What only helps editing: handles, cursors, widgets.
   body.querySelectorAll(".ProseMirror-gapcursor, .ProseMirror-separator, .ProseMirror-trailingBreak, .drag-handle").forEach((node) => node.remove());
+  // A heading row stands again at the top of each page its table runs on to.
+  body.querySelectorAll("table").forEach((table) => {
+    const first = table.tBodies[0]?.rows[0];
+    if (table.tHead || !first || table.rows.length < 2 || [...first.cells].some((cell) => cell.tagName !== "TH" || cell.rowSpan > 1)) return;
+    table.createTHead().appendChild(first);
+  });
   parent.appendChild(body);
   return top;
+}
+
+/** Words for a margin box: its page fields are the printer's own counters. */
+function marginWords(lines: string[]) {
+  const quoted = (text: string) => `"${text.replace(/[\\"]/g, "\\$&").replace(/</g, "\\3c ")}"`;
+  return lines.map((line) => line.split(/(\{(?:PAGE|NUMPAGES|SECTIONPAGES)\})/u).filter(Boolean)
+    .map((part) => part === "{PAGE}" ? "counter(page)" : /^\{[A-Z]+\}$/u.test(part) ? "counter(pages)" : quoted(part)).join(" ") || '""').join(' "\\a" ');
+}
+
+/**
+ * The running head and foot in the page's margins, as the page view draws them:
+ * each line on its left, centre and right stops, the first and even pages with
+ * their own where the document has them.
+ */
+export function runningHeads(templates: PageChromeTemplates, look: { header: string; footer: string; font: string }) {
+  const boxes = (template: string | undefined, edge: "top" | "bottom") => {
+    if (template === undefined) return "";
+    const lines = template.split("\n").map((line) => line.split("\t"));
+    return (["left", "center", "right"] as const).map((side, index) => {
+      const words = lines.map((stops) => index < 2 ? stops[index] ?? "" : stops.slice(2).join(" "));
+      return `@${edge}-${side} { content: ${words.some(Boolean) ? marginWords(words) : "none"}; font: 10pt/1.2 ${look.font}; white-space: pre-wrap; text-align: ${side}; vertical-align: ${edge}; padding-${edge}: ${edge === "top" ? look.header : look.footer}; }`;
+    }).join(" ");
+  };
+  const page = (name: string, header: string | undefined, footer: string | undefined) => {
+    const inside = boxes(header, "top") + boxes(footer, "bottom");
+    return inside ? `@page ${name} { ${inside} }\n` : "";
+  };
+  return page("", templates.header, templates.footer) + page(":left", templates.evenHeader, templates.evenFooter) + page(":first", templates.firstHeader, templates.firstFooter);
 }
 
 async function settled(frame: Document) {
@@ -76,6 +118,8 @@ export async function printAsPdf({ root, inner, title, page, extraCss = "" }: { 
   frame.srcdoc = `<!doctype html><html ${attributes} data-spectra-dark="false"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><base href="${escapeHtml(window.location.href)}">${pageStyles()}<style>
 @page { size: ${page.width} ${page.height}; margin: ${page.margin}; }
 html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; height: auto !important; overflow: visible !important; }
+/* The body borrows the app's class names for their type rules; an id's weight keeps their colour and padding off the paper. */
+body:not(#paper) { padding: 0 !important; background: #fff !important; }
 body > * { height: auto !important; min-height: 0 !important; overflow: visible !important; }
 * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 ${extraCss}

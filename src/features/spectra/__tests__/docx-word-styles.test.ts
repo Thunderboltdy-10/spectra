@@ -96,6 +96,60 @@ describe("a Word document's own styles", () => {
     expect(sheet).toMatch(/p\[data-style="EssayTitle"\]\) \{ color: #1F3864; \}/u);
   });
 
+  it("spaces the page as Word does: the font's own line, single and no space where the paragraph says so, lists closed up", async () => {
+    const word = new docx.Document({
+      numbering: { config: [{ reference: "steps", levels: [{ level: 0, format: docx.LevelFormat.DECIMAL, text: "%1.", alignment: docx.AlignmentType.LEFT }] }] },
+      styles: {
+        default: { document: { run: { font: "Times New Roman", size: 24 }, paragraph: { spacing: { after: 160, line: 480 } } } },
+        paragraphStyles: [
+          { id: "Steps", name: "List Number", basedOn: "Normal", paragraph: { contextualSpacing: true } },
+          { id: "ReportTitle", name: "Title", basedOn: "Normal", run: { font: "Calibri" }, paragraph: { border: { bottom: { style: docx.BorderStyle.SINGLE, size: 8, space: 4, color: "4F81BD" } } } },
+        ],
+      },
+      sections: [{ children: [
+        new docx.Paragraph({ style: "ReportTitle", text: "Serfdom" }),
+        new docx.Paragraph({ text: "Double spaced." }),
+        new docx.Paragraph({ text: "A quotation.", spacing: { line: 240, after: 0 } }),
+        new docx.Paragraph({ style: "Steps", text: "First", numbering: { reference: "steps", level: 0 } }),
+        new docx.Paragraph({ style: "Steps", text: "Second", numbering: { reference: "steps", level: 0 } }),
+      ] }],
+    });
+    const opened = await docxLens.open(new Uint8Array(await docx.Packer.toBuffer(word)));
+    const json = documentContentToProseMirrorJson(opened.projection) as DocumentJsonNode;
+    expect(json.content![1]!.attrs).toMatchObject({ lineSpacing: 2, spacingAfter: 8 });
+    expect(json.content![2]!.attrs).toMatchObject({ lineSpacing: 1, spacingAfter: 0 });
+    const items = json.content![3]!.content!;
+    expect(items.map((item) => item.content![0]!.attrs?.closeUp)).toEqual([true, true]);
+    const sheet = wordStyleSheet(opened.projection.styles!, ".page");
+    expect(sheet).toContain("--single-line: 1.1499");
+    expect(sheet).toMatch(/ReportTitle[^}]*--single-line: 1\.2207/u);
+    expect(sheet).toMatch(/ReportTitle[^}]*border-bottom: 1pt solid #4F81BD/u);
+    // Drawn, and nothing of it is written back.
+    const editor = new Editor({ extensions: documentSchemaExtensions(), content: json as never });
+    cleanup.push(() => editor.destroy());
+    expect(editor.getHTML()).toMatch(/margin-bottom: 0(pt|px)[^>]*>A quotation/u);
+    const blocks = documentBlocksFromJson(editor.getJSON() as never);
+    expect(docxProjectionFromContent({ ...opened.projection, tiptap: json, blocks, nativeProjectionComplete: true }, opened.projection).operations).toEqual([]);
+    // "Single" chosen on a double-spaced page is a change, and Word gets it.
+    editor.commands.setTextSelection(12);
+    editor.commands.setParagraphLineSpacing(1);
+    const single = docxProjectionFromContent({ ...opened.projection, blocks: documentBlocksFromJson(editor.getJSON() as never), nativeProjectionComplete: true }, opened.projection);
+    const saved = await docxLens.open(new Uint8Array(await docxLens.mutate(opened.preservedCarry, { kind: "ai-edit", operations: single.operations })));
+    expect(saved.projection.blocks[1]!.attrs?.paragraphFormat).toMatchObject({ lineSpacing: 1, spacingAfterPoints: 8 });
+  });
+
+  it("hangs a reference's first line back out of its own indent, and keeps Word's indent when chosen here", () => {
+    const paragraph = (attrs: Record<string, unknown>) => ({ type: "paragraph", attrs, content: [{ type: "text", text: "Moon, D. (2001)" }] });
+    const editor = new Editor({ extensions: documentSchemaExtensions(), content: { type: "doc", content: [paragraph({ firstLineIndent: -36, indentLevel: 1 }), paragraph({})] } });
+    cleanup.push(() => editor.destroy());
+    expect(editor.getHTML()).not.toContain("padding-left");
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize + 2);
+    editor.commands.setParagraphFirstLine(-36);
+    expect(editor.state.doc.child(1).attrs).toMatchObject({ firstLineIndent: -36, indentLevel: 1 });
+    editor.commands.setParagraphFirstLine(0);
+    expect(editor.state.doc.child(1).attrs).toMatchObject({ firstLineIndent: null, indentLevel: null });
+  });
+
   it("gives the paragraph after a title the title's next style when the writer presses Enter at its end", async () => {
     const opened = await docxLens.open(await styledEssay());
     const element = document.createElement("div");

@@ -899,7 +899,8 @@ function PresentationObjectView({
           Text overflows this object
         </span>
       ) : null}
-      {selected && !compact ? (
+      {/* A locked object keeps its frame and loses its handles: nothing offers what it won't do. */}
+      {selected && !compact && !object.locked ? (
         <>
           {line ? (["start", "end"] as const).map((handle) => {
             const at = lineCourse(object, line)[handle];

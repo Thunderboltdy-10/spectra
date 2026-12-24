@@ -1117,11 +1117,13 @@
   .document-page::before {
     display: none !important;
   }
+  .spectra-document-studio,
   .spectra-document-canvas-shell,
   .document-desk,
   .document-page,
   .spectra-document-studio .tiptap-root,
   .spectra-document-studio .ProseMirror {
+    zoom: 1 !important;
     display: block;
     width: auto;
     min-height: 0;

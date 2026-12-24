@@ -34,7 +34,12 @@ function insertProjection(base: DocxProjection, table: DocxProjectionBlock): Doc
 function expectRetainedParts(before: Uint8Array, after: Uint8Array) {
   const original = unzipSync(before); const result = unzipSync(after);
   expect(Object.keys(result).sort()).toEqual(Object.keys(original).sort());
-  for (const name of Object.keys(original)) if (name !== "word/document.xml") expect(result[name], name).toEqual(original[name]);
+  for (const name of Object.keys(original)) if (name !== "word/document.xml" && name !== "word/styles.xml") expect(result[name], name).toEqual(original[name]);
+  // The file's own styles stand word for word; a new table may only add Word's "Table Grid" after them.
+  const [styles, now] = [original, result].map((parts) => new TextDecoder().decode(parts["word/styles.xml"]));
+  const kept = styles!.slice(0, styles!.lastIndexOf("</"));
+  expect(now!.startsWith(kept)).toBe(true);
+  expect(now!.slice(kept.length).replace(/<w:style [^>]*w:styleId="TableGrid"[\s\S]*?<\/w:style>/u, "")).toBe(styles!.slice(kept.length));
 }
 
 describe("Native DOCX table insertion", () => {

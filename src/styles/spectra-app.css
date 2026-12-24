@@ -8455,7 +8455,8 @@ button[data-spectra-context-trigger="true"]::after {
   color: var(--wave-ink);
 }
 
-.spectra-wave-y :where(h1, h2, h3, .font-display) {
+/* A Word document's page keeps its own headings: their colour, spacing and line breaks are Word's. */
+.spectra-wave-y :where(h1, h2, h3, .font-display):not(:where([data-word-styles] *)) {
   text-wrap: balance;
   letter-spacing: -0.022em;
 }
@@ -10405,7 +10406,7 @@ body {
   background: transparent !important;
 }
 
-.spectra-wave-y :where(.font-display, h1, h2, h3) {
+.spectra-wave-y :where(.font-display, h1, h2, h3):not(:where([data-word-styles] *)) {
   color: var(--text-primary);
   text-rendering: geometricPrecision;
 }

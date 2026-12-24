@@ -4,7 +4,7 @@ import { latexToEquation } from "./equation-interchange";
 import { internalAnchor } from "./word-bookmarks";
 import { writeStyleCatalogue } from "./spectra-word-styles";
 import type { DocxStyleCatalogue } from "./projection-contracts";
-import { appendNativeField, applyParagraphFormat, declareWordml2010, markCrossReferenceTargets, applyTableColumnWidths, docxLens, resolveParagraphStyleId, type DocxProjection } from "./docx-lens";
+import { appendNativeField, applyParagraphFormat, declareWordml2010, markCrossReferenceTargets, applyTableColumnWidths, docxLens, giveTableGrid, resolveParagraphStyleId, type DocxProjection } from "./docx-lens";
 import { TEXT_COLUMN_EMU, embedOmmlInJson, paragraphFormatForNode } from "../../../../shared/document-projection.mjs";
 import { compactDocxProjectionForStorage, documentContentToProseMirrorJson, type DocumentJsonNode } from "./document-projection";
 import { docxRichInlineSchema, type DocxParagraphFormat } from "./projection-contracts";
@@ -639,8 +639,7 @@ function cellInline(cell: DocumentJsonNode) {
 
 function writeCopyTableShape(document: Document, table: XmlElement, node: DocumentJsonNode) {
   const properties = table.find(WML_NAMESPACE, "tblPr");
-  // `TableGrid` is not defined in a fresh package, so the borders are direct:
-  // the lines the table was given, in their colour.
+  // The lines the table was given, in their colour, are its own over its style's.
   if (properties) {
     const previous = properties.find(WML_NAMESPACE, "tblBorders");
     if (previous) properties.removeChild(previous);
@@ -869,6 +868,7 @@ export async function exportDocxCopy(
         const rows = node.content ?? [];
         const { placements, columns } = tableGrid(rows);
         const table = document.addTable(Math.max(1, rows.length), columns);
+        giveTableGrid(document, table.element);
         for (const { row: rowIndex, column: columnIndex, cell } of placements) {
             const paragraph = table.cell(rowIndex, columnIndex).paragraphElements()[0];
             if (paragraph) {

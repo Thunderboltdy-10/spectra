@@ -61,6 +61,18 @@ describe("a table's look in Word", () => {
     expect((await docxLens.open(output2, "strict-native")).projection.blocks[0]!.attrs?.cellShading).toBeUndefined();
   });
 
+  it("a table made here is one of Word's own grids, and its rows sit as close as Word sets them", async () => {
+    const { bytes } = await exportDocxCopy({ type: "doc", content: [table()] });
+    expect(await documentXml(bytes)).toContain('<w:tblStyle w:val="TableGrid"/>');
+    const styles = await (await JSZip.loadAsync(bytes)).file("word/styles.xml")!.async("string");
+    expect(styles.match(/w:styleId="TableGrid"/gu)?.length).toBe(1);
+    const opened = await docxLens.open(bytes, "strict-native");
+    expect(opened.projection.blocks[0]!.attrs?.cellSpacing).toEqual({ after: 0, line: 1 });
+    const json = documentContentToProseMirrorJson(opened.projection) as { type: string; content: JsonNode[] };
+    // It is read for the page only: opening and saving asks nothing of the file.
+    expect(docxProjectionFromContent({ ...opened.projection, blocks: documentBlocksFromJson(json as never) }, opened.projection).operations).toEqual([]);
+  });
+
   it("content stored before fills were shown never clears Word's fills", async () => {
     const { bytes } = await exportDocxCopy({ type: "doc", content: [table({}, [["#D9E2F3", "#D9E2F3"]])] });
     const opened = await docxLens.open(bytes, "strict-native");

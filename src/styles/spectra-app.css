@@ -5111,11 +5111,28 @@ button[data-spectra-context-trigger="true"]::after {
 }
 
 /* In an opened PowerPoint, an empty box only asks for words once chosen. */
-.presentation-object[data-native-text]:not([data-selected])
+.presentation-object[data-native-text]:not([data-selected], [data-held-prompt])
   .presentation-text-field
   .ProseMirror
   > p.is-editor-empty:first-child::before {
   content: none;
+}
+
+/* A box its layout left empty says what goes in it, after the bullet it starts with. */
+.presentation-object[data-held-prompt]
+  .ProseMirror
+  > p:only-child:has(> .ProseMirror-trailingBreak:only-child)::before,
+.presentation-object[data-held-prompt]
+  .ProseMirror
+  > :is(ul, ol):only-child
+  > li:only-child
+  p:has(> .ProseMirror-trailingBreak:only-child)::before {
+  content: var(--held-prompt);
+  float: left;
+  height: 0;
+  color: inherit;
+  opacity: 0.38;
+  pointer-events: none;
 }
 
 /* Its commands float beside the box, over the canvas, never in it. */

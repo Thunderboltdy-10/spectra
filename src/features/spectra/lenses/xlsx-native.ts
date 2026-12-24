@@ -67,7 +67,7 @@ function descendants(root: XmlElement): XmlElement[] {
   return result;
 }
 
-function firstDescendant(root: XmlElement, namespace: string | null, localName: string) {
+export function firstDescendant(root: XmlElement, namespace: string | null, localName: string) {
   return descendants(root).find(
     (node) => node.localName === localName && (namespace === null || node.namespaceUri() === namespace),
   );
@@ -103,7 +103,7 @@ export async function declareRelationshipPrefix(workbook: Workbook) {
   }
 }
 
-function textOf(node: XmlElement | undefined) {
+export function textOf(node: XmlElement | undefined) {
   return node?.text() ?? "";
 }
 
@@ -1805,7 +1805,7 @@ type StandardChartType = Exclude<XlsxChartProjection["type"], "histogram">;
 
 /** A whole graph of its own, reading its cells from the workbook: the one Excel and PowerPoint files are both given. */
 export function standardChartDocument(workbook: Workbook, chart: XlsxChartProjection & { type: StandardChartType }, defaultSheet: string) {
-  const document = parseXml(`<c:chartSpace xmlns:c="${CHART_NS}" xmlns:a="${A_NS}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`);
+  const document = parseXml(`<c:chartSpace xmlns:c="${CHART_NS}" xmlns:a="${A_NS}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="${chart.title ? 0 : 1}"/><c:plotArea><c:layout/></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`);
   const { plotArea } = chartPlots(document.root);
   const plots = chart.type === "combo" ? comboChartPlots(workbook, chart, defaultSheet) : standardChartPlots(chart.type, newChartSeries(workbook, chart, defaultSheet));
   for (const plot of plots) insertInSchemaOrder(plotArea!, plot);

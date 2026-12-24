@@ -2,7 +2,7 @@ import { Presentation, DRAWINGML_NAMESPACE, PML_NAMESPACE } from "@ariadng/offic
 import { resolveRelationshipTarget, type OpcPart } from "@ariadng/office/opc";
 import { comparePackageVerdicts as comparePackages } from "./package-verdicts";
 import { insertInSchemaOrder } from "@ariadng/office/schema";
-import { XmlElement, XmlText } from "@ariadng/office/xml";
+import { parseXml, serializeXml, XmlElement, XmlText } from "@ariadng/office/xml";
 import { canonicalSemanticValue } from "../../../../shared/canonical-json";
 import { OFFICE_ARCHIVE_LIMITS, prepareBoundedArchiveBytes } from "../../../../shared/parser-limits";
 import { normalizePresentationHyperlink, presentationObjectText } from "../presentation/model";
@@ -24,7 +24,9 @@ import { pixelSize } from "./onenote/board";
 import { readPptxTransition, writePptxTransition } from "./pptx-transition";
 import { pptxImageObjectId, readPptxImageAsset, renamePptxImage, writePptxImage, type PptxMediaWriteOptions, type PptxMediaReadCache } from "./pptx-media";
 import { authoredObject, nativeColor, slideChart, type SlideChart } from "./pptx-authored";
-import { createSlideChart, updateSlideChart } from "./pptx-charts";
+import type { SlideChartLook } from "./chart-svg";
+import { slideChartLook } from "./docx-chart-svg";
+import { chartHeading, createSlideChart, updateSlideChart } from "./pptx-charts";
 import { drawnDigest, drawObject, objectShadow, readObjectMark, readSlideMark, writeObjectMark, writeSlideMark } from "./pptx-objects";
 
 export type { PptxProjection, PptxSemanticDelta, PptxSlideProjection } from "./projection-contracts";
@@ -508,6 +510,8 @@ export type PptxNativeLook = {
   gap?: number;
   /** Top, right, bottom and left, in thousandths of the slide width. */
   inset?: [number, number, number, number];
+  /** What its first line starts with. */
+  bullet?: "bullet" | "numbered";
 };
 
 function textLook(shape: XmlElement, inherited: readonly XmlElement[], context: SlideContext): PptxNativeLook {
@@ -718,8 +722,8 @@ async function chartFor(
   deck: Presentation,
   slidePartName: string,
   shape: XmlElement,
-  palette: DrawingPalette,
-): Promise<PresentationChartContent & { nativeChartPart?: string; nativeColors?: string[] }> {
+  { palette }: Pick<SlideContext, "palette">,
+): Promise<PresentationChartContent & { nativeChartPart?: string; nativeColors?: string[]; nativeChart?: SlideChartLook; nativeHole?: true; nativeTextSize?: number }> {
   const chartReference = firstDescendant(shape, "http://schemas.openxmlformats.org/drawingml/2006/chart", "chart");
   const relationshipId = chartReference?.getAttributeNs(OFFICE_RELATIONSHIPS_NAMESPACE, "id");
   const slidePart = deck.office.package.getPart(slidePartName);
@@ -734,25 +738,34 @@ async function chartFor(
       const name = nameCache ? cachedValues(nameCache, "strCache")[0] ?? `Series ${index + 1}` : `Series ${index + 1}`;
       // The series name also owns a c:strRef, so searching the whole series
       // would accidentally project the name cache as the category cache.
-      const category = child(ser, "http://schemas.openxmlformats.org/drawingml/2006/chart", "cat");
-      const value = child(ser, "http://schemas.openxmlformats.org/drawingml/2006/chart", "val");
-      const categoryReference = category ? descendants(category).find((node) => ["strRef", "multiLvlStrRef"].includes(node.localName)) : undefined;
+      // A scatter graph's sideways numbers stand where other graphs have names.
+      const category = child(ser, CHART_NAMESPACE, "cat") ?? child(ser, CHART_NAMESPACE, "xVal");
+      const value = child(ser, CHART_NAMESPACE, "val") ?? child(ser, CHART_NAMESPACE, "yVal");
+      const categoryReference = category ? descendants(category).find((node) => ["strRef", "multiLvlStrRef", "numRef"].includes(node.localName)) : undefined;
       const valueReference = value ? descendants(value).find((node) => node.localName === "numRef") : undefined;
-      const categories = categoryReference ? cachedValues(categoryReference, "strCache") : [];
+      const categories = categoryReference ? cachedValues(categoryReference, categoryReference.localName === "numRef" ? "numCache" : "strCache") : [];
       const values = valueReference ? cachedValues(valueReference, "numCache").map(Number).filter(Number.isFinite) : [];
       return { name, categories, values, id: descendants(ser).find((node) => node.localName === "idx")?.getAttribute("val") ?? undefined };
     });
   const categories = series[0]?.categories ?? [];
-  const chartType = descendants(chart).some((node) => node.localName === "lineChart") ? "line" : descendants(chart).some((node) => node.localName === "pieChart") ? "pie" : descendants(chart).some((node) => node.localName === "areaChart") ? "area" : descendants(chart).some((node) => node.localName === "barChart" && descendants(node).some((child) => child.localName === "barDir" && child.getAttribute("val") === "col")) ? "column" : "bar";
+  const chartType = descendants(chart).some((node) => node.localName === "lineChart") ? "line" : descendants(chart).some((node) => ["pieChart", "pie3DChart", "ofPieChart", "doughnutChart"].includes(node.localName)) ? "pie" : descendants(chart).some((node) => node.localName === "areaChart") ? "area" : descendants(chart).some((node) => node.localName === "barChart" && descendants(node).some((child) => child.localName === "barDir" && child.getAttribute("val") === "col")) ? "column" : "bar";
   const chartRoot = child(chart, "http://schemas.openxmlformats.org/drawingml/2006/chart", "chart");
-  const title = chartRoot ? child(chartRoot, "http://schemas.openxmlformats.org/drawingml/2006/chart", "title") : undefined;
-  const axisTitles = chartRoot
-    ? descendants(chartRoot).filter((node) => (node.localName === "catAx" || node.localName === "valAx") && child(node, "http://schemas.openxmlformats.org/drawingml/2006/chart", "title")).map((node) => chartText(child(node, "http://schemas.openxmlformats.org/drawingml/2006/chart", "title")!))
-    : [];
+  const axes = chartRoot ? descendants(chartRoot).filter((node) => /^(?:cat|date|val)Ax$/.test(node.localName)) : [];
+  // Names or dates run along the first axis; a scatter graph has numbers on both.
+  const along = axes.find((node) => node.localName !== "valAx") ?? axes.find((node) => ["b", "t"].includes(child(node, CHART_NAMESPACE, "axPos")?.getAttribute("val") ?? ""));
+  const axisTitle = (axis: XmlElement | undefined) => { const own = axis && child(axis, CHART_NAMESPACE, "title"); return own ? chartText(own) : ""; };
+  const axisTitles = [axisTitle(along), axisTitle(axes.find((node) => node !== along))];
+  // PowerPoint heads a graph of one series with its name, unless the file says not to.
+  const heading = chartHeading(chart);
+  const plots = descendants(chart).filter((node) => node.namespaceUri() === CHART_NAMESPACE && node.localName.endsWith("Chart"));
+  const textSize = Number(chart.elements().find((node) => node.localName === "txPr") && firstDescendant(child(chart, CHART_NAMESPACE, "txPr")!, DRAWINGML_NAMESPACE, "defRPr")?.getAttribute("sz")) / 100 || 18;
+  const beyond = plots.length > 1 || plots.some((node) => !["barChart", "lineChart", "areaChart", "pieChart", "doughnutChart"].includes(node.localName)) ||
+    descendants(chart).some((node) => ["errBars", "trendline"].includes(node.localName) || (node.localName === "grouping" && /stacked/i.test(node.getAttribute("val") ?? "")));
+  const drawn = beyond ? slideChartLook(new TextDecoder().decode(serializeXml(await deck.office.xml(chartPart.name))), (name) => palette.scheme[palette.map[name] ?? name]) : undefined;
   const source = descendants(chart).find((node) => node.namespaceUri() === SPECTRA_CHART_SOURCE_NAMESPACE && node.localName === "source");
   return {
     chartType,
-    ...(title ? { title: chartText(title) } : {}),
+    ...(heading ? { title: heading } : {}),
     categories,
     series,
     showLegend: descendants(chart).some((node) => node.localName === "legend"),
@@ -766,6 +779,9 @@ async function chartFor(
     ...(source?.getAttribute("live") === "1" ? { sourceLive: true } : source?.getAttribute("live") === "0" ? { sourceLive: false } : {}),
     nativeChartPart: chartPart.name,
     nativeColors: chartColors(chart, chartType === "pie", palette),
+    ...(drawn ? { nativeChart: drawn } : {}),
+    ...(plots.some((node) => node.localName === "doughnutChart") ? { nativeHole: true as const } : {}),
+    ...(textSize !== 14 ? { nativeTextSize: textSize } : {}),
   };
 }
 
@@ -853,7 +869,7 @@ async function nativeReading(
   const graphicUri = shape.localName === "graphicFrame" ? firstDescendant(shape, DRAWINGML_NAMESPACE, "graphicData")?.getAttribute("uri") ?? "" : "";
   if (shape.localName === "graphicFrame") {
     if (descendants(shape).some((node) => node.localName === "chart"))
-      return { type: "chart", content: { ...(await chartFor(deck, slidePartName, shape, context.palette)), nativeShapeId } };
+      return { type: "chart", content: { ...(await chartFor(deck, slidePartName, shape, context)), nativeShapeId } };
     if (graphicUri === GRAPHIC_TABLE_URI || firstDescendant(shape, DRAWINGML_NAMESPACE, "tbl"))
       return { type: "table", content: { rows: tableCells(deck, slidePartName, shape, looks), nativeTable: true, nativeShapeId, nativeLook: tableLook(shape, context.palette) } };
     return { type: "embed", content: { nativeShapeId, nativeObject: await nativeObjectFor(deck, slidePartName, shape, context.palette), ...pictureMedia(deck, slidePartName, shape) } };
@@ -877,7 +893,8 @@ async function nativeReading(
       ...(type === "image" ? { ...pictureMedia(deck, slidePartName, shape), ...(crop ? { crop } : {}) } : {}),
       ...(asset ? { ...asset, nativeMediaSha256: asset.sha256 } : {}),
       ...(appearance ? { nativeAppearance: appearance } : {}),
-      ...(type === "text" ? { nativeLook: textLook(shape, inherited, context) } : {}),
+      ...(type === "text" ? { nativeLook: { ...textLook(shape, inherited, context), ...(["bullet", "numbered"].includes(looks.bullets?.(0) ?? "") ? { bullet: looks.bullets!(0) } : {}) } } : {}),
+      ...(type === "text" && placeholderKey(shape) ? { nativePlaceholder: placeholderKey(shape) } : {}),
     },
   };
 }
@@ -1023,7 +1040,7 @@ function shownSlideTitle(slide: Slide) {
   return mark?.title !== undefined && mark.nativeTitle === native ? mark.title : native;
 }
 
-async function slideContext(deck: Presentation, slide: Slide, canvas: SlideContext["canvas"], cache: Map<string, Promise<InheritedParts>>): Promise<SlideContext> {
+async function slideContext(deck: Presentation, slide: Pick<Slide, "layoutPartName" | "root">, canvas: SlideContext["canvas"], cache: Map<string, Promise<InheritedParts>>): Promise<SlideContext> {
   const inherited = await inheritedParts(deck, slide.layoutPartName, cache);
   const styles = inherited.masterRoot ? child(inherited.masterRoot, PML_NAMESPACE, "txStyles") : undefined;
   return {
@@ -1041,6 +1058,46 @@ async function slideContext(deck: Presentation, slide: Slide, canvas: SlideConte
     ),
     canvas,
   };
+}
+
+/** The empty title and text boxes PowerPoint puts on a new slide of this deck, from its title-and-text layout. */
+async function newSlideOf(deck: Presentation, canvas: SlideContext["canvas"], cache: Map<string, Promise<InheritedParts>>, fonts: ThemeFonts): Promise<PptxProjection["nativeBinding"]["newSlide"]> {
+  const kindOf = (box: XmlElement) => firstDescendant(box, PML_NAMESPACE, "ph")!.getAttribute("type") ?? "obj";
+  let best: { rank: number; layoutPartName: string; root: XmlElement; boxes: XmlElement[] } | undefined;
+  for (const layoutPartName of deck.layouts()) {
+    const { root } = await deck.office.xml(layoutPartName);
+    const type = root.getAttribute("type") ?? "";
+    const boxes = placeholdersIn(root).filter((box) => !["dt", "ftr", "sldNum"].includes(kindOf(box)));
+    const others = boxes.filter((box) => kindOf(box) !== "title").map(kindOf);
+    if (boxes.length !== others.length + 1 || others.length > 1 || others.some((kind) => !["obj", "body"].includes(kind)) || /^(?:title|secHead|vert.*)$/.test(type)) continue;
+    const rank = type === "obj" ? 4 : type === "tx" ? 3 : others.length ? 2 : 1;
+    if (rank > (best?.rank ?? 0)) best = { rank, layoutPartName, root, boxes };
+  }
+  if (!best) return undefined;
+  const { layoutPartName, root } = best;
+  const context = await slideContext(deck, { layoutPartName, root: () => root }, canvas, cache);
+  const objects = await Promise.all(best.boxes.map(async (box, readingOrder) => {
+    const held = firstDescendant(box, PML_NAMESPACE, "ph")!;
+    const shape = parseXml(`<p:sp xmlns:p="${PML_NAMESPACE}" xmlns:a="${DRAWINGML_NAMESPACE}"><p:nvSpPr><p:cNvPr id="0" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp>`).root;
+    firstDescendant(shape, PML_NAMESPACE, "nvPr")!.appendChild(held.clone());
+    const { nativeShapeId: _none, ...content } = (await nativeReading(deck, layoutPartName, shape, context, fonts)).content;
+    return { id: placeholderKey(shape)!, type: "text" as const, ...shapeGeometry(shape, placeholderChain(shape, context), canvas), content, readingOrder };
+  }));
+  return { layoutPartName, objects };
+}
+
+/** A new slide with those boxes on it, each under the page's name for it. */
+function addLayoutSlide(deck: Presentation, layoutPartName: string, boxes: Record<string, string>) {
+  const slide = deck.addSlide({ layoutPartName });
+  const tree = shapeTree(slide.root());
+  for (const node of tree.elements()) {
+    if (!SCENE_ELEMENTS.includes(node.localName)) continue;
+    const id = boxes[placeholderKey(node) ?? ""];
+    if (id) nameObject(node, id);
+    else tree.removeChild(node);
+  }
+  deck.office.markDirty(slide.partName);
+  return slide;
 }
 
 /** The colour behind a slide: its own, or the one its layout or master gives it. White is how a slide is anyway. */
@@ -1146,7 +1203,8 @@ async function projectPresentation(deck: Presentation, profile: LensCompatibilit
   for (const [feature, cls, reason] of regionClasses) {
     entries.push({ regionId: `pptx:region:${feature}`, feature, class: cls, ...(cls === "PRESERVED" ? { readOnly: true } : {}), ...(reason && cls !== "NATIVE" ? { reason } : {}) });
   }
-  const projection = pptxProjectionSchema.parse({ slides, nativeBinding: { version: 1, reading: PPTX_READING, format: deck.office.format.extension as PptxProjection["nativeBinding"]["format"], profile, macroEnabled: deck.office.format.macroEnabled, semanticDigest: "0".repeat(64), canvasWidthEmu: canvas.width, canvasHeightEmu: canvas.height, ...(themeFonts ? { themeFonts } : {}) } });
+  const newSlide = await newSlideOf(deck, canvas, inheritedCache, themeFonts);
+  const projection = pptxProjectionSchema.parse({ slides, nativeBinding: { version: 1, reading: PPTX_READING, ...(newSlide ? { newSlide } : {}), format: deck.office.format.extension as PptxProjection["nativeBinding"]["format"], profile, macroEnabled: deck.office.format.macroEnabled, semanticDigest: "0".repeat(64), canvasWidthEmu: canvas.width, canvasHeightEmu: canvas.height, ...(themeFonts ? { themeFonts } : {}) } });
   projection.nativeBinding.semanticDigest = await pptxProjectionSemanticDigest(projection);
   return { projection, fidelityMap };
 }
@@ -2434,7 +2492,7 @@ async function setChartContent(deck: Presentation, slidePartName: string, shape:
   const chartPart = rid && slidePart ? deck.office.package.relatedPart(slidePart, rid) : undefined;
   if (!chartPart) throw new PptxLensError("PPTX_CHART_MISSING", "The chart has no native chart part to update.");
   if (!input.series.length) throw new PptxLensError("PPTX_CHART_EMPTY", "A native PowerPoint chart needs at least one series.");
-  const root = await updateSlideChart(deck, chartPart, input, slideChart(await chartFor(deck, slidePartName, shape, drawingPalette(undefined, undefined))));
+  const root = await updateSlideChart(deck, chartPart, input, slideChart(await chartFor(deck, slidePartName, shape, { palette: drawingPalette(undefined, undefined) })));
   // Which of the student's sheets the numbers came from. Nothing is left behind once it is unbound.
   const uri = "{7C2F2D16-5F5B-4D07-9EA9-SPECTRA-BRIDGE}";
   const bound = Object.entries({ artifactId: input.sourceArtifactId, chartId: input.sourceChartId, revision: input.sourceRevision, kind: input.sourceKind, range: input.sourceRange, live: input.sourceLive === undefined ? undefined : input.sourceLive ? "1" : "0" })
@@ -2534,7 +2592,7 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
       continue;
     }
     if (operation.kind === "add-slide") {
-      const slide = operation.blank
+      const slide = operation.boxes && operation.layoutPartName ? addLayoutSlide(deck, operation.layoutPartName, operation.boxes) : operation.blank
         ? await addBlankSlide(deck, operation.layoutPartName)
         : addNativeSlide(deck, operation.layoutPartName, operation.title, operation.text, operation.objects);
       birth(slide, operation.slideId, operation.title);

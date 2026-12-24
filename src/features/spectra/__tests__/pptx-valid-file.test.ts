@@ -1,4 +1,6 @@
 import { writeFileSync } from "node:fs";
+import { DRAWINGML_NAMESPACE, PML_NAMESPACE, Presentation } from "@ariadng/office/pptx";
+import { parseXml, serializeNode } from "@ariadng/office/xml";
 import { describe, expect, it } from "vitest";
 import { canonicalSemanticValue } from "../../../../shared/canonical-json";
 import { pptxArtifactContent, pptxProjectionUpdateFromContent } from "../lenses/office-content";
@@ -7,7 +9,7 @@ import { authoredObject } from "../lenses/pptx-authored";
 import { pptxLens } from "../lenses/pptx-lens";
 import { officeReadbackLoss } from "../lenses/office-save";
 import { buildPresentationPptx } from "../presentation/io";
-import type { PresentationContent, PresentationObject } from "../presentation/model";
+import { newSlideFor, placeOnSlide, presentationObjectText, type PresentationContent, type PresentationObject } from "../presentation/model";
 import { officeFileProblems } from "./support/office-validity";
 
 const object = (id: string, type: PresentationObject["type"], y: number, content: unknown, more: Partial<PresentationObject> = {}): PresentationObject =>
@@ -117,6 +119,7 @@ const edits: Record<string, (content: PresentationContent) => void> = {
   layers: (content) => { const [back, front] = content.slides[0]!.objects; const order = back!.readingOrder; back!.readingOrder = front!.readingOrder; front!.readingOrder = order; },
   behind: (content) => { content.slides[0]!.objects.forEach((item) => { item.readingOrder = (item.readingOrder ?? 0) + 1; }); content.slides[0]!.objects.push(object("backdrop", "shape", 0, { text: "", shape: "rectangle" }, { width: 900, height: 500, readingOrder: 0 })); },
   bigger: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: Array<Array<{ text: string }>> }; rows.push([{ text: "20" }, { text: "3" }]); rows.forEach((row, index) => row.push({ text: index ? "ok" : "Note" })); },
+  waiting: (content) => { content.slides[0]!.objects.push(object("not-yet", "text", 300, { text: "" })); content.slides[0]!.objects.push(object("beside", "text", 400, { text: "Beside it" })); },
   todo: (content) => { content.slides[0]!.objects.push(object("todo", "text", 380, { text: "Plan\nWrite\nFirst line\nsecond line\nx = 1", paragraphs: [{ runs: [{ text: "Plan" }], checked: true }, { runs: [{ text: "Write" }], checked: false }, { runs: [{ text: "First line\nsecond line" }] }, { runs: [{ text: "x = 1", code: true }] }] }, { style: { fontSize: 20, fontWeight: 400 } })); },
   shapes: (content) => { ["rounded-rectangle", "rectangle", "ellipse", "pill", "triangle", "diamond", "chevron", "arrow-right", "callout", "line"].forEach((shape, index) => content.slides[1]!.objects.push(object(`shape-${shape}`, "shape", 40 + 45 * index, { text: shape === "line" ? "" : shape, shape }, { height: shape === "line" ? 10 : 40, style: { fill: "#E9EEF8", stroke: "#2B59C3", radius: 12, opacity: index % 2 ? 0.5 : 1, shadow: index === 2 } }))); },
   merged: (content) => { content.slides[0]!.objects.push(object("merged", "table", 300, { rows: [[{ text: "Both", colSpan: 2 }], [{ text: "Left", rowSpan: 2, style: { bold: true, fill: "#FFEECC" } }, "1"], ["2"]] })); },
@@ -134,7 +137,63 @@ const edits: Record<string, (content: PresentationContent) => void> = {
   fewer: (content) => { content.slides.splice(1, 1); },
 };
 
+/** The same deck with the title-and-text layout most decks have. */
+async function deckWithLayout() {
+  const office = await Presentation.open(await deck());
+  const box = (id: number, held: string, y: number, height: number, list: string) => parseXml(`<p:sp xmlns:p="${PML_NAMESPACE}" xmlns:a="${DRAWINGML_NAMESPACE}"><p:nvSpPr><p:cNvPr id="${id}" name="Box ${id}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${held}/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="457200" y="${y}"/><a:ext cx="8229600" cy="${height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr>${list}</a:lvl1pPr></a:lstStyle><a:p><a:r><a:rPr/><a:t>Click to add</a:t></a:r></a:p></p:txBody></p:sp>`).root;
+  for (const name of office.layouts()) {
+    const { root } = await office.office.xml(name);
+    const tree = root.find(PML_NAMESPACE, "cSld")!.find(PML_NAMESPACE, "spTree")!;
+    tree.appendChild(box(90, 'type="title"', 274638, 1143000, '<a:buNone/><a:defRPr sz="4400"/>'));
+    tree.appendChild(box(91, 'idx="1"', 1600200, 3000000, '<a:buChar char="•"/><a:defRPr sz="3200"/>'));
+    office.office.markDirty(name);
+  }
+  return new Uint8Array(await office.save());
+}
+
 describe("a PowerPoint file Spectra has written to", () => {
+  it("gives a new slide the deck's own empty boxes, and writes only what was put in them", async () => {
+    const start = await deckWithLayout();
+    const opened = await pptxLens.open(start);
+    const page = pptxArtifactContent(opened.projection as PptxProjection) as PresentationContent;
+    const made = newSlideFor(page);
+    expect(made.objects.map((item) => (item.content as { nativePlaceholder: string }).nativePlaceholder)).toEqual(["title:0", "body:1"]);
+    expect(made.objects.map((item) => presentationObjectText(item))).toEqual(["", ""]);
+    const add = (change: (slide: PresentationContent["slides"][number]) => void) => saved(start, (content) => {
+      const slide = structuredClone(made);
+      change(slide);
+      content.slides.push(slide);
+    });
+    const cases = {
+      empty: await add(() => undefined),
+      written: await add((slide) => {
+        slide.objects[0]!.content = { ...text(slide.objects[0]!), text: "Method", paragraphs: [{ runs: [{ text: "Method" }] }] };
+        slide.title = "Method";
+        slide.objects[1]!.content = { ...text(slide.objects[1]!), text: "Heat\nTime", paragraphs: [{ runs: [{ text: "Heat" }], bullet: "bullet" }, { runs: [{ text: "Time" }], bullet: "bullet" }] };
+      }),
+      table: await add((slide) => placeOnSlide(slide, object("rows", "table", 0, { rows: [["pH", "Rate"], ["5", "2"]] }))),
+    };
+    const problems: Record<string, unknown> = {};
+    for (const [name, { requested, read, again }] of Object.entries(cases)) {
+      const loss = await officeReadbackLoss(requested, read, false);
+      if (loss || again.length) problems[name] = { loss, again };
+    }
+    expect(problems).toEqual({});
+    const slide = (name: keyof typeof cases) => cases[name].read.slides[2]!;
+    expect(slide("empty").objects.map((item) => [(item.content as { nativePlaceholder?: string }).nativePlaceholder, presentationObjectText(item as PresentationObject)])).toEqual([["title:0", ""], ["body:1", ""]]);
+    expect(slide("written").title).toBe("Method");
+    expect(slide("table").objects.map((item) => item.type)).toEqual(["text", "table"]);
+    // The words are all the file holds of them: how they look stays the layout's to say.
+    const payload = keep("new-slide", await edited(start, (content) => {
+      const next = structuredClone(made);
+      next.objects[0]!.content = { ...text(next.objects[0]!), text: "Method", paragraphs: [{ runs: [{ text: "Method" }] }] };
+      content.slides.push(next);
+    }));
+    const written = serializeNode((await Presentation.open(payload)).slides()[2]!.root());
+    expect([...officeFileProblems(payload)].filter((problem) => ![...officeFileProblems(start)].includes(problem))).toEqual([]);
+    expect(written).not.toMatch(/sz=|<a:off/);
+  }, 30_000);
+
   it("holds what the page says, and has nothing left to save", async () => {
     const start = await deck();
     const failures: Record<string, unknown> = {};

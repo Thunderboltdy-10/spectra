@@ -10,7 +10,7 @@ import type { XlsxChartProjection } from "./projection-contracts";
 import {
   CHART_NS, CHART_REL, CT_CHART, REL, SML, TABLE_REL,
   chartAxes, chartPlots, chartSeriesNodes, chartTitleText, chartTypeAndElement,
-  setChartHeading, setChartLegend, setChartTitle, setChartType, standardChartDocument, updateChartSeries,
+  firstDescendant, setChartHeading, setChartLegend, setChartTitle, setChartType, standardChartDocument, textOf, updateChartSeries,
 } from "./xlsx-native";
 
 const PACKAGE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package";
@@ -153,6 +153,17 @@ async function writeData(deck: Presentation, chartPart: OpcPart, root: XmlElemen
   else attachWorkbook(deck, chartPart, root, payload);
 }
 
+/** What stands over a graph: its title or, unless the file says not to, the name of its only series. */
+export function chartHeading(root: XmlElement) {
+  const owner = root.find(CHART_NS, "chart");
+  const title = owner?.find(CHART_NS, "title");
+  const said = chartTitleText(title);
+  const automatic = title || !/^(?:1|true)$/.test(owner?.find(CHART_NS, "autoTitleDeleted")?.getAttribute("val") ?? "0");
+  const series = said || !automatic ? [] : chartSeriesNodes(root);
+  const name = series.length === 1 ? series[0]!.find(CHART_NS, "tx") : undefined;
+  return said || (name ? textOf(firstDescendant(name, CHART_NS, "v")).trim() : "");
+}
+
 /**
  * Changes a graph the file has, keeping what PowerPoint gave it that Spectra
  * doesn't show. `shown` is how the page last read it: a kind or numbers that
@@ -165,7 +176,7 @@ export async function updateSlideChart(deck: Presentation, chartPart: OpcPart, c
   if (!shown || !sameKind || data(chart) !== data(shown)) await writeData(deck, chartPart, root, sameKind ? { ...chart, chartType: undefined } : chart);
   if (chart.showLegend !== undefined) setChartLegend(root, chart.showLegend);
   const owner = root.find(CHART_NS, "chart");
-  if (owner && chart.title !== undefined && chartTitleText(owner.find(CHART_NS, "title")) !== (chart.title ?? "")) setChartHeading(owner, chart.title ?? undefined);
+  if (owner && chart.title !== undefined && chartHeading(root) !== (chart.title ?? "")) setChartHeading(owner, chart.title ?? undefined);
   const { x, y } = chartAxes(root);
   const sideways = chartPlots(root).plots[0]?.find(CHART_NS, "barDir")?.getAttribute("val") === "bar";
   for (const [axis, title, turned] of [[x, chart.axisTitle, sideways], [y, chart.valueAxisTitle, !sideways]] as const)

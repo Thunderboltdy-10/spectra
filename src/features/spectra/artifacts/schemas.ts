@@ -445,6 +445,7 @@ export const presentationContentSchema = z
       .object({
         ...officeNativeBindingBase,
         reading: z.number().int().positive().optional(),
+        newSlide: z.object({ layoutPartName: z.string(), objects: z.array(z.record(z.string(), z.unknown())) }).strict().optional(),
         format: z.enum([
           "pptx",
           "pptm",

@@ -88,12 +88,13 @@ function followedTitle(slide: PptxSlideProjection, objects: readonly Presentatio
   return pptxTitleFromObjects(kept ? [kept] : objects) || slide.title;
 }
 
+const LOOKS = ["nativeLook", "nativeColors", "nativeChart", "nativeHole", "nativeTextSize", "nativePlaceholder"];
+
 /** Drawn from the file for the page to show, and no part of what the page says. */
 function withoutLook(object: PresentationObject): PresentationObject {
   const content = record(object.content);
-  if (content.nativeLook === undefined && content.nativeColors === undefined) return object;
-  const { nativeLook: _look, nativeColors: _colors, ...rest } = content;
-  return { ...object, content: rest };
+  if (LOOKS.every((key) => content[key] === undefined)) return object;
+  return { ...object, content: Object.fromEntries(Object.entries(content).filter(([key]) => !LOOKS.includes(key))) };
 }
 
 /** Shared native readback content; transition is a primary authored field.

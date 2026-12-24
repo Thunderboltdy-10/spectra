@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { slideChartSvg, type SlideChartLook } from "../lenses/chart-svg";
 import type { SlideChart as SlideChartData } from "../lenses/pptx-authored";
 import { CHART_COLORS } from "../sheets/chart-dataset";
 
@@ -26,7 +28,11 @@ const fitted = (word: string, width: number) => {
 };
 
 /** A graph on a slide, drawn as PowerPoint draws the one in the file. Its colours are the file's own where it has them. */
-export function SlideChart({ chart, colors, width, height }: { chart: SlideChartData; colors?: readonly string[]; width: number; height: number }) {
+export function SlideChart({ chart, colors, hole, look, width, height }: { chart: SlideChartData; colors?: readonly string[]; /** A pie with its middle left out. */ hole?: boolean; /** What PowerPoint draws beyond the page's own graphs. */ look?: SlideChartLook; width: number; height: number }) {
+  // As a picture: nothing written in a file reaches the page itself.
+  const picture = useMemo(() => look && `data:image/svg+xml;charset=utf-8,${encodeURIComponent(slideChartSvg(chart, look, width * (12 / LABEL), height * (12 / LABEL)))}`, [chart, look, width, height]);
+  // eslint-disable-next-line @next/next/no-img-element -- a drawing made here, not a file
+  if (picture) return <img className="presentation-chart" src={picture} alt="" draggable={false} />;
   const type = chart.chartType ?? "column";
   const series = type === "pie" ? chart.series.slice(0, 1) : chart.series;
   const categories = chart.categories.length ? chart.categories : series[0]?.categories ?? [];
@@ -42,7 +48,7 @@ export function SlideChart({ chart, colors, width, height }: { chart: SlideChart
     <svg className="presentation-chart" viewBox={`0 0 ${width} ${height}`} role="presentation" fontSize={LABEL}>
       {chart.title ? <text x={width / 2} y={TITLE * 1.25} fontSize={TITLE} textAnchor="middle">{fitted(chart.title, (width - 16) * (LABEL / TITLE))}</text> : null}
       {type === "pie"
-        ? <Slices values={series[0]?.values ?? []} names={names} color={color} frame={frame} />
+        ? <Slices values={series[0]?.values ?? []} names={names} color={color} frame={frame} hole={hole} />
         : <Plot chart={{ ...chart, chartType: type }} series={series} names={names} color={color} frame={frame} />}
       {legend.map((row, line) => (
         <g key={line} transform={`translate(${(width - row.width) / 2} ${height - legendHeight + LABEL * (1 + line * 1.45)})`}>
@@ -74,20 +80,23 @@ function legendRows(names: readonly string[], room: number) {
 
 type Frame = { left: number; right: number; top: number; bottom: number };
 
-function Slices({ values, names, color, frame }: { values: readonly number[]; names: readonly string[]; color: (index: number) => string; frame: Frame }) {
+function Slices({ values, names, color, frame, hole }: { hole?: boolean; values: readonly number[]; names: readonly string[]; color: (index: number) => string; frame: Frame }) {
   const total = values.reduce((sum, value) => sum + Math.max(0, value), 0);
   const x = (frame.left + frame.right) / 2, y = (frame.top + frame.bottom) / 2;
   const radius = Math.max(4, Math.min(frame.right - frame.left, frame.bottom - frame.top) / 2 - 4);
   if (!total) return <circle cx={x} cy={y} r={radius} fill="none" stroke="currentColor" strokeOpacity={0.25} />;
   const edges = values.reduce<number[]>((all, value) => [...all, all.at(-1)! + Math.max(0, value) / total], [0]);
-  const point = (share: number) => `${x + radius * Math.sin(share * 2 * Math.PI)} ${y - radius * Math.cos(share * 2 * Math.PI)}`;
+  const inner = hole ? radius / 2 : 0;
+  const point = (share: number, far = radius) => `${x + far * Math.sin(share * 2 * Math.PI)} ${y - far * Math.cos(share * 2 * Math.PI)}`;
   return values.map((value, index) => {
     const share = edges[index + 1]! - edges[index]!;
     if (share <= 0) return null;
     const label = `${names[index]}: ${shown(value)} (${Math.round(share * 100)}%)`;
+    const wide = share > 0.5 ? 1 : 0;
+    const [from, to] = [edges[index]!, edges[index + 1]!];
     return share > 0.9999
-      ? <circle key={index} cx={x} cy={y} r={radius} fill={color(index)}><title>{label}</title></circle>
-      : <path key={index} d={`M${x} ${y}L${point(edges[index]!)}A${radius} ${radius} 0 ${share > 0.5 ? 1 : 0} 1 ${point(edges[index + 1]!)}Z`} fill={color(index)} stroke="#fff" strokeWidth={1.5}><title>{label}</title></path>;
+      ? <circle key={index} cx={x} cy={y} r={hole ? radius * 0.75 : radius} {...(hole ? { fill: "none", stroke: color(index), strokeWidth: radius / 2 } : { fill: color(index) })}><title>{label}</title></circle>
+      : <path key={index} d={hole ? `M${point(from)}A${radius} ${radius} 0 ${wide} 1 ${point(to)}L${point(to, inner)}A${inner} ${inner} 0 ${wide} 0 ${point(from, inner)}Z` : `M${x} ${y}L${point(from)}A${radius} ${radius} 0 ${wide} 1 ${point(to)}Z`} fill={color(index)} stroke="#fff" strokeWidth={1.5}><title>{label}</title></path>;
   });
 }
 

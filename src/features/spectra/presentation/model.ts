@@ -178,6 +178,8 @@ export type PresentationContent = {
   nativeBinding?: {
     version: 1;
     reading?: number;
+    /** What a new slide of a PowerPoint deck starts with: the empty boxes of its own layout. */
+    newSlide?: { layoutPartName: string; objects: PresentationObject[] };
     format: "pptx" | "pptm" | "potx" | "potm" | "ppsx" | "ppsm" | "ppam";
     profile: "strict-native" | "enhanced" | "spectra-native";
     macroEnabled: boolean;
@@ -723,6 +725,47 @@ export function createPresentationTextBox(ordinal = 1): PresentationObject {
   };
 }
 
+/** The empty box of a PowerPoint slide that is waiting for text, a table, a graph or a picture. */
+function waitingBox(slide: PresentationSlide) {
+  return slide.objects.find((object) => {
+    const held = record(object.content).nativePlaceholder;
+    return object.type === "text" && typeof held === "string" && /^(?:body|obj|tbl|chart|pic):/.test(held) && !object.locked && !presentationObjectText(object).trim();
+  });
+}
+
+/** Puts something new on a slide where it belongs: in the box waiting for it, or clear of the words already there. */
+export function placeOnSlide(slide: PresentationSlide, object: PresentationObject, canvasHeight = 562.5) {
+  if (object.type === "text") {
+    const taken = slide.objects.filter((other) => !other.hidden && other.type !== "group" && (other.type !== "text" || presentationObjectText(other).trim()));
+    const free = (y: number) => taken.every((other) => other.y >= y + object.height || other.y + other.height <= y || other.x >= object.x + object.width || other.x + other.width <= object.x);
+    const rows = Array.from({ length: Math.max(0, Math.floor((canvasHeight - object.height - 20) / 20)) }, (_, index) => object.y + index * 20).filter((y) => y + object.height <= canvasHeight - 20);
+    object.y = rows.find(free) ?? object.y;
+  } else if (["table", "chart", "image", "video"].includes(object.type)) {
+    const box = waitingBox(slide);
+    if (box) {
+      const rows = record(object.content).rows;
+      Object.assign(object, { x: box.x, y: box.y, width: box.width, height: object.type === "table" && Array.isArray(rows) ? Math.min(box.height, rows.length * 44) : box.height });
+      slide.objects.splice(slide.objects.indexOf(box), 1);
+    }
+  }
+  slide.objects.push(object);
+}
+
+/** A new slide for this deck: a PowerPoint deck's own title and text boxes, waiting for words, or Spectra's. */
+export function newSlideFor(deck: PresentationContent): PresentationSlide {
+  const ordinal = deck.slides.length + 1;
+  const own = deck.nativeBinding?.newSlide;
+  if (!own) return createPresentationSlide(ordinal);
+  const id = `slide-${Date.now().toString(36)}-${ordinal.toString(36)}`;
+  return {
+    id,
+    title: `Slide ${ordinal}`,
+    layoutId: own.layoutPartName,
+    objects: structuredClone(own.objects).map((object, index) => ({ ...object, id: `${id}-${index + 1}`, readingOrder: index })),
+    speakerNotes: "",
+  };
+}
+
 export function createPresentationSlide(ordinal: number): PresentationSlide {
   return {
     id: `slide-${Date.now().toString(36)}-${ordinal.toString(36)}`,
@@ -1078,6 +1121,7 @@ export function normalizePresentationContent(
           macroEnabled: nativeBindingSource.macroEnabled,
           semanticDigest: nativeBindingSource.semanticDigest,
           ...(typeof nativeBindingSource.reading === "number" ? { reading: nativeBindingSource.reading } : {}),
+          ...(Array.isArray(record(nativeBindingSource.newSlide).objects) ? { newSlide: nativeBindingSource.newSlide as NonNullable<NonNullable<PresentationContent["nativeBinding"]>["newSlide"]> } : {}),
           ...(typeof nativeBindingSource.canvasWidthEmu === "number" ? { canvasWidthEmu: nativeBindingSource.canvasWidthEmu } : {}),
           ...(typeof nativeBindingSource.canvasHeightEmu === "number" ? { canvasHeightEmu: nativeBindingSource.canvasHeightEmu } : {}),
           ...(typeof nativeBindingSource.sourceArtifactId === "string"

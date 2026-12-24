@@ -778,7 +778,8 @@ export function presentationCommandBindings(
       icon: Type,
       tab: "Insert",
       group: "Text",
-      priority: "secondary",
+      priority: "advanced",
+      risk: "safe",
       requires: "edit",
       disabled: !single || state.selection.hasText,
       hint: !single

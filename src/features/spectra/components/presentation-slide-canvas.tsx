@@ -29,6 +29,7 @@ import { targetAttrs } from "../collaboration/target-attributes";
 import type { SpectraArtifact, SpectraArtifactAsset } from "../data/api";
 import { aiRegionAttr, pathTouches } from "./ai-region-path";
 import { SpectraRichContent } from "./spectra-rich-content";
+import type { SlideChartLook } from "../lenses/chart-svg";
 import { SlideChart } from "./slide-chart";
 import { SlideTextField } from "./slide-text-field";
 import { SlideDiagram } from "./presentation-slide-diagram";
@@ -293,6 +294,13 @@ function nativeStroke(appearance: NativeAppearance) {
 }
 
 /** The fill and outline a native shape draws behind its text. */
+/** What an empty box of a PowerPoint slide's layout asks for while the slide is written. */
+function heldPrompt(object: PresentationObject) {
+  const held = (object.content as { nativePlaceholder?: unknown } | null)?.nativePlaceholder;
+  if (typeof held !== "string") return undefined;
+  return /^(?:title|ctrTitle):/.test(held) ? "Add a title" : held.startsWith("subTitle:") ? "Add a subtitle" : "Add text";
+}
+
 function nativeFrameStyle(appearance: NativeAppearance | undefined): CSSProperties {
   if (!appearance) return {};
   // A line has no interior: its stroke is the drawing, not an outline.
@@ -475,7 +483,15 @@ function PresentationObjectView({
       ? (object.content as Record<string, unknown>)
       : {};
   const paragraphs = useMemo(
-    () => (object.type === "text" ? presentationObjectParagraphs(object) : []),
+    () => {
+      if (object.type !== "text") return [];
+      const written = presentationObjectParagraphs(object);
+      const bullet = nativeLook(object)?.bullet;
+      // An empty box of a PowerPoint slide starts with the bullet its first words will have.
+      return bullet && !readOnly && !compact && !(object.content as { paragraphs?: unknown[] }).paragraphs?.length && !written.some((paragraph) => paragraph.runs.some((run) => run.text))
+        ? [{ runs: [{ text: "" }], bullet }]
+        : written;
+    },
     // The paragraphs are the object's content; nothing else shapes them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [object.content, object.type],
@@ -499,6 +515,9 @@ function PresentationObjectView({
         : textFontSize >= 18
           ? "body"
           : "caption";
+  // A graph is drawn with words of 14 points; PowerPoint's own may be of another size.
+  const chartScale = 14 / (typeof objectContent.nativeTextSize === "number" ? objectContent.nativeTextSize : 14);
+  const prompt = readOnly || compact ? undefined : heldPrompt(object);
   const hasText = object.type === "text" && Boolean(presentationObjectText(object).trim());
   useEffect(() => {
     // An empty box (a PowerPoint line or band) has no words to overflow.
@@ -555,6 +574,7 @@ function PresentationObjectView({
     "--slide-gap": look?.gap ? `${(look.gap * drawnScale) / 10}cqw` : undefined,
     "--slide-level-2": look?.levels ? `${look.levels[0]! / look.fontSize!}em` : undefined,
     "--slide-level-3": look?.levels ? `${look.levels[1]! / look.levels[0]!}em` : undefined,
+    ...(prompt ? { "--held-prompt": JSON.stringify(prompt) } : {}),
     // One of the deck's points on this canvas, for runs with their own size:
     // the same scale as the object's size above.
     "--rich-pt": compact ? `${drawnScale / 10}cqw` : `min(${drawnScale / 10}cqw, ${drawnScale}px)`,
@@ -572,6 +592,7 @@ function PresentationObjectView({
       data-overflow={textOverflow || undefined}
       // An opened PowerPoint's empty boxes stay quiet until chosen, as in PowerPoint.
       data-native-text={nativeText && object.type === "text" ? "" : undefined}
+      data-held-prompt={prompt ? "" : undefined}
       // A text box has no frame of its own, so while it is being written the
       // stage draws one: dashed when the box is empty, and on hover otherwise.
       data-text-frame={
@@ -734,8 +755,10 @@ function PresentationObjectView({
           <SlideChart
             chart={linkedChart(object, linkedValues)}
             colors={objectContent.nativeColors as string[] | undefined}
-            width={object.width / pointScale}
-            height={object.height / pointScale}
+            hole={objectContent.nativeHole === true}
+            look={objectContent.nativeChart as SlideChartLook | undefined}
+            width={(object.width / pointScale) * chartScale}
+            height={(object.height / pointScale) * chartScale}
           />
           {linkedValues === null ? (
             <em>Linked Sheets range is unavailable; showing last saved values.</em>

@@ -5090,8 +5090,9 @@ function ArtifactStudioEditor({
         return;
       }
       // Escape puts away a panel laid over the page; a work open as its own
-      // tab is where the person is, and stays until its tab is closed.
-      if (mode === "tab") return;
+      // tab, the Library's included, is where the person is, and stays until
+      // its tab is closed.
+      if (mode === "tab" || tabbed) return;
       event.preventDefault();
       void requestStudioClose();
     }
@@ -5105,7 +5106,7 @@ function ArtifactStudioEditor({
     };
     // requestStudioClose reads latest dirty/panel flags via this effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- close handler closes over latest studio state
-  }, [artifact._id, dirty, historyOpen, instanceKey, live.unsynchronizedChanges, mode, pane.close, pane.open, previewVersion]);
+  }, [artifact._id, dirty, historyOpen, instanceKey, live.unsynchronizedChanges, mode, pane.close, pane.open, previewVersion, tabbed]);
 
   const shellHistoryEnabled =
     !readOnly && SHELL_HISTORY_TYPES.has(artifact.blueprintKey);

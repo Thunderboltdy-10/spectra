@@ -1955,7 +1955,9 @@ export function pptxOperationsBetween(
   const objectData = (object: PptxObject) => record(object.content);
   const paragraphsOf = (object: PptxObject) => {
     const { paragraphs } = objectData(object);
-    return Array.isArray(paragraphs) ? paragraphs as PresentationParagraph[] : undefined;
+    if (!Array.isArray(paragraphs)) return undefined;
+    // A box of blank lines is an empty box.
+    return (paragraphs as PresentationParagraph[]).some((paragraph) => paragraph.runs.some((run) => run.text)) ? paragraphs as PresentationParagraph[] : [];
   };
   const nativeId = (object: PptxObject) => {
     const value = objectData(object).nativeShapeId;
@@ -1981,6 +1983,16 @@ export function pptxOperationsBetween(
 
   /** A new slide, as what it is copied from or as an empty one for its objects to be written on. */
   const bear = (slide: PptxSlide, index: number): PptxSlide => {
+    // Made on the page from this deck's own boxes: PowerPoint makes the same ones.
+    const { newSlide } = before.nativeBinding;
+    const boxes = (newSlide?.objects ?? []).flatMap((box) => {
+      const object = slide.objects.find((candidate) => candidate.type === "text" && !nativeId(candidate) && objectData(candidate).nativePlaceholder === box.id);
+      return object ? [{ box, id: object.id }] : [];
+    });
+    if (newSlide && boxes.length) {
+      births.push({ kind: "add-slide", slideId: slide.id, layoutPartName: newSlide.layoutPartName, ...(slide.title ? { title: slide.title } : {}), boxes: Object.fromEntries(boxes.map(({ box, id }) => [box.id, id])) });
+      return { ...slide, objects: boxes.map(({ box, id }) => ({ ...box, id, content: { ...objectData(box), nativeShapeId: id } })), background: undefined, speakerNotes: "", hidden: undefined, transition: undefined };
+    }
     const source = copiedFrom(slide, before.slides);
     if (!source) {
       const layoutPartName = layoutForNewSlideAt(index);
@@ -2189,7 +2201,7 @@ export function pptxOperationsBetween(
         operations.push({ kind: "insert-image", slideId: slide.id, objectId: object.id, image, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation, ...(object.altText !== undefined ? { altText: object.altText } : {}), ...(object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}) });
         change(slide, object, { ...object, style: undefined, hyperlink: undefined, componentId: undefined, animation: undefined, content: { ...objectData(object), crop: undefined } }, object.id);
         if (object.hidden || object.locked) operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: object.id, ...(object.hidden ? { hidden: true } : {}), ...(object.locked ? { locked: true } : {}) });
-      } else if (DRAWN_BY_SPECTRA.has(object.type) && !(object.type === "text" && !textOf(object).trim() && !objectData(object).nativeAppearance))
+      } else if (DRAWN_BY_SPECTRA.has(object.type))
         operations.push({ kind: "write-object", slideId: slide.id, object, ...(object === title ? { title: true } : {}) });
       else continue;
       added.push(object.id);

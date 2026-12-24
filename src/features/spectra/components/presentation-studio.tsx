@@ -61,7 +61,8 @@ import { LocalAutocompleteTextarea } from "../compute/autocomplete";
 import {
   createPresentationObject,
   createPresentationTextBox,
-  createPresentationSlide,
+  newSlideFor,
+  placeOnSlide,
   normalizePresentationContent,
   presentationObjectParagraphs,
   presentationObjectText,
@@ -1441,6 +1442,30 @@ export function PresentationStudio({
     surface,
   ]);
 
+  // Page Up and Page Down walk the slides, and so do the arrows while nothing
+  // is selected, as in PowerPoint.
+  useEffect(() => {
+    if (surface !== "slides") return;
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      if (!eventBelongsToFocusedStudio(event, artifactId, studioRef.current)) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, button, [role=menu], [role=tablist], [role=toolbar]") || target?.isContentEditable) return;
+      const step = event.key === "PageDown" ? 1 : event.key === "PageUp" ? -1
+        : selectedObjectId ? 0
+          : ["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : ["ArrowUp", "ArrowLeft"].includes(event.key) ? -1 : 0;
+      const next = step ? deck.slides[activeSlideIndex + step] : undefined;
+      if (!next) return;
+      event.preventDefault();
+      setActiveSlideId(next.id);
+      setSelectedObjectId(undefined);
+      setLayerSelection([]);
+      onActiveRegionChange?.(next.id);
+    };
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [activeSlideIndex, artifactId, deck.slides, onActiveRegionChange, selectedObjectId, surface]);
+
   // Undo was reachable only by pointer. It is one of the five operations the
   // registry says a deck must offer from the keyboard alone, so the deck-level
   // history now answers the platform shortcut. Text fields are excluded so a
@@ -1496,7 +1521,7 @@ export function PresentationStudio({
     slideVerbs.current = { addSlide, duplicateSlide, deleteSlide, moveSlide, addObject, deleteSelectedObject, moveSelectedLayer };
   });
   function addSlide() {
-    const slide = createPresentationSlide(deck.slides.length + 1);
+    const slide = newSlideFor(deck);
     mutate((draft) => {
       draft.slides.splice(activeSlideIndex + 1, 0, slide);
     });
@@ -1573,7 +1598,7 @@ export function PresentationStudio({
     const ordinal = activeSlide.objects.length + 1;
     const object = type === "text" ? createPresentationTextBox(ordinal) : createPresentationObject(type, ordinal);
     mutate((draft) => {
-      draft.slides[activeSlideIndex]!.objects.push(object);
+      placeOnSlide(draft.slides[activeSlideIndex]!, object, deck.settings?.aspectRatio === "4:3" ? 750 : 562.5);
     });
     setSelectedObjectId(object.id);
     setLayerSelection([object.id]);
@@ -2209,7 +2234,7 @@ export function PresentationStudio({
           picture.type = object.type;
         } else {
           object.readingOrder = slide.objects.length;
-          slide.objects.push(object);
+          placeOnSlide(slide, object);
         }
       });
       setSelectedObjectId(target.objectId ?? object.id);

@@ -730,7 +730,7 @@ export const pptxTransitionSchema = z.object({
 export type PptxTransition = z.infer<typeof pptxTransitionSchema>;
 
 /** Goes up when the reader starts to say something it used to leave out. */
-export const PPTX_READING = 2;
+export const PPTX_READING = 3;
 
 export const pptxSlideProjectionSchema = z
   .object({
@@ -762,6 +762,8 @@ export const pptxProjectionSchema = z
         format: z.enum(["pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam"]),
         /** Which reader this came from: one that knew less left things out without meaning them gone. */
         reading: z.number().int().positive().optional(),
+        /** What a new slide of this deck starts with: the empty boxes of its title-and-text layout. */
+        newSlide: z.object({ layoutPartName: z.string(), objects: z.array(presentationObjectProjectionSchema) }).strict().optional(),
         // Bound by the authenticated route, never by the format lens. These
         // two small values let the client resolve native picture parts without
         // duplicating package bytes into artifact content.
@@ -828,7 +830,7 @@ export const pptxOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("name-slide"), slideId: z.string(), title: z.string() }).strict(),
   z.object({ kind: z.literal("set-theme-fonts"), heading: z.string().optional(), body: z.string().optional() }).strict(),
   z.object({ kind: z.literal("duplicate-slide"), slideId: z.string(), newSlideId: z.string(), title: z.string().optional(), pageTitle: z.string().optional(), objectIds: z.record(z.string(), z.string()).optional() }).strict(),
-  z.object({ kind: z.literal("add-slide"), slideId: z.string(), layoutPartName: z.string().optional(), title: z.string().optional(), text: z.array(z.string()).optional(), objects: z.array(presentationObjectProjectionSchema).optional(), blank: z.boolean().optional() }).strict(),
+  z.object({ kind: z.literal("add-slide"), slideId: z.string(), layoutPartName: z.string().optional(), title: z.string().optional(), text: z.array(z.string()).optional(), objects: z.array(presentationObjectProjectionSchema).optional(), blank: z.boolean().optional(), /** The layout's boxes to keep, each with the page's name for it. */ boxes: z.record(z.string(), z.string()).optional() }).strict(),
   z.object({ kind: z.literal("remove-slide"), slideId: z.string() }).strict(),
   z.object({ kind: z.literal("reorder-slides"), order: z.array(z.string()) }).strict(),
 ]);

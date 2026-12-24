@@ -144,6 +144,8 @@ export type CommandResult = {
   region?: string;
   /** An artifact edit saved in Spectra whose desktop file Bridge has yet to write. */
   desktopFilePending?: boolean;
+  /** An artifact edit: the words of each part the linked Office file can't hold, which stays in Spectra. */
+  leftOutOfFile?: string[];
 };
 
 export type ThreadReadRequest = {

@@ -495,7 +495,7 @@ async function appendInlineContent(
     }
     if (node.type === "footnote" || node.type === "endnote") {
       const item = docxRichInlineSchema.parse({ kind: "noteRef", noteType: node.type, noteId: node.attrs?.nativeNoteId ?? newNoteId(document), text: node.attrs?.text ?? "", ...(node.attrs?.noteContent ? { content: node.attrs.noteContent } : {}) });
-      if (item.kind === "noteRef") { await upsertNativeNote(document, item); appendNoteReference(paragraph, item.noteType, item.noteId); }
+      if (item.kind === "noteRef") { await upsertNativeNote(document, item); appendNoteReference(document, paragraph, item.noteType, item.noteId); }
       continue;
     }
     if (node.type === "text" && node.text) appendTextRun(document, paragraph, node.text, node.marks);

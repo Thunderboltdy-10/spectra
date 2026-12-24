@@ -9,6 +9,8 @@
  */
 export type EquationNode =
   | { kind: "text"; value: string }
+  /** Letters set in a look of their own: words (`\\text`), upright units (`\\mathrm`), bold vectors (`\\mathbf`). */
+  | { kind: "styled"; style: EquationStyle; body: EquationNode }
   | { kind: "sequence"; children: EquationNode[] }
   /** `bar: false` is a stacked pair with no line, as a binomial coefficient is set. */
   | { kind: "fraction"; numerator: EquationNode; denominator: EquationNode; bar?: false }
@@ -40,6 +42,50 @@ export type EquationInterchange = {
 };
 
 const XML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+const WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const NAMESPACES = `xmlns:m="${XML_NS}" xmlns:w="${WORD_NS}"`;
+
+/**
+ * Each look an equation's letters can have: the command that writes it and the
+ * run properties Word gives it. `words` keep their spaces, as a sentence does.
+ */
+const STYLES = {
+  text: { command: "text", words: true, run: "<m:rPr><m:nor/></m:rPr>" },
+  boldText: { command: "textbf", words: true, run: "<m:rPr><m:nor/></m:rPr>", word: "<w:b/>" },
+  italicText: { command: "textit", words: true, run: "<m:rPr><m:nor/></m:rPr>", word: "<w:i/>" },
+  upright: { command: "mathrm", run: '<m:rPr><m:sty m:val="p"/></m:rPr>' },
+  bold: { command: "mathbf", run: '<m:rPr><m:sty m:val="b"/></m:rPr>' },
+  boldItalic: { command: "boldsymbol", run: '<m:rPr><m:sty m:val="bi"/></m:rPr>' },
+  script: { command: "mathcal", run: '<m:rPr><m:scr m:val="script"/></m:rPr>' },
+  fraktur: { command: "mathfrak", run: '<m:rPr><m:scr m:val="fraktur"/></m:rPr>' },
+  sans: { command: "mathsf", run: '<m:rPr><m:scr m:val="sans-serif"/><m:sty m:val="p"/></m:rPr>' },
+  mono: { command: "mathtt", run: '<m:rPr><m:scr m:val="monospace"/><m:sty m:val="p"/></m:rPr>' },
+} as const satisfies Record<string, { command: string; run: string; word?: string; words?: true }>;
+export type EquationStyle = keyof typeof STYLES;
+
+/** The command that asks for each look; several commands ask for the same one. */
+const STYLE_OF_COMMAND: Readonly<Record<string, EquationStyle>> = {
+  text: "text", textrm: "text", textnormal: "text", textsf: "text", texttt: "text", mbox: "text", hbox: "text",
+  textbf: "boldText", textit: "italicText", emph: "italicText",
+  mathrm: "upright", mathbf: "bold", boldsymbol: "boldItalic", bm: "boldItalic", pmb: "boldItalic",
+  mathcal: "script", mathscr: "script", mathfrak: "fraktur", mathsf: "sans", mathtt: "mono",
+};
+
+const TEXT_ESCAPES: Readonly<Record<string, string>> = {
+  "\\": String.raw`\textbackslash{}`, "^": String.raw`\textasciicircum{}`, "~": String.raw`\textasciitilde{}`,
+  "{": String.raw`\{`, "}": String.raw`\}`, "%": String.raw`\%`, "#": String.raw`\#`, "&": String.raw`\&`, "$": String.raw`\$`, "_": String.raw`\_`,
+};
+const TEXT_COMMANDS: Readonly<Record<string, string>> = { textbackslash: "\\", textasciicircum: "^", textasciitilde: "~" };
+
+/** Plain words as a LaTeX command that shows them word for word. */
+export function equationWords(value: string, style: "text" | "boldText" | "italicText" = "text") {
+  return `\\${STYLES[style].command}{${value.replace(/[\\^~{}%#&$_]/gu, (character) => TEXT_ESCAPES[character]!)}}`;
+}
+
+/** Letters in the look a Word run gives them. */
+export function equationLetters(latex: string, style: Exclude<EquationStyle, "text" | "boldText" | "italicText">) {
+  return `\\${STYLES[style].command}{${latex}}`;
+}
 
 export const EQUATION_LIMITS = {
   maxInputLength: 100_000,
@@ -162,28 +208,35 @@ function escapeXml(value: string) {
     .replace(/"/g, "&quot;");
 }
 
-function text(value: string) {
-  return value
-    ? `<m:r><m:t xml:space="preserve">${escapeXml(value)}</m:t></m:r>`
-    : "";
+function text(value: string, style?: EquationStyle) {
+  if (!value) return "";
+  const look: { run: string; word?: string; words?: true } | undefined = style && STYLES[style];
+  // Words keep the equation's own typeface, as Word's "Normal text" does.
+  const wordLook = look?.words ? `<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/>${look.word ?? ""}</w:rPr>` : "";
+  return `<m:r>${look?.run ?? ""}${wordLook}<m:t xml:space="preserve">${escapeXml(value)}</m:t></m:r>`;
 }
 
-function slot(name: string, value: EquationNode | undefined) {
-  return `<m:${name}>${value ? toOmml(value) : ""}</m:${name}>`;
-}
-
-function alignedRowToOmml(row: readonly EquationNode[]) {
-  return row.map((cell, index) => `${index ? text("&") : ""}${toOmml(cell)}`).join("");
-}
-
-function toOmml(node: EquationNode): string {
+function toOmml(node: EquationNode, style?: EquationStyle): string {
+  const slot = (name: string, value: EquationNode | undefined) => `<m:${name}>${value ? toOmml(value, style) : ""}</m:${name}>`;
   switch (node.kind) {
     case "text":
-      return text(node.value);
+      return text(node.value, style);
+    case "styled":
+      return toOmml(node.body, node.style);
     case "raw":
       return text(node.latex);
-    case "sequence":
-      return node.children.map(toOmml).join("");
+    case "sequence": {
+      if (!style) return node.children.map((child) => toOmml(child)).join("");
+      // Letters of one look are one run, so a unit reads back as the unit it is.
+      let out = "";
+      let run = "";
+      for (const child of node.children) {
+        if (child.kind === "text") { run += child.value; continue; }
+        out += text(run, style) + toOmml(child, style);
+        run = "";
+      }
+      return out + text(run, style);
+    }
     case "fraction":
       return `<m:f><m:fPr><m:type m:val="${node.bar === false ? "noBar" : "bar"}"/></m:fPr>${slot("num", node.numerator)}${slot("den", node.denominator)}</m:f>`;
     case "accent":
@@ -224,7 +277,7 @@ function toOmml(node: EquationNode): string {
       return `<m:groupChr><m:groupChrPr><m:chr m:val="${escapeXml(node.char)}"/><m:pos m:val="${node.position}"/><m:vertJc m:val="${node.position === "top" ? "bot" : "top"}"/></m:groupChrPr>${slot("e", node.base)}</m:groupChr>`;
     case "matrix": {
       const matrix = node.aligned
-        ? `<m:eqArr><m:eqArrPr/>${node.rows.map((row) => `<m:e>${alignedRowToOmml(row)}</m:e>`).join("")}</m:eqArr>`
+        ? `<m:eqArr><m:eqArrPr/>${node.rows.map((row) => `<m:e>${row.map((cell, index) => `${index ? text("&") : ""}${toOmml(cell, style)}`).join("")}</m:e>`).join("")}</m:eqArr>`
         : `<m:m><m:mPr/>${node.rows.map((row) => `<m:mr>${row.map((cell) => slot("e", cell)).join("")}</m:mr>`).join("")}</m:m>`;
       if (!node.delimiter) return matrix;
       return `<m:d><m:dPr><m:begChr m:val="${escapeXml(node.delimiter.left)}"/><m:endChr m:val="${escapeXml(node.delimiter.right)}"/></m:dPr><m:e>${matrix}</m:e></m:d>`;
@@ -250,7 +303,8 @@ const ACCENT_COMMANDS: Readonly<Record<string, string>> = {
 };
 
 const NO_EFFECT_COMMANDS = new Set(["displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle", "limits", "nolimits", "displaylimits", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr", "mathstrut", "strut", "nonumber"]);
-const STYLE_COMMANDS = new Set(["mathbin", "mathrel", "mathord", "mathop", "mathpunct", "mathopen", "mathclose", "mathbf", "mathit", "mathsf", "mathtt", "mathbb", "mathcal", "mathfrak", "mathscr", "boldsymbol", "bm", "textbf", "textit", "textsf", "texttt"]);
+/** Commands about spacing, or a look letters already have. */
+const STYLE_COMMANDS = new Set(["mathbin", "mathrel", "mathord", "mathop", "mathpunct", "mathopen", "mathclose", "mathit", "mathbb"]);
 
 const DOUBLE_STRUCK: Readonly<Record<string, string>> = {
   C: "ℂ", H: "ℍ", N: "ℕ", P: "ℙ", Q: "ℚ", R: "ℝ", Z: "ℤ", ...Object.fromEntries(
@@ -263,6 +317,7 @@ const OPERATOR_NAME = /^[A-Za-z]{1,12}$/u;
 /** The text a node spells when it holds nothing but text. */
 function plainText(node: EquationNode): string | undefined {
   if (node.kind === "text") return node.value;
+  if (node.kind === "styled") return plainText(node.body);
   if (node.kind !== "sequence") return undefined;
   let value = "";
   for (const child of node.children) {
@@ -550,13 +605,19 @@ class LatexParser {
     while (this.peek() === "_" || this.peek() === "^") {
       const marker = this.peek();
       this.consume();
-      const value = this.peek() === "{" ? this.group() : this.atom();
+      // One character or command: in \int_0^1 the 1 is the upper limit, not a power of 0.
+      const value = this.argument();
       if (marker === "_") {
         if (sub) this.fail(`duplicate subscript at offset ${this.index}`);
         sub = value;
       } else {
         if (sup) this.fail(`duplicate superscript at offset ${this.index}`);
         sup = value;
+      }
+      if (/\s/u.test(this.peek())) {
+        const start = this.index;
+        this.skipWhitespace();
+        if (this.peek() !== "_" && this.peek() !== "^") this.index = start;
       }
     }
     if (base.kind === "operator") return { ...base, ...(sub ? { sub } : {}), ...(sup ? { sup } : {}) };
@@ -576,14 +637,14 @@ class LatexParser {
     if (name === "frac") return { kind: "fraction", numerator: this.argument(), denominator: this.argument() };
     if (name === "binom" || name === "dbinom" || name === "tbinom")
       return { kind: "delimiter", left: "(", right: ")", body: { kind: "fraction", numerator: this.argument(), denominator: this.argument(), bar: false } };
-    if (name === "boxed") return { kind: "box", body: this.peek() === "{" ? this.group() : this.atom() };
+    if (name === "boxed") return { kind: "box", body: this.argument() };
     if (name === "overbrace" || name === "underbrace") {
-      const base = this.peek() === "{" ? this.group() : this.atom();
+      const base = this.argument();
       return { kind: "group", char: name === "overbrace" ? "⏞" : "⏟", position: name === "overbrace" ? "top" : "bot", base };
     }
     if (name === "sqrt") {
       const degree = this.optionalDegree();
-      const body = this.peek() === "{" ? this.group() : this.atom();
+      const body = this.argument();
       return { kind: "root", ...(degree ? { degree } : {}), body };
     }
     if (operators[name]) {
@@ -615,10 +676,8 @@ class LatexParser {
       }
       return { kind: "group", char, position: name === "overset" ? "top" : "bot", base };
     }
-    if (name === "text" || name === "mathrm") {
-      const value = this.groupTextLiteral();
-      return { kind: "text", value };
-    }
+    const style = STYLE_OF_COMMAND[name];
+    if (style) return { kind: "styled", style, body: "words" in STYLES[style] ? this.words(commandStart) : this.argument() };
     if (name === "operatorname") {
       const value = this.groupTextLiteral();
       // Any short name is an operator Word sets upright (Var, rank, ker L).
@@ -629,8 +688,9 @@ class LatexParser {
       return this.functionNode(value);
     }
     if (functions.has(name)) return this.functionNode(name);
-    if (name === "," || name === ";" || name === ":" || name === "!" || name === " ")
+    if (name === "," || name === ";" || name === ":" || name === ">" || name === " ")
       return { kind: "text", value: " " };
+    if (name === "!") return { kind: "text", value: "" };
     if (name === "quad") return { kind: "text", value: "\u2003" };
     if (name === "qquad") return { kind: "text", value: "\u2003\u2003" };
     // Word sets these itself or has no equal: the symbols they dress still read true.
@@ -642,10 +702,10 @@ class LatexParser {
       if ([...value].every((character) => DOUBLE_STRUCK[character])) return { kind: "text", value: [...value].map((character) => DOUBLE_STRUCK[character]).join("") };
       this.index = start;
     }
-    if (STYLE_COMMANDS.has(name)) return this.peek() === "{" ? this.group() : this.atom();
+    if (STYLE_COMMANDS.has(name)) return this.argument();
     if (name === "overline" || name === "underline")
-      return { kind: "bar", position: name === "overline" ? "top" : "bot", base: this.peek() === "{" ? this.group() : this.atom() };
-    if (ACCENTS[name]) return { kind: "accent", char: ACCENTS[name]!, base: this.peek() === "{" ? this.group() : this.atom() };
+      return { kind: "bar", position: name === "overline" ? "top" : "bot", base: this.argument() };
+    if (ACCENTS[name]) return { kind: "accent", char: ACCENTS[name]!, base: this.argument() };
     if (name === "dfrac" || name === "tfrac") return { kind: "fraction", numerator: this.argument(), denominator: this.argument() };
     if (escapedSymbols[name] !== undefined) return { kind: "text", value: escapedSymbols[name]! };
     if (symbols[name]) return { kind: "text", value: symbols[name]! };
@@ -661,7 +721,7 @@ class LatexParser {
     while (this.peek() === "_" || this.peek() === "^") {
       const marker = this.peek();
       this.consume();
-      const value = this.peek() === "{" ? this.group() : this.atom();
+      const value = this.argument();
       if (marker === "_") {
         if (sub) this.fail(`duplicate subscript at offset ${this.index}`);
         sub = value;
@@ -675,6 +735,36 @@ class LatexParser {
       ? (this.peek() === "{" ? this.group() : this.atom())
       : undefined;
     return { kind: "function", name, ...(sub ? { sub } : {}), ...(sup ? { sup } : {}), ...(argument ? { argument } : {}) };
+  }
+
+  /** Words as they are written, spaces and all. */
+  private words(commandStart: number): EquationNode {
+    this.skipWhitespace();
+    if (this.peek() !== "{") this.fail(`expected { at offset ${this.index}`);
+    this.consume();
+    let value = "";
+    let depth = 0;
+    let plain = true;
+    for (; !this.atEnd(); ) {
+      const character = this.peek();
+      if (character === "}" && depth-- === 0) break;
+      if (character === "\\") {
+        const name = this.readCommandName();
+        const written = TEXT_COMMANDS[name] ?? (/^[,;:> ]$/u.test(name) ? " " : escapedSymbols[name] ?? symbols[name] ?? (/^[^A-Za-z]$/u.test(name) ? name : undefined));
+        if (written === undefined) plain = false;
+        else value += written;
+        if (TEXT_COMMANDS[name] && this.starts("{}")) this.consume(2);
+        continue;
+      }
+      if (character === "{") depth += 1;
+      else if (character === "$") plain = false;
+      else if (character !== "}") value += character === "~" ? " " : character;
+      this.consume();
+    }
+    if (this.atEnd()) this.fail(`missing } at offset ${this.index}`);
+    this.consume();
+    if (!plain) this.diagnostics.push(`unsupported command ${this.source.slice(commandStart, this.index)}`);
+    return { kind: "text", value: value.replace(/\s+/gu, " ") };
   }
 
   private groupTextLiteral() {
@@ -705,7 +795,7 @@ class LatexParser {
     else {
       const value = this.peek();
       this.consume();
-      node = { kind: "text", value: value === "'" ? "′" : value };
+      node = { kind: "text", value: value === "'" ? "′" : value === "~" ? " " : value };
     }
     this.bump();
     node = this.peek() === "_" || this.peek() === "^" ? this.script(node) : node;
@@ -753,8 +843,8 @@ export function latexToEquation(latex: string, display: "inline" | "block" = "bl
     const ast: EquationNode = { kind: "raw", latex: source };
     const body = text(source);
     const xml = display === "block"
-      ? `<m:oMathPara xmlns:m="${XML_NS}"><m:oMath>${body}</m:oMath></m:oMathPara>`
-      : `<m:oMath xmlns:m="${XML_NS}">${body}</m:oMath>`;
+      ? `<m:oMathPara ${NAMESPACES}><m:oMath>${body}</m:oMath></m:oMathPara>`
+      : `<m:oMath ${NAMESPACES}>${body}</m:oMath>`;
     return { ast, xml, supported: false, diagnostics, unsupported: diagnostics };
   }
 
@@ -774,8 +864,8 @@ export function latexToEquation(latex: string, display: "inline" | "block" = "bl
   const supported = diagnostics.length === 0;
   const body = supported ? toOmml(ast) : text(source);
   const xml = display === "block"
-    ? `<m:oMathPara xmlns:m="${XML_NS}"><m:oMath>${body}</m:oMath></m:oMathPara>`
-    : `<m:oMath xmlns:m="${XML_NS}">${body}</m:oMath>`;
+    ? `<m:oMathPara ${NAMESPACES}><m:oMath>${body}</m:oMath></m:oMathPara>`
+    : `<m:oMath ${NAMESPACES}>${body}</m:oMath>`;
   return { ast, xml, supported, diagnostics, unsupported: compatibilityUnsupported(diagnostics) };
 }
 
@@ -786,7 +876,8 @@ export function isEquationLatexSupported(latex: string) {
 
 /** Characters LaTeX reads as syntax, written so they read as themselves. */
 function latexText(value: string) {
-  return value.replace(/[\\{}%#&]/gu, (character) => (character === "\\" ? String.raw`\backslash{}` : `\\${character}`));
+  return value.replace(/[\\{}%#&]|\s/gu, (character) =>
+    character === "\\" ? String.raw`\backslash{}` : character === "\u2003" ? String.raw`\quad{}` : /\s/u.test(character) ? String.raw`\,` : `\\${character}`);
 }
 
 /** Stable source form for parser/OMML corpus assertions and diagnostics. */
@@ -795,6 +886,9 @@ export function equationNodeToLatex(node: EquationNode): string {
   switch (node.kind) {
     case "text": return latexText(node.value);
     case "raw": return node.latex;
+    case "styled": return "words" in STYLES[node.style]
+      ? equationWords(plainText(node.body) ?? "", node.style as "text")
+      : `\\${STYLES[node.style].command}{${equationNodeToLatex(node.body)}}`;
     case "sequence": return node.children.map(equationNodeToLatex).join("");
     case "fraction": return `\\${node.bar === false ? "binom" : "frac"}{${equationNodeToLatex(node.numerator)}}{${equationNodeToLatex(node.denominator)}}`;
     case "accent": return `\\${ACCENT_COMMANDS[node.char] ?? "hat"}{${equationNodeToLatex(node.base)}}`;

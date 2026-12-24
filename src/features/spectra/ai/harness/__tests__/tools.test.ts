@@ -158,6 +158,21 @@ describe("harness tools", () => {
     expect(lastTool(outcome.state.messages)).toMatch(/^Saved \*Notes\* in Spectra\. .*on its way to the file: never that the file has it already/);
   });
 
+  it("tells the model which part of an edit the Office file can't hold", async () => {
+    const backend = new MemoryBackend({ artifacts: [{ id: "doc1", type: "document", title: "Notes", content: authorNew("document", { markdown: "Hello there." }, { timeZone: "UTC" }).content }] });
+    const update = backend.updateArtifact.bind(backend);
+    backend.updateArtifact = async (input) => {
+      await update(input);
+      return { ok: true, content: "", leftOutOfFile: ["Hi there."] };
+    };
+    const { run } = setup(backend);
+    const model = scripted([
+      { text: "", toolCalls: [call("e1", "edit_artifact", { id: "doc1", operations: [{ op: "replace", find: "Hello", replace: "Hi" }] })] },
+      { text: "Done.", toolCalls: [] },
+    ]);
+    expect(lastTool((await run(model.caller)).state.messages)).toMatch(/^Saved \*Notes\*\.\nThe linked Office file can't hold one part of this edit, which stays in Spectra only: "Hi there\."/);
+  });
+
   it("returns authoring errors to the model and saves nothing", async () => {
     const backend = new MemoryBackend({ artifacts: [{ id: "doc1", type: "document", title: "Essay", content: authorNew("document", { markdown: "Hello" }, { timeZone: "UTC" }).content }] });
     const { run } = setup(backend);

@@ -29,6 +29,17 @@ export function ommlRefFor(xml) {
 }
 
 /**
+ * The same name, for an equation read with the look of its letters (upright
+ * units, words, bold). One stored before Spectra read those has the plain name,
+ * which is how the lens knows it was read again rather than edited.
+ */
+const LETTER_LOOK = /\\(?:text(?:bf|it)?|math(?:rm|bf|cal|frak|sf|tt)|boldsymbol|quad)(?![A-Za-z])/;
+export function equationRefFor(item) {
+  if (typeof item?.ommlXml !== "string") return undefined;
+  return ommlRefFor(LETTER_LOOK.test(item.ommlSourceLatex ?? item.latex ?? "") ? `${item.ommlXml}\u0000look` : item.ommlXml);
+}
+
+/**
  * Put each equation's Word markup back into editor JSON. A copy that leaves
  * Word (an import, an export) has no projection to look a reference up in.
  */
@@ -36,7 +47,7 @@ export function embedOmmlInJson(json, projection) {
   const byRef = new Map();
   const collect = (items) => {
     for (const item of items ?? [])
-      if (item?.kind === "equation" && typeof item.ommlXml === "string") byRef.set(ommlRefFor(item.ommlXml), item);
+      if (item?.kind === "equation" && typeof item.ommlXml === "string") byRef.set(equationRefFor(item), item);
   };
   for (const block of projection?.blocks ?? []) {
     collect(block.inlineContent);
@@ -67,7 +78,7 @@ export function wordParagraphIdFor(seed) {
 }
 
 function ommlAttrs(item) {
-  const ref = typeof item?.ommlRef === "string" && item.ommlRef ? item.ommlRef : ommlRefFor(item?.ommlXml);
+  const ref = typeof item?.ommlRef === "string" && item.ommlRef ? item.ommlRef : equationRefFor(item);
   return ref ? { ommlRef: ref } : {};
 }
 
@@ -281,7 +292,7 @@ export function restoreDocxEquationCarryMetadata(previousContent, nextContent) {
     const { ommlRef, ...rest } = item;
     // The subtree this equation was opened from, when it still says the same thing.
     let matchIndex = typeof ommlRef === "string"
-      ? previousEquations.findIndex((candidate, index) => carries(candidate, index, item) && ommlRefFor(candidate.ommlXml) === ommlRef)
+      ? previousEquations.findIndex((candidate, index) => carries(candidate, index, item) && equationRefFor(candidate) === ommlRef)
       : -1;
     if (matchIndex < 0) matchIndex = previousEquations.findIndex((candidate, index) => carries(candidate, index, item));
     if (matchIndex < 0) return rest;

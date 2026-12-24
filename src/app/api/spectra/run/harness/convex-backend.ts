@@ -576,8 +576,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
       this.affected.push(...affected);
       const region = firstChangedRegion(output?.changedRegionIds);
       const desktopFilePending = output?.desktopFile === "pending";
-      return region || desktopFilePending
-        ? { ok: true, content: "", ...(region ? { region } : {}), ...(desktopFilePending ? { desktopFilePending: true } : {}) }
+      const leftOutOfFile = Array.isArray(output?.leftOutOfFile) ? output.leftOutOfFile as string[] : undefined;
+      return region || desktopFilePending || leftOutOfFile
+        ? { ok: true, content: "", ...(region ? { region } : {}), ...(desktopFilePending ? { desktopFilePending: true } : {}), ...(leftOutOfFile ? { leftOutOfFile } : {}) }
         : undefined;
     } catch (error) {
       await this.markFailed(staged.operationId, error);

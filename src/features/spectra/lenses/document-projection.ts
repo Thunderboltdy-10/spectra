@@ -10,7 +10,10 @@ import {
   paragraphAttrsFromFormat as sharedParagraphAttrsFromFormat,
   paragraphFormatFromAttrs as sharedParagraphFormatFromAttrs,
   authoredSemanticsEqual,
+  equationRefFor,
+  ommlRefFor,
   restoreDocxEquationCarryMetadata,
+  richInlineText,
   shapeWordLists as sharedShapeWordLists,
   wordListShell as sharedWordListShell,
   CELL_PARAGRAPH_BREAK,
@@ -22,6 +25,7 @@ import { equationNodeToLatex, latexToEquation } from "./equation-interchange";
 import { directFormatBlocks } from "./direct-run-format";
 import { settlePageSetup } from "./page-geometry";
 import { idsForFile } from "./written-block-ids";
+import { nextWordNoteId } from "./docx-academic-schema";
 import {
   docxProjectionBlockSchema,
   docxProjectionSchema,
@@ -1245,11 +1249,97 @@ function listItemsAsInFile<T extends ContentBlock>(blocks: T[], baseById: Readon
   };
 }
 
+const richContentOf = (block: DocxProjection["blocks"][number]) => [...(block.inlineContent ? [block.inlineContent] : []), ...(block.richRows ?? []).flat()];
+const notesOf = (blocks: DocxProjection["blocks"]) =>
+  blocks.flatMap((block) => richContentOf(block).flat().filter((item) => item.kind === "noteRef"));
+
+/**
+ * A footnote written in Spectra has no number of Word's yet. One the file
+ * already has keeps that number, a new one takes a number nobody uses, so two
+ * new notes stay two notes and each finds its words in the file.
+ */
+function notesNumberedForFile(blocks: DocxProjection["blocks"], base: DocxProjection): DocxProjection["blocks"] {
+  const isNew = (id: string) => !/^[1-9][0-9]*$/u.test(id);
+  const wanted = notesOf(blocks);
+  if (!wanted.some((note) => isNew(note.noteId))) return blocks;
+  const baseById = new Map(base.blocks.map((block) => [block.id, block]));
+  const held = new Set(wanted.filter((note) => !isNew(note.noteId)).map((note) => `${note.noteType}:${note.noteId}`));
+  const used = new Set([...(base.nativeBinding.wordNotes ?? []).map((note) => note.id), ...notesOf(base.blocks).map((note) => note.noteId), ...wanted.map((note) => note.noteId)]);
+  return blocks.map((block) => {
+    if (!notesOf([block]).some((note) => isNew(note.noteId))) return block;
+    const inFile = notesOf([baseById.get(block.id) ?? []].flat());
+    const numbered = (content: DocxRichInline[]) => content.map((item) => {
+      if (item.kind !== "noteRef" || !isNew(item.noteId)) return item;
+      const same = inFile.find((note) => note.noteType === item.noteType && note.text === item.text && !held.has(`${note.noteType}:${note.noteId}`));
+      // Far apart for two people adding a note at the same moment.
+      const noteId = same?.noteId ?? nextWordNoteId([...used], [...`${block.id}${item.text}`].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) >>> 0, 7));
+      held.add(`${item.noteType}:${noteId}`);
+      used.add(noteId);
+      return { ...item, noteId };
+    });
+    return {
+      ...block,
+      ...(block.inlineContent ? { inlineContent: numbered(block.inlineContent) } : {}),
+      ...(block.richRows ? { richRows: block.richRows.map((row) => row.map(numbered)) } : {}),
+    };
+  });
+}
+
+/** An equation's letters without the look or the gaps between them. */
+const bareEquation = (latex: string) =>
+  latex.replace(/\\(?:text(?:bf|it)?|math(?:rm|bf|cal|frak|sf|tt)|boldsymbol|quad)(?![A-Za-z])|\\(?=(?:sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|log|ln|exp|min|max|det|gcd)(?![A-Za-z]))|\\[,;:>! ]|[{}\s]/gu, "");
+
+/**
+ * Equations stored before Spectra read upright units, words and bold letters
+ * lack them, though nobody took them out. They are read as the file has them,
+ * so saving a document never flattens an equation nobody touched.
+ */
+function equationsAsRead(value: unknown, base: DocxProjection): unknown {
+  const blocks = (value as { blocks?: unknown } | null)?.blocks;
+  if (!Array.isArray(blocks)) return value;
+  const now = new Map<string, Extract<DocxRichInline, { kind: "equation" }>>();
+  for (const block of base.blocks)
+    for (const item of richContentOf(block).flat())
+      if (item.kind === "equation" && item.ommlXml && equationRefFor(item) !== ommlRefFor(item.ommlXml)) now.set(ommlRefFor(item.ommlXml)!, item);
+  if (!now.size) return value;
+  const again = (content: DocxRichInline[]) => {
+    let changed = false;
+    const items = content.map((item) => {
+      const read = item?.kind === "equation" && item.ommlRef ? now.get(item.ommlRef) : undefined;
+      if (item?.kind !== "equation" || !read || bareEquation(read.latex) !== bareEquation(item.latex)) return item;
+      changed = true;
+      return { ...item, latex: read.latex, ommlRef: equationRefFor(read)! };
+    });
+    return changed ? items : content;
+  };
+  let changed = false;
+  const next = (blocks as Array<DocxProjection["blocks"][number] & { latex?: string }>).map((block) => {
+    const inlineContent = Array.isArray(block?.inlineContent) ? again(block.inlineContent) : block?.inlineContent;
+    const richRows = Array.isArray(block?.richRows) ? block.richRows.map((row) => row.map(again)) : block?.richRows;
+    const cellsChanged = Boolean(richRows?.some((row, at) => row.some((cell, column) => cell !== block.richRows![at]![column])));
+    if (inlineContent === block?.inlineContent && !cellsChanged) return block;
+    changed = true;
+    const words = (content: DocxRichInline[] | undefined, text: string, before: DocxRichInline[] | undefined) =>
+      content && before && content !== before && text === richInlineText(before) ? richInlineText(content) : text;
+    const text = words(inlineContent, block.text, block.inlineContent);
+    return {
+      ...block, text,
+      ...(inlineContent ? { inlineContent } : {}),
+      ...(block.type === "equation" && typeof block.latex === "string" && text !== block.text ? { latex: text } : {}),
+      ...(cellsChanged ? {
+        richRows,
+        ...(block.rows ? { rows: block.rows.map((row, at) => row.map((cell, column) => words(richRows?.[at]?.[column], cell, block.richRows?.[at]?.[column]))) } : {}),
+      } : {}),
+    };
+  });
+  return changed ? { ...(value as Record<string, unknown>), blocks: next } : value;
+}
+
 export function docxProjectionFromContent(
   requested: unknown,
   base: DocxProjection,
 ) {
-  const value = namedAsInFile(requested, base);
+  const value = equationsAsRead(namedAsInFile(requested, base), base);
   // A linked file can be opened before its semantic projection has ever been
   // activated. Convex legitimately carries `null` in that state; the native
   // projection we just read is the only safe starting point.
@@ -1286,7 +1376,7 @@ export function docxProjectionFromContent(
   const parsedContent = documentContentSchema.parse(wordRepresentableBlocks(withUntouched));
   const listed = listItemsAsInFile(expandNewDocxListBlocks(parsedContent.blocks,
     parsedContent.tiptap, new Set(base.blocks.map((block) => block.id))), baseById);
-  const parsed = { ...parsedContent, blocks: listed.blocks };
+  const parsed = { ...parsedContent, blocks: notesNumberedForFile(listed.blocks, base) };
   // Enter in a Word list makes a paragraph shaped like its neighbour item.
   const insertLike = new Map<string, { likeRegionId: string; listLevel?: number }>(listed.likes);
   const mergeBlock = (requested: DocxProjection["blocks"][number]) => {

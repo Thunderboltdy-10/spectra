@@ -64,10 +64,13 @@ export function preparedNativeMaterialization(
   nativeCandidate: NativeMaterializationCandidate,
   projectionContent: unknown,
   hash: string,
+  /** Parts Spectra keeps that the Office file can't hold. */
+  unwritten: ReadonlyArray<{ regionId: string; text: string }> = [],
 ) {
   return {
     state: "prepared" as const,
     hash,
+    unwritten,
     projectionContent,
     nativeSource: {
       replicaId: source.replicaId,

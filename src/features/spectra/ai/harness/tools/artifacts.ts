@@ -278,7 +278,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
       rememberTitle(session, current.id, title, current.type);
       return {
         ok: true,
-        content: `${updated?.desktopFilePending ? `Saved *${title}* in Spectra. ${DESKTOP_FILE_PENDING}` : `Saved *${title}*.`}${failuresNote(authored)}\n${authored.readback}${problemsNote(authored)}${await buildNote(session, current.type, authored.content)}${current.type === "document" ? lengthNote(authored.content, session.prompt) : ""}`,
+        content: `${updated?.desktopFilePending ? `Saved *${title}* in Spectra. ${DESKTOP_FILE_PENDING}` : `Saved *${title}*.`}${leftOutNote(updated?.leftOutOfFile)}${failuresNote(authored)}\n${authored.readback}${problemsNote(authored)}${await buildNote(session, current.type, authored.content)}${current.type === "document" ? lengthNote(authored.content, session.prompt) : ""}`,
         artifacts: [{ id: current.id, type: current.type, title, action: "edited", change: authored.summary, ...(updated?.region ? { region: updated.region } : {}) }],
         doneLabel: `Edited *${title}*`,
         change: changeCount(current.type, current.content, authored.content),
@@ -290,6 +290,11 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
 /** F12: what the reply may claim about a file on the computer that Bridge has not written yet. */
 export const DESKTOP_FILE_PENDING =
   "It goes on to the file on their computer by itself, usually within seconds, so leave the file out of the reply unless they asked about it. If they did, say it is saved in Spectra and on its way to the file: never that the file has it already, and never a guess at what it waits for.";
+
+/** Parts the linked Office file can't hold: said once, so the reply never calls the file complete. */
+const leftOutNote = (parts: string[] | undefined) => (parts?.length
+  ? `\nThe linked Office file can't hold ${parts.length === 1 ? "one part of this edit" : "some parts of this edit"}, which stays in Spectra only: ${parts.map((part) => (part ? `"${part}"` : "a part without words")).join("; ")}. Write it in a plainer way if that says the same; if not, tell the user it is in Spectra and not in the file.`
+  : "");
 
 const noArtifact = (id: string) =>
   `Nothing the user can open has id "${id}": it may have been deleted, or the id may be of something else. Find it by name with list_library or search, then read that id.`;

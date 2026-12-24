@@ -21,6 +21,7 @@ export type NativeMaterializeResult = {
   conflict?: { message?: string };
   nativeSource?: NativeMaterializationSource;
   nativeCandidate?: NativeMaterializationCandidate;
+  unwritten?: ReadonlyArray<{ regionId: string; text: string }>;
 };
 
 export type NativePromotionDeps = {
@@ -62,6 +63,8 @@ export async function promoteNativeAiContent(params: {
   commit: AiBeforeCommitInfo;
   aiOperation: NativeAiOperationIdentity;
   deps?: NativePromotionDeps;
+  /** Hears which of this edit's own changes stay in Spectra because the file can't hold them. */
+  onLeftOut?: (texts: string[]) => void;
 }): Promise<AdmittedAiCommit | undefined> {
   if (!params.aiOperation || [params.aiOperation.runId, params.aiOperation.executionId, params.aiOperation.operationId]
     .some(value => typeof value !== "string" || !value.trim()))
@@ -126,5 +129,7 @@ export async function promoteNativeAiContent(params: {
   const result = await (params.deps?.commit ?? commitPreparedNativeAiRequest)(request);
   if (result.state !== "committed")
     throw promotionError("NATIVE_PROMOTION_NOT_COMMITTED", "The atomic native and canonical commit was not confirmed.");
+  const leftOut = (prepared.unwritten ?? []).filter((part) => params.commit.changedRegionIds.includes(part.regionId));
+  if (leftOut.length) params.onLeftOut?.(leftOut.slice(0, 5).map((part) => part.text));
   return result;
 }

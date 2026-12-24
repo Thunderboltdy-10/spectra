@@ -1392,6 +1392,7 @@ export async function executeOperation(
     const nativeFormat = (artifact.nativeFormat ?? localNative?.nativeFormat)?.toLowerCase();
     const officeKind = linkedOfficeKind(nativeFormat);
     let contentBefore: unknown;
+    let leftOut: string[] = [];
     const mutationResult = await applyAiArtifactMutation({
       artifactId: input.artifactId,
       runId,
@@ -1409,6 +1410,7 @@ export async function executeOperation(
               nativeFormat: nativeFormat!,
               commit,
               aiOperation: { runId, executionId: context.executionId, operationId },
+              onLeftOut: (texts) => { leftOut = texts; },
             });
           }
         : undefined,
@@ -1428,6 +1430,7 @@ export async function executeOperation(
     // F12: the file on the computer is written after this, by Bridge, once Office lets go of it.
     if (officeKind && (onDevice || localNative) && mutationResult.changedRegionIds?.some(isNativeContentRegion))
       output.desktopFile = "pending";
+    if (leftOut.length) output.leftOutOfFile = leftOut;
     if (performance) await context.onUiEvent?.({ key: "artifact_performance", payload: { performance, committedAt: Date.now() } });
     // A board says which objects it changed, one by one, so the board can
     // light and follow exactly those rather than everything on it.

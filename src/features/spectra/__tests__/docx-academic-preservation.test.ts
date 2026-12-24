@@ -34,7 +34,7 @@ describe("DOCX academic identity and native properties", () => {
     const paragraph = note.note.elements()[0]!;
     paragraph.insertBefore(parseXml(`<w:pPr xmlns:w="${WML_NAMESPACE}"><w:pStyle w:val="AcademicEmphasis"/></w:pPr>`).root, paragraph.children[0] ?? null);
     if (direct) {
-      const run = paragraph.elements().find((node) => node.localName === "r" && node.find(WML_NAMESPACE, "t"))!;
+      const run = paragraph.elements().find((node) => node.localName === "r" && node.find(WML_NAMESPACE, "t")?.text().trim())!;
       run.insertBefore(parseXml(`<w:rPr xmlns:w="${WML_NAMESPACE}"><w:b/><w:i/><w:u w:val="single" w:color="FF0000"/></w:rPr>`).root, run.children[0] ?? null);
     }
     native.office.markDirty(note.partName);
@@ -46,7 +46,7 @@ describe("DOCX academic identity and native properties", () => {
     expect(await docxProjectionReadbackDigest(reopened.projection, desired)).toBe(await docxProjectionSemanticDigest(desired));
     const result = await Document.open(output);
     const actualNote = (await nativeNote(result, "footnote", "1"))!;
-    const runs = Paragraph._wrap(result, actualNote.note.elements()[0]!).runs().filter((run) => run.text());
+    const runs = Paragraph._wrap(result, actualNote.note.elements()[0]!).runs().filter((run) => run.text().trim());
     expect(runs[0]!.format()).toMatchObject({ bold: false, italic: false, underline: null });
     const outputXml = strFromU8(unzipSync(output)["word/footnotes.xml"]!);
     for (const token of ['w:pStyle w:val="AcademicEmphasis"', 'w:b w:val="0"', 'w:i w:val="0"', 'w:u w:val="none"']) expect(outputXml).toContain(token);

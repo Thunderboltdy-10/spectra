@@ -504,7 +504,7 @@ async function materializeOfficeArtifactAttempt(
   if (options?.prepareOnly)
     return preparedNativeMaterialization(materializationTruth,
       local ? { destination: "bridge", queue: queueArgs() } : { destination: "cloud", cloud: cloudArgs },
-      projectionContent, hash);
+      projectionContent, hash, unwritten);
   const saveCloud = () => commitHumanCloudMaterialization(cloudArgs);
   if (!local) {
     await saveCloud();

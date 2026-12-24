@@ -12,7 +12,7 @@ import { academicMappingParts, appendWordBibliography, appendWordCitation, bibli
 import type { WordSource, WordCitationInline } from "./docx-citation-schema";
 import { applyDocumentAcademicOperations } from "../commands/office/document-academic-operations";
 import { chartMeaning } from "./document-chart";
-import { latexToEquation } from "./equation-interchange";
+import { equationLetters, equationWords, latexToEquation } from "./equation-interchange";
 import { appendDocxChart, docxChartIn, updateDocxChart } from "./docx-charts";
 import { stableHex, writtenBlockHex } from "./written-block-ids";
 import { docxOperationsBetween } from "./document-projection";
@@ -359,8 +359,8 @@ const OMML_SYMBOLS: Readonly<Record<string, string>> = {
   "ℤ": "\\mathbb{Z}",
 };
 
-function ommlTextToLatex(value: string, equationArray = false) {
-  const normalized = value.replace(/\s+/gu, " ");
+function ommlTextToLatex(value: string, equationArray = false, functionNames = true) {
+  const normalized = value.replace(/[^\S\u2003]+/gu, " ");
   let latex = "";
   for (const character of normalized) {
     const symbol = OMML_SYMBOLS[character];
@@ -368,8 +368,8 @@ function ommlTextToLatex(value: string, equationArray = false) {
       latex += symbol;
       continue;
     }
-    if (character === " ") {
-      latex += "\\,";
+    if (character === " " || character === "\u2003") {
+      latex += character === " " ? "\\," : "\\quad{}";
       continue;
     }
     if (character === "\\") {
@@ -382,6 +382,7 @@ function ommlTextToLatex(value: string, equationArray = false) {
     }
     latex += character;
   }
+  if (!functionNames) return latex;
   return latex.replace(
     /\b(sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|log|ln|exp|min|max|det|gcd)\b/g,
     // Closed with {} so the next run's text can't fuse onto the command ("\sin" then "x" is not "\sinx").
@@ -497,6 +498,46 @@ const OMML_FUNCTION_NAMES = new Set([
   "sup", "inf", "arg", "deg", "dim", "ker", "hom", "Pr", "limsup", "liminf",
 ]);
 
+const ommlSwitch = (properties: XmlElement | undefined, name: string) => {
+  const property = properties?.elements().find((child) => child.localName === name);
+  return Boolean(property) && !["0", "false", "off"].includes(property!.getAttributeNs(property!.namespaceUri() ?? "", "val") ?? "1");
+};
+
+/** A run's letters in the look Word gives them: words, upright units, bold vectors. */
+function renderOmmlRun(element: XmlElement, equationArray: boolean): string | undefined {
+  const properties = ommlChild(element, "rPr");
+  if (!properties) return undefined;
+  const parts = element.elements().filter((child) => child.localName !== "rPr");
+  if (parts.some((child) => child.namespaceUri() !== OMML_NAMESPACE || child.localName !== "t")) return undefined;
+  const text = parts.map((part) => part.text()).join("");
+  if (!/\p{L}/u.test(text) || (equationArray && text.includes("&")) || OMML_FUNCTION_NAMES.has(text.trim())) return undefined;
+  if (ommlSwitch(properties, "nor")) {
+    const word = element.find(WML_NAMESPACE, "rPr");
+    return equationWords(text.replace(/\s+/gu, " "), ommlSwitch(word, "b") ? "boldText" : ommlSwitch(word, "i") ? "italicText" : "text");
+  }
+  const letters = (pattern: RegExp, style: Parameters<typeof equationLetters>[1]) => {
+    let latex = "";
+    let end = 0;
+    for (const match of text.matchAll(pattern)) {
+      latex += ommlTextToLatex(text.slice(end, match.index), equationArray);
+      const spelled = ommlTextToLatex(match[0], equationArray, false);
+      latex += style === "upright" && OMML_FUNCTION_NAMES.has(match[0]) ? ommlTextToLatex(match[0], equationArray) : equationLetters(spelled, style);
+      end = match.index + match[0].length;
+    }
+    return latex + ommlTextToLatex(text.slice(end), equationArray);
+  };
+  const script = ommlValue(properties, "scr");
+  if (script === "script") return letters(/[A-Z]+/gu, "script");
+  if (script === "fraktur") return letters(/[A-Za-z]+/gu, "fraktur");
+  if (script === "sans-serif") return letters(/[A-Za-z0-9]+/gu, "sans");
+  if (script === "monospace") return letters(/[A-Za-z0-9]+/gu, "mono");
+  const style = ommlValue(properties, "sty");
+  if (style === "p") return letters(/[A-Za-z]+/gu, "upright");
+  if (style === "b") return letters(/[A-Za-z0-9]+/gu, "bold");
+  if (style === "bi") return letters(/[\p{L}0-9]+/gu, "boldItalic");
+  return undefined;
+}
+
 function renderOmmlElement(element: XmlElement, equationArray = false): string {
   if (element.namespaceUri() !== OMML_NAMESPACE) return "";
   const renderSlot = (name: string) => {
@@ -510,6 +551,7 @@ function renderOmmlElement(element: XmlElement, equationArray = false): string {
       .join("");
 
   if (element.localName === "t") return ommlTextToLatex(element.text(), equationArray);
+  if (element.localName === "r") return renderOmmlRun(element, equationArray) ?? renderChildren();
   if (element.localName === "alnAt") return "&";
   if (OMML_PROPERTY_ELEMENTS.has(element.localName)) return "";
   if (
@@ -3471,7 +3513,7 @@ async function replaceParagraphRich(
       );
     } else if (item.kind === "noteRef") {
       await upsertNativeNote(document, item);
-      appendNoteReference(paragraph.element, item.noteType, item.noteId);
+      appendNoteReference(document, paragraph.element, item.noteType, item.noteId);
     } else if (item.kind === "commentBoundary") {
       if (item.comment) await upsertNativeComment(document, item.commentId, item.comment);
       appendCommentBoundary(paragraph.element, item.commentId, item.boundary);
@@ -5023,7 +5065,7 @@ function equationForm(latex: string) {
   const equation = latexToEquation(latex, "inline");
   const form = ommlToLatex(parseXml(equation.supported ? equation.xml : literalOmml(latex)).root);
   return form
-    .replace(/\\(?:mathrm|operatorname|text)\b/g, "")
+    .replace(/\\(?:operatorname|text(?:bf|it)?|math(?:rm|bf|cal|frak|sf|tt)|boldsymbol|quad)\b/g, "")
     .replace(/\\(?=(?:lim|sin|cos|tan|log|ln|exp|min|max|sup|inf|det|gcd)\b)/g, "")
     .replace(/\\[,;:!]/g, "")
     .replace(/[{}\s\u2003\u2002\u2009]+/g, "");

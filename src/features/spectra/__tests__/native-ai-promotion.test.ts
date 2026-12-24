@@ -87,6 +87,12 @@ describe("native AI atomic admission", () => {
     const f = fixture(); expect(await promoteNativeAiContent({ ...f.args, nativeFormat })).toBe(f.admitted);
     expect(f.deps.materializeOffice).toHaveBeenCalledTimes(1); expect(f.deps.materializeDocx).not.toHaveBeenCalled();
   });
+  it("says which of its own changes the file can't hold, and leaves older ones out", async () => {
+    const f = fixture(), heard = vi.fn();
+    f.prepared.unwritten = [{ regionId: "docx:paragraph:body", text: "A new note" }, { regionId: "docx:paragraph:old", text: "From last week" }];
+    await promoteNativeAiContent({ ...f.args, onLeftOut: heard });
+    expect(heard.mock.calls).toEqual([[["A new note"]]]);
+  });
   it("rejects a cross-artifact delta before signing", async () => {
     const f = fixture(); f.canonical.append.artifactId = "another-work" as Id<"spectraArtifacts">;
     await expect(promoteNativeAiContent(f.args)).rejects.toThrow("ARTIFACT_MISMATCH"); expect(f.deps.commit).not.toHaveBeenCalled();

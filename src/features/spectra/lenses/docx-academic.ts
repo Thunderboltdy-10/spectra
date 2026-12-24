@@ -27,12 +27,21 @@ export function wordElement(name: string, parent?: XmlElement) {
   return element;
 }
 
+/** The run that shows a note's own number, with nothing else but the gap after it. */
+function isNoteNumber(run: XmlElement) {
+  const parts = run.elements().filter((element) => element.localName !== "rPr");
+  return parts.some((part) => ["footnoteRef", "endnoteRef"].includes(part.localName)) &&
+    parts.every((part) => ["footnoteRef", "endnoteRef"].includes(part.localName) || (part.localName === "t" && !part.text().trim()));
+}
+
 export function wordText(root: XmlElement): string {
   if (root.namespaceUri() !== WML_NAMESPACE) return "";
   if (root.localName === "t" || root.localName === "delText") return root.text();
   if (root.localName === "tab") return "\t";
   if (root.localName === "br" || root.localName === "cr") return "\n";
   if (["pPr", "rPr", "instrText"].includes(root.localName)) return "";
+  // The gap after a note's own number belongs to the number.
+  if (root.localName === "r" && isNoteNumber(root)) return "";
   return root.elements().map(wordText).join("");
 }
 
@@ -223,11 +232,47 @@ export function writeStoryContent(root: XmlElement, content: WordNoteContent, no
     }
     for (const run of nativeRuns) paragraph.removeChild(run);
     if (noteType && index === 0 && !wordElements(paragraph).some((node) => node.localName === `${noteType}Ref`)) {
-      const run = wordElement("r"); wordElement(`${noteType}Ref`, run);
+      const run = wordElement("r");
       paragraph.insertBefore(run, paragraph.elements().find((node) => node.localName !== "pPr") ?? null);
+      raiseNumber(document, run, noteType);
+      wordElement(`${noteType}Ref`, run);
+      const gap = wordElement("t", run);
+      gap.setAttribute("xml:space", "preserve");
+      gap.appendChild(new XmlText(" "));
     }
   });
   for (const paragraph of paragraphs.slice(content.length)) root.removeChild(paragraph);
+}
+
+/**
+ * The file's own style for a note's words or its number, added as Word adds it
+ * the first time a document gets a note: small, close-set words and a raised number.
+ */
+function noteStyle(document: Document, type: "footnote" | "endnote", kind: "text" | "reference") {
+  const styles = document._internal().styles();
+  if (!styles) return undefined;
+  const all = styles.doc.root.elements().filter((element) => element.localName === "style");
+  const named = (name: string) => all.find((style) => wordAttr(style.find(WML_NAMESPACE, "name") ?? style, "val")?.toLowerCase() === name);
+  const known = named(`${type} ${kind}`);
+  if (known) return wordAttr(known, "styleId") ?? undefined;
+  const id = `${type === "footnote" ? "Footnote" : "Endnote"}${kind === "text" ? "Text" : "Reference"}`;
+  if (all.some((style) => wordAttr(style, "styleId") === id)) return undefined;
+  const parent = all.find((style) => wordAttr(style, "type") === (kind === "text" ? "paragraph" : "character") && ["1", "true", "on"].includes(wordAttr(style, "default") ?? ""));
+  const parentId = parent && wordAttr(parent, "styleId");
+  styles.doc.root.appendChild(parseXml(
+    `<w:style xmlns:w="${WML_NAMESPACE}" w:type="${kind === "text" ? "paragraph" : "character"}" w:styleId="${id}"><w:name w:val="${type} ${kind}"/>` +
+    `${parentId ? `<w:basedOn w:val="${parentId}"/>` : ""}<w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/>` +
+    (kind === "text"
+      ? '<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>'
+      : '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>') + "</w:style>",
+  ).root);
+  document._internal().markDirty(styles);
+  return id;
+}
+
+function raiseNumber(document: Document | undefined, run: XmlElement, type: "footnote" | "endnote") {
+  const style = document && noteStyle(document, type, "reference");
+  if (style) wordElement("rStyle", wordElement("rPr", run)).setAttributeNs(WML_NAMESPACE, "val", style);
 }
 
 /** Exact unchanged rich stories remain untouched, including vendor extensions. */
@@ -241,6 +286,8 @@ export async function upsertNativeNote(document: Document, item: { noteType: "fo
   const part = existing ?? (await notesPart(document, item.noteType, true))!;
   const note = existing?.note ?? wordElement(item.noteType, part.root);
   note.setAttributeNs(WML_NAMESPACE, "id", item.noteId);
+  const style = existing ? undefined : noteStyle(document, item.noteType, "text");
+  if (style) wordElement("pStyle", wordElement("pPr", wordElement("p", note))).setAttributeNs(WML_NAMESPACE, "val", style);
   writeStoryContent(note, content, item.noteType, !item.content, document);
   document.office.markDirty(part.partName);
 }
@@ -258,8 +305,9 @@ export async function removeNativeNote(document: Document, type: "footnote" | "e
   // Keep separator IDs, numbering and relationships. Empty reserved stories are valid Word parts.
 }
 
-export function appendNoteReference(parent: XmlElement, type: "footnote" | "endnote", id: string) {
+export function appendNoteReference(document: Document, parent: XmlElement, type: "footnote" | "endnote", id: string) {
   const run = wordElement("r", parent);
+  raiseNumber(document, run, type);
   wordElement(`${type}Reference`, run).setAttributeNs(WML_NAMESPACE, "id", id);
   return run;
 }

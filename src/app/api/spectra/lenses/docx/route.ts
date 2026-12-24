@@ -303,7 +303,7 @@ async function materializeDocxArtifactAttempt(
   if (options?.prepareOnly)
     return preparedNativeMaterialization(truth,
       local ? { destination: "bridge", queue: queueArgs() } : { destination: "cloud", cloud: cloudArgs },
-      projectionContent, hash);
+      projectionContent, hash, unwritten);
   const saveCloud = () => commitHumanCloudMaterialization(cloudArgs);
   if (!local) {
     await saveCloud();

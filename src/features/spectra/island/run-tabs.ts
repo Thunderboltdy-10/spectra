@@ -20,12 +20,9 @@ import {
  * moving the store polls with backoff, only while the page is visible.
  */
 
-const activeStatuses = new Set([
-  "queued",
-  "running",
-  "awaiting_confirmation",
-  "awaiting_resolution",
-]);
+/** Stopped at a question or an approval: the next move is the person's. */
+const askingStatuses = new Set(["awaiting_confirmation", "awaiting_resolution"]);
+const activeStatuses = new Set(["queued", "running", ...askingStatuses]);
 
 /* A saved run whose file on the computer has not confirmed yet is watched
    briefly, so Bridge read-back shows up without a reload. */
@@ -56,6 +53,10 @@ let pollsSinceFullRead = 0;
 
 export function isActiveRunStatus(status: string) {
   return activeStatuses.has(status);
+}
+
+export function isAskingRunStatus(status: string) {
+  return askingStatuses.has(status);
 }
 
 function pollSignature() {

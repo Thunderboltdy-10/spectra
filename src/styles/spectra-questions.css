@@ -529,6 +529,7 @@
 /* ---- Answered, folded to a line ---- */
 .spectra-answered {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 14px 0 12px;
   padding: 0;

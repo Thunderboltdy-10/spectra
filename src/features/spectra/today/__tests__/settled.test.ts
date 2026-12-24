@@ -42,4 +42,10 @@ describe("what memory says is settled", () => {
     expect(daySentence({ moving: 0, agenda: left, now })).toContain("Maths test is due");
     expect(withoutSettled(agenda, undefined)).toBe(agenda);
   });
+
+  it("says which threads wait for an answer, apart from those being worked on", () => {
+    const now = Date.UTC(2026, 10, 27, 9);
+    expect(daySentence({ moving: 1, asking: 2, agenda: null, now })).toBe("Spectra is working on a thread for you. 2 threads are waiting for your answer.");
+    expect(daySentence({ moving: 0, asking: 1, agenda: null, now })).toBe("One thread is waiting for your answer.");
+  });
 });

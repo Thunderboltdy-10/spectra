@@ -90,10 +90,11 @@ export function onDay(item: Pick<CalendarItem, "startAt" | "endAt">, day: number
   return { startAt, endAt: startAt + ((item.endAt ?? item.startAt!) - item.startAt!) };
 }
 
-/** The day in one sentence: what Spectra is doing, what is left today, what is next due. */
-export function daySentence({ moving, agenda, works = [], now }: { moving: number; agenda: TodayAgenda | null; /** The works in progress that have a day. */ works?: readonly { title: string; startAt: number }[]; now: number }) {
+/** The day in one sentence: what Spectra is doing or asking, what is left today, what is next due. */
+export function daySentence({ moving, asking = 0, agenda, works = [], now }: { moving: number; /** Threads stopped at a question for the person. */ asking?: number; agenda: TodayAgenda | null; /** The works in progress that have a day. */ works?: readonly { title: string; startAt: number }[]; now: number }) {
   const parts: string[] = [];
   if (moving) parts.push(`Spectra is working on ${moving === 1 ? "a thread" : `${moving} threads`} for you.`);
+  if (asking) parts.push(asking === 1 ? "One thread is waiting for your answer." : `${asking} threads are waiting for your answer.`);
   if (agenda) {
     const later = agenda.today.filter((item) => (item.endAt ?? item.startAt ?? 0) > now);
     const classes = later.filter((item) => item.kind === "official_event").length;

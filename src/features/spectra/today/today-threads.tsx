@@ -16,7 +16,7 @@ import { threadHref } from "../chat/home-routes";
  * Home, where the island replies to it.
  */
 
-export function TodayThreads({ threads, moving }: { threads: SpectraThread[] | null; moving: ReadonlySet<string> }) {
+export function TodayThreads({ threads, moving, asking }: { threads: SpectraThread[] | null; moving: ReadonlySet<string>; /** Those stopped at a question. */ asking?: ReadonlySet<string> }) {
   if (!threads)
     return (
       <div data-life-ghost role="status" aria-label="Loading threads" className="grid gap-3">
@@ -50,7 +50,7 @@ export function TodayThreads({ threads, moving }: { threads: SpectraThread[] | n
                   {heading.title}
                 </span>
                 <span className="shrink-0 text-micro tabular-nums text-[var(--text-tertiary)]">
-                  {working ? "Working" : formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}
+                  {working ? "Working" : asking?.has(thread._id) ? "Waiting for you" : formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}
                 </span>
               </span>
               <span data-row-summary className="mt-1 line-clamp-2 min-h-[2.6em] text-caption leading-[1.3em] text-[var(--text-secondary)]">

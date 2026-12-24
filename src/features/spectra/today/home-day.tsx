@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { spectraBus } from "../events";
 import { useClassBook } from "../school/use-class-book";
-import { isActiveRunStatus, useRunTabs } from "../island/run-tabs";
+import { isActiveRunStatus, isAskingRunStatus, useRunTabs } from "../island/run-tabs";
 import { daySentence, firstAhead, firstQuestions, greeting, withoutSettled } from "./today-model";
 import { TodayBrief } from "./today-brief";
 import { useDailyBrief } from "./use-daily-brief";
@@ -51,7 +51,11 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
     [units],
   );
   const tabs = useRunTabs();
-  const moving = useMemo(() => new Set(tabs.filter((tab) => isActiveRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
+  const { moving, asking } = useMemo(() => {
+    const active = tabs.filter((tab) => isActiveRunStatus(tab.run.status));
+    const waiting = new Set(active.filter((tab) => isAskingRunStatus(tab.run.status)).map((tab) => tab.threadId));
+    return { asking: waiting, moving: new Set(active.map((tab) => tab.threadId).filter((id) => !waiting.has(id))) };
+  }, [tabs]);
   const book = useClassBook();
   const view = useHomeView();
   const editing = useHomeEditing() && !mockup;
@@ -76,7 +80,10 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   const roomy = !mockup && (["brief", "week", "works", "threads"] as const).filter((id) => shownSection(id)).length <= 1;
   // The day's suggestions and the week stand side by side, one half each.
   const paired = !needsSchool && shownSection("brief") && shownSection("week") && (firstBrief ?? brief).status === "ready";
-  const moved = useMemo(() => (threads ? [...threads].sort((a, b) => Number(moving.has(b._id)) - Number(moving.has(a._id))).slice(0, 4) : null), [moving, threads]);
+  const moved = useMemo(() => {
+    const rank = (id: string) => (asking.has(id) ? 2 : moving.has(id) ? 1 : 0);
+    return threads ? [...threads].sort((a, b) => rank(b._id) - rank(a._id)).slice(0, 4) : null;
+  }, [asking, moving, threads]);
 
   const sectionOf = (id: HomeSectionId): ReactNode => {
     if (!shownSection(id)) return null;
@@ -106,7 +113,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
                 All threads
               </button>
             </div>
-            <TodayThreads threads={moved} moving={moving} />
+            <TodayThreads threads={moved} moving={moving} asking={asking} />
           </section>
         );
     }
@@ -131,7 +138,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
             <h1 className="page-greeting">{now ? greeting(new Date(now).getHours(), name) : " "}</h1>
             {mockup ? null : <HelpButton />}
           </div>
-          <p className="page-greeting-line mt-1.5 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, agenda, works: dated, now }) : ""}</p>
+          <p className="page-greeting-line mt-1.5 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, asking: asking.size, agenda, works: dated, now }) : ""}</p>
           {mockup ? null : <PageIntro pageId="home" />}
           {/* First run (08) and sync: a slim strip under the greeting, never a column that narrows the day. */}
           {mockup ? null : (

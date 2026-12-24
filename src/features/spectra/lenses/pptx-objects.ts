@@ -3,6 +3,8 @@ import { insertInSchemaOrder } from "@ariadng/office/schema";
 import { parseXml, XmlElement, XmlText } from "@ariadng/office/xml";
 import { canonicalJsonValue } from "../../../../shared/canonical-json";
 import { normalizeNativeFontFamily } from "../office-fonts";
+import { lineLook } from "../presentation/lines";
+import { PRESENTATION_SHAPE_PRESETS, PRESENTATION_SHAPES_WITHOUT_EDGE } from "../presentation/shapes";
 import { nativePresentationParagraph, presentationObjectParagraphs, type PresentationObject, type PresentationParagraph } from "../presentation/model";
 import { sha256Payload } from "./docx-lens";
 import { nativeColor, type AuthoredObject } from "./pptx-authored";
@@ -104,14 +106,6 @@ export async function drawnDigest(type: string, content: unknown) {
   };
   return sha256Payload(new TextEncoder().encode(JSON.stringify(canonicalJsonValue([type, joined(content)]))));
 }
-
-/** Slide shapes by the name PowerPoint gives them. */
-export const PRESENTATION_SHAPE_PRESETS: Record<string, string> = {
-  "rounded-rectangle": "roundRect", rectangle: "rect", rect: "rect", ellipse: "ellipse", pill: "roundRect", triangle: "triangle", diamond: "diamond",
-  chevron: "chevron", "arrow-right": "rightArrow", callout: "wedgeRectCallout", line: "rect",
-};
-/** Drawn on the page from their fill alone. */
-const WITHOUT_EDGE = new Set(["triangle", "diamond", "chevron", "arrow-right", "callout", "line"]);
 
 const number = (value: unknown, fallback: number) => Number.isFinite(Number(value ?? undefined)) ? Number(value) : fallback;
 const escape = (value: unknown) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
@@ -242,6 +236,17 @@ export function drawObject(object: PresentationObject, place: ObjectPlace, fonts
     }));
     return { node, words };
   }
+  const course = lineLook(object);
+  if (course) {
+    // A real PowerPoint line, whose ends can be dragged and glued there.
+    const { flipH, flipV, straight } = course, says = (name: string, on?: true) => on ? ` ${name}="1"` : "";
+    const flat = `<a:off x="0" y="0"/><a:ext cx="${straight === "vertical" ? 0 : Math.round(place.width)}" cy="${straight === "horizontal" ? 0 : Math.round(place.height)}"/>`;
+    const node = parseXml(`<p:cxnSp ${NAMESPACES}><p:nvCxnSpPr>${named("Line")}<p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>` +
+      `<p:spPr><a:xfrm${says("flipH", flipH)}${says("flipV", flipV)}>${flat}</a:xfrm><a:prstGeom prst="${course.arrowStart || course.arrowEnd ? "straightConnector1" : "line"}"><a:avLst/></a:prstGeom>` +
+      `<a:ln w="${Math.round(course.width * 12_700)}">${paint(nativeColor(course.color) ?? "2B59C3", opacity)}${course.dashed ? '<a:prstDash val="dash"/>' : ""}` +
+      `${course.arrowStart ? '<a:headEnd type="triangle"/>' : ""}${course.arrowEnd ? '<a:tailEnd type="triangle"/>' : ""}</a:ln>${style.shadow === true ? SHADOW : ""}</p:spPr></p:cxnSp>`).root;
+    return { node, words: [] };
+  }
   const shape = String(style.shape ?? content.shape ?? "rounded-rectangle");
   const drawn = object.type === "shape" && !appearance.geometry && !appearance.fill && !appearance.line;
   const preset = drawn ? PRESENTATION_SHAPE_PRESETS[shape] ?? "roundRect" : appearance.geometry && appearance.geometry !== "custom" ? appearance.geometry : "rect";
@@ -251,8 +256,8 @@ export function drawObject(object: PresentationObject, place: ObjectPlace, fonts
     // The page's own outlines of these: how deep the point is cut, where the tail hangs.
     : preset === "chevron" ? `<a:gd name="adj" fmla="val ${Math.min(100_000, Math.round((object.width * 0.25 / shortest) * 100_000))}"/>`
       : preset === "rightArrow" ? `<a:gd name="adj1" fmla="val 44000"/><a:gd name="adj2" fmla="val ${Math.round((object.width * 0.38 / shortest) * 100_000)}"/>` : "";
-  const fill = nativeColor(style.fill) ?? (drawn ? "DFEEE4" : nativeColor(appearance.fill));
-  const edge = drawn && WITHOUT_EDGE.has(shape) ? undefined : nativeColor(style.stroke) ?? (drawn ? "82B79B" : nativeColor(appearance.line));
+  const fill = style.fill === "none" ? undefined : nativeColor(style.fill) ?? (drawn ? "DFEEE4" : nativeColor(appearance.fill));
+  const edge = style.stroke === "none" || (drawn && PRESENTATION_SHAPES_WITHOUT_EDGE.has(shape)) ? undefined : nativeColor(style.stroke) ?? (drawn ? "82B79B" : nativeColor(appearance.line));
   const thickness = Math.max(0, Math.round(number(style.strokeWidth, appearance.lineWidth ?? 1) * 12_700));
   const line = edge && thickness ? `<a:ln w="${thickness}">${paint(edge, opacity)}${appearance.dashed ? `<a:prstDash val="dash"/>` : ""}</a:ln>` : drawn ? "<a:ln><a:noFill/></a:ln>" : "";
   const shadow = style.shadow === true ? SHADOW : "";

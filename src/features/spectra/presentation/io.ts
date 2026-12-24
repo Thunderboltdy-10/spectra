@@ -14,6 +14,8 @@ import {
 } from "./model";
 import type { SpectraArtifactAsset } from "../data/api";
 import { normalizeNativeFontFamily } from "../office-fonts";
+import { lineLook } from "./lines";
+import { PRESENTATION_SHAPE_PRESETS, PRESENTATION_SHAPES_WITHOUT_EDGE } from "./shapes";
 
 export type PresentationFidelityEntry = {
   scope: string;
@@ -919,12 +921,22 @@ export async function buildPresentationPptx(
           margin: 0,
           fit: "shrink",
         });
+      } else if (lineLook(object)) {
+        const line = lineLook(object)!, link = object.hyperlink ? { hyperlink: pptxHyperlink(object.hyperlink, slideNumbers) } : {};
+        page.addShape(pptx.ShapeType.line, {
+          ...options, ...link, ...(line.straight === "horizontal" ? { h: 0 } : line.straight === "vertical" ? { w: 0 } : {}), flipH: line.flipH === true, flipV: line.flipV === true,
+          line: { color: hex(line.color, "2B59C3"), width: line.width, transparency: Math.round((1 - Number(object.style?.opacity ?? 1)) * 100), ...(line.dashed ? { dashType: "dash" } : {}), ...(line.arrowStart ? { beginArrowType: "triangle" } : {}), ...(line.arrowEnd ? { endArrowType: "triangle" } : {}) },
+        });
       } else if (object.type === "shape") {
-        page.addShape(Number(object.style?.cornerRadius ?? object.style?.radius ?? 8) > 0 ? pptx.ShapeType.roundRect : pptx.ShapeType.rect, {
+        const shape = String(object.style?.shape ?? "rounded-rectangle"), radius = Number(object.style?.cornerRadius ?? object.style?.radius ?? 24);
+        const preset = PRESENTATION_SHAPE_PRESETS[shape] ?? "roundRect", see = Math.round((1 - Number(object.style?.opacity ?? 1)) * 100);
+        const edge = Number(object.style?.strokeWidth ?? 1) > 0 && object.style?.stroke !== "none" && !PRESENTATION_SHAPES_WITHOUT_EDGE.has(shape);
+        page.addShape((preset === "roundRect" && shape !== "pill" && radius <= 0 ? "rect" : preset) as Parameters<typeof page.addShape>[0], {
           ...options,
           ...(object.hyperlink ? { hyperlink: pptxHyperlink(object.hyperlink, slideNumbers) } : {}),
-          fill: { color: hex(object.style?.fill, "E4EEE8"), transparency: Math.round((1 - Number(object.style?.opacity ?? 1)) * 100) },
-          line: { color: hex(object.style?.stroke, "8DA99A"), pt: Number(object.style?.strokeWidth ?? 1), transparency: Math.round((1 - Number(object.style?.opacity ?? 1)) * 100) },
+          ...(preset === "roundRect" ? { rectRadius: shape === "pill" ? Math.min(w, h) / 2 : Math.min(Math.min(w, h) / 2, (radius / 1_000) * widthInches) } : {}),
+          fill: object.style?.fill === "none" ? { type: "none" } : { color: hex(object.style?.fill, "DFEEE4"), transparency: see },
+          line: edge ? { color: hex(object.style?.stroke, "82B79B"), width: Number(object.style?.strokeWidth ?? 1), transparency: see } : { type: "none" },
         });
         if (presentationObjectText(object)) {
           const rich = presentationTextRuns(object, content, slideNumbers);

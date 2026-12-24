@@ -1,3 +1,4 @@
+import { lineWay } from "../presentation/lines";
 import { tableArrangement } from "../presentation/table";
 import { storedFidelityMap } from "../../../../shared/fidelity-map-storage";
 import { nativePresentationParagraph, presentationObjectText, presentationParagraphsAreNative, type PresentationContent, type PresentationObject, type PresentationParagraph } from "../presentation/model";
@@ -2066,8 +2067,9 @@ export function pptxOperationsBetween(
     const oldRows = (Array.isArray(objectData(previousObject).rows) ? objectData(previousObject).rows : []) as unknown[];
     const arranged = object.type === "table" && !isAuthored(previousObject) && Array.isArray(value.rows) ? tableArrangement(oldRows, value.rows) : undefined;
     if (arranged) operations.push({ kind: "arrange-table", slideId: slide.id, shapeId, ...arranged });
-    if (moved || arranged)
-      operations.push({ kind: "set-geometry", slideId: slide.id, shapeId, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation });
+    const course = isAuthored(previousObject) ? undefined : lineWay(object as PresentationObject);
+    if (moved || arranged || !equal(course, course && lineWay(previousObject as PresentationObject)))
+      operations.push({ kind: "set-geometry", slideId: slide.id, shapeId, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation, ...(course ? { course } : {}) });
     if (isAuthored(previousObject)) return;
     const style = object.style ?? {};
     const oldStyle = previousObject.style ?? {};

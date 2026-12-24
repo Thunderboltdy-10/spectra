@@ -4920,6 +4920,15 @@ button[data-spectra-context-trigger="true"]::after {
   box-shadow: 0 0 0 8px color-mix(in oklab, var(--text-primary) 7%, transparent);
 }
 
+/* A line has no box: it is pressed on the line, and its ends show it is chosen. */
+.presentation-object[data-line] {
+  outline: none;
+  box-shadow: none;
+}
+.presentation-line-reach {
+  pointer-events: stroke;
+}
+
 .presentation-object[data-locked="true"] {
   cursor: not-allowed;
 }
@@ -5445,6 +5454,12 @@ button[data-spectra-context-trigger="true"]::after {
   right: -6px;
   bottom: -6px;
   cursor: nwse-resize;
+}
+.presentation-object-handle.is-line-end {
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: crosshair;
 }
 .presentation-object-handle.is-n,
 .presentation-object-handle.is-s {

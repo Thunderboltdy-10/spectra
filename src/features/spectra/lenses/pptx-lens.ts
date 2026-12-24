@@ -24,6 +24,7 @@ import { pixelSize } from "./onenote/board";
 import { readPptxTransition, writePptxTransition } from "./pptx-transition";
 import { pptxImageObjectId, readPptxImageAsset, renamePptxImage, writePptxImage, type PptxMediaWriteOptions, type PptxMediaReadCache } from "./pptx-media";
 import { authoredObject, nativeColor, slideChart, type SlideChart } from "./pptx-authored";
+import { LINE_FRAME, type LineCourse } from "../presentation/lines";
 import type { TableArrangement, TableLine } from "../presentation/table";
 import type { SlideChartLook } from "./chart-svg";
 import { slideChartLook } from "./docx-chart-svg";
@@ -1530,7 +1531,7 @@ function setAltText(shape: XmlElement, text: string) {
  * layout gets an explicit `a:xfrm` the first time it is moved, which is exactly
  * what PowerPoint itself writes in that case.
  */
-function setShapeGeometry(shape: XmlElement, geometry: { x: number; y: number; width: number; height: number; rotation: number }, canvas = { width: 12192000, height: 6858000 }) {
+function setShapeGeometry(shape: XmlElement, geometry: { x: number; y: number; width: number; height: number; rotation: number; course?: LineCourse }, canvas = { width: 12192000, height: 6858000 }) {
   // The shape's own transform only: a group's first descendant transform is a
   // child's, and moving the group must never move one member instead.
   const container = shape.localName === "graphicFrame"
@@ -1559,8 +1560,20 @@ function setShapeGeometry(shape: XmlElement, geometry: { x: number; y: number; w
   const y = (geometry.y / canvasHeight) * canvas.height;
   off.setAttribute("x", String(Math.round((x - affine.tx) / affine.sx)));
   off.setAttribute("y", String(Math.round((y - affine.ty) / affine.sy)));
-  const wide = Math.max(1, Math.round(((geometry.width / 1000) * canvas.width) / affine.sx));
-  const high = Math.max(1, Math.round(((geometry.height / canvasHeight) * canvas.height) / affine.sy));
+  // The page shows nothing thinner than a line's frame, so that it can be
+  // pressed: what is thinner in the file stays so, or a level line would tilt.
+  const thin = (LINE_FRAME / 1000) * canvas.width, { course } = geometry;
+  const side = (name: "cx" | "cy", size: number, scale: number, flat: boolean) => {
+    const held = ext!.getAttribute(name) === undefined ? NaN : emu(ext!.getAttribute(name));
+    if (flat) return 0;
+    return !course && size <= thin && held * scale < thin ? held : Math.max(1, Math.round(size / scale));
+  };
+  const wide = side("cx", (geometry.width / 1000) * canvas.width, affine.sx, course?.straight === "vertical");
+  const high = side("cy", (geometry.height / canvasHeight) * canvas.height, affine.sy, course?.straight === "horizontal");
+  if (course) for (const flip of ["flipH", "flipV"] as const) {
+    if (course[flip]) xfrm.setAttribute(flip, "1");
+    else xfrm.removeAttribute(flip);
+  }
   // PowerPoint draws a table by its rows and columns, whatever its frame says.
   const table = shape.localName === "graphicFrame" ? firstDescendant(shape, DRAWINGML_NAMESPACE, "tbl") : undefined;
   if (table) {

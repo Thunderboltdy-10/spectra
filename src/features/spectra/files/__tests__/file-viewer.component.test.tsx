@@ -268,8 +268,11 @@ describe("FileViewer: Office files", () => {
     expect(oval.style.background).toBe("var(--accent)");
     expect(oval.style.justifyContent).toBe("center");
     const line = stage.querySelector("svg.presentation-native-line line")!;
-    expect([line.getAttribute("x1"), line.getAttribute("x2")]).toEqual(["100", "0"]);
-    expect(stage.querySelectorAll("svg.presentation-native-line polygon")).toHaveLength(1);
+    // From the right to the left, where its arrowhead touches the end.
+    expect(Number(line.getAttribute("x1"))).toBe(200);
+    expect(Number(line.getAttribute("x2"))).toBeLessThan(10);
+    const heads = [...stage.querySelectorAll("svg.presentation-native-line polygon")];
+    expect(heads.map((head) => head.getAttribute("points")!.split(" ")[0])).toEqual(["0,100"]);
     expect(within(stage as HTMLElement).getByRole("img", { name: "Chart kept in the file" }).textContent).toContain("Chart. Kept in the file; open it in PowerPoint to see it.");
     expect(within(stage as HTMLElement).getByRole("img", { name: "SmartArt kept in the file" }).textContent).toContain("Plan · Build · Ship");
   });

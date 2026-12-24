@@ -1,5 +1,7 @@
 "use client";
 
+import type { ResizeHandle } from "../presentation/arrange";
+import { arrowHead, lineBody, lineCourse, lineLook, type LineLook } from "../presentation/lines";
 import {
   useEffect,
   useMemo,
@@ -42,8 +44,6 @@ import { SlideDiagram } from "./presentation-slide-diagram";
  * optional and a slide with none is a picture of itself.
  */
 
-export type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
-
 function nativePptxImageAsset(
   source: Record<string, unknown>,
   binding: PresentationContent["nativeBinding"],
@@ -82,12 +82,15 @@ function objectStyle(
   // frame carries both rather than each renderer repeating them.
   const opacity = Number(object.style?.opacity ?? 1);
   const shadow = object.style?.shadow === true;
+  const line = lineLook(object);
   return {
     left: `${(object.x / 1_000) * 100}%`,
     top: `${(object.y / canvasHeight) * 100}%`,
     width: `${(object.width / 1_000) * 100}%`,
     height: `${(object.height / canvasHeight) * 100}%`,
     transform: `rotate(${object.rotation}deg)`,
+    // Only the line itself is pressed, not the empty box between its ends; and it turns around its own middle.
+    ...(line ? { pointerEvents: "none", ...(line.straight ? { transformOrigin: line.straight === "horizontal" ? "50% 0" : "0 50%" } : {}) } : {}),
     zIndex: Math.max(1, (object.readingOrder ?? 0) + 1),
     ...(Number.isFinite(opacity) && opacity < 1 ? { opacity } : {}),
     ...(shadow
@@ -348,14 +351,6 @@ function nativeAppearance(object: PresentationObject): NativeAppearance | undefi
   return value && typeof value === "object" && !Array.isArray(value) ? (value as NativeAppearance) : undefined;
 }
 
-/** DrawingML's line and connector presets: drawn corner to corner of the frame. */
-const NATIVE_LINES = /^(line|straightConnector1|bentConnector\d|curvedConnector\d)$/;
-
-function nativeStroke(appearance: NativeAppearance) {
-  return `max(1px, ${(appearance.lineWidth ?? 1) / 10}cqw)`;
-}
-
-/** The fill and outline a native shape draws behind its text. */
 /** What an empty box of a PowerPoint slide's layout asks for while the slide is written. */
 function heldPrompt(object: PresentationObject) {
   const held = (object.content as { nativePlaceholder?: unknown } | null)?.nativePlaceholder;
@@ -363,52 +358,35 @@ function heldPrompt(object: PresentationObject) {
   return /^(?:title|ctrTitle):/.test(held) ? "Add a title" : held.startsWith("subTitle:") ? "Add a subtitle" : "Add text";
 }
 
-function nativeFrameStyle(appearance: NativeAppearance | undefined): CSSProperties {
-  if (!appearance) return {};
-  // A line has no interior: its stroke is the drawing, not an outline.
-  const line = Boolean(appearance.geometry && NATIVE_LINES.test(appearance.geometry));
+/** The fill and outline a text box or a PowerPoint shape draws behind its words. */
+function frameStyle(object: PresentationObject, appearance: NativeAppearance | undefined): CSSProperties {
+  // What was chosen on the page since stands over what the file says; "none" is a choice too.
+  const chosen = (key: "fill" | "stroke") => typeof object.style?.[key] === "string" ? object.style[key] as string : undefined;
+  const fill = chosen("fill") ?? appearance?.fill, line = chosen("stroke") ?? appearance?.line;
+  const width = Number(object.style?.strokeWidth ?? appearance?.lineWidth ?? 1);
   return {
-    ...(appearance.fill && !line ? { background: appearance.fill } : {}),
-    ...(appearance.line && !line
-      ? { border: `${nativeStroke(appearance)} ${appearance.dashed ? "dashed" : "solid"} ${appearance.line}` }
+    ...(fill && fill !== "none" ? { background: fill } : {}),
+    ...(line && line !== "none" && width > 0
+      ? { border: `max(1px, ${width / 10}cqw) ${appearance?.dashed ? "dashed" : "solid"} ${line}` }
       : {}),
-    ...(appearance.anchor
+    ...(appearance?.anchor
       ? { display: "flex", flexDirection: "column", justifyContent: appearance.anchor === "middle" ? "center" : "flex-end" }
       : {}),
   };
 }
 
-/** A native line or connector, with its arrowheads, at any frame size. */
-function NativeLine({ appearance }: { appearance: NativeAppearance }) {
-  // Level and plumb lines run along the frame's top or left edge.
-  const across = appearance.straight === "vertical" ? 0 : 100;
-  const down = appearance.straight === "horizontal" ? 0 : 100;
-  const x1 = appearance.flipH ? across : 0;
-  const x2 = appearance.flipH ? 0 : across;
-  const y1 = appearance.flipV ? down : 0;
-  const y2 = appearance.flipV ? 0 : down;
-  const color = appearance.line ?? "currentColor";
-  const marker = (at: number, toward: number, atY: number, towardY: number) => {
-    const angle = Math.atan2(towardY - atY, toward - at);
-    const size = 6;
-    const left = angle + Math.PI / 7;
-    const right = angle - Math.PI / 7;
-    return `${at},${atY} ${at + Math.cos(left) * size},${atY + Math.sin(left) * size} ${at + Math.cos(right) * size},${atY + Math.sin(right) * size}`;
-  };
+/** A line or connector with its arrowheads, drawn in the slide's own units so a head keeps its shape on a line of any slope. */
+function LineDrawing({ object, look, reachable }: { object: PresentationObject; look: LineLook; reachable: boolean }) {
+  const ends = lineCourse(object, look), body = lineBody(ends, look);
+  const color = look.color ?? "currentColor";
+  const head = (tip: { x: number; y: number }, from: { x: number; y: number }) => <polygon points={arrowHead(tip, from, look.width).map(({ x, y }) => `${x},${y}`).join(" ")} fill={color} />;
+  const course = { x1: body.start.x, y1: body.start.y, x2: body.end.x, y2: body.end.y };
   return (
-    <svg className="presentation-native-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <line
-        x1={x1}
-        y1={y1}
-        x2={x2}
-        y2={y2}
-        stroke={color}
-        strokeDasharray={appearance.dashed ? "4 3" : undefined}
-        vectorEffect="non-scaling-stroke"
-        style={{ strokeWidth: nativeStroke(appearance) }}
-      />
-      {appearance.arrowEnd ? <polygon points={marker(x2, x1, y2, y1)} fill={color} /> : null}
-      {appearance.arrowStart ? <polygon points={marker(x1, x2, y1, y2)} fill={color} /> : null}
+    <svg className="presentation-native-line" viewBox={`0 0 ${object.width} ${object.height}`} preserveAspectRatio="none" aria-hidden="true">
+      <line {...course} stroke={color} strokeDasharray={look.dashed ? "4 3" : undefined} vectorEffect="non-scaling-stroke" style={{ strokeWidth: `max(1px, ${look.width / 10}cqw)` }} />
+      {look.arrowEnd ? head(ends.end, ends.start) : null}
+      {look.arrowStart ? head(ends.start, ends.end) : null}
+      {reachable ? <line className="presentation-line-reach" x1={ends.start.x} y1={ends.start.y} x2={ends.end.x} y2={ends.end.y} stroke="transparent" strokeWidth={16} vectorEffect="non-scaling-stroke" /> : null}
     </svg>
   );
 }
@@ -528,7 +506,7 @@ function PresentationObjectView({
   onSelect: (additive: boolean) => void;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onResizePointerDown: (
-    handle: ResizeHandle,
+    handle: ResizeHandle | "start" | "end",
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => void;
   onTextChange: (paragraphs: PresentationParagraph[]) => void;
@@ -549,6 +527,7 @@ function PresentationObjectView({
   const chosenRef = useRef(false);
   const [textOverflow, setTextOverflow] = useState(false);
   const appearance = nativeAppearance(object);
+  const line = lineLook(object);
   const objectContent =
     object.content && typeof object.content === "object" && !Array.isArray(object.content)
       ? (object.content as Record<string, unknown>)
@@ -661,6 +640,7 @@ function PresentationObjectView({
       data-selected={selected || undefined}
       data-locked={object.locked || undefined}
       data-overflow={textOverflow || undefined}
+      data-line={line ? "" : undefined}
       // An opened PowerPoint's empty boxes stay quiet until chosen, as in PowerPoint.
       data-native-text={nativeText && object.type === "text" ? "" : undefined}
       data-held-prompt={prompt ? "" : undefined}
@@ -717,7 +697,9 @@ function PresentationObjectView({
         onPointerDown(event);
       }}
     >
-      {object.type === "text" && (compact || readOnly) ? (
+      {line ? (
+        <LineDrawing object={object} look={line} reachable={!compact} />
+      ) : object.type === "text" && (compact || readOnly) ? (
         // A slide that is shown, not written (a thumbnail, presenting, a
         // reader without edit rights) draws its runs: bold, colour, links,
         // bullets and levels from the deck, through the shared renderer.
@@ -728,9 +710,8 @@ function PresentationObjectView({
           data-native-look={look ? "" : undefined}
           data-ai-region={aiRegionAttr(aiActive)}
           {...(path ? targetAttrs(`${path}/text`) : {})}
-          style={{ ...textStyle, ...nativeFrameStyle(appearance) }}
+          style={{ ...textStyle, ...frameStyle(object, appearance) }}
         >
-          {appearance?.geometry && NATIVE_LINES.test(appearance.geometry) ? <NativeLine appearance={appearance} /> : null}
           <SpectraRichContent
             ast={richContentFromSlideParagraphs(paragraphs)}
             className="spectra-prose-inherit presentation-object-copy"
@@ -754,21 +735,17 @@ function PresentationObjectView({
           autoFocus={focusText}
           placeholder={appearance ? "" : "Write here"}
           native={nativeText}
-          style={{ ...textStyle, ...nativeFrameStyle(appearance) }}
+          style={{ ...textStyle, ...frameStyle(object, appearance) }}
           onFocus={onTextFocus}
           onBlur={onTextBlur}
           onChange={onTextChange}
         />
       ) : object.type === "shape" && appearance ? (
-        appearance.geometry && NATIVE_LINES.test(appearance.geometry) ? (
-          <NativeLine appearance={appearance} />
-        ) : (
-          <div
-            className="presentation-native-shape h-full w-full"
-            data-native-shape={appearance.geometry}
-            style={nativeFrameStyle(appearance)}
-          />
-        )
+        <div
+          className="presentation-native-shape h-full w-full"
+          data-native-shape={appearance.geometry}
+          style={frameStyle(object, appearance)}
+        />
       ) : object.type === "shape" ? (
         <div
           className="presentation-shape"
@@ -782,8 +759,8 @@ function PresentationObjectView({
           style={{
             ...textStyle,
             background: String(styleValue(object, "fill", "#dfeee4")),
-            borderColor: String(styleValue(object, "stroke", "#82b79b")),
-            borderWidth: `${Number(styleValue(object, "strokeWidth", 1))}px`,
+            borderColor: styleValue(object, "stroke", "#82b79b") === "none" ? "transparent" : String(styleValue(object, "stroke", "#82b79b")),
+            borderWidth: `${Number(styleValue(object, "strokeWidth", 1)) / 10}cqw`,
             // Only the rounded rectangle takes a radius from the inspector; the
             // other nine get their corners from their own geometry, so the
             // stylesheet is not fighting an inline value it cannot see.
@@ -924,7 +901,20 @@ function PresentationObjectView({
       ) : null}
       {selected && !compact ? (
         <>
-          {(
+          {line ? (["start", "end"] as const).map((handle) => {
+            const at = lineCourse(object, line)[handle];
+            return (
+              <button
+                key={handle}
+                type="button"
+                className="presentation-object-handle is-line-end"
+                data-spectra-part={`handle:${handle}`}
+                aria-label={handle === "start" ? "Move the start of the line" : "Move the end of the line"}
+                style={{ left: `${(at.x / object.width) * 100}%`, top: `${(at.y / object.height) * 100}%` }}
+                onPointerDown={(event) => onResizePointerDown(handle, event)}
+              />
+            );
+          }) : (
             ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const
           ).map((handle) => (
             <button
@@ -991,7 +981,7 @@ export function SlideCanvas({
   ) => void;
   onResizePointerDown?: (
     object: PresentationObject,
-    handle: ResizeHandle,
+    handle: ResizeHandle | "start" | "end",
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => void;
   onPointerMove?: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -1180,7 +1170,7 @@ export function SlideCanvas({
               onTextBlur={() => onTextBlur?.()}
               focusText={focusTextId === object.id}
               tableWriting={!readOnly && !compact && object.type === "table" && !object.locked ? tableWriting?.(object) : undefined}
-              onOpen={onOpenObject && !readOnly && (object.type === "chart" || (object.type === "shape" && !object.locked)) ? () => onOpenObject(object) : undefined}
+              onOpen={onOpenObject && !readOnly && (object.type === "chart" || (object.type === "shape" && !object.locked && !lineLook(object))) ? () => onOpenObject(object) : undefined}
               path={`/slides/${slideIndex}/objects/${objectIndex}`}
             />
           </div>

@@ -1,3 +1,4 @@
+import { lineLook } from "./lines";
 import { presentationObjectParagraphs, withPresentationObjectParagraphs, type PresentationObject, type PresentationParagraph, type PresentationTextRun } from "./model";
 
 /*
@@ -12,7 +13,7 @@ const RUN_KEY: Partial<Record<keyof BoxLook, keyof PresentationTextRun>> = {
   fontFamily: "fontFamily", fontSize: "fontSizePt", fontWeight: "bold", italic: "italic", underline: "underline", textDecoration: "strike", color: "color",
 };
 
-export const holdsWords = (object: PresentationObject) => object.type === "text" || object.type === "shape";
+export const holdsWords = (object: PresentationObject) => (object.type === "text" || object.type === "shape") && !lineLook(object);
 
 const without = <T extends object>(value: T, keys: ReadonlySet<string>): T =>
   Object.fromEntries(Object.entries(value).filter(([key]) => !keys.has(key))) as T;

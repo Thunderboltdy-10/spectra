@@ -10,7 +10,8 @@ import { boxAlignment, boxList, boxSays, holdsWords, listBox, restyleBox } from 
 import { fieldExtensions } from "../editor/field-extensions";
 import { richContentFromProseMirror, richContentToSlideParagraphs } from "../rich-content";
 import { cleanOfficeHtml, pastedFiles } from "../rich-content/clipboard";
-import { align, group, restack, ungroup, type LayerMove } from "../presentation/arrange";
+import { align, dragObjects, fitGroups, frameTo, group, groupTaken, resizedFrame, restack, turn, ungroup, type LayerMove, type ResizeHandle } from "../presentation/arrange";
+import { dragLineEnd, LINE_FRAME, LINE_SHAPE, lineArrows, lineLook, setLineArrows } from "../presentation/lines";
 import { apartFromFile, carriedObjects, clipboardOf, copiesFor, fillCells, pastedCells, pickedObjects, type CarriedObjects } from "../presentation/clipboard";
 import { StudioToolPane } from "./studio-pane";
 import {
@@ -156,7 +157,6 @@ import {
   nativeLook,
   styleValue,
   tableRows,
-  type ResizeHandle,
   type TableWriting,
 } from "./presentation-slide-canvas";
 import { SlideChartData } from "./slide-chart-data";
@@ -184,15 +184,13 @@ type PresentationSurface = "slides" | "notes";
 type InspectorSection = "slide" | "insert" | "design" | "sources" | "files";
 type DragState = {
   mode: "move" | "resize";
-  handle?: ResizeHandle;
+  handle?: ResizeHandle | "start" | "end";
   objectId: string;
   pointerId: number;
   startClientX: number;
   startClientY: number;
-  startX: number;
-  startY: number;
-  startWidth: number;
-  startHeight: number;
+  /** A press only becomes a drag once the pointer has really moved. */
+  started?: boolean;
   snapshot: PresentationContent;
 };
 
@@ -330,30 +328,6 @@ let localIdCounter = 0;
 function localId(prefix: string) {
   localIdCounter += 1;
   return `${prefix}-${Date.now().toString(36)}-${localIdCounter.toString(36)}`;
-}
-
-function smartGuide(
-  position: number,
-  size: number,
-  limit: number,
-  targets: number[],
-) {
-  const anchors = [position, position + size / 2, position + size];
-  let best: { distance: number; delta: number; guide: number } | undefined;
-  for (const anchor of anchors) {
-    for (const target of targets) {
-      const delta = target - anchor;
-      const distance = Math.abs(delta);
-      if (distance <= 8 && (!best || distance < best.distance))
-        best = { distance, delta, guide: target };
-    }
-  }
-  return best
-    ? {
-        position: Math.max(0, Math.min(limit - size, position + best.delta)),
-        guide: best.guide,
-      }
-    : { position, guide: undefined };
 }
 
 /** Slide colours are the deck's own data, not the app's theme. */
@@ -1291,14 +1265,6 @@ export function PresentationStudio({
     },
     [emit],
   );
-  const mutateLocal = useCallback(
-    (recipe: (draft: PresentationContent) => void) => {
-      setGestureDeck((current) =>
-        producePresentationContent(current ?? committedDeck, recipe),
-      );
-    },
-    [committedDeck],
-  );
   // Escape steps out one level at a time, as in PowerPoint: out of the words
   // first, keeping the box selected; a second Escape lets go of the box. It is
   // read on the way down, because ProseMirror marks every Escape it sees as
@@ -1583,7 +1549,7 @@ export function PresentationStudio({
     setLayerSelection([object.id]);
     onActiveRegionChange?.(object.id);
     // A new text box takes the caret, so writing starts where it was drawn; so does a new table, and a new graph asks for its numbers.
-    if (type === "text" || (type === "shape" && object.style?.shape !== "line")) setFreshTextId(object.id);
+    if (type === "text" || (type === "shape" && !lineLook(object))) setFreshTextId(object.id);
     if (type === "table") openTableCell({ objectId: object.id, row: 0, column: 0, caret: "all" });
     if (type === "chart") setChartOpenId(object.id);
   }
@@ -1632,8 +1598,7 @@ export function PresentationStudio({
   }
   /** The group to act on when one of its members is pressed: none once the group is chosen, or one of its members is. */
   function groupOf(object: PresentationObject, inside: boolean) {
-    const group = activeSlide.objects.find((candidate) => candidate.id === object.parentId);
-    return group && !(inside && selectedObjectId === group.id) && selectedObject?.parentId !== group.id ? group : undefined;
+    return groupTaken(activeSlide, object, selectedObjectId, inside);
   }
   const chosenIds = () => layerSelection.length ? layerSelection : selectedObjectId ? [selectedObjectId] : [];
   function arrange(change: (slide: PresentationContent["slides"][number]) => void) {
@@ -1659,7 +1624,10 @@ export function PresentationStudio({
     if (!gone.size) return;
     mutate((draft) => {
       const slide = draft.slides[activeSlideIndex]!;
-      slide.objects = slide.objects.filter((object) => !gone.has(object.id));
+      const left = slide.objects.filter((object) => !gone.has(object.id));
+      const beside = left.filter((object) => object.parentId && slide.objects.some((other) => gone.has(other.id) && other.parentId === object.parentId));
+      slide.objects = left;
+      fitGroups(slide, beside.map((object) => object.id));
     });
     setSelectedObjectId(undefined);
     setLayerSelection([]);
@@ -1684,15 +1652,7 @@ export function PresentationStudio({
     setLayerSelection(all);
   }
   function moveChosen(across: number, down: number) {
-    const moving = chosenObjects().filter((object) => !object.locked);
-    if (!moving.length) return;
-    const ids = new Set(moving.map((object) => object.id));
-    // Together they stop at the slide's edge, keeping their places to each other.
-    const x = Math.max(-Math.min(...moving.map((object) => object.x)), Math.min(across, 1_000 - Math.max(...moving.map((object) => object.x + object.width))));
-    const y = Math.max(-Math.min(...moving.map((object) => object.y)), Math.min(down, slideHeight - Math.max(...moving.map((object) => object.y + object.height))));
-    mutate((draft) => draft.slides[activeSlideIndex]!.objects.forEach((object) => {
-      if (ids.has(object.id)) { object.x += x; object.y += y; }
-    }));
+    if (chosenIds().length) arrange((slide) => { dragObjects(slide, slide, chosenIds(), { x: across, y: down }, slideHeight, false); });
   }
   /** Puts copies on a slide, and leaves them chosen. */
   function putCopies(objects: readonly PresentationObject[], slideId = activeSlide.id) {
@@ -1947,16 +1907,12 @@ export function PresentationStudio({
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      startX: object.x,
-      startY: object.y,
-      startWidth: object.width,
-      startHeight: object.height,
-      snapshot: cloneDeck(deck),
+      snapshot: deck,
     };
   }
   function beginResize(
     object: PresentationObject,
-    handle: ResizeHandle,
+    handle: ResizeHandle | "start" | "end",
     event: ReactPointerEvent<HTMLButtonElement>,
   ) {
     if (readOnly || object.locked) return;
@@ -1975,136 +1931,39 @@ export function PresentationStudio({
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      startX: object.x,
-      startY: object.y,
-      startWidth: object.width,
-      startHeight: object.height,
-      snapshot: cloneDeck(deck),
+      snapshot: deck,
     };
   }
   function moveDrag(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    // The button came up where the page could not see it.
+    if (!event.buttons) return finishDrag(event);
+    const start = drag.snapshot.slides[activeSlideIndex];
+    const held = start?.objects.find((object) => object.id === drag.objectId);
+    if (!start || !held) return;
+    const across = event.clientX - drag.startClientX, down = event.clientY - drag.startClientY;
+    if (!drag.started && Math.hypot(across, down) < 3) return;
+    drag.started = true;
     const bounds = event.currentTarget.getBoundingClientRect();
-    const deltaX = ((event.clientX - drag.startClientX) / bounds.width) * 1_000;
-    const deltaY =
-      ((event.clientY - drag.startClientY) / bounds.height) * slideHeight;
-    let x = drag.startX;
-    let y = drag.startY;
-    let width = drag.startWidth;
-    let height = drag.startHeight;
-    if (drag.mode === "move") {
-      x = Math.max(0, Math.min(1_000 - width, drag.startX + deltaX));
-      y = Math.max(0, Math.min(slideHeight - height, drag.startY + deltaY));
-    } else {
-      const minimumWidth = 40;
-      const minimumHeight = 32;
-      const handle = drag.handle ?? "se";
-      const resizeX = handle.includes("e") || handle.includes("w");
-      const resizeY = handle.includes("n") || handle.includes("s");
-      if (resizeX && handle.includes("w")) {
-        x = Math.max(
-          0,
-          Math.min(
-            drag.startX + drag.startWidth - minimumWidth,
-            drag.startX + deltaX,
-          ),
-        );
-        width = drag.startWidth + (drag.startX - x);
-      } else if (resizeX) {
-        width = Math.max(
-          minimumWidth,
-          Math.min(1_000 - drag.startX, drag.startWidth + deltaX),
-        );
-      }
-      if (resizeY && handle.includes("n")) {
-        y = Math.max(
-          0,
-          Math.min(
-            drag.startY + drag.startHeight - minimumHeight,
-            drag.startY + deltaY,
-          ),
-        );
-        height = drag.startHeight + (drag.startY - y);
-      } else if (resizeY) {
-        height = Math.max(
-          minimumHeight,
-          Math.min(slideHeight - drag.startY, drag.startHeight + deltaY),
-        );
-      }
-    }
-    x = Math.round(x / 5) * 5;
-    y = Math.round(y / 5) * 5;
-    width = Math.max(40, Math.round(width / 5) * 5);
-    height = Math.max(32, Math.round(height / 5) * 5);
-    if (drag.mode === "move") {
-      const peers = activeSlide.objects.filter(
-        (object) => object.id !== drag.objectId && !object.hidden,
-      );
-      const horizontalTargets = [
-        0,
-        500,
-        1_000,
-        ...peers.flatMap((object) => [
-          object.x,
-          object.x + object.width / 2,
-          object.x + object.width,
-        ]),
-      ];
-      const verticalTargets = [
-        0,
-        slideHeight / 2,
-        slideHeight,
-        ...peers.flatMap((object) => [
-          object.y,
-          object.y + object.height / 2,
-          object.y + object.height,
-        ]),
-      ];
-      const snappedX = smartGuide(x, width, 1_000, horizontalTargets);
-      const snappedY = smartGuide(y, height, slideHeight, verticalTargets);
-      x = snappedX.position;
-      y = snappedY.position;
-      setGuides({ x: snappedX.guide, y: snappedY.guide });
-    } else {
-      setGuides({});
-    }
-    mutateLocal((draft) => {
-      const object = draft.slides[activeSlideIndex]!.objects.find(
-        (candidate) => candidate.id === drag.objectId,
-      );
-      if (object) {
-        object.x = x;
-        object.y = y;
-        object.width = Math.min(width, 1_000 - x);
-        object.height = Math.min(height, slideHeight - y);
-        if (drag.mode === "move" && layerSelection.length > 1 && layerSelection.includes(object.id)) {
-          // All that is chosen goes along, each keeping its place to the one held.
-          const start = drag.snapshot.slides[activeSlideIndex]!;
-          for (const other of pickedObjects(start, layerSelection)) {
-            const along = other.id === object.id || other.locked ? undefined : draft.slides[activeSlideIndex]!.objects.find((candidate) => candidate.id === other.id);
-            if (along) Object.assign(along, { x: other.x + x - drag.startX, y: other.y + y - drag.startY });
-          }
-        } else if (object.type === "group") {
-          const originalSlide = drag.snapshot.slides[activeSlideIndex];
-          const scaleX = object.width / Math.max(1, drag.startWidth);
-          const scaleY = object.height / Math.max(1, drag.startHeight);
-          draft.slides[activeSlideIndex]!.objects.forEach((child) => {
-            if (child.parentId !== object.id) return;
-            const original = originalSlide?.objects.find(
-              (candidate) => candidate.id === child.id,
-            );
-            if (!original) return;
-            child.x = x + (original.x - drag.startX) * scaleX;
-            child.y = y + (original.y - drag.startY) * scaleY;
-            if (drag.mode === "resize") {
-              child.width = Math.max(10, original.width * scaleX);
-              child.height = Math.max(10, original.height * scaleY);
-            }
-          });
-        }
-      }
-    });
+    const by = { x: (across / bounds.width) * 1_000, y: (down / bounds.height) * slideHeight };
+    const { altKey, shiftKey } = event;
+    const along = layerSelection.includes(held.id) ? layerSelection : [held.id];
+    let caught: { x?: number; y?: number } = {};
+    // Always from where it started, so nothing a step did is carried into the next.
+    setGestureDeck(producePresentationContent(drag.snapshot, (draft) => {
+      const slide = draft.slides[activeSlideIndex]!;
+      if (drag.handle === "start" || drag.handle === "end") {
+        const line = slide.objects.find((object) => object.id === held.id)!;
+        dragLineEnd(line, start, drag.handle, by, slideHeight, { snap: snapToObjects && !altKey, even: shiftKey });
+        fitGroups(slide, [line.id]);
+      } else if (drag.mode === "resize") {
+        // A picture keeps its shape from a corner; Shift keeps anything's.
+        const keepShape = shiftKey || held.type === "image" || held.type === "video";
+        frameTo(slide, start, held.id, resizedFrame(held, drag.handle ?? "se", by, slideHeight, keepShape));
+      } else caught = dragObjects(slide, start, along, by, slideHeight, snapToObjects && !altKey);
+    }));
+    setGuides(caught);
   }
   function finishDrag(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
@@ -2663,10 +2522,10 @@ export function PresentationStudio({
    */
   function addShape(shape: string) {
     addObject("shape", (object) => {
-      object.style = { ...object.style, shape };
-      if (shape !== "line") return;
-      object.height = 4;
-      object.style = { ...object.style, fill: deck.theme.tokens?.accent };
+      object.style = shape === "line" || shape === "line-arrow"
+        ? { shape: LINE_SHAPE, stroke: object.style?.stroke, strokeWidth: 2, line: { straight: "horizontal", ...(shape === "line-arrow" ? { arrowEnd: true } : {}) } }
+        : { ...object.style, shape };
+      if (lineLook(object)) Object.assign(object, { width: 240, height: LINE_FRAME });
     });
   }
   /** Reads the deck and reports through the one status line this studio has. */
@@ -2750,9 +2609,13 @@ export function PresentationStudio({
   const boxes = chosenObjects().filter(holdsWords);
   const lead = selectedObject && holdsWords(selectedObject) ? selectedObject : boxes[0];
   const boxLook = (key: string, fallback: string | number | boolean) => lead ? styleValue(lead, key, fallback) : fallback;
-  const ownPaint = (lead?.content as { nativeAppearance?: PptxNativeAppearance } | undefined)?.nativeAppearance;
+  // Colours, edges and shadows go to lines too, which hold no words.
+  const line = selectedObject && lineLook(selectedObject);
+  const painted = line ? selectedObject : lead;
+  const paintLook = (key: string, fallback: string | number | boolean) => painted ? styleValue(painted, key, fallback) : fallback;
+  const ownPaint = (painted?.content as { nativeAppearance?: PptxNativeAppearance } | undefined)?.nativeAppearance;
   const paintOf = (key: "fill" | "stroke") => {
-    const colour = String(boxLook(key, "") || ownPaint?.[key === "fill" ? "fill" : "line"] || "");
+    const colour = String(paintLook(key, "") || ownPaint?.[key === "fill" ? "fill" : "line"] || "");
     return colour.startsWith("#") ? colour : null;
   };
   const boxFlag = { bold: Number(boxLook("fontWeight", 600)) >= 600, italic: boxLook("italic", false) === true, underline: boxLook("underline", false) === true, strike: boxLook("textDecoration", "none") === "line-through" };
@@ -2761,6 +2624,7 @@ export function PresentationStudio({
     const ids = new Set(chosenObjects().filter((object) => held(object)).map((object) => object.id));
     if (ids.size) mutate((draft) => draft.slides[activeSlideIndex]!.objects.forEach((object) => { if (ids.has(object.id)) recipe(object); }));
   };
+  const repaint = (recipe: (object: PresentationObject) => void) => updateChosen(recipe, (object) => holdsWords(object) || Boolean(lineLook(object)));
   const restyle = (look: Parameters<typeof restyleBox>[1]) => updateChosen((object) => restyleBox(object, look));
   /** Runs a change on the words being written. The caret goes back first: a field only keeps what is written in it. */
   const write = (editor: Editor, change: (chain: ChainedCommands) => ChainedCommands) => {
@@ -2881,6 +2745,7 @@ export function PresentationStudio({
         locked: selectedObject?.locked === true,
         hidden: selectedObject?.hidden === true,
         isGroup: selectedObject?.type === "group",
+        line: line ? { arrows: lineArrows(line), fromFile: selectedObject?.style?.shape !== LINE_SHAPE } : undefined,
         isPlaceholder: Boolean(selectedObject?.componentId),
         hasText: Boolean(
           selectedObject && presentationObjectText(selectedObject).trim(),
@@ -2893,10 +2758,10 @@ export function PresentationStudio({
         rotation: selectedObject?.rotation ?? 0,
         fill: paintOf("fill"),
         stroke: paintOf("stroke"),
-        strokeWidth: Number(boxLook("strokeWidth", ownPaint?.lineWidth ?? 1)),
-        cornerRadius: Number(boxLook("cornerRadius", 24)),
-        opacity: Math.round(Number(boxLook("opacity", 1)) * 100),
-        shadow: boxLook("shadow", false) === true,
+        strokeWidth: Number(paintLook("strokeWidth", ownPaint?.lineWidth ?? 1)),
+        cornerRadius: Number(paintLook("cornerRadius", 24)),
+        opacity: Math.round(Number(paintLook("opacity", 1)) * 100),
+        shadow: paintLook("shadow", false) === true,
         imageFit: String(selectedStyle("fit", "contain")),
         imageMask: String(selectedStyle("mask", "none")),
         focalX: Number(selectedStyle("focalX", 50)),
@@ -3060,14 +2925,17 @@ export function PresentationStudio({
       toggleGrid: () => setShowGrid((value) => !value),
       toggleGuides: () => setShowGuides((value) => !value),
       openReadingOrder: () => openInspector("slide"),
-      setGeometry: (key, value) =>
-        updateSelected((object) => {
-          if (object.locked && key !== "rotation") return;
-          if (key === "rotation") object.rotation = value;
-          else if (key === "width") object.width = Math.max(10, value);
-          else if (key === "height") object.height = Math.max(10, value);
-          else object[key] = value;
-        }),
+      setGeometry: (key, value) => arrange((slide) => {
+        const object = slide.objects.find((candidate) => candidate.id === selectedObjectId);
+        if (!object || (object.locked && key !== "rotation")) return;
+        if (key === "rotation") return turn(slide, object.id, value);
+        const { x, y, width, height } = object;
+        const next = { x, y, width, height, [key]: key === "width" || key === "height" ? Math.max(1, value) : value };
+        // A picture's other side follows, so it is never stretched.
+        if (object.type === "image" && key === "width" && width) next.height = height * next.width / width;
+        if (object.type === "image" && key === "height" && height) next.width = width * next.height / height;
+        frameTo(slide, slide, object.id, next);
+      }),
     },
     table: {
       addRow: (add) => { if (selectedObject) changeTableLine(selectedObject.id, { line: "row", add }); },
@@ -3107,32 +2975,33 @@ export function PresentationStudio({
       applyTextPreset: (preset) =>
         applyTextPreset(preset as "title" | "subtitle" | "body" | "caption"),
       setFill: (color) =>
-        updateChosen((object) => {
-          object.style = { ...object.style, fill: color ?? undefined };
+        repaint((object) => {
+          object.style = { ...object.style, fill: color ?? "none" };
         }),
       setStroke: (color) =>
-        updateChosen((object) => {
-          object.style = { ...object.style, stroke: color ?? undefined };
+        repaint((object) => {
+          object.style = { ...object.style, stroke: color ?? "none" };
         }),
       setStrokeWidth: (width) =>
-        updateChosen((object) => {
+        repaint((object) => {
           object.style = { ...object.style, strokeWidth: width };
         }),
       setCornerRadius: (radius) =>
-        updateChosen((object) => {
+        repaint((object) => {
           object.style = { ...object.style, cornerRadius: radius };
         }),
       setOpacity: (opacity) =>
-        updateChosen((object) => {
+        repaint((object) => {
           object.style = {
             ...object.style,
             opacity: Math.min(1, Math.max(0.1, opacity / 100)),
           };
         }),
       toggleShadow: () =>
-        updateChosen((object) => {
-          object.style = { ...object.style, shadow: boxLook("shadow", false) !== true };
+        repaint((object) => {
+          object.style = { ...object.style, shadow: paintLook("shadow", false) !== true };
         }),
+      setLineArrows: (arrows) => updateSelected((object) => setLineArrows(object, arrows)),
       setAltText: (altText) =>
         updateSelected((object) => {
           const trimmed = altText.trim();
@@ -3530,6 +3399,15 @@ export function PresentationStudio({
               className="presentation-stage"
               data-studio-clipboard=""
               onPointerDownCapture={() => { pressRef.current = undefined; }}
+              // Shift adds an object to what is chosen; the browser would also
+              // mark every word between the two presses.
+              onMouseDownCapture={(event) => {
+                const field = document.activeElement;
+                if (!event.shiftKey || (field instanceof HTMLElement && field.matches("input, textarea, [contenteditable=true]") && field.contains(event.target as Node))) return;
+                if ((event.target as HTMLElement).closest("button, input, textarea, select, .presentation-stage-footer")) return;
+                event.preventDefault();
+                event.currentTarget.focus({ preventScroll: true });
+              }}
               onFocus={(event) => { if (event.target === event.currentTarget) setWriting(undefined); }}
               // Focus rests here when Escape steps out of a text box, so the
               // next key still belongs to this deck.

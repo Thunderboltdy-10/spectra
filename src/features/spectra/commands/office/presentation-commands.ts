@@ -8,6 +8,7 @@ import {
   AlignStartVertical,
   AlignVerticalDistributeCenter,
   ArrowDown,
+  ArrowBigRight,
   ArrowRight,
   ArrowUp,
   ArrowUpFromLine,
@@ -94,6 +95,7 @@ import {
   projectBindingsFromIr,
 } from "../../capabilities";
 import { PRESENTATION_LAYOUT_OPTIONS } from "../../presentation/layouts";
+import type { LineArrows } from "../../presentation/lines";
 import type { CommandBinding, CommandControlOption, CommandParam, FidelityRegionKey } from "../types";
 import {
   commentsBinding,
@@ -174,13 +176,29 @@ export const PRESENTATION_SHAPES: readonly CommandControlOption[] = [
   { value: "rounded-rectangle", label: "Rounded rectangle", icon: RectangleHorizontal },
   { value: "rectangle", label: "Rectangle", icon: Square },
   { value: "ellipse", label: "Ellipse", icon: Circle },
+  { value: "line", label: "Line", icon: Minus },
+  { value: "line-arrow", label: "Arrow", icon: ArrowRight },
   { value: "pill", label: "Pill", icon: Pill },
   { value: "triangle", label: "Triangle", icon: Triangle },
   { value: "diamond", label: "Diamond", icon: Diamond },
   { value: "chevron", label: "Chevron", icon: ChevronRight },
-  { value: "arrow-right", label: "Arrow", icon: ArrowRight },
+  { value: "arrow-right", label: "Block arrow", icon: ArrowBigRight },
   { value: "callout", label: "Speech callout", icon: MessageSquare },
-  { value: "line", label: "Line", icon: Minus },
+];
+
+/** A line has no words and nothing to fill, so its tools are these. */
+const LINE_TOOLS: Record<string, Partial<CommandBinding>> = {
+  "format.border": { label: "Line colour", hint: "The line's colour", group: "Line" },
+  "format.borderWidth": { label: "Line width", hint: "How thick the line is", group: "Line", priority: "essential", disabled: false },
+  "format.lineArrows": {},
+  "format.opacity": { group: "Line" },
+  "format.shadow": { group: "Line" },
+};
+
+export const PRESENTATION_LINE_ARROWS: readonly CommandControlOption[] = [
+  { value: "none", label: "No arrow", icon: Minus },
+  { value: "end", label: "Arrow", icon: ArrowRight },
+  { value: "both", label: "Arrow at both ends", icon: MoveHorizontal },
 ];
 
 export const PRESENTATION_IMAGE_FITS: readonly CommandControlOption[] = [
@@ -317,6 +335,8 @@ export type PresentationSelectionState = {
   locked: boolean;
   hidden: boolean;
   isGroup: boolean;
+  /** A line is chosen: which of its ends have arrowheads, and whether it is PowerPoint's own. */
+  line?: { arrows: LineArrows; fromFile: boolean };
   isPlaceholder: boolean;
   hasText: boolean;
   hasAltText: boolean;
@@ -478,6 +498,7 @@ export type PresentationHandlers = {
     setCornerRadius: (radius: number) => void;
     setOpacity: (opacity: number) => void;
     toggleShadow: () => void;
+    setLineArrows: (arrows: LineArrows) => void;
     setAltText: (altText: string) => void;
     setImageFit: (fit: string) => void;
     setImageMask: (mask: string) => void;
@@ -1810,7 +1831,7 @@ export function presentationCommandBindings(
       group: "Shape",
       priority: "essential",
       requires: "edit",
-      disabled: !shaped,
+      disabled: !shaped && !selection.line,
       hint: shaped ? "A line around the selected shape" : "Select a shape or text box",
       touches: SHAPES,
       control: {
@@ -1887,6 +1908,20 @@ export function presentationCommandBindings(
       },
       onSelect: (value) => handlers.object.setOpacity(numberParam(value, selection.opacity)),
     },
+    ...(selection.line ? [{
+      id: "format.lineArrows",
+      label: "Arrows",
+      icon: ArrowRight,
+      contextualTab: "Shape",
+      group: "Line",
+      priority: "essential",
+      requires: "edit",
+      disabled: selection.line.fromFile,
+      hint: selection.line.fromFile ? "This line keeps the arrows it has in PowerPoint" : "Chooses which ends have an arrow",
+      touches: SHAPES,
+      control: { kind: "menu", options: PRESENTATION_LINE_ARROWS, value: selection.line.arrows },
+      onSelect: (value) => handlers.object.setLineArrows((stringParam(value) ?? "none") as LineArrows),
+    } satisfies CommandBinding] : []),
     {
       id: "format.shadow",
       label: "Soft shadow",
@@ -2296,7 +2331,10 @@ export function presentationCommandBindings(
     printBinding(handlers.print, "deck"),
     importBinding(handlers.importer),
   ];
-  return projectBindingsFromIr("presentation", bindings.map((binding) => SHARED.has(binding.id) || binding.id.startsWith("arrange.geometry.") ? { ...binding, contextualTab: presentationSubject(selection.objectType) } : binding));
+  const offered = selection.line
+    ? bindings.flatMap((binding) => binding.contextualTab !== "Shape" || SHARED.has(binding.id) ? [binding] : LINE_TOOLS[binding.id] ? [{ ...binding, ...LINE_TOOLS[binding.id] }] : [])
+    : bindings;
+  return projectBindingsFromIr("presentation", offered.map((binding) => SHARED.has(binding.id) || binding.id.startsWith("arrange.geometry.") ? { ...binding, contextualTab: presentationSubject(selection.objectType) } : binding));
 }
 
 /* -------------------------------------------------------------- the stub */
@@ -2469,6 +2507,7 @@ export function presentationStubHandlers(
       setCornerRadius: noop,
       setOpacity: noop,
       toggleShadow: noop,
+      setLineArrows: noop,
       setAltText: noop,
       setImageFit: noop,
       setImageMask: noop,

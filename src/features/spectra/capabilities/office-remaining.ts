@@ -2019,6 +2019,11 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
     { params: num, delta: "set-shape-style", exposed: false, touches: SHAPES, field: true },
   ],
   [
+    "format.lineArrows",
+    "Choose which ends of the selected line have an arrow.",
+    { params: maybeText, delta: "set-shape-style", exposed: false, touches: SHAPES },
+  ],
+  [
     "format.shadow",
     "Set a shadow on the selected shape.",
     { params: bool, delta: "set-shape-style", exposed: false, touches: SHAPES },

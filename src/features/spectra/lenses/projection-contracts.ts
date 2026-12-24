@@ -805,7 +805,9 @@ export const pptxOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set-notes"), slideId: z.string(), text: z.string() }).strict(),
   z.object({ kind: z.literal("set-slide-hidden"), slideId: z.string(), hidden: z.boolean() }).strict(),
   z.object({ kind: z.literal("set-alt-text"), slideId: z.string(), shapeId: z.string(), text: z.string() }).strict(),
-  z.object({ kind: z.literal("set-geometry"), slideId: z.string(), shapeId: z.string(), x: z.number(), y: z.number(), width: z.number(), height: z.number(), rotation: z.number() }).strict(),
+  z.object({ kind: z.literal("set-geometry"), slideId: z.string(), shapeId: z.string(), x: z.number(), y: z.number(), width: z.number(), height: z.number(), rotation: z.number(),
+    // A line: which way it runs inside its box, or that it is level or plumb.
+    course: z.object({ flipH: z.literal(true).optional(), flipV: z.literal(true).optional(), straight: z.enum(["horizontal", "vertical"]).optional() }).strict().optional() }).strict(),
   z.object({ kind: z.literal("format-rich-text"), slideId: z.string(), shapeId: z.string(), paragraphs: nativeParagraphsSchema }).strict(),
   z.object({ kind: z.literal("set-object-link"), slideId: z.string(), shapeId: z.string(), hyperlink: z.union([
     z.string(),

@@ -241,7 +241,8 @@ describe("named keystroke and overflow kills", () => {
       source.indexOf("function moveDrag"),
       source.indexOf("function finishDrag"),
     );
-    expect(moveDrag).toContain("mutateLocal");
+    // Only what moved is made anew; the rest of the deck is shared.
+    expect(moveDrag).toContain("producePresentationContent(drag.snapshot");
     expect(moveDrag).not.toContain("cloneDeck");
   });
 });

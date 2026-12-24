@@ -113,7 +113,13 @@ describe("P3.V1 protocol conformance", () => {
     for (const type of OFFICE) {
       const bindings =
         type === "sheets" ? sheetsWithNativeObjects : OFFICE_BINDINGS[type];
-      const fromBar = bindings.map((binding) => binding.capabilityId);
+      const withLine = () => {
+        const handlers = presentationStubHandlers();
+        handlers.state.selection = { ...handlers.state.selection, objectId: "line", objectType: "shape", line: { arrows: "end", fromFile: false } };
+        return presentationCommandBindings(handlers);
+      };
+      // A chosen line has a tool of its own on the bar.
+      const fromBar = [...bindings, ...(type === "presentation" ? withLine().filter((binding) => binding.id === "format.lineArrows") : [])].map((binding) => binding.capabilityId);
       expect(fromBar.every(Boolean)).toBe(true);
       expect(new Set(fromBar).size).toBe(fromBar.length);
 

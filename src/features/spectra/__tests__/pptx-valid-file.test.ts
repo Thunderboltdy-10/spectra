@@ -2,6 +2,8 @@ import { writeFileSync } from "node:fs";
 import { DRAWINGML_NAMESPACE, PML_NAMESPACE, Presentation } from "@ariadng/office/pptx";
 import { parseXml, serializeNode, type XmlElement } from "@ariadng/office/xml";
 import { align, group, restack, ungroup } from "../presentation/arrange";
+import { apartFromFile } from "../presentation/clipboard";
+import { LINE_FRAME, LINE_SHAPE, setLineArrows, setLineEnds } from "../presentation/lines";
 import { holdsWords, listBox, restyleBox } from "../presentation/text-look";
 import { describe, expect, it } from "vitest";
 import { canonicalSemanticValue } from "../../../../shared/canonical-json";
@@ -52,8 +54,9 @@ async function saved(payload: Uint8Array, change: (content: PresentationContent)
   const content = pptxArtifactContent(opened.projection as PptxProjection) as PresentationContent;
   change(content);
   const update = pptxProjectionUpdateFromContent(content, opened.projection as PptxProjection, { objectLists: "complete" });
-  const read = (await pptxLens.open(await pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry }))).projection as PptxProjection;
-  return { content, requested: update.projection, read, again: pptxProjectionUpdateFromContent(content, read, { objectLists: "complete" }).operations };
+  const file = await pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry });
+  const read = (await pptxLens.open(file)).projection as PptxProjection;
+  return { payload: file, content, requested: update.projection, read, again: pptxProjectionUpdateFromContent(content, read, { objectLists: "complete" }).operations };
 }
 
 async function edited(payload: Uint8Array, change: (content: PresentationContent) => void) {
@@ -144,6 +147,13 @@ const edits: Record<string, (content: PresentationContent) => void> = {
   layers: (content) => { const [back, front] = content.slides[0]!.objects; const order = back!.readingOrder; back!.readingOrder = front!.readingOrder; front!.readingOrder = order; },
   nested: (content) => { const slide = content.slides[0]!; const [first, second, third] = slide.objects.filter((item) => item.type !== "group" && !item.parentId); if (!third) return; group(slide, [first!.id, second!.id], "inner"); group(slide, ["inner", third.id], "outer"); restack(slide, [first!.id], "front"); },
   groupBack: (content) => { const slide = content.slides[0]!; const lead = slide.objects.find((item) => item.type === "group" && !item.parentId); if (lead) restack(slide, [lead.id], "back"); else restack(slide, [slide.objects[2]!.id], "back"); },
+  lines: (content) => { ([["level", 0, 0], ["plumb", 0, 200], ["down", 200, 120], ["up", 200, -120], ["back", -200, 60]] as const).forEach(([name, across, down], index) => {
+    const line = lineObject(`line-${name}`, index);
+    setLineEnds(line, { x: 400, y: 260 }, name === "level" ? { x: 700, y: 260 } : { x: 400 + across, y: 260 + down });
+    setLineArrows(line, index % 2 ? "end" : index ? "both" : "none");
+    content.slides[1]!.objects.push(line);
+  }); },
+  noFill: (content) => { content.slides[0]!.objects.push(object("hollow", "shape", 300, { text: "Hollow" }, { style: { shape: "ellipse", fill: "none", stroke: "none", fontSize: 20 } }), object("box", "text", 360, { text: "Boxed" }, { style: { fill: "#FFEECC", stroke: "#2B59C3", strokeWidth: 2, fontSize: 20 } })); },
   apart: (content) => { const slide = content.slides[0]!; const lead = slide.objects.find((item) => item.type === "group" && !item.parentId); if (lead) ungroup(slide, lead.id); align(slide, [slide.objects[0]!.id], "center", 562.5); },
   behind: (content) => { content.slides[0]!.objects.forEach((item) => { item.readingOrder = (item.readingOrder ?? 0) + 1; }); content.slides[0]!.objects.push(object("backdrop", "shape", 0, { text: "", shape: "rectangle" }, { width: 900, height: 500, readingOrder: 0 })); },
   bigger: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: Array<Array<{ text: string }>> }; rows.push([{ text: "20" }, { text: "3" }]); rows.forEach((row, index) => row.push({ text: index ? "ok" : "Note" })); },
@@ -185,7 +195,38 @@ async function deckWithLayout() {
   return new Uint8Array(await office.save());
 }
 
+const lineObject = (id: string, readingOrder = 30): PresentationObject => ({ id, type: "shape", x: 0, y: 0, width: 200, height: LINE_FRAME, rotation: 0, readingOrder, content: { text: "" }, style: { shape: LINE_SHAPE, stroke: "#2B59C3", strokeWidth: 2, line: { straight: "horizontal" } } });
+
 describe("a PowerPoint file Spectra has written to", () => {
+  it("draws lines as PowerPoint's own, and keeps those of the file straight", async () => {
+    const start = await deck();
+    const connector = (payload: Uint8Array, at = 0) => Presentation.open(payload).then((office) => {
+      const found = serializeNode(office.slides()[1]!.root()).match(/<p:cxnSp[ >][^]*?<\/p:cxnSp>/g) ?? [];
+      return found[at]!.match(/<a:xfrm[^]*?<\/a:xfrm>|<a:prstGeom prst="[^"]+"|<a:(?:head|tail)End [^>]+>/g)!.join("");
+    });
+    const drawn = await saved(start, (content) => { content.slides[1]!.objects.push(lineObject("line")); setLineArrows(content.slides[1]!.objects.at(-1)!, "end"); });
+    expect(await connector(drawn.payload)).toBe('<a:xfrm><a:off x="0" y="0"/><a:ext cx="2438400" cy="0"/></a:xfrm><a:prstGeom prst="straightConnector1"<a:tailEnd type="triangle"/>');
+    // As a line of the file's own: moved it stays level, and its end can be aimed.
+    const plain = await Presentation.open(drawn.payload);
+    const line = plain.slides()[1]!.root().find(PML_NAMESPACE, "cSld")!.find(PML_NAMESPACE, "spTree")!.find(PML_NAMESPACE, "cxnSp")!;
+    const properties = line.find(PML_NAMESPACE, "nvCxnSpPr")!.find(PML_NAMESPACE, "cNvPr")!;
+    properties.elements().forEach((node) => properties.removeChild(node));
+    plain.office.markDirty(plain.slides()[1]!.partName);
+    const own = new Uint8Array(await plain.office.save());
+    const theirs = (content: PresentationContent) => content.slides[1]!.objects.find((item) => (item.content as { nativeAppearance?: { arrowEnd?: true } }).nativeAppearance?.arrowEnd)!;
+    const moved = await saved(own, (content) => { theirs(content).x += 100; theirs(content).y += 50; });
+    expect(await connector(moved.payload)).toContain('<a:off x="1219200" y="609600"/><a:ext cx="2438400" cy="0"/>');
+    const aimed = await saved(own, (content) => setLineEnds(theirs(content), { x: 300, y: 300 }, { x: 100, y: 200 }));
+    expect(await connector(aimed.payload)).toContain('<a:xfrm flipH="1" flipV="1"><a:off x="1219200" y="2438400"/><a:ext cx="2438400" cy="1219200"/>');
+    const plumb = await saved(aimed.payload, (content) => setLineEnds(theirs(content), { x: 300, y: 300 }, { x: 302, y: 100 }));
+    expect(await connector(plumb.payload)).toContain('<a:xfrm flipV="1"><a:off x="3657600" y="1219200"/><a:ext cx="0" cy="2438400"/>');
+    // Copied to another deck, it is drawn there the same.
+    const copied = apartFromFile(theirs(pptxArtifactContent((await pptxLens.open(plumb.payload)).projection as PptxProjection) as PresentationContent));
+    expect(await connector((await saved(start, (content) => { content.slides[1]!.objects.push({ ...copied, id: "copied" }); })).payload)).toBe(await connector(plumb.payload));
+    for (const { requested, read, again } of [drawn, moved, aimed, plumb]) expect({ loss: await officeReadbackLoss(requested, read, false), again }).toEqual({ loss: null, again: [] });
+  }, 30_000);
+
+
   it("gives a new slide the deck's own empty boxes, and writes only what was put in them", async () => {
     const start = await deckWithLayout();
     const opened = await pptxLens.open(start);

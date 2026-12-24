@@ -6,6 +6,7 @@ import {
   type PresentationSlide,
   type PresentationTableCell,
 } from "./model";
+import { LINE_SHAPE, lineLook } from "./lines";
 import { cellParagraphs, changeTable, emptyCellLook, withCellParagraphs, type TableCellAt } from "./table";
 
 /*
@@ -113,6 +114,11 @@ export function apartFromFile(object: PresentationObject): PresentationObject {
   if (!content) return structuredClone(object);
   const look = content.nativeLook as { fontSize?: number; fontWeight?: number; color?: string; italic?: true; fontFamily?: string; align?: "center" | "right" | "justify" } | undefined;
   const appearance = content.nativeAppearance as { fill?: string; line?: string; lineWidth?: number } | undefined;
+  const line = content.nativeAppearance ? lineLook(object) : undefined;
+  if (line) {
+    const { color, width, ...way } = line;
+    return { ...structuredClone(object), type: "shape", content: { text: "" }, style: { ...object.style, shape: LINE_SHAPE, ...(color ? { stroke: color } : {}), strokeWidth: width, line: way } };
+  }
   const kept = Object.fromEntries(Object.entries(content).filter(([key]) => !key.startsWith("native") || (object.type === "chart" && DRAWN.has(key))));
   const style = {
     ...(appearance?.fill && appearance.fill !== "none" ? { fill: appearance.fill } : {}),

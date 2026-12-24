@@ -664,6 +664,8 @@ export const registerMount = mutation({
       const driveKey = input.driveKey ?? existing.driveKey;
       if (!same) await settleAccountConflicts(ctx, actor.accountId);
       if (!same) await ctx.db.patch(existing._id, { rootLabel: input.rootLabel, grantId: input.grantId, rootKey: input.rootKey, fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, driveKey, state: "active", lastScanAt: now, lastScanId: input.scanId, updatedAt: now });
+      // Shared again, after a new pairing or a time apart: what could not be saved to it meanwhile goes now, not at tomorrow's catch-up.
+      if (existing.grantId !== input.grantId || existing.state !== "active") await ctx.scheduler.runAfter(0, internal.fileCatchUp.run, { deviceId: device._id });
       // First told where it is in its cloud drive: the same folder synced from
       // another computer, brought in as two until now, becomes one.
       if (input.cloudKey && (existing.cloudKey !== input.cloudKey || existing.cloudAccount !== input.cloudAccount))

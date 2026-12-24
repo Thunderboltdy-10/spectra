@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { computeEffectivePolicy } from "./syncPolicy";
 import { enqueueNativeOutbox, retryParked } from "./nativeOutbox";
+import { retryFirstWrite } from "./firstWrite";
 import { policyAllowsTrigger, type SyncTrigger } from "../shared/sync-policy";
 
 const FILES_AT_ONCE = 20;
@@ -34,7 +35,7 @@ export async function catchUpFiles(ctx: MutationCtx, deviceId: Id<"bridgeDevices
     });
     if (policy.contentDirection !== "bidirectional" && policy.contentDirection !== "spectra-to-local") continue;
     if (!policyAllowsTrigger(policy.timing, trigger)) continue;
-    await enqueueNativeOutbox(ctx, replica.workId, "materialize");
+    if (!await retryFirstWrite(ctx, replica)) await enqueueNativeOutbox(ctx, replica.workId, "materialize");
     sent += 1;
   }
   return sent;

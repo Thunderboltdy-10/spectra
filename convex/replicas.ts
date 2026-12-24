@@ -4,6 +4,7 @@ import { computerMayWrite } from "./sourcesShared";
 import { withLiveVector } from "./artifactLiveState";
 import { externalReconciliationArgs, recordExternalConflict } from "./nativeReconciliation";
 import { insertWriteRequest } from "./bridgeWriteBase";
+import { queueFileWrite } from "./firstWrite";
 import { enqueueNativeOutbox } from "./nativeOutbox";
 import { forgetPayloadBytes, payloadReadUrl } from "./blobStore";
 import { v } from "convex/values";
@@ -1248,25 +1249,8 @@ export const createLocalReplica = mutation({
       nativeFormat: input.nativeFormat, state: "pending", unavailableReason: undefined, errorCode: undefined, errorMessage: undefined, errorAt: undefined,
       fidelityMap: storedFidelityMap(args.fidelityMap), preservedCarryVersion: 1, compatibilityProfile: work.compatibilityProfile ?? "strict-native", updatedAt: now,
     });
-    // The replica's own: a write is taken only while the two still match (bridgeSync.refreshWriteClaim).
-    const baseRevision = existing?.revision ?? `new:${input.contentHash}`;
-    const idempotencyKey = await deriveSyncIdempotencyKey({
-      workId: String(args.workId),
-      target: localMaterializationTarget(String(mount._id), input.relativePath),
-      baseRevision,
-      targetRevision: input.contentHash,
-      direction: "cloud-to-local",
-    });
-    const requestId = await insertWriteRequest(ctx.db, {
-      accountId: actor.accountId, workId: args.workId, replicaId, deviceId: mount.deviceId, mountId: mount._id,
-      localResourceId, relativePath: input.relativePath, payloadRef: input.payloadRef,
-      baseRevision, targetRevision: input.contentHash, contentHash: input.contentHash, idempotencyKey,
-      regionIds: [], partNames: [], projectionBaseContent: work.content,
-      projectionBaseContentHash: work.contentHash, projectionBaseTextIndex: work.textIndex,
-      projectionBaseFidelityMap: storedFidelityMap(args.fidelityMap), state: "pending", retryAt: now, attemptCount: 0,
-      expiresAt: now + BRIDGE_WRITE_EXPIRES_MS, createdAt: now, updatedAt: now,
-    });
-    await ctx.db.insert("syncOperations", { accountId: actor.accountId, workId: args.workId, replicaId, idempotencyKey, direction: "cloud-to-local", revisionBefore: baseRevision, revisionAfter: input.contentHash, state: "pending", actorKind: "restore", createdAt: now, updatedAt: now });
+    const requestId = await queueFileWrite(ctx, work, { replica: (await ctx.db.get(replicaId))!, mount, relativePath: input.relativePath, localResourceId },
+      { payloadRef: input.payloadRef, contentHash: input.contentHash, fidelityMap: args.fidelityMap }, now);
     return { state: "pending" as const, replicaId, requestId, relativePath: input.relativePath };
   },
 });

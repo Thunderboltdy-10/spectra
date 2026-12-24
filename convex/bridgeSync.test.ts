@@ -263,6 +263,20 @@ describe("individual file mounts", () => {
     expect((await t.run(ctx => ctx.db.get(b)))?.state).toBe("active");
     expect((await t.run(ctx => ctx.db.get(a)))?.state).toBe("detached");
   });
+  it("sends what could not be saved as soon as a folder is shared again, not on every look at it", async () => {
+    const t = setupTest();
+    await seedBridge(t);
+    const folder = { credential, rootLabel: "Biology", grantId: "grant_c1", rootKey: "c".repeat(64), fileCount: 0, doubleSyncRisk: false, ownerLockPaths: [] };
+    const catchUps = () => t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.name.startsWith("fileCatchUp")).length);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, { ...folder, scanId: crypto.randomUUID() });
+    await t.mutation(api.bridgeSync.registerMount, { ...folder, scanId: crypto.randomUUID(), fileCount: 3 });
+    expect(await catchUps()).toBe(0);
+    expect(await t.mutation(api.bridgeSync.registerMount, { ...folder, scanId: crypto.randomUUID(), grantId: "grant_c2" })).toBe(mountId);
+    expect(await catchUps()).toBe(1);
+    await t.mutation(api.bridgeSync.detachGrant, { credential, grantId: "grant_c2" });
+    await t.mutation(api.bridgeSync.registerMount, { ...folder, scanId: crypto.randomUUID(), grantId: "grant_c2" });
+    expect(await catchUps()).toBe(2);
+  });
   it("keeps a folder's Library folder when the computer stops syncing it", async () => {
     const t = setupTest();
     await seedBridge(t);

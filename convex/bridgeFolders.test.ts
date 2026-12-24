@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { observeDatabase } from "../scripts/perf-read-ledger";
@@ -300,6 +300,35 @@ describe("a work made in or moved into a synced folder", () => {
       credential, requestId: claimed!.requestId, claimGeneration: claimed!.claimGeneration, claimToken: claimed!.claimToken,
     })).toEqual({ valid: true });
     expect(await t.run(async (ctx) => (await ctx.db.query("orgNodes").collect()).filter((row) => row.toDiskAt !== undefined))).toEqual([]);
+  });
+
+  it("is asked for again when the computer could not write it the first time", async () => {
+    const t = setupTest();
+    const { asUser, rootId, deviceId, mountId, accountId } = await seed(t, null);
+    const made = await make(asUser, "Osmosis", rootId);
+    const workId = made.artifactId as Id<"spectraArtifacts">;
+    const hash = "d".repeat(64);
+    const payloadRef = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("payloadObjects", { accountId, storageId: await ctx.storage.store(new Blob(["Osmosis"])), hash, bytes: 7, mediaType: "application/octet-stream", refCount: 1, state: "active", createdAt: Date.now(), verifiedAt: Date.now() });
+      await ctx.db.insert("workReplicas", { accountId, workId, kind: "cloud", nativeFormat: "docx", revision: hash, contentHash: hash, payloadRef: String(id), state: "current", updatedAt: Date.now() });
+      return String(id);
+    });
+    await asUser.mutation(api.replicas.createLocalReplica, { workId, mountId, relativePath: "Osmosis.docx", payloadRef, contentHash: hash, nativeFormat: "docx", fidelityMap: {} });
+    const local = () => t.run(async (ctx) => (await ctx.db.query("workReplicas").collect()).find((row) => row.kind === "local")!);
+    const { request: first } = await t.mutation(api.bridgeSync.claimWrite, { credential });
+    await t.mutation(api.bridgeSync.completeWrite, {
+      credential, requestId: first!.requestId, claimGeneration: first!.claimGeneration, claimToken: first!.claimToken,
+      outcome: "failed", errorCode: "target-unavailable", errorMessage: "grant not found",
+    });
+    expect(await local()).toMatchObject({ state: "error", errorCode: "target-unavailable" });
+
+    expect(await t.mutation(internal.fileCatchUp.run, { deviceId })).toBe(1);
+    expect(await local()).toMatchObject({ state: "pending", relativePath: "Osmosis.docx" });
+    // Asking twice does not make two.
+    expect(await t.mutation(internal.fileCatchUp.run, { deviceId })).toBe(0);
+    const { request: again } = await t.mutation(api.bridgeSync.claimWrite, { credential });
+    expect(again).toMatchObject({ relativePath: "Osmosis.docx", contentHash: hash });
+    expect(again!.requestId).not.toBe(first!.requestId);
   });
 
   it("stays in Spectra when it has no file other apps open, or moves stay in Spectra", async () => {

@@ -91,7 +91,7 @@ describe("P3.V1 protocol conformance", () => {
 
   it("projects every Office definition into a reachable UI surface and every binding into the IR", () => {
     const canvasReachable: Record<(typeof OFFICE)[number], readonly string[]> = {
-      document: ["document.rewrite.paragraph", "document.edit.tableCell"],
+      document: ["document.rewrite.paragraph", "document.edit.tableCell", "document.chart.data"],
       sheets: [],
       presentation: [
         "presentation.table.cellText",

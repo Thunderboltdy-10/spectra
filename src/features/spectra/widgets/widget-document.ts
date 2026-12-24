@@ -53,7 +53,7 @@ export const WIDGET_MESSAGE = {
   stopped: "spectra-widget:stopped",
 } as const;
 
-const HUES = { red: "#ff647f", orange: "#ffab4a", yellow: "#f6d75d", green: "#48c997", blue: "#4f9fe6", violet: "#9176e8" } as const;
+export const WIDGET_HUES = { red: "#ff647f", orange: "#ffab4a", yellow: "#f6d75d", green: "#48c997", blue: "#4f9fe6", violet: "#9176e8" } as const;
 
 /** Paper and ink per mode, from docs/design/LANGUAGE.md. */
 export const WIDGET_TOKENS: Record<WidgetTheme, Record<string, string>> = {
@@ -91,7 +91,7 @@ const declarations = (tokens: Record<string, string>) =>
  * in the thread; `data-spectra-theme` does in the code runtime a saved widget runs in.
  */
 export function widgetThemeCss() {
-  const hues = Object.entries(HUES)
+  const hues = Object.entries(WIDGET_HUES)
     .map(
       ([name, value]) =>
         `--${name}:${value};--${name}-tint:color-mix(in oklab,var(--${name}) 18%,var(--paper-0));--${name}-ink:color-mix(in oklab,var(--${name}) 45%,var(--ink-1));--wash-${name}:color-mix(in oklab,var(--${name}) 14%,var(--paper-0))`,

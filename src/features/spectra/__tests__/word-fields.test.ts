@@ -56,7 +56,7 @@ describe("a caption added in Spectra, in Word", () => {
     expect(xml).toContain('w:dirty="true"');
     expect(xml).toContain(String.raw`w:instr=" TOC \o &quot;1-3&quot; \h \z \u "`);
     const reopened = await docxLens.open(output, "strict-native");
-    expect(reopened.projection.blocks[0]!.inlineContent?.[0]).toMatchObject({ kind: "field", text: "Introduction\nMethod" });
+    expect(reopened.projection.blocks[0]!.inlineContent?.[0]).toMatchObject({ kind: "field", text: "Introduction\n\u2003Method" });
     const requested = await docxProjectionSemanticDigest(update.projection);
     const readback = await docxProjectionReadbackDigest(reopened.projection, update.projection);
     expect(requested === readback ? null : await docxReadbackDifference(reopened.projection, update.projection)).toBeNull();

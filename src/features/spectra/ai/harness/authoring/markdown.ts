@@ -28,6 +28,7 @@
  */
 
 import { normalizeMath } from "../../../rich-content/markdown";
+import { isTocField, type WordCaptionLabel } from "../../../editor/word-fields";
 import { DOCUMENT_CHART_SIZE, readDocumentChart } from "../../../lenses/document-chart";
 import { checkWidgetHtml } from "../../../widgets/widget-document";
 import { AuthoringError } from "./shared";
@@ -758,7 +759,8 @@ export function serializeInline(nodes: PmNode[] | undefined): string {
     else if (node.type === "spectraCitation") {
       const where = typeof node.attrs?.evidenceSpanId === "string" && node.attrs.evidenceSpanId ? `:${node.attrs.evidenceSpanId}` : "";
       out += `[[cite:${String(node.attrs?.sourceId ?? "")}${where}|${String(node.attrs?.label ?? "Source")}]]`;
-    } else if (node.content) out += serializeInline(node.content);
+    } else if (node.type === "wordField") out += String((node.attrs?.native as { text?: unknown } | null | undefined)?.text ?? "");
+    else if (node.content) out += serializeInline(node.content);
     else if (typeof node.attrs?.label === "string") out += node.attrs.label;
     else if (typeof node.attrs?.alt === "string") out += node.attrs.alt;
   }
@@ -776,10 +778,12 @@ const CALLOUT_NAMES: Record<string, string> = { info: "note", success: "tip", ti
 
 /** A node Markdown cannot express: kept by id, shown as a marker. */
 function keepMarker(id: string, node: PmNode) {
+  const picture = node.type === "paragraph" ? node.content?.find((child) => child.type === "image" || child.type === "nativeDocxImage") : undefined;
   const label =
+    (picture && `picture: ${String(picture.attrs?.alt ?? "") || "no description"}`) ||
     (typeof node.attrs?.label === "string" && node.attrs.label) ||
     (typeof node.attrs?.title === "string" && node.attrs.title) ||
-    (node.type === "paragraph" ? "blank line" : node.type);
+    (node.type === "paragraph" ? serializeInline(node.content).trim() || "blank line" : node.type);
   return `<!-- keep:${id} ${String(label).replace(/--+/g, "-").slice(0, 80)} -->`;
 }
 
@@ -809,8 +813,27 @@ const MARKDOWN_NODES = new Set([
   "footnote",
 ]);
 
+const fieldCode = (node: PmNode) => (node.type === "wordField" ? (node.attrs?.native as { instruction?: unknown } | null | undefined)?.instruction : undefined);
+
+/** A contents page: a paragraph that is Word's TOC field and nothing else. */
+export const isContentsNode = (node: PmNode) =>
+  node.type === "paragraph" && node.content?.length === 1 && isTocField(fieldCode(node.content[0]!));
+
+/** The caption number in a paragraph (Word's SEQ field), when it is one Spectra can count itself. */
+export function captionNumberIn(node: PmNode): { index: number; label: WordCaptionLabel } | undefined {
+  if (node.type !== "paragraph") return undefined;
+  const index = (node.content ?? []).findIndex((child) => /^\s*SEQ\s/iu.test(String(fieldCode(child) ?? "")));
+  const code = index < 0 ? undefined : /^\s*SEQ\s+(Figure|Table|Equation)(?:\s+\\\*\s*\w+)*\s*$/iu.exec(String(fieldCode(node.content![index]!)));
+  const label = code && (["Figure", "Table", "Equation"] as const).find((name) => name.toLowerCase() === code[1]!.toLowerCase());
+  return label && serializeInline(node.content!.slice(0, index)).trim().toLowerCase() === label.toLowerCase() ? { index, label } : undefined;
+}
+
 /** True when a node (and everything in it) has a Markdown form. */
 export function expressibleInMarkdown(node: PmNode): boolean {
+  if (isContentsNode(node)) return true;
+  // A caption's number reads as the number; writing the caption anew gives it one again (word-parts.ts).
+  const caption = captionNumberIn(node);
+  if (caption) return node.content!.every((child, index) => index === caption.index || expressibleInMarkdown(child));
   // A citation Spectra made round-trips as [[cite:…]]; one imported from Word
   // carries its native field and stays kept as it is.
   if (node.type === "spectraCitation") return !node.attrs?.native && typeof node.attrs?.sourceId === "string" && Boolean(node.attrs.sourceId);
@@ -826,7 +849,10 @@ export function serializeBlock(node: PmNode): string {
       const level = Math.min(3, Math.max(1, Number(node.attrs?.level) || 2));
       return `${"#".repeat(level)} ${serializeInline(node.content)}${attributeSuffix(node, false)}`;
     }
+    case "__toc":
+      return "[[toc]]";
     case "paragraph":
+      if (isContentsNode(node)) return "[[toc]]";
       return `${serializeInline(node.content)}${attributeSuffix(node, true)}`;
     case "pageBreak":
       return "[[page-break]]";

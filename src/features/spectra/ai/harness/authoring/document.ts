@@ -4,6 +4,7 @@ import {
 } from "../../../../../../shared/document-projection.mjs";
 import {
   KEEP_MARKER,
+  captionNumberIn,
   expressibleInMarkdown,
   isWrittenMark,
   keepMarker,
@@ -18,6 +19,8 @@ import { chartDescription } from "../../../lenses/document-chart-words";
 import { combineMarks, withLookOfOldWords } from "./carry-formatting";
 import { closestText, locateAll, resolveRanges, spliceRanges } from "./locate";
 import { pagesNote } from "./page-estimate";
+import { withContents, withCountedCaptions } from "./word-parts";
+import { FigureError, plainFigure } from "../../../widgets/figure";
 import { AuthoringError, type IdFactory, defaultIdFactory, record, truncate } from "./shared";
 
 /*
@@ -125,26 +128,6 @@ function shownAttributesCleared(old: PmNode, next: PmNode): Record<string, unkno
   return cleared;
 }
 
-/** [[toc]] becomes a contents list of the headings written after it, as the Contents button makes one. */
-function withContents(nodes: PmNode[]): PmNode[] {
-  const at = nodes.findIndex((node) => node.type === "__toc");
-  if (at < 0) return nodes;
-  const headings = nodes.slice(at + 1).filter((node) => node.type === "heading");
-  const contents: PmNode[] = [
-    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Contents" }] },
-    ...headings.map((heading) => {
-      const level = Number(heading.attrs?.level) || 1;
-      const title = headingText(heading);
-      return {
-        type: "paragraph",
-        ...(level > 1 ? { attrs: { indentLevel: level - 1 } } : {}),
-        ...(title ? { content: [{ type: "text", text: title }] } : {}),
-      };
-    }),
-  ];
-  return [...nodes.slice(0, at), ...contents, ...nodes.slice(at + 1).filter((node) => node.type !== "__toc")];
-}
-
 /** The paragraph style a document's Word styles call "caption", if it has one. */
 function captionStyleId(styles: unknown) {
   const paragraph = record(record(styles).paragraph);
@@ -196,7 +179,7 @@ export function documentFromMarkdown(
   const used = new Set<string>();
   // Unchanged blocks are reused whole; the rest are written fresh for now.
   const entries: Array<{ node: PmNode; reused?: string }> = [];
-  const parsedBlocks = withContents(parseBlocks(markdown));
+  const parsedBlocks = parseBlocks(markdown);
   for (let at = 0; at < parsedBlocks.length; at += 1) {
     const parsed = parsedBlocks[at]!;
     if (parsed.type === "__keep") {
@@ -224,8 +207,14 @@ export function documentFromMarkdown(
       at += span - 1;
       continue;
     }
-    if (wordFile && parsed.type === "visual")
-      throw new AuthoringError("This document is a Word file, which can't hold a visual. Draw it in the thread with show_widget, or put it in a Spectra document.");
+    // A Word file keeps a figure as a picture (word-figures.ts), so it has to be one that can be drawn.
+    if (wordFile && parsed.type === "visual") {
+      try {
+        plainFigure(String(parsed.attrs?.html ?? ""));
+      } catch (error) {
+        throw error instanceof FigureError ? new AuthoringError(`The visual${parsed.attrs?.title ? ` "${String(parsed.attrs.title)}"` : ""}: ${error.message}`) : error;
+      }
+    }
     entries.push({ node: parsed });
   }
   // A rewritten block is still the block it replaced: the old block of the
@@ -233,6 +222,7 @@ export function documentFromMarkdown(
   // what Markdown cannot say, so comments, history and anyone's caret on it
   // stay with it.
   const nodes: PmNode[] = [];
+  const recounted = new Set<PmNode>();
   let lastAnchor = -1;
   entries.forEach((entry, index) => {
     if (entry.reused) {
@@ -250,7 +240,9 @@ export function documentFromMarkdown(
       used.add(replaced.id);
       lastAnchor = oldIndex.get(replaced.id) ?? lastAnchor;
       const rewritten = { ...entry.node, attrs: { ...(replaced.node.attrs ?? {}), ...shownAttributesCleared(replaced.node, entry.node), ...(entry.node.attrs ?? {}), blockId: replaced.id } };
-      nodes.push(withWholeMarks(withLookOfOldWords(rewritten, replaced.node), wholeUnwrittenMarks(replaced.node)));
+      const next = withWholeMarks(withLookOfOldWords(rewritten, replaced.node), wholeUnwrittenMarks(replaced.node));
+      if (captionNumberIn(replaced.node)) recounted.add(next);
+      nodes.push(next);
       return;
     }
     let id = ids("block");
@@ -260,7 +252,14 @@ export function documentFromMarkdown(
   });
   if (!nodes.length) nodes.push({ type: "paragraph", attrs: { blockId: ids("block") } });
   const base = record(previous);
-  const doc: PmNode & { content: PmNode[] } = { type: "doc", content: withCatalogueCaptions(nodes, base.styles ?? styles) };
+  const catalogue = base.styles ?? styles;
+  const captionId = captionStyleId(catalogue);
+  // A caption's number is Word's own in a Word file; elsewhere it is the words as written.
+  const isCaption = (node: PmNode) => recounted.has(node) || node.attrs?.blockStyle === "caption" || (captionId !== undefined && node.attrs?.styleId === captionId);
+  const counted = wordFile ? withCountedCaptions(nodes, isCaption, ids) : nodes;
+  const contents = withContents(counted, ids, catalogue).map((node) =>
+    typeof node.attrs?.blockId === "string" && node.attrs.blockId ? node : { ...node, attrs: { ...(node.attrs ?? {}), blockId: ids("block") } });
+  const doc: PmNode & { content: PmNode[] } = { type: "doc", content: withCatalogueCaptions(contents, catalogue) };
   const { tiptap: _tiptap, blocks: _blocks, outline: _outline, ...rest } = base;
   return {
     ...rest,

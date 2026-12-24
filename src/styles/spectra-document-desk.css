@@ -897,6 +897,52 @@
   .spectra-document-studio .spectra-word-field { background: none; padding: 0; }
 }
 
+/* A contents page: a heading to a line, dots across to its page. */
+.document-contents {
+  display: block;
+  user-select: none;
+}
+.document-contents-row {
+  display: flex;
+  align-items: baseline;
+  margin-left: calc(var(--depth, 0) * 1.4em);
+  padding: 0.12em 0;
+  cursor: pointer;
+}
+.document-contents-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.document-contents-row::before {
+  order: 1;
+  flex: 1 1 1.5em;
+  align-self: flex-end;
+  height: 0;
+  margin: 0 0.5em 0.38em;
+  border-bottom: 1px dotted color-mix(in oklab, currentColor 45%, transparent);
+  content: "";
+}
+.document-contents-page {
+  order: 2;
+  flex: none;
+  min-width: 1ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.document-contents-row:hover .document-contents-title {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.document-contents-empty {
+  color: var(--text-tertiary);
+}
+.document-contents.ProseMirror-selectednode {
+  outline: 2px solid color-mix(in oklab, var(--accent, var(--text-secondary)) 55%, transparent);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
 /* A Word chart, drawn from its cached values at its size on the page. Word
    keeps it; here it is a picture of the chart that shrinks with the column. */
 .spectra-document-studio .spectra-word-chart {

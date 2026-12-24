@@ -406,6 +406,49 @@ export function measureGaps(view: EditorView): Gap[] {
   return gaps;
 }
 
+/**
+ * The page each of these blocks starts on, counting from 1. On another view
+ * the document is laid out on its sheets and back within one step, before
+ * anything is drawn, so the numbers are those it has when printed.
+ */
+export function pagesOfBlocks(view: EditorView, positions: readonly number[]): Array<number | null> {
+  const surface = view.dom as HTMLElement;
+  const root = surface.closest<HTMLElement>("[data-layout]");
+  const shown = root?.dataset.layout;
+  if (!root || !shown) return positions.map(() => null);
+  const page = surface.closest<HTMLElement>(".document-page");
+  const scrolled: Array<[HTMLElement, number]> = [];
+  if (shown !== "page") {
+    for (let node = surface.parentElement; node; node = node.parentElement) if (node.scrollTop) scrolled.push([node, node.scrollTop]);
+    // A sheet settles from a tilt when the view opens; it is measured lying flat.
+    page?.style.setProperty("animation", "none");
+    root.dataset.layout = "page";
+  }
+  try {
+    const sheet = lengthPx(getComputedStyle(surface).getPropertyValue("--spectra-page-height"));
+    if (!sheet) return positions.map(() => null);
+    const scale = (page && Number(getComputedStyle(page).zoom)) || 1;
+    const origin = surface.getBoundingClientRect().top;
+    // On the page view the gaps are in place already; elsewhere they are added up.
+    const gaps = shown === "page" ? [] : measureGaps(view).map((gap) => {
+      const header = gap.kind === "row" && gap.header ? view.nodeDOM(gap.header.pos) : null;
+      return { pos: gap.pos, height: gap.height + (header instanceof HTMLElement ? header.getBoundingClientRect().height / scale : 0) };
+    });
+    return positions.map((pos) => {
+      const element = view.nodeDOM(pos);
+      if (!(element instanceof HTMLElement)) return null;
+      const added = gaps.reduce((sum, gap) => (gap.pos <= pos ? sum + gap.height : sum), 0);
+      return Math.floor(((element.getBoundingClientRect().top - origin) / scale + added + 1) / sheet) + 1;
+    });
+  } finally {
+    if (shown !== "page") {
+      root.dataset.layout = shown;
+      page?.style.removeProperty("animation");
+      for (const [node, top] of scrolled) node.scrollTop = top;
+    }
+  }
+}
+
 function hash(text: string) {
   let value = 0;
   for (let index = 0; index < text.length; index += 1) value = (value * 31 + text.charCodeAt(index)) | 0;

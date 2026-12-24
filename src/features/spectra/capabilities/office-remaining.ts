@@ -358,6 +358,11 @@ const DOCUMENT_SPECS: Spec<"document">[] = [
     { delta: "insert-paragraph", touches: ["charts"], manifest: "insert_blocks" },
   ],
   [
+    "chart.data",
+    "Change a chart's numbers, kind, titles or lines.",
+    { params: record, delta: "update-chart", touches: ["charts"], exposed: false },
+  ],
+  [
     "insert.image",
     "Place a picture from this device.",
     { delta: "insert-image", touches: ["images"] },

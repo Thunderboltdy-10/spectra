@@ -7,6 +7,7 @@ import { changeCount } from "../authoring/changes";
 import { formatCheatSheet } from "../authoring/formats";
 import { openQuizForPractice } from "../authoring/items";
 import { healStrings } from "../authoring/locate";
+import { withFiguresDrawn } from "../authoring/word-figures";
 import { ToolInputError, type HarnessContentPart, type HarnessTool } from "../types";
 import {
   errorText,
@@ -219,6 +220,14 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
       try {
         authored = authorEdit(current.type, current.content, healed(current.type, args.operations), { timeZone: session.backend.timeZone });
         checkWrite(current.type, authored, session.prompt);
+        if (current.type === "document")
+          authored = {
+            ...authored,
+            content: await withFiguresDrawn(authored.content, (figure) => {
+              if (!session.backend.drawFigure) throw new AuthoringError("This document is a Word file, and a figure can't be drawn into it here. Draw it in the thread, or put it in a Spectra document.");
+              return session.backend.drawFigure(current.id, figure, ctx.signal);
+            }),
+          };
         // A quiz this run is still building opens once its questions are complete.
         if (current.type === "quiz" && session.learner && [...session.created.values()].includes(current.id))
           authored = { ...authored, content: openQuizForPractice(authored.content) ?? authored.content };

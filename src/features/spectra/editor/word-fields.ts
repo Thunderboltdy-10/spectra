@@ -1,10 +1,12 @@
-import { WML_NAMESPACE } from "@ariadng/office/docx";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
 /**
  * A Word caption's number: a real `SEQ` field, so Word keeps counting the
  * figures itself, written with the number it has where it is inserted.
  */
+
+/** Written out, so what only needs the shape of a field does not load the whole Word library. */
+const WML_NAMESPACE = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
 export type WordCaptionLabel = "Figure" | "Table" | "Equation";
 
@@ -34,23 +36,72 @@ export function wordSeqField(label: WordCaptionLabel, number: number, fieldId: s
 export const TOC_INSTRUCTION = String.raw`TOC \o "1-3" \h \z \u`;
 
 /**
- * Word's own table of contents. Until Word lays the pages out it shows the
- * headings as they stand, one to a line; the field is marked out of date, so
- * Word rebuilds it with links and page numbers the next time it opens.
+ * Word's own table of contents. The list it carries is for whatever does not
+ * lay the pages out itself (a preview, Google Docs): the headings, one to a
+ * line, with the pages the document's own page has counted. The field is marked
+ * out of date, so Word rebuilds it with links the next time it opens.
  */
-export function wordTocField(headings: ReadonlyArray<{ title: string; level: number }>, fieldId: string) {
-  const lines = headings.filter((heading) => heading.level <= 3 && heading.title.trim()).map((heading) => heading.title.trim());
-  const shown = lines.length ? lines : ["Word fills in the contents when it next opens this document."];
+export function wordTocField(headings: ReadonlyArray<{ title: string; level: number; page?: number | null }>, fieldId: string) {
+  const listed = headings.filter((heading) => heading.level <= 3 && heading.title.trim());
+  const least = Math.min(...listed.map((heading) => heading.level));
+  const lines: Array<{ words: string; page?: number | null }> = listed.map((heading) => ({ words: "\u2003".repeat(heading.level - least) + heading.title.trim(), page: heading.page }));
+  const shown = lines.length ? lines : [{ words: "Word fills in the contents when it next opens this document." }];
   const runs = shown
-    .map((line, index) => `<w:r>${index ? "<w:br/>" : ""}<w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r>`)
+    .map(({ words, page }, index) => `<w:r>${index ? "<w:br/>" : ""}<w:t xml:space="preserve">${escapeXml(words)}</w:t>${page ? `<w:tab/><w:t>${page}</w:t>` : ""}</w:r>`)
     .join("");
   return {
     kind: "field" as const,
     fieldId,
     instruction: TOC_INSTRUCTION,
-    text: shown.join("\n"),
+    text: shown.map(({ words, page }) => (page ? `${words}\t${page}` : words)).join("\n"),
     xml: `<w:fieldRuns xmlns:w="${WML_NAMESPACE}"><w:fldSimple w:instr=" ${escapeXml(TOC_INSTRUCTION)} " w:dirty="true">${runs}</w:fldSimple></w:fieldRuns>`,
   };
+}
+
+/** Whether a contents field is a list Spectra wrote, which it keeps up; one Word laid out is Word's. */
+export function isOwnContents(native: unknown): native is { fieldId: string; text: string; xml: string } {
+  const { fieldId, instruction, text, xml } = (native ?? {}) as Record<string, unknown>;
+  return typeof fieldId === "string" && instruction === TOC_INSTRUCTION && typeof text === "string" && typeof xml === "string" && /<w:fldSimple\s[^>]*w:dirty="true"/u.test(xml);
+}
+
+/** Whether a field code is a table of contents. */
+export function isTocField(instruction: unknown) {
+  return typeof instruction === "string" && /^\s*TOC(?:\s|$)/iu.test(instruction);
+}
+
+const CONTENTS_TITLE = /^(?:table of contents|contents(?: page)?|[ií]ndice|tabla de contenidos?|sommaire|table des mati[eè]res|inhalt(?:sverzeichnis)?)\s*:?$/iu;
+
+/** Whether words are the title of a contents page, which the contents themselves leave out. */
+export const isContentsTitle = (text: string) => CONTENTS_TITLE.test(text.trim());
+
+/**
+ * A contents page: its title, in Word's style for one when the document has it,
+ * and the field that lists the headings. `titled` is false where a title stands before it.
+ */
+export function contentsBlocks(
+  headings: ReadonlyArray<{ title: string; level: number }>,
+  { fieldId, styles, titled = true }: { fieldId: string; styles?: unknown; titled?: boolean },
+) {
+  const paragraphs = (styles as { paragraph?: Record<string, { name?: unknown }> } | null | undefined)?.paragraph ?? {};
+  const own = Object.entries(paragraphs).find(([, style]) => String(style?.name ?? "").trim().toLowerCase() === "toc heading")?.[0];
+  const listed = headings.filter((heading) => !isContentsTitle(heading.title)).map(({ title, level }) => ({ title, level }));
+  return [
+    ...(titled
+      ? [own
+          ? { type: "paragraph", attrs: { styleId: own }, content: [{ type: "text", text: "Contents" }] }
+          : { type: "paragraph", content: [{ type: "text", text: "Contents", marks: [{ type: "bold" }, { type: "textStyle", attrs: { fontSize: "16pt" } }] }] }]
+      : []),
+    { type: "paragraph", content: [{ type: "wordField", attrs: { native: wordTocField(listed, fieldId) } }] },
+  ];
+}
+
+/** The caption number a field shows, changed to `number`: null when Word wrote it in a way that is not one plain number. */
+export function renumberedField<T extends { xml?: unknown; text?: unknown }>(native: T, number: number): T | null {
+  const old = String(native.text ?? "").trim();
+  if (typeof native.xml !== "string" || !/^\d+$/u.test(old)) return null;
+  const shown = [...native.xml.matchAll(/(<w:t(?:\s[^>]*)?>)\s*(\d+)\s*(<\/w:t>)/gu)];
+  if (shown.length !== 1 || shown[0]![2] !== old) return null;
+  return { ...native, text: String(number), xml: native.xml.replace(shown[0]![0], `${shown[0]![1]}${number}${shown[0]![3]}`) };
 }
 
 /** Whether a field code numbers captions of this label (`SEQ Figure \* ARABIC`). */
@@ -93,14 +144,17 @@ export function nextSpectraCaptionNumber(doc: ProseMirrorNode, position: number,
   return count + 1;
 }
 
-/** The document's headings in order, as a table of contents lists them. */
-export function documentHeadings(doc: ProseMirrorNode) {
-  const headings: Array<{ title: string; level: number }> = [];
-  doc.descendants((node) => {
-    if (node.type.name !== "heading") return true;
-    const title = node.textContent.trim();
-    if (title) headings.push({ title, level: Number(node.attrs.level) || 1 });
+export type ListedHeading = { title: string; level: number; pos: number };
+
+/** The headings a contents page at `from` lists, in order: those after it, as the title stands above. */
+export function documentHeadings(doc: ProseMirrorNode, from = 0): ListedHeading[] {
+  const headings: ListedHeading[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name !== "heading") return !node.isTextblock;
+    const title = node.textContent.replace(/\s+/gu, " ").trim();
+    if (title && !isContentsTitle(title)) headings.push({ title, level: Number(node.attrs.level) || 1, pos });
     return false;
   });
-  return headings;
+  const after = headings.filter((heading) => heading.pos >= from);
+  return after.length ? after : headings;
 }

@@ -7,6 +7,7 @@ import type { CommentRow } from "./comments";
 import type { EmbedRow } from "./embeds";
 import type { IncomingInvitation, SharingState } from "./sharing";
 import type { VersionRow } from "./versions";
+import type { DrawnFigure } from "./authoring/word-figures";
 import type { HarnessContentPart, ToolOutcome } from "./types";
 
 /*
@@ -199,6 +200,8 @@ export interface HarnessBackend {
     signal: AbortSignal,
   ): Promise<CommandResult | void>;
   /** Builds a code artifact to see what is wrong with it; null when it does not run as a page. */
+  /** Draws a figure as a picture kept with the document, for a Word file, which has no live drawings. */
+  drawFigure?(artifactId: string, figure: { title: string; html: string }, signal: AbortSignal): Promise<DrawnFigure>;
   checkCode?(content: unknown): Promise<{ ok: boolean; problems: string[] } | null>;
   listLibrary(
     input: { query?: string; type?: string; folderId?: string; limit: number },

@@ -83,7 +83,8 @@ import { DOCUMENT_EXPORT_COPIES } from "../capabilities";
 import { activeWordStyle, wordStyleOptions } from "../editor/word-style-options";
 import { linkAddress } from "../editor/link-address";
 import { crossReferenceAnchor } from "../lenses/word-bookmarks";
-import { captionLabelAt, nextCaptionNumber, documentHeadings, nextSpectraCaptionNumber, wordSeqField, wordTocField } from "../editor/word-fields";
+import { countContentsPages } from "../editor/contents-view";
+import { captionLabelAt, contentsBlocks, nextCaptionNumber, documentHeadings, nextSpectraCaptionNumber, wordSeqField } from "../editor/word-fields";
 import { spectraLookCatalogue } from "../lenses/spectra-document-looks";
 import { DOCUMENT_STYLE_OPTIONS, documentCommandBindings, type DocumentCommandHandlers } from "../commands/office/document-commands";
 import {
@@ -2158,6 +2159,7 @@ export function DocumentStudio({
     if (!inner || !root) throw new Error("The document is not on the page yet.");
     const read = (name: string, fallback: string) => root.style.getPropertyValue(name).trim() || fallback;
     const { printAsPdf, runningHeads } = await import("../files/print-pdf");
+    countContentsPages(editor!);
     await printAsPdf({
       extraCss: runningHeads(chromeTemplates, { header: twipsCss(geometry.header), footer: twipsCss(geometry.footer), font: getComputedStyle(inner).fontFamily }),
       root,
@@ -2754,50 +2756,16 @@ export function DocumentStudio({
     });
   }
 
+  /** A contents page that lists the headings as they stand, on the page and in Word. */
   function insertTableOfContents() {
     withEdit(() => {
-      const headings = documentHeadings(editor!.state.doc);
-      if (nativeBinding.format === "docx") {
-        // Word's own contents: a TOC field Word rebuilds with page numbers.
-        const tocHeading = Object.entries(wordCatalogue?.paragraph ?? {}).find(([, style]) => style.name.trim().toLowerCase() === "toc heading")?.[0];
-        editor!
-          .chain()
-          .focus()
-          .insertContent([
-            { type: "paragraph", ...(tocHeading ? { attrs: { styleId: tocHeading } } : {}), content: [{ type: "text", text: "Contents" }] },
-            { type: "paragraph", content: [{ type: "wordField", attrs: { native: wordTocField(headings, `toc-${crypto.randomUUID()}`) } }] },
-          ])
-          .run();
-        return;
-      }
-      const items = headings.map((entry) => ({
-        type: "paragraph",
-        attrs: { indentLevel: entry.level > 1 ? entry.level - 1 : null },
-        content: [{ type: "text", text: entry.title }],
-      }));
+      // With the caret at the start of a heading, the contents go in above it and list it.
+      const { $from } = editor!.state.selection;
+      const from = $from.depth && !$from.parentOffset ? $from.before() : $from.pos;
       editor!
         .chain()
         .focus()
-        .insertContent([
-          {
-            type: "heading",
-            attrs: { level: 2 },
-            content: [{ type: "text", text: "Contents" }],
-          },
-          ...(items.length
-            ? items
-            : [
-                {
-                  type: "paragraph",
-                  content: [
-                    {
-                      type: "text",
-                      text: "Add headings and insert this again.",
-                    },
-                  ],
-                },
-              ]),
-        ])
+        .insertContent(contentsBlocks(documentHeadings(editor!.state.doc, from), { fieldId: `toc-${crypto.randomUUID()}`, styles: wordCatalogue }))
         .run();
     });
   }

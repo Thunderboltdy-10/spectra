@@ -1,5 +1,5 @@
 import { Node, mergeAttributes } from "@tiptap/core";
-import type { DOMOutputSpec } from "@tiptap/pm/model";
+import { DOMSerializer, type DOMOutputSpec } from "@tiptap/pm/model";
 import {
   NodeViewWrapper,
   ReactNodeViewRenderer,
@@ -12,6 +12,8 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ArtifactEmbedById } from "../components/artifact-embed-host";
 import { EmbedStackTabs } from "../components/embed-stack-tabs";
+import { contentsView } from "./contents-view";
+import { isTocField } from "./word-fields";
 import { spectraBus } from "../events";
 import { entryOf, stackOf, stackedEmbedIds, withReplaced, withStacked, withoutStacked } from "./reference-stack";
 
@@ -82,6 +84,12 @@ export const WordField = Node.create({
   },
   renderText({ node }) {
     return typeof node.attrs.native?.text === "string" ? node.attrs.native.text : "";
+  },
+  addNodeView() {
+    return ({ node, editor, getPos }) => {
+      if (isTocField(node.attrs.native?.instruction)) return contentsView(editor, () => (typeof getPos === "function" ? getPos() : undefined));
+      return DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node)) as { dom: HTMLElement };
+    };
   },
 });
 

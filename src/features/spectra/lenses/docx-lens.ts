@@ -1120,8 +1120,23 @@ function nativeFieldsOf(root: XmlElement, regionId: string, taken: ReadonlySet<X
   return { fields, skipped };
 }
 
+/** A contents list with page numbers keeps them at the right-hand margin, dots across, where nothing lays it out anew. */
+function contentsTabs(document: Document, paragraph: XmlElement) {
+  const properties = paragraph.find(WML_NAMESPACE, "pPr") ?? new XmlElement("pPr", "w");
+  if (!properties.parent) paragraph.insertBefore(properties, paragraph.children[0] ?? null);
+  if (properties.find(WML_NAMESPACE, "tabs")) return;
+  const section = document.body().find(WML_NAMESPACE, "sectPr");
+  const margins = section?.find(WML_NAMESPACE, "pgMar");
+  const width = (numberAttribute(section?.find(WML_NAMESPACE, "pgSz"), WML_NAMESPACE, "w") ?? 11_906)
+    - (numberAttribute(margins, WML_NAMESPACE, "left") ?? 1_440) - (numberAttribute(margins, WML_NAMESPACE, "right") ?? 1_440);
+  const tab = new XmlElement("tab", "w");
+  for (const [name, value] of [["val", "right"], ["leader", "dot"], ["pos", String(Math.max(1_440, Math.round(width)))]] as const) tab.setAttribute(`w:${name}`, value);
+  orderedChild(properties, "tabs", PPR_ORDER).appendChild(tab);
+}
+
 /** Writes a carried field's runs back into a paragraph, exactly as they were. */
-export function appendNativeField(paragraph: XmlElement, xml: string) {
+export function appendNativeField(document: Document, paragraph: XmlElement, { xml, instruction }: { xml: string; instruction: string }) {
+  if (/^TOC\b/iu.test(instruction) && xml.includes("<w:fldSimple") && xml.includes("<w:tab/>")) contentsTabs(document, paragraph);
   const wrapper = parseXml(xml).root;
   for (const node of [...wrapper.elements()]) {
     const used = new Set<string>();
@@ -3467,7 +3482,7 @@ async function replaceParagraphRich(
     } else if (item.kind === "bibliography") {
       await appendWordBibliography(document, paragraph.element, item);
     } else if (item.kind === "field") {
-      appendNativeField(paragraph.element, item.xml);
+      appendNativeField(document, paragraph.element, item);
     }
   }
   if (usedNativeRuns.size !== nativeRuns.length)
@@ -5057,6 +5072,33 @@ function runsAgree(
     if (wantAt === asked.text.length) { wantIndex += 1; wantAt = 0; }
   }
   return trimmedEnd(read, readIndex, readAt) && trimmedEnd(want, wantIndex, wantAt);
+}
+
+/**
+ * `current` with every run of words the file already holds taken as the file
+ * writes it. What Spectra put in a document (a contents page, a caption's
+ * number, an equation) reads back from the file under another inner id or
+ * spelling; left as it was, a merge took each for a change made here, and
+ * clashed with whatever Word did to it.
+ */
+export function heldAsWritten(base: DocxProjection, current: DocxProjection): DocxProjection {
+  const written = new Map(base.blocks.map((block) => [block.id, block]));
+  const blocks = current.blocks.map((block) => {
+    const file = written.get(block.id);
+    if (!file || file.type !== block.type) return block;
+    if (file.inlineContent && block.inlineContent && file.text === block.text && runsAgree(file.inlineContent, block.inlineContent, {}))
+      return { ...block, inlineContent: file.inlineContent };
+    if (file.richRows && block.richRows)
+      return {
+        ...block,
+        richRows: block.richRows.map((row, r) => row.map((cell, c) => {
+          const held = file.richRows![r]?.[c];
+          return held && file.rows?.[r]?.[c] === block.rows?.[r]?.[c] && runsAgree(held, cell, {}) ? held : cell;
+        })),
+      };
+    return block;
+  });
+  return { ...current, blocks };
 }
 
 /** Name the first block whose Word readback differs from the request, so a

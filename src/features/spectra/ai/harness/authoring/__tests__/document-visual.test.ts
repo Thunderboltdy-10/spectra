@@ -35,10 +35,12 @@ describe("visuals drawn into a document", () => {
     expect(nodesOf(kept).find((node) => node.type === "visual")?.attrs?.html).toBe(long);
   });
 
-  it("refuses what the sandbox can't show, and a new visual in a Word file", () => {
+  it("refuses what the sandbox can't show, and in a Word file what can't be a picture", () => {
     expect(() => documentFromMarkdown(page('<script src="https://x.test/a.js"></script>'))).toThrow(/Through a slit/);
     const content = documentFromMarkdown("Words.");
-    expect(() => documentFromMarkdown(page(), { ...content, nativeBinding: { format: "docx" } })).toThrow(/Word file/);
+    const inWord = (html?: string) => () => documentFromMarkdown(page(html), { ...content, nativeBinding: { format: "docx" } });
+    expect(inWord("<div>A panel</div>")).toThrow(/Word file/);
+    expect(inWord()).not.toThrow();
   });
 
   it("replaces a visual through an edit", () => {

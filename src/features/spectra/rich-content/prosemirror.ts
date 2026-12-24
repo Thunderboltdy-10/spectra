@@ -193,7 +193,12 @@ function inlinesFrom(nodes: readonly Json[] | undefined, context: ReadContext = 
     if (node.type === "wordField") {
       // A Word field reads as what Word last showed.
       const text = (node.attrs?.native as { text?: unknown } | undefined)?.text;
-      if (typeof text === "string" && text) target().push({ type: "text", text });
+      // A contents list has a heading to a line.
+      if (typeof text === "string" && text)
+        text.split("\n").forEach((line, index) => {
+          if (index) target().push({ type: "break" });
+          if (line) target().push({ type: "text", text: line });
+        });
       continue;
     }
     if (node.type === "wordRevision") {

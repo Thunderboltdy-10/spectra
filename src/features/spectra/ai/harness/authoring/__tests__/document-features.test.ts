@@ -53,10 +53,9 @@ describe("document Markdown reaches every feature", () => {
     expect(title).toMatchObject({ type: "heading", attrs: { level: 1, textAlign: "center" } });
     expect(title!.content).toEqual([{ type: "text", text: "Enzyme activity" }]);
 
-    // The contents list is built from the headings after it.
-    expect(content.content[1]).toMatchObject({ type: "heading", content: [{ text: "Contents" }] });
-    expect(content.content.slice(2, 4).map((node) => node.content?.[0]?.text)).toEqual(["Method", "Results"]);
-    expect(content.content[2]!.attrs).toMatchObject({ indentLevel: 1 });
+    // The contents page is Word's own, listing the headings after it.
+    expect(content.content[1]).toMatchObject({ type: "paragraph", content: [{ text: "Contents" }] });
+    expect(content.content[2]!.content).toMatchObject([{ type: "wordField", attrs: { native: { text: "Method\nResults" } } }]);
 
     const [note] = find(content, "footnote");
     expect(note!.attrs).toEqual({ text: "Measured with a calibrated ruler." });

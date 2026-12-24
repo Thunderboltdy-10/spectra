@@ -22,8 +22,10 @@ const OPENED_BY_PATH = [
   "./node_modules/csstype/package.json",
   // Python for the assistant loads Pyodide from its folder, by path.
   "./node_modules/pyodide/**",
-  // Board pictures for the assistant draw their words in this font.
+  // Board pictures for the assistant, and figures drawn into Word files, letter in these.
   "./node_modules/pdfjs-dist/standard_fonts/LiberationSans-*.ttf",
+  "./node_modules/katex/dist/fonts/KaTeX_{Main,AMS,Math}-*.ttf",
+  "./node_modules/katex/package.json",
 ];
 
 const nextConfig: NextConfig = {

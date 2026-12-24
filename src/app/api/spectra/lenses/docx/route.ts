@@ -12,6 +12,7 @@ import { checkpointArtifactDurableContent, convexMutation, convexQuery } from "@
 import {
   DocxLensError,
   docxLens,
+  heldAsWritten,
   sha256Payload,
   type DocxWriteOptions,
   type DocxProjection,
@@ -348,11 +349,12 @@ async function materializeDocxArtifactAttempt(
 
 export function mergeDocxProjections(
   base: DocxProjection,
-  current: DocxProjection,
+  here: DocxProjection,
   external: DocxProjection,
   resolution?: DocxResolution,
   requireStableIdentity = false,
 ) {
+  const current = heldAsWritten(base, here);
   for (const projection of [base, current, external]) {
     const ids = projection.blocks.map((block) => block.id);
     if (ids.some((regionId) => !regionId) || new Set(ids).size !== ids.length)

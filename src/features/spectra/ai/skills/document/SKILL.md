@@ -68,8 +68,12 @@ text (about 640 px) and only as tall as it needs, with no title of its own when 
 already says it. Introduce it in the sentence before ("The graph shows…") and use what it shows
 in the one after. To change one, read its section and edit inside its fence; a `keep` marker
 named visual stands for one whose HTML is not shown. Embed an artifact with `insert_reference`
-only when it exists already or the user wants it kept on its own. A document kept as a Word file
-can't hold visuals: use a table, or show the visual in the conversation.
+only when it exists already or the user wants it kept on its own.
+
+A document kept as a Word file keeps a visual as a picture, so there it is one still `<svg>` with a
+viewBox and nothing outside it: no HTML, script or motion. Something to use goes in the
+conversation instead. Its picture can be replaced, not edited: to change one, delete its marker
+and draw it again.
 
 Balance them: an essay or a letter needs none; notes, guides and summaries get a figure for
 each idea that has a shape, usually one a section and at least one a page. Leave a figure out
@@ -120,10 +124,10 @@ calls for it, never for decoration.
 | --- | --- |
 | Table look | A line straight after the table: `{style=banded}`. Styles: `grid`, `header` (shaded header), `banded`, `rows` (horizontal lines only), `outside`, `plain` (no lines). Or set it yourself: `{lines=horizontal line-color=#1F4E79 header-fill=#D9E2F3 band-fill=#F2F2F2}`, where lines is `grid`, `horizontal`, `outer` or `none`. |
 | Column alignment | In the rule under the header: `:---:` centres a column, `---:` right-aligns it. Right-align numbers. |
-| Caption | A paragraph ending `{.caption}`, right after its table or figure: `Table 1: Rate at each temperature {.caption}`. |
+| Caption | A paragraph ending `{.caption}`, right after its table, chart or figure: `Table 1: Rate at each temperature {.caption}`. Tables and figures are numbered apart, in the order they stand. In a Word file the number is Word's own: a new one takes its place and the captions after it move on, so check that the sentences naming them ("Figure 2 shows…") still match. |
 | Footnote | `^[The note's words.]` where the reference goes. |
 | Page break | `[[page-break]]` on its own line, before a part that must start on a new page. |
-| Contents | `[[toc]]` on its own line, near the top of a long report. It lists the headings after it. |
+| Contents | `[[toc]]` on its own line, near the top of a long report, with `[[page-break]]` after it when it has a page of its own. It brings its own title, lists the headings and their page numbers, and keeps up with them, so never write the list out. |
 | Alignment | A paragraph or heading ending `{.center}`, `{.right}` or `{.justify}`. |
 | Scripts | `H<sub>2</sub>O`, `m<sup>2</sup>`. Use `$...$` instead when it is maths. |
 | Text colour | `<span style="color: #C00000">text</span>`, only when colour carries meaning. |

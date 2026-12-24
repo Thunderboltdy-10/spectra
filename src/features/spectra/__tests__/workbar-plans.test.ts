@@ -379,8 +379,9 @@ describe("arranging a tab", () => {
   it("never labels a universal symbol and never shrinks a worded command", () => {
     const format = arrangeWorkbar({ type, tab: "Format", actions }).groups.flatMap((group) => group.actions);
     expect(format.find((action) => action.id === "document.format.bold")?.labelPolicy).toBe("never");
+    const references = arrangeWorkbar({ type, tab: "References", actions }).groups.flatMap((group) => group.actions);
+    expect(references.find((action) => action.id === "document.insert.citation")?.labelPolicy).toBe("always");
     const insert = arrangeWorkbar({ type, tab: "Insert", actions }).groups.flatMap((group) => group.actions);
-    expect(insert.find((action) => action.id === "document.insert.citation")?.labelPolicy).toBe("always");
     expect(insert.find((action) => action.id === "document.insert.table")?.labelPolicy).toBe("whenRoom");
   });
 
@@ -395,14 +396,14 @@ describe("arranging a tab", () => {
   it("applies a person's group and command order, and the plan follows the ids", () => {
     const arranged = arrangeWorkbar({
       type,
-      tab: "Insert",
+      tab: "References",
       actions,
       layout: {
-        groupOrder: { Insert: ["References", "Tables"] },
-        commandOrder: { Insert: ["document.insert.footnote", "document.insert.citation"] },
+        groupOrder: { References: ["Cite", "Sources"] },
+        commandOrder: { References: ["document.insert.footnote", "document.insert.citation"] },
       },
     });
-    expect(arranged.groups.slice(0, 2).map((group) => group.name)).toEqual(["References", "Tables"]);
+    expect(arranged.groups.slice(0, 2).map((group) => group.name)).toEqual(["Cite", "Sources"]);
     // The person's order leads; the group's other commands follow in shipped order.
     expect(arranged.groups[0]!.actions.slice(0, 2).map((action) => action.id)).toEqual([
       "document.insert.footnote",
@@ -410,11 +411,11 @@ describe("arranging a tab", () => {
     ]);
     const layout = planGroupedLayout({
       items: groupedItemsOf(arranged),
-      plan: [...rareSteps(arranged), ...planStepsFor(type, "Insert")],
+      plan: [...rareSteps(arranged), ...planStepsFor(type, "References")],
       available: 420,
       metrics: { ...WORKBAR_METRICS, groupMenu: {} },
     });
-    expect(layout.groupMenus.has("References")).toBe(true);
+    expect(layout.groupMenus.has("Cite")).toBe(true);
     expect(layout.fellBack).toBe(false);
   });
 

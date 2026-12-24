@@ -694,6 +694,14 @@ export class ConvexHarnessBackend implements HarnessBackend {
     }
   }
 
+  async drawFigure(artifactId: string, figure: { title: string; html: string }, signal: AbortSignal) {
+    const [{ drawFigure }, { pictureSize, storePicture }] = await Promise.all([import("@/features/spectra/widgets/figure-picture-server"), import("@/features/spectra/assistants/files")]);
+    const picture = await drawFigure(figure.html);
+    signal.throwIfAborted();
+    const assetId = await storePicture(artifactId, this.actorClerkId, picture, figure.title);
+    return { src: `/api/spectra/assets/content?assetId=${encodeURIComponent(assetId)}`, assetId, mediaType: picture.mediaType, ...pictureSize(picture.shownWidth, picture.shownHeight) };
+  }
+
   async checkCode(content: unknown) {
     const { checkCode } = await import("@/features/spectra/code/check-server");
     let timer: ReturnType<typeof setTimeout> | undefined;

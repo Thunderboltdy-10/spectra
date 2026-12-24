@@ -106,6 +106,7 @@ const DIRECT_MANIPULATION_OPERATIONS: Record<string, Readonly<Record<string, str
   document: {
     "rewrite.paragraph": "Typing in the paragraph.",
     "edit.tableCell": "Clicking the cell and typing.",
+    "chart.data": "Edit numbers, on the chosen chart.",
     split_block: "Pressing Enter.",
     merge_blocks: "Pressing Backspace at the start of a paragraph.",
   },

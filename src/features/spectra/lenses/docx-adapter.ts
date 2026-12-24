@@ -490,7 +490,7 @@ async function appendInlineContent(
       if (item.kind === "commentBoundary") { if (item.comment) await upsertNativeComment(document, item.commentId, item.comment); appendCommentBoundary(paragraph, item.commentId, item.boundary); }
       if (item.kind === "citation") await appendWordCitation(document, paragraph, item);
       if (item.kind === "bibliography") await appendWordBibliography(document, paragraph, item);
-      if (item.kind === "field") appendNativeField(paragraph, item.xml);
+      if (item.kind === "field") appendNativeField(document, paragraph, item);
       continue;
     }
     if (node.type === "footnote" || node.type === "endnote") {

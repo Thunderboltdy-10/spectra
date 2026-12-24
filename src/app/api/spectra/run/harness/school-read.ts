@@ -233,3 +233,52 @@ export async function readSchoolApi(
     return "School records could not be read right now.";
   }
 }
+
+/** A deadline's moment as the student says it: the day, and the time when there is one. */
+function dueText(value: unknown, timeZone: string) {
+  const at = typeof value === "number" ? value : typeof value === "string" && value ? Date.parse(value) : NaN;
+  if (!Number.isFinite(at)) return "";
+  // A date alone is that date everywhere.
+  const dateOnly = typeof value === "string" && !value.includes("T");
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: dateOnly ? "UTC" : timeZone, weekday: "short", day: "numeric", month: "short", year: "numeric",
+    ...(dateOnly ? {} : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" as const }),
+  }).format(new Date(at));
+}
+
+/**
+ * Deadlines, classes, the timetable and class resources as lines the AI can
+ * read: classes by name, moments as dates, and words instead of page code.
+ */
+export function schoolRecordLines(purpose: string, records: readonly unknown[], classes: readonly unknown[], timeZone: string): string {
+  const facts = records.map((record) => ({ ...row(record), ...row(row(record).normalized) }) as Row);
+  const names = new Map(classes.map((record) => {
+    const entry = row(record);
+    return [text(entry.providerClassId), text(row(entry.normalized).name) || text(row(entry.normalized).title)] as const;
+  }));
+  const className = (fact: Row) => names.get(text(fact.providerClassId)) || (text(fact.providerClassId) ? `class ${text(fact.providerClassId)}` : "");
+  const line = (title: string, parts: string[]) => `- ${title}${parts.filter(Boolean).length ? ` (${parts.filter(Boolean).join(", ")})` : ""}`;
+  if (purpose === "timetable") {
+    const days = new Map<number, Row[]>();
+    for (const fact of facts) if (typeof fact.day === "number") days.set(fact.day, [...(days.get(fact.day) ?? []), fact]);
+    return [
+      "By day of the school's own cycle (Day 1 isn't always a Monday). For the lessons on a date, read the calendar.",
+      ...[...days].sort(([left], [right]) => left - right).map(([number, slots]) =>
+        `Day ${number}: ${[...slots].sort((left, right) => Number(left.periodKey ?? left.period) - Number(right.periodKey ?? right.period))
+          .map((slot) => [`period ${text(slot.periodKey) || String(slot.period ?? "?")}`, className(slot) || text(slot.title) || "a lesson", text(slot.location) ? `in ${text(slot.location)}` : ""].filter(Boolean).join(" ")).join("; ")}`),
+    ].join("\n");
+  }
+  return facts.map((fact) => {
+    const title = text(fact.title) || text(fact.name) || "Untitled";
+    if (purpose === "classes")
+      return line(title, [text(fact.grade), text(fact.program), fact.archived === true ? "archived" : "", text(fact.providerClassId) ? `classId ${text(fact.providerClassId)}` : ""]);
+    const words = managebacLinkedText(fact.description ?? fact.body, 2_000).replace(/\s+/g, " ").trim();
+    return line(title, [
+      className(fact),
+      dueText(fact.dueAt ?? fact.deadlineAt, timeZone) ? `due ${dueText(fact.dueAt ?? fact.deadlineAt, timeZone)}` : "",
+      text(fact.status),
+      `recordId ${text(fact.id)}`,
+      purpose === "class_resources" ? text(fact.url) || text(fact.provenanceUrl) : "",
+    ]) + (words ? `\n  ${clip(words, 400)}` : "");
+  }).join("\n");
+}

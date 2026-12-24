@@ -4120,6 +4120,15 @@ async function stampSchoolSync(
 }
 
 /** Errors no retry fixes: someone has to change something first (see describeSchoolSyncProblem). */
+/**
+ * Failures that mean the student may no longer read what was synced, so it is
+ * hidden until ManageBac shares it again. Anything else (no answer, too many
+ * requests, an error on their side) leaves the last good copy in place: a
+ * deadline never disappears because one sync failed. A refused key closes the
+ * whole connection on its own (stopForRefusedKey).
+ */
+const ACCESS_WITHDRAWN_ERRORS: ReadonlySet<string> = new Set([...SCHOOL_REFUSAL_CODES, "INTEGRATION_IDENTITY_REQUIRED"]);
+
 const BLOCKING_SYNC_ERRORS = new Set([
   "INTEGRATION_PERMISSION_DENIED",
   "INTEGRATION_CREDENTIAL_REJECTED",
@@ -4975,9 +4984,8 @@ export const failSync = mutation({
     });
     const now = Date.now();
     const jobScope = stateScope(syncRun);
-    const failureStreak = jobScope && !selectionChanged
-      ? ((await syncStateFor(ctx, jobScope.accountId, jobScope.integrationId, jobScope.kind))?.failureStreak ?? 0) + 1
-      : undefined;
+    const before = jobScope ? await syncStateFor(ctx, jobScope.accountId, jobScope.integrationId, jobScope.kind) : null;
+    const failureStreak = jobScope && !selectionChanged ? (before?.failureStreak ?? 0) + 1 : undefined;
     const retryAt = Math.max(
       args.retryAfterAt ?? 0,
       args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED"
@@ -4991,9 +4999,9 @@ export const failSync = mutation({
         syncRun.counts.updated +
         syncRun.counts.unchanged >
       0;
-    // The failure before this one marked them, and nothing came back since: no need to read them all again.
-    const marked = !partial && (failureStreak ?? 1) > 1;
-    if (!selectionChanged && !marked) {
+    // The refusal before this one marked them, and nothing came back since: no need to read them all again.
+    const marked = !partial && (failureStreak ?? 1) > 1 && SCHOOL_REFUSAL_CODES.has(before?.errorCode ?? "");
+    if (ACCESS_WITHDRAWN_ERRORS.has(args.errorCode) && !marked) {
       // A student's job marks only its own kind unavailable.
       const sources = jobScope
         ? await ctx.db
@@ -5067,6 +5075,8 @@ export const failSync = mutation({
         errorCode: text(args.errorCode, 200),
         errorSummary: text(args.errorSummary, 500),
         failureStreak,
+        // Some of it may have been written, or hidden: only a pass read in full puts that right.
+        passDigest: undefined,
       });
       if (args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED") await stopForRefusedKey(ctx, integration, now);
     } else if (jobScope && selectionChanged) {

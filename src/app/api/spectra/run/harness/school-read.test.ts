@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { isSchoolApiPurpose, readSchoolApi, type SchoolQuery } from "./school-read";
+import { isSchoolApiPurpose, readSchoolApi, schoolRecordLines, type SchoolQuery } from "./school-read";
 
 const DAY = 86_400_000;
 const at = Date.UTC(2026, 2, 1, 12);
@@ -109,5 +109,30 @@ describe("read_school_data on the School queries", () => {
   it("never throws: a failed read is a plain sentence", async () => {
     const { query } = fakeQuery({ "school:tasks": () => { throw new Error("AUTH_NO_SCHOOL: An active school membership is required."); } });
     expect(await readSchoolApi(query, { purpose: "past_tasks" }, "UTC")).toMatch(/active school membership/);
+  });
+});
+
+describe("read_school_data on synced records", () => {
+  const classes = [
+    { id: "c1", providerClassId: "101", recordType: "class", normalized: { name: "Biology HL", title: "Biology HL", grade: "Year 13", program: "IB Diploma", archived: false } },
+    { id: "c2", providerClassId: "102", recordType: "class", normalized: { name: "History SL", grade: "Year 13", program: "IB Diploma", archived: true } },
+  ];
+
+  it("says what is due, for which class and when, without the page's code", () => {
+    const text = schoolRecordLines("upcoming_deadlines", [
+      { id: "r1", providerClassId: "101", recordType: "assignment", fetchedAt: 1, sourceHash: "h", normalized: { title: "Enzyme lab", dueAt: "2027-01-11T22:59:00.000Z", description: '<p style="color: red">Hand in as a <b>PDF</b> &amp; name it.</p>' } },
+      { id: "r2", providerClassId: "102", recordType: "assignment", normalized: { title: "Source essay", dueAt: "2027-01-12" } },
+    ], classes, "Europe/Madrid");
+    expect(text).toBe("- Enzyme lab (Biology HL, due Mon, 11 Jan 2027, 23:59, recordId r1)\n  Hand in as a PDF & name it.\n- Source essay (History SL, due Tue, 12 Jan 2027, recordId r2)");
+  });
+
+  it("writes the timetable by cycle day with class names, whole", () => {
+    const slot = (day: number, period: number, providerClassId: string, location?: string) => ({ id: `${day}${period}`, providerClassId, recordType: "timetable", normalized: { day, periodKey: String(period), ...(location ? { location } : {}) } });
+    const text = schoolRecordLines("timetable", [slot(2, 1, "101"), slot(1, 10, "102"), slot(1, 2, "101", "B4")], classes, "UTC");
+    expect(text.split("\n").slice(1)).toEqual(["Day 1: period 2 Biology HL in B4; period 10 History SL", "Day 2: period 1 Biology HL"]);
+  });
+
+  it("lists classes with the id other reads take", () => {
+    expect(schoolRecordLines("classes", classes, [], "UTC")).toBe("- Biology HL (Year 13, IB Diploma, classId 101)\n- History SL (Year 13, IB Diploma, archived, classId 102)");
   });
 });

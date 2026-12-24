@@ -79,6 +79,16 @@ async function claimedJob(t: ReturnType<typeof convexTest>, f: Seeded, trigger: 
   });
 }
 
+/** One of the student's tasks, as the last good sync left it. */
+function storedTask(t: ReturnType<typeof convexTest>, f: Seeded) {
+  return t.run((ctx) => ctx.db.insert("externalRecords", {
+    integrationId: f.integrationId, schoolId: f.schoolId, providerRecordId: "9", providerRecordKey: "assignment:9",
+    recordType: "assignment", classification: "personal", audienceScope: "mapped_user", mappedAccountId: f.accountId, providerClassId: "101",
+    normalized: { title: "Enzyme lab" }, payloadVersion: "1", sourceHash: "h1", tombstone: false, syncKind: "current_tasks",
+    sourceState: "available", fetchedAt: Date.now(), createdAt: Date.now(), updatedAt: Date.now(),
+  }));
+}
+
 let nonce = 0;
 function check(t: ReturnType<typeof convexTest>, f: Seeded, syncRunId: Id<"externalSyncRuns">, lease: string, read: string) {
   const body = { passDigest: read, pages: 2, records: 30, leaseToken: lease };
@@ -89,6 +99,19 @@ function check(t: ReturnType<typeof convexTest>, f: Seeded, syncRunId: Id<"exter
     .update(["sync-check", alice.subject, f.integrationId, syncRunId, timestamp, value, payloadDigest].join("|"))
     .digest("base64url");
   return t.withIdentity(alice).mutation(api.managebac.checkUnchangedPass, {
+    integrationId: f.integrationId, syncRunId, ...body, payloadDigest, timestamp, nonce: value, signature,
+  });
+}
+
+function fail(t: ReturnType<typeof convexTest>, f: Seeded, syncRunId: Id<"externalSyncRuns">, lease: string, errorCode: string) {
+  const body = { errorCode, errorSummary: "ManageBac didn't answer.", leaseToken: lease };
+  const payloadDigest = createHash("sha256").update(canonicalJson(body)).digest("base64url");
+  const timestamp = Date.now();
+  const value = `failed-${++nonce}`;
+  const signature = createHmac("sha256", bridgeKey)
+    .update(["sync-fail", alice.subject, f.integrationId, syncRunId, timestamp, value, payloadDigest].join("|"))
+    .digest("base64url");
+  return t.withIdentity(alice).mutation(api.managebac.failSync, {
     integrationId: f.integrationId, syncRunId, ...body, payloadDigest, timestamp, nonce: value, signature,
   });
 }
@@ -152,6 +175,39 @@ describe("ManageBac unchanged passes", () => {
     expect((await t.run((ctx) => ctx.db.query("schoolSyncStates").first()))!.passDigest).toBeUndefined();
     const retry = await claimedJob(t, f, "schedule", "lease-3");
     expect(await check(t, f, retry, "lease-3", "read-a")).toEqual({ unchanged: false });
+  });
+
+  it.each([
+    ["INTEGRATION_PROVIDER_UNAVAILABLE", "available"],
+    ["INTEGRATION_RATE_LIMITED", "available"],
+    ["INTEGRATION_CREDENTIAL_REJECTED", "available"],
+    ["INTEGRATION_PERMISSION_DENIED", "temporarily_unavailable"],
+  ])("after %s keeps the student's task %s, and reads in full next time", async (errorCode, sourceState) => {
+    const t = convexTest(schema, modules);
+    const f = await seed(t);
+    const first = await claimedJob(t, f, "schedule", "lease-1");
+    await check(t, f, first, "lease-1", "read-a");
+    await completeInFull(t, first);
+    const recordId = await storedTask(t, f);
+
+    const failed = await claimedJob(t, f, "schedule", "lease-2");
+    await fail(t, f, failed, "lease-2", errorCode);
+    expect(await t.run((ctx) => ctx.db.get(recordId))).toMatchObject({ sourceState });
+
+    // ManageBac answers as it did before the failure, which says nothing about what is stored now.
+    const next = await claimedJob(t, f, "schedule", "lease-3");
+    expect(await check(t, f, next, "lease-3", "read-a")).toEqual({ unchanged: false });
+  });
+
+  it("hides a task once access is refused, also after a sync that only got no answer", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seed(t);
+    const recordId = await storedTask(t, f);
+    const silent = await claimedJob(t, f, "schedule", "lease-1");
+    await fail(t, f, silent, "lease-1", "INTEGRATION_PROVIDER_UNAVAILABLE");
+    const refused = await claimedJob(t, f, "schedule", "lease-2");
+    await fail(t, f, refused, "lease-2", "INTEGRATION_PERMISSION_DENIED");
+    expect(await t.run((ctx) => ctx.db.get(recordId))).toMatchObject({ sourceState: "temporarily_unavailable" });
   });
 
   it("never skips a pass the student asked for", async () => {
@@ -248,18 +304,8 @@ describe("The scheduled claim", () => {
 });
 
 /** The worker saying ManageBac refused the school's key. */
-function refuse(t: ReturnType<typeof convexTest>, f: Seeded, syncRunId: Id<"externalSyncRuns">, lease: string) {
-  const body = { errorCode: "INTEGRATION_CREDENTIAL_REJECTED", errorSummary: "ManageBac refused the school's API key.", leaseToken: lease };
-  const payloadDigest = createHash("sha256").update(canonicalJson(body)).digest("base64url");
-  const timestamp = Date.now();
-  const value = `refused-${++nonce}`;
-  const signature = createHmac("sha256", bridgeKey)
-    .update(["sync-fail", alice.subject, f.integrationId, syncRunId, timestamp, value, payloadDigest].join("|"))
-    .digest("base64url");
-  return t.withIdentity(alice).mutation(api.managebac.failSync, {
-    integrationId: f.integrationId, syncRunId, ...body, payloadDigest, timestamp, nonce: value, signature,
-  });
-}
+const refuse = (t: ReturnType<typeof convexTest>, f: Seeded, syncRunId: Id<"externalSyncRuns">, lease: string) =>
+  fail(t, f, syncRunId, lease, "INTEGRATION_CREDENTIAL_REJECTED");
 
 describe("A key ManageBac refused", () => {
   const previousKey = process.env.SPECTRA_CONNECTOR_BRIDGE_KEY;

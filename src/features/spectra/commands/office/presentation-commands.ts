@@ -1165,10 +1165,12 @@ export function presentationCommandBindings(
       group: "Align",
       priority: "essential",
       requires: "edit",
-      disabled: !multiple,
+      disabled: !single && !multiple,
       hint: multiple
         ? "Lines the selected objects up on one edge"
-        : "Shift-click a second object to align",
+        : single
+          ? "Lines this object up with the slide"
+          : "Select an object to align it",
       touches: SHAPES,
       manifestOps: ["move_object"],
       control: { kind: "menu", options: PRESENTATION_ALIGNMENTS },

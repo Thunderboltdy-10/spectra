@@ -2179,7 +2179,6 @@ export function pptxOperationsBetween(
     const oldObjects = new Map(old.objects.map((object) => [object.id, object]));
     const keptObjects = new Set(slide.objects.map((object) => object.id));
     const retainedOrder = old.objects.filter((candidate) => keptObjects.has(candidate.id)).map((candidate) => candidate.id);
-    const desiredRetainedOrder = slide.objects.filter((candidate) => oldObjects.has(candidate.id)).map((candidate) => candidate.id);
     let ungrouped = false;
     for (const object of old.objects) {
       if (keptObjects.has(object.id)) continue;
@@ -2216,7 +2215,8 @@ export function pptxOperationsBetween(
       else continue;
       added.push(object.id);
     }
-    for (const group of groups) {
+    const within = (group: PptxObject): number => groups.reduce((depth, inner) => inner.parentId === group.id && inner !== group ? Math.max(depth, 1 + within(inner)) : depth, 0);
+    for (const group of [...groups].sort((left, right) => within(left) - within(right))) {
       const childShapeIds = slide.objects.filter((candidate) => candidate.parentId === group.id && (oldObjects.has(candidate.id) || added.includes(candidate.id)))
         .map((candidate) => oldObjects.has(candidate.id) ? nativeId(oldObjects.get(candidate.id)!) ?? candidate.id : candidate.id);
       if (childShapeIds.length < 2) continue;
@@ -2224,19 +2224,17 @@ export function pptxOperationsBetween(
       added.push(group.id);
     }
     const written = slide.objects.filter((object) => oldObjects.has(object.id) || added.includes(object.id)).map((object) => object.id);
-    const reorder = added.length > 0 || ungrouped || !known;
-    if (reorder && (ungrouped || groups.length || !equal([...retainedOrder, ...added], written)))
+    // One order for the whole slide: a place counted object by object would count a group's members too.
+    if (ungrouped || groups.length || !equal([...retainedOrder, ...added], written))
       operations.push({ kind: "order-objects", slideId: slide.id, objectIds: written.map((id) => oldObjects.has(id) ? nativeId(oldObjects.get(id)!) ?? id : id) });
-    const orderKept = reorder || (keptObjects.size < old.objects.length && equal(retainedOrder, desiredRetainedOrder));
     for (const object of slide.objects) {
       const previousObject = oldObjects.get(object.id);
       const id = previousObject && nativeId(previousObject);
       if (!previousObject || !id) continue;
-      const orderChanged = object.readingOrder !== previousObject.readingOrder && !orderKept;
       // The title box was held in place here before PowerPoint's own lock was read; that is not a lock to write.
       const locked = Boolean(object.locked) !== Boolean(previousObject.locked) && !isAuthored(previousObject) && objectData(object).nativeShapeKind !== "placeholder";
-      if (Boolean(object.hidden) !== Boolean(previousObject.hidden) || locked || orderChanged || object.parentId !== previousObject.parentId)
-        operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: id, ...(locked ? { locked: Boolean(object.locked) } : {}), ...(Boolean(object.hidden) !== Boolean(previousObject.hidden) ? { hidden: Boolean(object.hidden) } : {}), ...(orderChanged && object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}), ...(object.parentId !== undefined ? { parentId: object.parentId ?? null } : {}) });
+      if (Boolean(object.hidden) !== Boolean(previousObject.hidden) || locked || object.parentId !== previousObject.parentId)
+        operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: id, ...(locked ? { locked: Boolean(object.locked) } : {}), ...(Boolean(object.hidden) !== Boolean(previousObject.hidden) ? { hidden: Boolean(object.hidden) } : {}), ...(object.parentId !== undefined ? { parentId: object.parentId ?? null } : {}) });
     }
   });
   operations.unshift(...births, ...copies);

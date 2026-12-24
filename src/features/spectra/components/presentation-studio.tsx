@@ -10,6 +10,7 @@ import { boxAlignment, boxList, boxSays, holdsWords, listBox, restyleBox } from 
 import { fieldExtensions } from "../editor/field-extensions";
 import { richContentFromProseMirror, richContentToSlideParagraphs } from "../rich-content";
 import { cleanOfficeHtml, pastedFiles } from "../rich-content/clipboard";
+import { align, group, restack, ungroup, type LayerMove } from "../presentation/arrange";
 import { apartFromFile, carriedObjects, clipboardOf, copiesFor, fillCells, pastedCells, pickedObjects, type CarriedObjects } from "../presentation/clipboard";
 import { StudioToolPane } from "./studio-pane";
 import {
@@ -889,7 +890,7 @@ export function PresentationStudio({
     moveSlide: (direction: -1 | 1) => void;
     addObject: (type: PresentationObjectType) => void;
     deleteSelectedObject: () => void;
-    moveSelectedLayer: (direction: -1 | 1) => void;
+    moveLayers: (move: LayerMove) => void;
     duplicateChosen: () => void;
     takeUp: (objectId: string) => PresentationObject[];
     moveChosen: (across: number, down: number) => void;
@@ -928,8 +929,8 @@ export function PresentationStudio({
         { key: "object-copy", label: "Duplicate", icon: Copy, hint: "Ctrl D", onSelect: () => verbs()?.duplicateChosen() },
         ...(chosen.length > 1 ? [{ key: "object-group", label: "Group", icon: GroupIcon, hint: "Ctrl G", onSelect: () => runCommandRef.current("arrange.group") }] : []),
         ...(chosen.length === 1 && chosen[0]!.type === "group" ? [{ key: "object-ungroup", label: "Ungroup", icon: Ungroup, onSelect: () => runCommandRef.current("arrange.ungroup") }] : []),
-        { key: "object-front", label: "Bring forward", icon: ArrowUp, onSelect: () => verbs()?.moveSelectedLayer(1) },
-        { key: "object-back", label: "Send backward", icon: ArrowDown, onSelect: () => verbs()?.moveSelectedLayer(-1) },
+        { key: "object-front", label: "Bring forward", icon: ArrowUp, onSelect: () => verbs()?.moveLayers("forward") },
+        { key: "object-back", label: "Send backward", icon: ArrowDown, onSelect: () => verbs()?.moveLayers("backward") },
         { key: "object-delete", label: "Delete", icon: Trash2, danger: true, onSelect: () => verbs()?.deleteSelectedObject() },
       ]];
     }
@@ -1495,7 +1496,7 @@ export function PresentationStudio({
     );
   }
   useLayoutEffect(() => {
-    slideVerbs.current = { addSlide, duplicateSlide, deleteSlide, moveSlide, addObject, deleteSelectedObject, moveSelectedLayer, duplicateChosen, takeUp, moveChosen, chooseAll, copyChosen, paste, pasteFromMenu };
+    slideVerbs.current = { addSlide, duplicateSlide, deleteSlide, moveSlide, addObject, deleteSelectedObject, moveLayers, duplicateChosen, takeUp, moveChosen, chooseAll, copyChosen, paste, pasteFromMenu };
   });
   function addSlide() {
     const slide = newSlideFor(deck);
@@ -1634,121 +1635,24 @@ export function PresentationStudio({
     const group = activeSlide.objects.find((candidate) => candidate.id === object.parentId);
     return group && !(inside && selectedObjectId === group.id) && selectedObject?.parentId !== group.id ? group : undefined;
   }
-  function arrangeSelection(
-    mode:
-      | "left"
-      | "center"
-      | "right"
-      | "top"
-      | "middle"
-      | "bottom"
-      | "distribute-x"
-      | "distribute-y",
-  ) {
-    const selected = activeSlide.objects.filter(
-      (object) => layerSelection.includes(object.id) && !object.locked,
-    );
-    if (selected.length < 2) return;
-    const left = Math.min(...selected.map((object) => object.x));
-    const right = Math.max(
-      ...selected.map((object) => object.x + object.width),
-    );
-    const top = Math.min(...selected.map((object) => object.y));
-    const bottom = Math.max(
-      ...selected.map((object) => object.y + object.height),
-    );
-    mutate((draft) => {
-      const objects = draft.slides[activeSlideIndex]!.objects.filter((object) =>
-        selected.some((candidate) => candidate.id === object.id),
-      );
-      if (mode === "distribute-x" && objects.length >= 3) {
-        const ordered = [...objects].sort((a, b) => a.x - b.x);
-        const totalWidth = ordered.reduce(
-          (total, object) => total + object.width,
-          0,
-        );
-        const gap = (right - left - totalWidth) / (ordered.length - 1);
-        let cursor = left;
-        ordered.forEach((object) => {
-          object.x = cursor;
-          cursor += object.width + gap;
-        });
-        return;
-      }
-      if (mode === "distribute-y" && objects.length >= 3) {
-        const ordered = [...objects].sort((a, b) => a.y - b.y);
-        const totalHeight = ordered.reduce(
-          (total, object) => total + object.height,
-          0,
-        );
-        const gap = (bottom - top - totalHeight) / (ordered.length - 1);
-        let cursor = top;
-        ordered.forEach((object) => {
-          object.y = cursor;
-          cursor += object.height + gap;
-        });
-        return;
-      }
-      objects.forEach((object) => {
-        if (mode === "left") object.x = left;
-        if (mode === "center") object.x = (left + right - object.width) / 2;
-        if (mode === "right") object.x = right - object.width;
-        if (mode === "top") object.y = top;
-        if (mode === "middle") object.y = (top + bottom - object.height) / 2;
-        if (mode === "bottom") object.y = bottom - object.height;
-      });
-    });
+  const chosenIds = () => layerSelection.length ? layerSelection : selectedObjectId ? [selectedObjectId] : [];
+  function arrange(change: (slide: PresentationContent["slides"][number]) => void) {
+    mutate((draft) => change(draft.slides[activeSlideIndex]!));
   }
   function groupSelectedObjects() {
-    const members = activeSlide.objects.filter(
-      (object) => layerSelection.includes(object.id) && object.type !== "group",
-    );
-    if (members.length < 2) return;
-    const groupId = `group-${Date.now().toString(36)}`;
-    const x = Math.min(...members.map((object) => object.x));
-    const y = Math.min(...members.map((object) => object.y));
-    const right = Math.max(...members.map((object) => object.x + object.width));
-    const bottom = Math.max(
-      ...members.map((object) => object.y + object.height),
-    );
-    const group: PresentationObject = {
-      id: groupId,
-      type: "group",
-      x,
-      y,
-      width: right - x,
-      height: bottom - y,
-      rotation: 0,
-      content: { childIds: members.map((object) => object.id) },
-      readingOrder: Math.max(
-        0,
-        Math.min(...members.map((object) => object.readingOrder ?? 0)) - 1,
-      ),
-    };
-    mutate((draft) => {
-      const slide = draft.slides[activeSlideIndex]!;
-      slide.objects.forEach((object) => {
-        if (layerSelection.includes(object.id)) object.parentId = groupId;
-      });
-      slide.objects.push(group);
-    });
-    setSelectedObjectId(groupId);
-    setLayerSelection([groupId]);
-    onActiveRegionChange?.(groupId);
+    const id = localId("group");
+    let made = false;
+    arrange((slide) => { made = Boolean(group(slide, chosenIds(), id)); });
+    if (made) selectObject(id);
   }
   function ungroupSelectedObject() {
     if (selectedObject?.type !== "group") return;
-    const groupId = selectedObject.id;
-    mutate((draft) => {
-      const slide = draft.slides[activeSlideIndex]!;
-      slide.objects = slide.objects.filter((object) => object.id !== groupId);
-      slide.objects.forEach((object) => {
-        if (object.parentId === groupId) delete object.parentId;
-      });
-    });
-    setSelectedObjectId(undefined);
-    setLayerSelection([]);
-    onActiveRegionChange?.(activeSlide.id);
+    let freed: string[] = [];
+    arrange((slide) => { freed = ungroup(slide, selectedObject.id); });
+    // Left chosen, so they can be moved or grouped again at once.
+    setSelectedObjectId(freed.at(-1));
+    setLayerSelection(freed);
+    onActiveRegionChange?.(freed.at(-1) ?? activeSlide.id);
   }
   function deleteSelectedObject() {
     const gone = new Set(chosenObjects().map((object) => object.id));
@@ -1963,33 +1867,8 @@ export function PresentationStudio({
       if (object) recipe(object);
     });
   }
-  function moveSelectedLayer(direction: -1 | 1) {
-    if (!selectedObjectId) return;
-    mutate((draft) => {
-      const slide = draft.slides[activeSlideIndex]!;
-      const ordered = [...slide.objects].sort(
-        (left, right) => (left.readingOrder ?? 0) - (right.readingOrder ?? 0),
-      );
-      const index = ordered.findIndex(
-        (object) => object.id === selectedObjectId,
-      );
-      const destination = index + direction;
-      if (index < 0 || destination < 0 || destination >= ordered.length) return;
-      const currentOrder = ordered[index]!.readingOrder ?? index;
-      const destinationOrder =
-        ordered[destination]!.readingOrder ?? destination;
-      ordered[index]!.readingOrder = destinationOrder;
-      ordered[destination]!.readingOrder = currentOrder;
-      slide.accessibility = {
-        ...slide.accessibility,
-        readingOrder: [...ordered]
-          .sort(
-            (left, right) =>
-              (left.readingOrder ?? 0) - (right.readingOrder ?? 0),
-          )
-          .map((object) => object.id),
-      };
-    });
+  function moveLayers(move: LayerMove) {
+    if (chosenIds().length) arrange((slide) => restack(slide, chosenIds(), move));
   }
   function saveSelectedAsComponent() {
     if (!selectedObject) return;
@@ -3161,18 +3040,8 @@ export function PresentationStudio({
       audit: runDeckAudit,
     },
     arrange: {
-      align: (mode) => arrangeSelection(mode),
-      order: (mode) => {
-        if (mode === "forward") moveSelectedLayer(1);
-        else if (mode === "backward") moveSelectedLayer(-1);
-        else {
-          // Front and back are the same one-step move repeated until the object
-          // runs out of neighbours, so there is one ordering implementation.
-          const steps = activeSlide.objects.length;
-          for (let step = 0; step < steps; step += 1)
-            moveSelectedLayer(mode === "front" ? 1 : -1);
-        }
-      },
+      align: (mode) => arrange((slide) => align(slide, chosenIds(), mode, slideHeight)),
+      order: moveLayers,
       group: groupSelectedObjects,
       ungroup: ungroupSelectedObject,
       toggleLock: () =>
@@ -4001,7 +3870,7 @@ export function PresentationStudio({
                               type="button"
                               className={INSPECTOR_ICON_BUTTON}
                               disabled={!selectedObject || readOnly}
-                              onClick={() => moveSelectedLayer(-1)}
+                              onClick={() => moveLayers("backward")}
                               aria-label="Move earlier in reading order"
                               title="Move earlier in reading order"
                             >
@@ -4011,7 +3880,7 @@ export function PresentationStudio({
                               type="button"
                               className={INSPECTOR_ICON_BUTTON}
                               disabled={!selectedObject || readOnly}
-                              onClick={() => moveSelectedLayer(1)}
+                              onClick={() => moveLayers("forward")}
                               aria-label="Move later in reading order"
                               title="Move later in reading order"
                             >
@@ -4087,9 +3956,9 @@ export function PresentationStudio({
                                 disabled={
                                   readOnly ||
                                   layerSelection.length <
-                                    (mode.startsWith("distribute") ? 3 : 2)
+                                    (mode.startsWith("distribute") ? 3 : 1)
                                 }
-                                onClick={() => arrangeSelection(mode)}
+                                onClick={() => arrange((slide) => align(slide, chosenIds(), mode, slideHeight))}
                               >
                                 {label}
                               </button>

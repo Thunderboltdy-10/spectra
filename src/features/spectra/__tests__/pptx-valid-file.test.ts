@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { DRAWINGML_NAMESPACE, PML_NAMESPACE, Presentation } from "@ariadng/office/pptx";
 import { parseXml, serializeNode, type XmlElement } from "@ariadng/office/xml";
+import { align, group, restack, ungroup } from "../presentation/arrange";
 import { holdsWords, listBox, restyleBox } from "../presentation/text-look";
 import { describe, expect, it } from "vitest";
 import { canonicalSemanticValue } from "../../../../shared/canonical-json";
@@ -141,6 +142,9 @@ const edits: Record<string, (content: PresentationContent) => void> = {
     slide.objects.push({ id: "group-1", type: "group", x: 700, y: 60, width: 400, height: 180, rotation: 0, content: { childIds: ["dot", "dot-name"] }, readingOrder: 19 });
   },
   layers: (content) => { const [back, front] = content.slides[0]!.objects; const order = back!.readingOrder; back!.readingOrder = front!.readingOrder; front!.readingOrder = order; },
+  nested: (content) => { const slide = content.slides[0]!; const [first, second, third] = slide.objects.filter((item) => item.type !== "group" && !item.parentId); if (!third) return; group(slide, [first!.id, second!.id], "inner"); group(slide, ["inner", third.id], "outer"); restack(slide, [first!.id], "front"); },
+  groupBack: (content) => { const slide = content.slides[0]!; const lead = slide.objects.find((item) => item.type === "group" && !item.parentId); if (lead) restack(slide, [lead.id], "back"); else restack(slide, [slide.objects[2]!.id], "back"); },
+  apart: (content) => { const slide = content.slides[0]!; const lead = slide.objects.find((item) => item.type === "group" && !item.parentId); if (lead) ungroup(slide, lead.id); align(slide, [slide.objects[0]!.id], "center", 562.5); },
   behind: (content) => { content.slides[0]!.objects.forEach((item) => { item.readingOrder = (item.readingOrder ?? 0) + 1; }); content.slides[0]!.objects.push(object("backdrop", "shape", 0, { text: "", shape: "rectangle" }, { width: 900, height: 500, readingOrder: 0 })); },
   bigger: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: Array<Array<{ text: string }>> }; rows.push([{ text: "20" }, { text: "3" }]); rows.forEach((row, index) => row.push({ text: index ? "ok" : "Note" })); },
   row: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: unknown[][] }; rows.splice(1, 0, [{ text: "5" }, { text: "0.4", paragraphs: [{ runs: [{ text: "0.4", bold: true, color: "#CC0000" }] }] }]); table.height *= 1.5; },

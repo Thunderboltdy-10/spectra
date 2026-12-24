@@ -94,6 +94,9 @@ export function withColorMapOverride(palette: DrawingPalette, override: XmlEleme
 
 type Rgb = [number, number, number];
 
+const light = (channel: number) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+const written = (amount: number) => amount <= 0.0031308 ? amount * 12.92 : 1.055 * amount ** (1 / 2.4) - 0.055;
+
 function fromHex(hex: string): Rgb {
   return [0, 2, 4].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255) as Rgb;
 }
@@ -186,9 +189,10 @@ export function drawingColor(element: XmlElement | undefined, palette: DrawingPa
       case "lumMod": { const hsl = toHsl(rgb); rgb = fromHsl([hsl[0], hsl[1], hsl[2] * amount]); break; }
       case "lumOff": { const hsl = toHsl(rgb); rgb = fromHsl([hsl[0], hsl[1], hsl[2] + amount]); break; }
       case "satMod": { const hsl = toHsl(rgb); rgb = fromHsl([hsl[0], hsl[1] * amount, hsl[2]]); break; }
-      // A 40% tint is 40% of the colour over 60% white; a shade goes to black.
-      case "tint": rgb = rgb.map((channel) => channel * amount + (1 - amount)) as Rgb; break;
-      case "shade": rgb = rgb.map((channel) => channel * amount) as Rgb; break;
+      // A 40% tint is 40% of the colour's light over 60% white; a shade goes to black. Light, not
+      // the numbers it is written with: that is why PowerPoint's grey subtitles are #898989.
+      case "tint": rgb = rgb.map((channel) => written(light(channel) * amount + (1 - amount))) as Rgb; break;
+      case "shade": rgb = rgb.map((channel) => written(light(channel) * amount)) as Rgb; break;
       case "alpha": alpha = Math.max(0, Math.min(1, amount)); break;
     }
   }

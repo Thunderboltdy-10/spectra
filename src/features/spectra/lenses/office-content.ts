@@ -898,7 +898,8 @@ export function pptxArtifactContent(
           1.55
           ? "4:3"
           : "16:9",
-      showSlideNumbers: true,
+      // A PowerPoint slide shows its number only where the deck puts one.
+      showSlideNumbers: false,
     },
     slides: projection.slides.map((slide) => {
       return {
@@ -1860,6 +1861,40 @@ export function pptxProjectionFromContent(
     }),
   });
   return options?.objectLists === "complete" ? normalizePptxProjectionForReadback(projection, base) : projection;
+}
+
+/** Whether a page was made from its file by a reader that said less than today's. */
+export function hasOlderPptxReading(content: unknown) {
+  const binding = record(record(content).nativeBinding);
+  return binding.version === 1 && Number(binding.reading ?? 1) < PPTX_READING;
+}
+
+/**
+ * The same page with what its file says that an older reader left out: how
+ * words, tables and graphs look, the colour behind a slide, blank lines. What
+ * the page holds itself stays as it is.
+ */
+export function pptxContentReadAgain(content: unknown, base: PptxProjection, bind: (projection: PptxProjection) => PptxProjection = (projection) => projection) {
+  const deck = record(content);
+  const read = pptxArtifactContent(bind(pptxProjectionFromContent(content, base, { objectLists: "complete" }))) as { nativeBinding?: unknown; slides: Array<Record<string, unknown> & { id: string; objects: PresentationObject[] }> };
+  const slides = new Map(read.slides.map((slide) => [slide.id, slide]));
+  return {
+    ...deck,
+    settings: { ...record(deck.settings), showSlideNumbers: false },
+    nativeBinding: read.nativeBinding,
+    slides: (deck.slides as Array<Record<string, unknown> & { id: string; objects?: PresentationObject[] }>).map((slide) => {
+      const fresh = slides.get(slide.id);
+      const objects = new Map(fresh?.objects.map((object) => [object.id, object]));
+      return {
+        ...slide,
+        ...(slide.background === undefined && fresh?.background ? { background: fresh.background } : {}),
+        objects: (slide.objects ?? []).map((object) => {
+          const now = objects.get(object.id);
+          return now ? { ...object, locked: Boolean(now.locked), content: now.content } : object;
+        }),
+      };
+    }),
+  };
 }
 
 type PptxSlide = PptxProjection["slides"][number];

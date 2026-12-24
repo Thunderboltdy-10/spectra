@@ -495,6 +495,8 @@ export type PptxNativeLook = {
   color?: string;
   italic?: true;
   fontFamily?: string;
+  /** Or which of the deck's two fonts, whatever they are now. */
+  themeFont?: "heading" | "body";
   align?: "center" | "right" | "justify";
   /** Sizes of the levels under the first, in points. */
   levels?: number[];
@@ -508,7 +510,7 @@ export type PptxNativeLook = {
   inset?: [number, number, number, number];
 };
 
-function textLook(shape: XmlElement, inherited: readonly XmlElement[], context: SlideContext, fonts: ThemeFonts): PptxNativeLook {
+function textLook(shape: XmlElement, inherited: readonly XmlElement[], context: SlideContext): PptxNativeLook {
   const chain = [shape, ...inherited];
   const bodies = chain.map((node) => child(node, PML_NAMESPACE, "txBody"));
   const lists = bodies.flatMap((body) => {
@@ -553,7 +555,7 @@ function textLook(shape: XmlElement, inherited: readonly XmlElement[], context: 
     fontWeight: flag("b") ? 700 : 400,
     ...(color && color !== "none" ? { color } : {}),
     ...(flag("i") ? { italic: true as const } : {}),
-    ...(face ? { fontFamily: themeFace(face, fonts) } : fonts?.body ? { fontFamily: fonts.body } : {}),
+    ...(face && !face.startsWith("+") ? { fontFamily: face } : { themeFont: face?.startsWith("+mj") ? "heading" as const : "body" as const }),
     ...(align ? { align } : {}),
     ...(levels.some((entry) => entry !== size) ? { levels } : {}),
     ...(share("fontScale") ? { shrink: share("fontScale")! } : {}),
@@ -571,12 +573,31 @@ const MEDIUM_STYLE_2_ACCENTS: Record<string, string> = {
   "93296810-A885-4BE3-A3E7-6D5BEEA58F35": "accent6",
 };
 
+export type PptxTableLook = {
+  fontSize: number;
+  fontWeight: number;
+  /** Each column's and row's share of the table. */
+  columns: number[];
+  rows: number[];
+  rule?: string;
+  fill?: string;
+  header?: string;
+  headerColor?: string;
+  band?: string;
+};
+
 /** What a table's PowerPoint style paints, for the one nearly every deck uses. */
-function tableLook(shape: XmlElement, palette: DrawingPalette) {
+function tableLook(shape: XmlElement, palette: DrawingPalette): PptxTableLook {
   const properties = firstDescendant(shape, DRAWINGML_NAMESPACE, "tblPr");
   const accent = MEDIUM_STYLE_2_ACCENTS[MEDIUM_STYLE_2.exec(properties && child(properties, DRAWINGML_NAMESPACE, "tableStyleId")?.text().trim().toUpperCase() || "")?.[1] ?? ""];
   const on = (name: string) => ["1", "true"].includes(properties?.getAttribute(name) ?? "");
-  if (!accent) return { fontSize: 18, fontWeight: 400 };
+  const shares = (name: string, size: string) => {
+    const sizes = descendants(shape).filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === name).map((node) => Math.max(0, emu(node.getAttribute(size))));
+    const total = sizes.reduce((sum, value) => sum + value, 0);
+    return total ? sizes.map((value) => Math.round((value / total) * 10_000) / 10_000) : [];
+  };
+  const plain = { fontSize: 18, fontWeight: 400, columns: shares("gridCol", "w"), rows: shares("tr", "h") };
+  if (!accent) return plain;
   const paint = (value: string, tint?: number) => {
     const node = new XmlElement("schemeClr", "a");
     node.setAttribute("val", value);
@@ -584,7 +605,7 @@ function tableLook(shape: XmlElement, palette: DrawingPalette) {
     return drawingColor(node, palette);
   };
   return {
-    fontSize: 18, fontWeight: 400, rule: paint("bg1"), fill: paint(accent, 20_000),
+    ...plain, rule: paint("bg1"), fill: paint(accent, 20_000),
     ...(on("firstRow") ? { header: paint(accent), headerColor: paint("bg1") } : {}),
     ...(on("bandRow") ? { band: paint(accent, 40_000) } : {}),
   };
@@ -856,7 +877,7 @@ async function nativeReading(
       ...(type === "image" ? { ...pictureMedia(deck, slidePartName, shape), ...(crop ? { crop } : {}) } : {}),
       ...(asset ? { ...asset, nativeMediaSha256: asset.sha256 } : {}),
       ...(appearance ? { nativeAppearance: appearance } : {}),
-      ...(type === "text" ? { nativeLook: textLook(shape, inherited, context, fonts) } : {}),
+      ...(type === "text" ? { nativeLook: textLook(shape, inherited, context) } : {}),
     },
   };
 }
@@ -1921,11 +1942,6 @@ function clearChildren(root: XmlElement) {
     .filter((node): node is XmlText => node.kind === "text")
     .slice()
     .forEach((node) => root.removeChild(node));
-}
-
-function setTextElement(root: XmlElement, value: string) {
-  clearChildren(root);
-  root.appendChild(new XmlText(value));
 }
 
 function ensureRunProperties(run: XmlElement) {

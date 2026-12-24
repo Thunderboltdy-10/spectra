@@ -913,6 +913,12 @@ function PresentationObjectInspector({
   );
 }
 
+/** The words a slide goes by: its title box's in a PowerPoint deck, else its first text's. */
+function titleBox(slide: PresentationSlide) {
+  const texts = slide.objects.filter((object) => object.type === "text");
+  return texts.find((object) => (object.content as { nativeShapeKind?: unknown } | null)?.nativeShapeKind === "placeholder") ?? texts[0];
+}
+
 export function PresentationStudio({
   artifactId,
   artifacts,
@@ -1502,10 +1508,19 @@ export function PresentationStudio({
     const copy = cloneDeck(activeSlide);
     copy.id = localId("slide");
     copy.title = `${copy.title} copy`;
-    copy.objects = copy.objects.map((object) => ({
-      ...object,
-      id: localId("object"),
-    }));
+    // What a group holds is named by id, so its members' new ids go with it.
+    const ids = new Map(copy.objects.map((object) => [object.id, localId("object")]));
+    const renamed = (id: unknown) => ids.get(String(id)) ?? id;
+    copy.objects = copy.objects.map((object) => {
+      const content = object.content as { childIds?: unknown } | null;
+      return {
+        ...object,
+        id: ids.get(object.id)!,
+        ...(object.parentId ? { parentId: renamed(object.parentId) as string } : {}),
+        ...(content && typeof content === "object" && Array.isArray(content.childIds) ? { content: { ...content, childIds: content.childIds.map(renamed) } } : {}),
+      };
+    });
+    if (copy.accessibility?.readingOrder) copy.accessibility = { ...copy.accessibility, readingOrder: copy.accessibility.readingOrder.map((id) => renamed(id) as string) };
     mutate((draft) => draft.slides.splice(activeSlideIndex + 1, 0, copy));
     setActiveSlideId(copy.id);
     setSelectedObjectId(undefined);
@@ -2087,8 +2102,7 @@ export function PresentationStudio({
       if (!object) return;
       Object.assign(object, withPresentationObjectText(object, value));
       // Keep the slides rail label aligned with the text on the canvas.
-      const firstText = slide.objects.find((candidate) => candidate.type === "text");
-      if (firstText && firstText.id === objectId) {
+      if (titleBox(slide)?.id === objectId) {
         const next = value.trim();
         if (next) slide.title = next.slice(0, 300);
       }
@@ -2118,8 +2132,7 @@ export function PresentationStudio({
           ? withPresentationObjectText(object, text)
           : withPresentationObjectParagraphs(object, paragraphs),
       );
-      const firstText = slide.objects.find((candidate) => candidate.type === "text");
-      if (firstText && firstText.id === objectId) {
+      if (titleBox(slide)?.id === objectId) {
         const next = text.trim();
         if (next) slide.title = next.slice(0, 300);
       }
@@ -2891,7 +2904,12 @@ export function PresentationStudio({
       moveLater: () => moveSlide(1),
       setTitle: (title) =>
         mutate((draft) => {
-          draft.slides[activeSlideIndex]!.title = title.slice(0, 300);
+          const slide = draft.slides[activeSlideIndex]!;
+          // A title box that shows the slide's name shows the new one.
+          const box = titleBox(slide);
+          if (box && title.trim() && presentationObjectText(box).trim() === slide.title.trim())
+            Object.assign(box, withPresentationObjectText(box, title.slice(0, 300)));
+          slide.title = title.slice(0, 300);
         }),
       toggleHidden: () =>
         mutate((draft) => {

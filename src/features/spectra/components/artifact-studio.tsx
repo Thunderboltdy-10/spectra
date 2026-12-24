@@ -40,6 +40,7 @@ import { useCloudLinks } from "../connectors/cloud-link-menu";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { uniqueToken } from "@/lib/unique-token";
 import type { Editor as TiptapEditor, JSONContent } from "@tiptap/core";
+import { useDeckReading } from "../lenses/use-deck-reading";
 import {
   documentBlocksFromJson,
   docxRichBlockToJson,
@@ -5110,6 +5111,16 @@ function ArtifactStudioEditor({
     !readOnly && SHELL_HISTORY_TYPES.has(artifact.blueprintKey);
   const changeContentRef = useRef(changeContent);
   changeContentRef.current = changeContent;
+  useDeckReading({
+    artifactId: artifact._id,
+    content,
+    ready: artifact.blueprintKey === "presentation" && !readOnly && live.state === "synchronized" && live.modelSnapshot.initialized,
+    leads: () => {
+      const mine = live.transport?.clientId;
+      return Boolean(mine) && (live.transport?.getPresenceSnapshot() ?? []).every((person) => person.actorKind === "ai" || person.clientId >= mine!);
+    },
+    apply: (next) => changeContent(next, false),
+  });
   // The keyboard shortcut and the workbar's Undo and Redo share this step.
   const stepContentHistory = useCallback(
     (direction: "undo" | "redo") => {

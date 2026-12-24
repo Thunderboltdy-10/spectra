@@ -23,8 +23,11 @@ describe("DrawingML colours", () => {
   it("resolves scheme names through the colour map and applies modifiers", () => {
     expect(color(`<a:schemeClr val="tx1"/>`)).toBe("#000000");
     expect(color(`<a:schemeClr val="accent1"/>`)).toBe("#4472C4");
-    expect(color(`<a:srgbClr val="FF0000"><a:shade val="50000"/></a:srgbClr>`)).toBe("#800000");
-    expect(color(`<a:srgbClr val="000000"><a:tint val="50000"/></a:srgbClr>`)).toBe("#808080");
+    expect(color(`<a:srgbClr val="FF0000"><a:shade val="50000"/></a:srgbClr>`)).toBe("#BC0000");
+    // The outline PowerPoint 2010 gives a new blue shape, and its grey subtitle.
+    expect(color(`<a:srgbClr val="4F81BD"><a:shade val="50000"/></a:srgbClr>`)).toBe("#385D8A");
+    expect(color(`<a:srgbClr val="000000"><a:tint val="75000"/></a:srgbClr>`)).toBe("#898989");
+    expect(color(`<a:srgbClr val="000000"><a:tint val="50000"/></a:srgbClr>`)).toBe("#BCBCBC");
     expect(color(`<a:srgbClr val="808080"><a:lumMod val="50000"/></a:srgbClr>`)).toBe("#404040");
     expect(color(`<a:srgbClr val="336699"><a:alpha val="40000"/></a:srgbClr>`)).toBe("color-mix(in srgb, #336699 40%, transparent)");
     expect(color(`<a:prstClr val="white"/>`)).toBe("#FFFFFF");

@@ -184,7 +184,7 @@ describe("a PowerPoint file Spectra has written to", () => {
   });
 
   it("goes on being the page's own, one save after another", async () => {
-    let payload = await deck();
+    let payload: Uint8Array = await deck();
     const left: Record<string, unknown> = {};
     for (const [name, change] of Object.entries(edits)) {
       if (["gone", "fewer", "order"].includes(name)) continue;
@@ -223,7 +223,7 @@ describe("a PowerPoint file Spectra has written to", () => {
   });
 
   it("stays so when everything is changed, one save after another", async () => {
-    let payload = await deck();
+    let payload: Uint8Array = await deck();
     // The library that makes a new deck puts one harmless thing out of order itself.
     const base = new Set(officeFileProblems(payload));
     for (const [name, change] of Object.entries(edits)) {

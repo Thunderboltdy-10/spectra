@@ -49,6 +49,7 @@ import {
   bindPptxProjectionSource,
   convexSafeFidelityMap,
   pptxArtifactContent,
+  pptxContentReadAgain,
   pptxProjectionUpdateFromContent,
   pptxProjectionFromContent,
   xlsxArtifactContent,
@@ -78,6 +79,8 @@ const schema = z.discriminatedUnion("action", [
     artifactId: z.string().min(1),
     content: z.unknown().optional(),
   }),
+  // The page as it is, with what an older reader left out of its file.
+  z.object({ action: z.literal("read-again"), artifactId: z.string().min(1), content: z.unknown() }),
   z.object({
     action: z.literal("reconcile"),
     artifactId: z.string().min(1),
@@ -671,6 +674,16 @@ async function handlePost(request: Request) {
     const baseOpened = isSheet
       ? await xlsxLens.open(cloud.payload)
       : await pptxLens.open(cloud.payload);
+
+    if (input.action === "read-again") {
+      if (isSheet) return NextResponse.json({ state: "current" });
+      const content = pptxContentReadAgain(
+        await hydrateContentForWrite(input.artifactId, input.content),
+        baseOpened.projection as PptxProjection,
+        (projection) => bindPptxProjectionSource(projection, String(workId), cloud.truth.hash),
+      );
+      return NextResponse.json({ state: "read", content });
+    }
 
     if (input.action === "open") {
       try {

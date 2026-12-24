@@ -4993,7 +4993,26 @@ button[data-spectra-context-trigger="true"]::after {
 
 /* Slide paragraphs sit flush, as they do in the deck file. */
 .presentation-object-copy {
-  --prose-gap: 0;
+  --prose-gap: var(--slide-gap, 0);
+}
+
+/* A PowerPoint box: its own room round the words, its spacing between
+   paragraphs and bullets alike, smaller words on deeper levels, and words
+   that run on past the frame as they do there. */
+.presentation-object-text[data-native-look] {
+  overflow: visible;
+}
+.presentation-object-text[data-native-look] .presentation-object-copy :is(li, li > ul, li > ol) {
+  margin: 0;
+}
+.presentation-object-text[data-native-look] .presentation-object-copy :is(li + li, li > ul, li > ol) {
+  margin-top: var(--slide-gap, 0);
+}
+.presentation-object-text[data-native-look] .presentation-object-copy li li {
+  font-size: var(--slide-level-2, 1em);
+}
+.presentation-object-text[data-native-look] .presentation-object-copy li li li {
+  font-size: var(--slide-level-3, 1em);
 }
 
 .presentation-object-text {
@@ -5158,24 +5177,21 @@ button[data-spectra-context-trigger="true"]::after {
   object-fit: contain;
 }
 
-.presentation-chart {
+.presentation-chart-frame {
   position: relative;
-  display: flex;
   width: 100%;
   height: 100%;
-  align-items: end;
-  gap: 7%;
-  border-bottom: 1px solid color-mix(in oklab, currentColor 25%, transparent);
-  padding: 6% 9% 0;
 }
 
-.presentation-chart > span {
-  flex: 1;
-  border-radius: 4px 4px 0 0;
-  background: linear-gradient(180deg, #6fc099, #2f936d);
+.presentation-chart {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  font-family: var(--font-figtree), "Segoe UI", system-ui, sans-serif;
 }
 
-.presentation-chart > em {
+.presentation-chart-frame > em {
   position: absolute;
   inset: 50% 7% auto;
   z-index: 2;
@@ -5251,6 +5267,7 @@ button[data-spectra-context-trigger="true"]::after {
 .presentation-table {
   width: 100%;
   height: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   color: inherit;
   font-size: 0.85cqw;
@@ -5258,8 +5275,12 @@ button[data-spectra-context-trigger="true"]::after {
 }
 
 .presentation-table td {
-  border: 1px solid color-mix(in oklab, currentColor 18%, transparent);
+  border: 1px solid var(--table-rule, color-mix(in oklab, currentColor 18%, transparent));
   padding: 0.35em 0.6em;
+}
+.presentation-table[data-native-look] td {
+  padding: 0.375cqw 0.75cqw;
+  vertical-align: top;
 }
 
 .presentation-object-handle {

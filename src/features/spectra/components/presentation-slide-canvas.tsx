@@ -21,12 +21,15 @@ import {
 import { presentationFontFamily } from "../presentation/io";
 import { linkedChartValues } from "../presentation/linked-chart";
 import { pptxNativeMediaUrl } from "../lenses/office-content";
+import { slideChart } from "../lenses/pptx-authored";
+import type { PptxNativeLook, PptxTableLook } from "../lenses/pptx-lens";
 import { richContentFromSlideParagraphs } from "../rich-content";
 import { spectraBus } from "../events";
 import { targetAttrs } from "../collaboration/target-attributes";
 import type { SpectraArtifact, SpectraArtifactAsset } from "../data/api";
 import { aiRegionAttr, pathTouches } from "./ai-region-path";
 import { SpectraRichContent } from "./spectra-rich-content";
+import { SlideChart } from "./slide-chart";
 import { SlideTextField } from "./slide-text-field";
 import { SlideDiagram } from "./presentation-slide-diagram";
 
@@ -100,12 +103,20 @@ function slideFontStack(family: string) {
   return `"${family.replace(/"/g, "")}", var(--font-figtree), "Segoe UI", system-ui, sans-serif`;
 }
 
+/** How a PowerPoint box's words or table look before the page says otherwise, as the lens reads it from the file. */
+function nativeLook(object: PresentationObject) {
+  const content = object.content && typeof object.content === "object" && !Array.isArray(object.content)
+    ? (object.content as Record<string, unknown>)
+    : {};
+  return content.nativeLook as (Partial<PptxNativeLook> & Partial<PptxTableLook>) | undefined;
+}
+
 export function styleValue(
   object: PresentationObject,
   key: string,
   fallback: string | number | boolean,
 ) {
-  const value = object.style?.[key];
+  const value = object.style?.[key] ?? (nativeLook(object) as Record<string, unknown> | undefined)?.[key];
   return typeof value === "string" ||
     typeof value === "number" ||
     typeof value === "boolean"
@@ -152,23 +163,99 @@ export function tableRows(object: PresentationObject): PresentationTableCell[][]
     : [];
 }
 
-function savedChartValues(object: PresentationObject) {
-  const content = object.content && typeof object.content === "object" && !Array.isArray(object.content)
-    ? object.content as Record<string, unknown>
-    : {};
-  const series = Array.isArray(content.series)
-    ? content.series.flatMap((candidate) => {
-        if (!candidate || typeof candidate !== "object") return [];
-        const values = (candidate as Record<string, unknown>).values;
-        return Array.isArray(values)
-          ? values.filter((value): value is number => typeof value === "number" && Number.isFinite(value))
-          : [];
-      })
-    : [];
-  if (series.length) return series;
-  return Array.isArray(content.values)
-    ? content.values.filter((value): value is number => typeof value === "number" && Number.isFinite(value))
-    : [];
+/** The graph as it stands, with the numbers its sheet has now where it follows one. */
+function linkedChart(object: PresentationObject, values: number[] | null | undefined) {
+  const chart = slideChart(object.content);
+  return values && chart.series.length <= 1 ? { ...chart, series: [{ ...(chart.series[0] ?? { name: "Series 1", categories: chart.categories }), values }] } : chart;
+}
+
+/** Cells a merged one reaches over: the file keeps them in their rows, and they aren't drawn. */
+function coveredCells(rows: PresentationTableCell[][]) {
+  const covered = new Set<string>();
+  rows.forEach((row, rowIndex) => row.forEach((cell, columnIndex) => {
+    if (covered.has(`${rowIndex}:${columnIndex}`)) return;
+    for (let down = 0; down < (cell.rowSpan ?? 1); down += 1)
+      for (let across = 0; across < (cell.colSpan ?? 1); across += 1)
+        if (down || across) covered.add(`${rowIndex + down}:${columnIndex + across}`);
+  }));
+  return covered;
+}
+
+function SlideTable({ object, scale }: { object: PresentationObject; scale: number }) {
+  const rows = tableRows(object);
+  const covered = coveredCells(rows);
+  const look = nativeLook(object);
+  const columns = look?.columns?.length === Math.max(0, ...rows.map((row) => row.length)) ? look.columns : undefined;
+  const heights = look?.rows?.length === rows.length ? look.rows : undefined;
+  const size = (points: number) => `${(points * scale) / 10}cqw`;
+  return (
+    <table
+      className="presentation-table"
+      data-native-look={look ? "" : undefined}
+      style={{
+        fontSize: size(Number(styleValue(object, "fontSize", 21))),
+        "--rich-pt": `${scale / 10}cqw`,
+        "--table-rule": look?.rule,
+      } as CSSProperties}
+    >
+      {columns ? <colgroup>{columns.map((share, index) => <col key={index} style={{ width: `${share * 100}%` }} />)}</colgroup> : null}
+      <tbody>
+        {rows.map((row, rowIndex) => {
+          const header = rowIndex === 0 && look?.header;
+          const ground = header || (look?.band && (look.header ? rowIndex % 2 === 1 : rowIndex % 2 === 0) ? look.band : look?.fill);
+          return (
+            <tr key={rowIndex} style={heights ? { height: `${heights[rowIndex]! * 100}%` } : undefined}>
+              {row.map((cell, cellIndex) => {
+                if (covered.has(`${rowIndex}:${cellIndex}`)) return null;
+                const { fill, color, bold, italic, underline, align, fontSize, fontFamily } = (cell.style ?? {}) as Record<string, unknown>;
+                return (
+                  <td
+                    key={cellIndex}
+                    rowSpan={cell.rowSpan}
+                    colSpan={cell.colSpan}
+                    style={{
+                      backgroundColor: typeof fill === "string" ? fill : ground || undefined,
+                      color: typeof color === "string" ? color : header ? look.headerColor : undefined,
+                      fontWeight: typeof bold === "boolean" ? (bold ? 700 : 400) : header ? 700 : undefined,
+                      fontStyle: italic ? "italic" : undefined,
+                      textDecoration: underline ? "underline" : undefined,
+                      textAlign: align === "center" || align === "right" || align === "justify" ? align : undefined,
+                      fontSize: typeof fontSize === "number" ? size(fontSize) : undefined,
+                      fontFamily: typeof fontFamily === "string" ? slideFontStack(fontFamily) : undefined,
+                    }}
+                  >
+                    {cell.paragraphs?.length ? (
+                      <SpectraRichContent ast={richContentFromSlideParagraphs(cell.paragraphs)} className="spectra-prose-inherit presentation-object-copy" />
+                    ) : cell.text}
+                  </td>
+                );
+              })}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function pictureCorners(object: PresentationObject) {
+  const mask = styleValue(object, "mask", "none");
+  return mask === "circle" ? "50%" : mask === "rounded" ? "18px" : 0;
+}
+
+/** A picture in its frame: as the file crops and stretches it, or fitted as the page was told. */
+function pictureStyle(object: PresentationObject, content: Record<string, unknown>): CSSProperties {
+  const crop = object.style?.fit === undefined ? (content.crop as Record<"left" | "top" | "right" | "bottom", number> | undefined) : undefined;
+  if (crop) {
+    const width = 100 - (crop.left ?? 0) - (crop.right ?? 0), height = 100 - (crop.top ?? 0) - (crop.bottom ?? 0);
+    if (width > 0 && height > 0)
+      return { position: "absolute", maxWidth: "none", width: `${10_000 / width}%`, height: `${10_000 / height}%`, left: `${(-(crop.left ?? 0) * 100) / width}%`, top: `${(-(crop.top ?? 0) * 100) / height}%` };
+  }
+  return {
+    // PowerPoint stretches a picture to its frame unless it is told how much of it to show.
+    objectFit: String(styleValue(object, "fit", content.nativeMediaPart && !content.assetId ? "fill" : "contain")) as "contain" | "cover" | "fill",
+    objectPosition: `${Number(styleValue(object, "focalX", 50))}% ${Number(styleValue(object, "focalY", 50))}%`,
+  };
 }
 
 /**
@@ -342,6 +429,7 @@ function PresentationObjectView({
   compact,
   aiActive = false,
   nativeText = false,
+  pointScale = 1,
   onSelect,
   onPointerDown,
   onResizePointerDown,
@@ -363,6 +451,8 @@ function PresentationObjectView({
   aiActive?: boolean;
   /** Its deck is linked to a PowerPoint file: its text holds only what DrawingML can. */
   nativeText?: boolean;
+  /** Canvas units in one of the deck's points: a PowerPoint slide has its own width in points. */
+  pointScale?: number;
   onSelect: (additive: boolean) => void;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onResizePointerDown: (
@@ -390,16 +480,17 @@ function PresentationObjectView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [object.content, object.type],
   );
+  const look = nativeLook(object);
   // A PowerPoint box often sizes only its runs. The box's own size sets the
-  // height of every line, so without one it follows the smallest run (one of
-  // the deck's points is one canvas unit) instead of a 42-unit default that
-  // spread 17pt bullets two lines apart.
-  const runSizes = paragraphs.flatMap((paragraph) =>
-    paragraph.runs.flatMap((run) => (typeof run.fontSizePt === "number" && run.fontSizePt > 0 ? [run.fontSizePt] : [])),
-  );
-  const textFontSize = Number(
-    styleValue(object, "fontSize", runSizes.length ? Math.min(...runSizes) : 42),
-  );
+  // height of every line, so where every run has one it follows the smallest
+  // instead of a default that spread 17pt bullets two lines apart.
+  const runs = paragraphs.flatMap((paragraph) => paragraph.runs.filter((run) => run.text));
+  const runSizes = runs.flatMap((run) => (typeof run.fontSizePt === "number" && run.fontSizePt > 0 ? [run.fontSizePt] : []));
+  const followsRuns = object.style?.fontSize === undefined && runSizes.length > 0 && (!look || runSizes.length === runs.length);
+  const textFontSize = followsRuns ? Math.min(...runSizes) : Number(styleValue(object, "fontSize", 42));
+  // The deck's points on this canvas, less what PowerPoint takes off to make the words fit.
+  const drawnScale = pointScale * (object.style?.fontSize === undefined ? look?.shrink ?? 1 : 1);
+  const drawnSize = Math.round(textFontSize * drawnScale * 100) / 100;
   const textPreset =
     textFontSize >= 44
       ? "title"
@@ -440,7 +531,7 @@ function PresentationObjectView({
   const textStyle: CSSProperties = {
     color: String(styleValue(object, "color", "#000000")),
     fontFamily: slideFontStack(
-      presentationFontFamily(object.style?.fontFamily, themeFonts, textFontSize),
+      presentationFontFamily(object.style?.fontFamily ?? look?.fontFamily ?? (look?.themeFont && themeFonts?.[look.themeFont]), themeFonts, textFontSize),
     ),
     // Presentation geometry uses a 1000-unit logical canvas. One cqw
     // represents ten of those units, so a 50-unit font maps to 5cqw.
@@ -448,8 +539,8 @@ function PresentationObjectView({
     // to the 10px clamp and made Title, Subtitle, and Body visually
     // indistinguishable.
     fontSize: compact
-      ? `${textFontSize / 10}cqw`
-      : `clamp(10px, ${textFontSize / 10}cqw, ${textFontSize}px)`,
+      ? `${drawnSize / 10}cqw`
+      : `clamp(${look ? 1 : 10}px, ${drawnSize / 10}cqw, ${drawnSize}px)`,
     fontWeight: Number(styleValue(object, "fontWeight", 600)),
     fontStyle: styleValue(object, "italic", false)
       ? "italic"
@@ -458,10 +549,15 @@ function PresentationObjectView({
       ? "underline"
       : "none",
     textAlign: String(styleValue(object, "align", "left")) as
-      "left" | "center" | "right",
+      "left" | "center" | "right" | "justify",
+    ...(look?.lineHeight ? { lineHeight: look.lineHeight } : {}),
+    ...(look?.inset ? { padding: look.inset.map((side) => `${side / 10}cqw`).join(" ") } : {}),
+    "--slide-gap": look?.gap ? `${(look.gap * drawnScale) / 10}cqw` : undefined,
+    "--slide-level-2": look?.levels ? `${look.levels[0]! / look.fontSize!}em` : undefined,
+    "--slide-level-3": look?.levels ? `${look.levels[1]! / look.levels[0]!}em` : undefined,
     // One of the deck's points on this canvas, for runs with their own size:
     // the same scale as the object's size above.
-    "--rich-pt": compact ? "0.1cqw" : "min(0.1cqw, 1px)",
+    "--rich-pt": compact ? `${drawnScale / 10}cqw` : `min(${drawnScale / 10}cqw, ${drawnScale}px)`,
   } as CSSProperties;
   if (object.hidden) return null;
   if (object.type === "group" && compact) return null;
@@ -515,6 +611,7 @@ function PresentationObjectView({
           className={appearance ? "presentation-object-text presentation-native-shape" : "presentation-object-text"}
           data-text-preset={textPreset}
           data-native-shape={appearance?.geometry}
+          data-native-look={look ? "" : undefined}
           data-ai-region={aiRegionAttr(aiActive)}
           {...(path ? targetAttrs(`${path}/text`) : {})}
           style={{ ...textStyle, ...nativeFrameStyle(appearance) }}
@@ -535,6 +632,7 @@ function PresentationObjectView({
           className={appearance ? "presentation-object-text presentation-native-shape" : "presentation-object-text"}
           data-text-preset={textPreset}
           data-native-shape={appearance?.geometry}
+          data-native-look={look ? "" : undefined}
           data-ai-region={aiRegionAttr(aiActive)}
           {...(path ? targetAttrs(`${path}/text`) : {})}
           paragraphs={paragraphs}
@@ -593,24 +691,16 @@ function PresentationObjectView({
         </div>
       ) : object.type === "image" ? (
         asset?.downloadUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={asset.downloadUrl}
-            alt={object.altText ?? ""}
-            draggable={false}
-            className="h-full w-full"
-            style={{
-              objectFit: String(styleValue(object, "fit", "contain")) as
-                "contain" | "cover",
-              objectPosition: `${Number(styleValue(object, "focalX", 50))}% ${Number(styleValue(object, "focalY", 50))}%`,
-              borderRadius:
-                styleValue(object, "mask", "none") === "circle"
-                  ? "999px"
-                  : styleValue(object, "mask", "none") === "rounded"
-                    ? "18px"
-                    : "0",
-            }}
-          />
+          <div className="relative h-full w-full overflow-hidden" style={{ borderRadius: pictureCorners(object) }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={asset.downloadUrl}
+              alt={object.altText ?? ""}
+              draggable={false}
+              className="h-full w-full"
+              style={pictureStyle(object, objectContent)}
+            />
+          </div>
         ) : (
           <div className="presentation-media-missing">
             <ImageIcon className="h-5 w-5" />
@@ -636,52 +726,23 @@ function PresentationObjectView({
         )
       ) : object.type === "chart" ? (
         <div
-          className="presentation-chart"
+          className="presentation-chart-frame"
           role="img"
           aria-label={object.altText}
           data-source-unavailable={linkedValues === null || undefined}
         >
-          {(linkedValues === null ? savedChartValues(object) : linkedValues ?? savedChartValues(object)).map((value, index) => (
-            <span
-              key={index}
-              style={{
-                height: `${Math.max(6, Math.min(100, Number(value) || 0))}%`,
-              }}
-            />
-          ))}
+          <SlideChart
+            chart={linkedChart(object, linkedValues)}
+            colors={objectContent.nativeColors as string[] | undefined}
+            width={object.width / pointScale}
+            height={object.height / pointScale}
+          />
           {linkedValues === null ? (
             <em>Linked Sheets range is unavailable; showing last saved values.</em>
           ) : null}
         </div>
       ) : object.type === "table" ? (
-        <table
-          className="presentation-table"
-          style={{ fontSize: `${Number(styleValue(object, "fontSize", 21)) / 10}cqw` }}
-        >
-          <tbody>
-            {tableRows(object).map((row, rowIndex) => (
-              <tr key={rowIndex}>
-                {row.map((cell, cellIndex) => (
-                  <td
-                    key={cellIndex}
-                    style={{
-                      backgroundColor:
-                        typeof cell.style?.fill === "string"
-                          ? cell.style.fill
-                          : undefined,
-                      color:
-                        typeof cell.style?.color === "string"
-                          ? cell.style.color
-                          : undefined,
-                    }}
-                  >
-                    {cell.text}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <SlideTable object={object} scale={pointScale} />
       ) : object.type === "embed" && typeof (objectContent.diagram as { code?: unknown } | undefined)?.code === "string" ? (
         <SlideDiagram code={(objectContent.diagram as { code: string }).code} alt={object.altText} compact={compact} />
       ) : object.type === "embed" && objectContent.nativeObject ? (
@@ -813,6 +874,8 @@ export function SlideCanvas({
     [assets],
   );
   const slideIndex = deck.slides.indexOf(slide);
+  // A canvas is a thousand units across, and a PowerPoint slide so many points: 720 or 960 for most.
+  const pointScale = deck.nativeBinding?.canvasWidthEmu ? 12_700_000 / deck.nativeBinding.canvasWidthEmu : 1;
   return (
     <div
       className="presentation-canvas"
@@ -971,6 +1034,7 @@ export function SlideCanvas({
               onResizePointerDown={(handle, event) =>
                 onResizePointerDown?.(object, handle, event)
               }
+              pointScale={pointScale}
               nativeText={Boolean(deck.nativeBinding) || typeof source.nativeShapeId === "string"}
               onTextChange={(paragraphs) => onTextChange?.(object.id, paragraphs)}
               onTextFocus={() => onTextFocus?.(object.id)}

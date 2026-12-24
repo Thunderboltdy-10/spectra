@@ -40,6 +40,7 @@ function instancePaths(instanceId) {
     manifest: resolve(instanceRoot, "instance.json"),
     projectRoot: resolve(instanceRoot, "project"),
     projectEnv: resolve(instanceRoot, "project", ".env.local"),
+    convexConfig: resolve(instanceRoot, "project", ".convex", "local", "default", "config.json"),
     joinUrl: resolve(instanceRoot, "bootstrap-admin-invitation.txt"),
     summary: resolve(instanceRoot, "bootstrap-summary.json"),
   };
@@ -78,12 +79,26 @@ function parseJsonOutput(output, label) {
 }
 
 async function convexRun(paths, env, args, label) {
-  const output = await run(process.execPath, [convexCli, "run", ...args, "--deployment", "local", "--codegen", "disable", "--typecheck", "disable"], {
+  // A deployment without a Convex account is reached by its own address and key: the cloud doesn't know it.
+  const target = env.CONVEX_SELF_HOSTED_URL ? [] : ["--deployment", "local"];
+  const output = await run(process.execPath, [convexCli, "run", ...args, ...target, "--codegen", "disable", "--typecheck", "disable"], {
     cwd: paths.projectRoot,
     env: { ...process.env, ...env },
     label,
   });
   return parseJsonOutput(output, label);
+}
+
+/** What `fresh-instance.mjs` made: a deployment of this folder alone, with no Convex account behind it. */
+async function accountlessEnv(paths, ports) {
+  if (!existsSync(paths.convexConfig)) return {};
+  const config = JSON.parse(await readFile(paths.convexConfig, "utf8"));
+  if (!String(config.deploymentName).startsWith("anonymous-") || config.ports?.cloud !== ports.convexCloud) return {};
+  return {
+    CONVEX_DEPLOYMENT: `local:${config.deploymentName}`,
+    CONVEX_SELF_HOSTED_URL: `http://127.0.0.1:${ports.convexCloud}`,
+    CONVEX_SELF_HOSTED_ADMIN_KEY: config.adminKey,
+  };
 }
 
 function accountLookupSource(email) {
@@ -120,8 +135,8 @@ async function main() {
     readFile(paths.manifest, "utf8"),
   ]);
   const appEnv = parseEnv(appEnvText);
-  const projectEnv = parseEnv(projectEnvText);
   const manifest = JSON.parse(manifestText);
+  const projectEnv = { ...parseEnv(projectEnvText), ...(await accountlessEnv(paths, manifest.ports)) };
   assertLocalSeedTarget({ appEnv, projectEnv, ports: manifest.ports });
   const operatorEmail = resolveOperatorEmail(appEnv, options.values["operator-email"]);
   const adminEmail = options.values["admin-email"]
@@ -137,6 +152,7 @@ async function main() {
     adminEmail,
   });
   const runtimeEnv = { ...appEnv, ...projectEnv };
+  if (runtimeEnv.CONVEX_SELF_HOSTED_URL) delete runtimeEnv.CONVEX_DEPLOYMENT;
 
   const operator = await convexRun(
     paths,

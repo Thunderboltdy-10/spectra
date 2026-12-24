@@ -20,6 +20,13 @@ Worker URLs: `https://spectra-blobs.pablo-martinez-dovale.workers.dev` and
 How the Cloudflare parts work, where each of their settings lives, and the
 steps that move the remaining files to R2: `CLOUDFLARE.md`.
 
+### A machine with no local instance (a cloud session, a new computer)
+
+`node scripts/local/fresh-instance.mjs --instance 1` makes one without a Convex account: it writes `.env.local` from the
+shell's own variables with new random values for Spectra's keys, then `npm run local:start` runs it. Sign two people in
+once, put one of them in `SUPER_ADMIN_EMAILS` (in `.spectra-local/instances/1/env.local`) and run `scripts/local/seed.mjs`
+to make the school. AI needs a real `OPENROUTER_API_KEY`; the rest works without.
+
 ## Where the keys live
 
 All git-ignored, at the repository root, plain `KEY="value"` lines:

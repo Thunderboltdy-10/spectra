@@ -61,6 +61,14 @@ describe("an assistant's permission", () => {
     await expect(ana.query(api.assistantGrants.current, { grantId })).rejects.toThrow("ASSISTANT_GRANT_ENDED");
   });
 
+  it("tells the time where the school is, until the person has a zone of their own", async () => {
+    const { t, ids, ana } = await setup();
+    const grantId = await grantFor(ana);
+    expect(await ana.query(api.assistantGrants.current, { grantId })).toMatchObject({ timeZone: "Europe/Madrid" });
+    await t.run((ctx) => ctx.db.insert("briefSchedules", { accountId: ids.ana, clerkId: "ana", wakeTime: "07:00", timeZone: "Europe/London", nextAt: Date.now(), updatedAt: Date.now() }));
+    expect(await ana.query(api.assistantGrants.current, { grantId })).toMatchObject({ timeZone: "Europe/London" });
+  });
+
   it("ends when a sign-in code or an old refresh token is used again", async () => {
     const { t, ana } = await setup();
     const first = await grantFor(ana);

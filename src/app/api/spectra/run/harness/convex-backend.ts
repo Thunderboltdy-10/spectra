@@ -1269,7 +1269,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     const targeted = rows(overview.targetedItems);
     const unscheduled = rows(overview.unscheduledTasks);
     const lines = [
-      items.length ? `In this range:\n${calendarLines(items, timeZone).slice(0, 120).join("\n")}` : "Nothing in this range.",
+      items.length ? `In this range, in ${timeZone} time:\n${calendarLines(items, timeZone).slice(0, 120).join("\n")}` : "Nothing in this range.",
       targeted.length ? `Matching "${input.title}":\n${targeted.map((item) => calendarItemLine(item, timeZone)).join("\n")}` : "",
       unscheduled.length ? `Tasks without a time:\n${unscheduled.slice(0, 40).map((item) => calendarItemLine(item, timeZone)).join("\n")}` : "",
       calendarLines(items, timeZone).length > 120 ? "(More items exist; read a shorter range.)" : "",

@@ -95,7 +95,15 @@ share dropbox files.
 **Claude and ChatGPT**: signing in, reading, editing, the view and disconnecting tried with a local test host. An edit takes
 4 s instead of 11.
 
+Without a wake time set, they were told every time in UTC, so lessons read an hour early and a date they added landed an hour
+late. They now use the school's time zone, and the calendar's answer names it.
+
 **Email**: asking about it now fetches it, and says why when it can't.
+
+**The live site's missing styles**: `e7851e5` moved the sign-in and feedback styles into new files, but Vercel's kept
+Turbopack cache reused the old `globals.css`, so the landing's app window, sign-in, sign-up, invitations and the feedback
+form went out unstyled. Building `e7851e5^` and then `main` over its cache gives the same broken file, byte for byte in size;
+without the cache it is whole. `next.config.ts` now builds from scratch every time (about 7 s more).
 
 ## Checks
 
@@ -109,7 +117,9 @@ more tests fail on times written as "7:00 PM".
 
 ## Still to do
 
-1. Google, Microsoft and Notion have not been tried for real: their app keys are not in the cloud, and only Pablo can sign in.
+1. Google, Microsoft and Notion are connected on spectra.ink but have not been tried for real. The live account can be read
+   through Claude's own Spectra connection; email there still answers "still bringing the user's email in", and the fix for
+   that is on this branch, so it needs the Convex deploy. The local copy can't sign in to them: their app keys are not here.
 2. **A question for Pablo:** a new page kept on the computer (the usual home) and filed in a synced folder gets no Word file
    there unless "New files sync both ways" is on everywhere. `docs/workspace/02-sync.md` says it should be synced.
 3. Syncing: the Connections settings page, and the same file changed on both sides while offline. Two things need a new

@@ -148,8 +148,10 @@ export const current = query({
       .query("briefSchedules")
       .withIndex("by_account", (q) => q.eq("accountId", actor.accountId))
       .unique();
+    // Without a wake time there is no zone of their own, and the school's is nearly always it.
+    const timeZone = schedule?.timeZone ?? (await ctx.db.get(actor.schoolId))?.timezone;
     return {
-      ...(schedule ? { timeZone: schedule.timeZone } : {}),
+      ...(timeZone ? { timeZone } : {}),
       grantId: grant._id,
       accountId: actor.accountId,
       displayName: actor.name,

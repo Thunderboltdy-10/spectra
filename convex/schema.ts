@@ -3832,6 +3832,8 @@ export default defineSchema({
     keepFailures: v.optional(v.number()),
     /** When the last failed read failed: a ping or a visit asks again only a few minutes later. */
     keepFailedAt: v.optional(v.number()),
+    /** Why it failed: a permission the person has to give again, or the provider. */
+    keepFailedWhy: v.optional(v.union(v.literal("access"), v.literal("provider"))),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

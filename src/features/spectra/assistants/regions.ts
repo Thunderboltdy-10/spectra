@@ -52,6 +52,19 @@ export type RegionEditResult =
   | { ok: true; content: Record<string, unknown>; regions: string[]; passage: PassageEdit }
   | { ok: false; reason: "missing" | "changed" | "not_text"; current?: Region };
 
+/**
+ * What an edit wrote, as the saved document has it. A Word file gives new
+ * blocks its own ids when it is saved, so those are known by their words.
+ */
+export function writtenRegions(before: unknown, sent: unknown, ids: readonly string[], after: unknown): Region[] {
+  const now = documentRegions(after);
+  const old = new Set(documentRegions(before).map(({ region }) => region));
+  const found = documentRegions(sent)
+    .filter(({ region }) => ids.includes(region))
+    .map((wrote) => now.find(({ region }) => region === wrote.region) ?? now.find(({ region, text }) => !old.has(region) && text.trim() === wrote.text.trim()));
+  return now.filter((region) => found.includes(region));
+}
+
 export function editRegion(content: unknown, edit: RegionEdit): RegionEditResult {
   const chunks = documentChunks(content);
   const index = chunks.findIndex((chunk) => chunk.id === edit.region);

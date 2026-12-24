@@ -155,10 +155,13 @@ describe("kept email", () => {
   });
 
   it("a lost permission is not retried", async () => {
-    const { t, outlookId } = await seed();
+    const { t, me, outlookId } = await seed();
     const before = (await reads(t)).length;
     await t.mutation(internal.mailStore.keepFailed, { connectionId: outlookId, code: "CONNECTION_REVOKED" });
     expect((await reads(t)).length).toBe(before);
+    expect(await me.query(api.mailStore.status, {})).toMatchObject({ failed: [{ address: "ana@school.example", why: "access" }] });
+    await t.mutation(internal.mailStore.keepBatch, { connectionId: outlookId, messages: [], removed: [] });
+    expect(await me.query(api.mailStore.status, {})).toMatchObject({ failed: [] });
   });
 
   it("switching it off deletes every kept email and stops reading", async () => {

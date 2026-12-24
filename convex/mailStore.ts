@@ -169,6 +169,7 @@ export const keepBatch = internalMutation({
       ...(args.cursor && !args.older ? { keepCursor: args.cursor.slice(0, 4_000) } : {}),
       ...(args.older ? {} : { keptAt: at }),
       keepFailures: undefined,
+      keepFailedWhy: undefined,
       keepQueuedAt: undefined,
     });
     const round = (args.round ?? 0) + 1;
@@ -189,9 +190,13 @@ export const keepFailed = internalMutation({
     const failures = (box.keepFailures ?? 0) + 1;
     // The provider forgot where Spectra stopped: start again from the newest PAGE.
     const restart = /CURSOR_EXPIRED/.test(code);
-    await ctx.db.patch(box._id, { keepFailures: failures, keepFailedAt: Date.now(), keepQueuedAt: undefined, ...(restart ? { keepCursor: undefined } : {}) });
     // A lost permission is for the person to fix; trying again can't.
-    if (/CONNECTION_REVOKED|NO_ACCESS|RECONNECT/.test(code)) return;
+    const access = /CONNECTION_REVOKED|NO_ACCESS|RECONNECT/.test(code);
+    await ctx.db.patch(box._id, {
+      keepFailures: failures, keepFailedAt: Date.now(), keepFailedWhy: access ? "access" : "provider", keepQueuedAt: undefined,
+      ...(restart ? { keepCursor: undefined } : {}),
+    });
+    if (access) return;
     const wait = RETRY_AFTER_MS[failures - 1];
     if (wait !== undefined)
       await ctx.scheduler.runAfter(wait, internal.cloudSync.send, {
@@ -267,7 +272,7 @@ async function connectionsOf(ctx: QueryCtx, accountId: Id<"accounts">) {
 
 const snippetOf = (text: string, length = 240) => text.replace(/\s+/g, " ").trim().slice(0, length);
 
-/** What kept email there is: whether keeping is on, how many, and the newest read. */
+/** What kept email there is: whether keeping is on, how many, the newest read, and why a mailbox can't be read. */
 export const status = query({
   args: {},
   handler: async (ctx) => {
@@ -279,6 +284,7 @@ export const status = query({
       on: readable.length > 0 && readable.every((box) => box.keep !== false),
       readable: readable.length,
       keptAt: Math.max(0, ...readable.map((box) => box.keptAt ?? 0)) || null,
+      failed: readable.flatMap((box) => (box.keepFailures ? [{ address: box.address, why: box.keepFailedWhy ?? "provider" as const }] : [])),
     };
   },
 });

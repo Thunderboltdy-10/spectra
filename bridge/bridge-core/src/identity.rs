@@ -10,6 +10,18 @@ pub fn local_resource_id(identity: &OsFileIdentity) -> String {
     format!("lr_{}", hex::encode(&digest.finalize()[..16]))
 }
 
+/// An id for a file whose usual one is another file's already. A file keeps its
+/// id when a program saves it anew under a new disk id, and some disks then
+/// give the old disk id to the next file made.
+pub fn distinct_resource_id(taken: &str, path_key: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"spectra-local-resource-v1:distinct\0");
+    digest.update(taken.as_bytes());
+    digest.update([0]);
+    digest.update(path_key.as_bytes());
+    format!("lr_{}", hex::encode(&digest.finalize()[..16]))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdoptionCandidate {
     pub local_resource_id: String,

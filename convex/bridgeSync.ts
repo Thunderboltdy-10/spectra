@@ -17,6 +17,7 @@ import { z } from "zod";
 import {
   activeReplicaWriteTarget,
   chooseReplicaContinuity,
+  sameFileCandidates,
 } from "./bridgeIdentity";
 import { artifactLifecycle, evaluateArtifactWriteAuthority, loadArtifactAuthority } from "./authorityShared";
 import { enqueueNativeOutbox, nudgeNativeOutbox } from "./nativeOutbox";
@@ -1242,7 +1243,10 @@ async function discoverResourceForMount(
     const pathContinuity = byPath.filter((candidate) =>
       candidate.state !== "unavailable" || candidate.contentHash === input.contentHash,
     );
-    const candidates = [...byResource, ...pathContinuity].filter((candidate, index, all) => all.findIndex((entry) => entry._id === candidate._id) === index);
+    const candidates = sameFileCandidates(
+      [...byResource, ...pathContinuity].filter((candidate, index, all) => all.findIndex((entry) => entry._id === candidate._id) === index),
+      { mountId: mount._id, relativePath: input.relativePath, contentHash: input.contentHash },
+    );
     const scored = await Promise.all(candidates.map(async (candidate) => ({
       candidate,
       cloud: await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", candidate.workId).eq("kind", "cloud")).first(),

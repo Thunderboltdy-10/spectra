@@ -12,7 +12,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ArtifactEmbedById } from "../components/artifact-embed-host";
 import { EmbedStackTabs } from "../components/embed-stack-tabs";
-import { contentsView } from "./contents-view";
+import { contentsView, wordContentsRows } from "./contents-view";
 import { isTocField } from "./word-fields";
 import { spectraBus } from "../events";
 import { entryOf, stackOf, stackedEmbedIds, withReplaced, withStacked, withoutStacked } from "./reference-stack";
@@ -84,6 +84,9 @@ export const WordField = Node.create({
   },
   renderText({ node }) {
     return typeof node.attrs.native?.text === "string" ? node.attrs.native.text : "";
+  },
+  addProseMirrorPlugins() {
+    return [wordContentsRows()];
   },
   addNodeView() {
     return ({ node, editor, getPos }) => {

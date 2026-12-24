@@ -5,6 +5,7 @@ import {
   chooseLiveLocalReplica,
   chooseReplicaContinuity,
   latestActiveWriteForReplica,
+  sameFileCandidates,
 } from "../../../../convex/bridgeIdentity";
 
 describe("Bridge Office-save identity continuity", () => {
@@ -20,6 +21,24 @@ describe("Bridge Office-save identity continuity", () => {
       { value: "replacement", creationTime: 20, hasCloudReplica: false },
       { value: "original", creationTime: 10, hasCloudReplica: false },
     ])).toBe("original");
+  });
+});
+
+describe("a disk id that went to another file", () => {
+  const spacing = { name: "spacing", mountId: "m", relativePath: "IA spacing.docx", contentHash: "s" };
+  const graphs = { name: "graphs", mountId: "m", relativePath: "IA graphs.docx", contentHash: "g" };
+  const at = (contentHash?: string) => sameFileCandidates([spacing, graphs], { mountId: "m", relativePath: "IA graphs.docx", contentHash }).map((one) => one.name);
+
+  it("doesn't rename the file it used to name", () => {
+    expect(at("g")).toEqual(["graphs"]);
+    // Changed while the Bridge was away: still the file that stands there.
+    expect(at("new")).toEqual(["graphs"]);
+    expect(at(undefined)).toEqual(["graphs"]);
+  });
+
+  it("still follows a file moved over another, and one renamed", () => {
+    expect(at("s")).toEqual(["spacing"]);
+    expect(sameFileCandidates([spacing], { mountId: "m", relativePath: "Final.docx", contentHash: "new" })).toEqual([spacing]);
   });
 });
 

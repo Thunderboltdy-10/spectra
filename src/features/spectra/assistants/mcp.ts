@@ -243,13 +243,11 @@ function classHint(...[tool, args]: Parameters<typeof classOf>): StepClass {
 /** How an edit to a document ended, in words the assistant can act on. */
 function edited(outcome: EditOutcome): CallToolResult {
   switch (outcome.state) {
-    case "saved":
-      return reply(
-        `${outcome.replayed ? "This was already saved the first time it was sent, so it wasn't written again." : "Saved in the live document."} It now reads:\n\n${outcome.receipt.regions
-          .map((block) => `[region ${block.region} | base ${block.base}]\n${block.text}`)
-          .join("\n\n")}`,
-        outcome,
-      );
+    case "saved": {
+      const said = outcome.replayed ? "This was already saved the first time it was sent, so it wasn't written again." : "Saved in the live document.";
+      const now = outcome.receipt.regions.map((block) => `[region ${block.region} | base ${block.base}]\n${block.text}`).join("\n\n");
+      return reply(now ? `${said} It now reads:\n\n${now}` : said, outcome);
+    }
     case "changed":
       return reply(
         `Nothing was written: this block has changed since you read it. It now reads:\n\n[region ${outcome.current.region} | base ${outcome.current.base}]\n${outcome.current.text}\n\nSend the edit again against this text if it still makes sense, keeping what the other person wrote.`,

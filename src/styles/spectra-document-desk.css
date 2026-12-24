@@ -934,6 +934,30 @@
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
+/* The same row where Word laid the contents out: its paragraph, link and tab. */
+.spectra-document-studio .ProseMirror .document-contents-line,
+.spectra-document-studio .ProseMirror .document-contents-line > a {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: pre;
+}
+.spectra-document-studio .ProseMirror .document-contents-dots {
+  flex: 1 1 1.5em;
+  overflow: hidden;
+  align-self: flex-end;
+  height: 0;
+  margin: 0 0.5em 0.38em;
+  border-bottom: 1px dotted color-mix(in oklab, currentColor 45%, transparent);
+}
+.spectra-document-studio .ProseMirror .document-contents-line:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
 .document-contents-empty {
   color: var(--text-tertiary);
 }

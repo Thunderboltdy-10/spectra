@@ -4,7 +4,7 @@ import { originFor, routeFor } from "../../../../../workers/assistants/src/route
 import { documentFromMarkdown } from "../../ai/harness/authoring/document";
 import { clearlyNamed, matchWork, type Candidate } from "../match";
 import { assistantFor, authorizeRequest, declineAddress, exchangeToken, readConnectRequest, registerClient } from "../oauth";
-import { documentRegions, drawingSources, editRegion } from "../regions";
+import { documentRegions, drawingSources, editRegion, writtenRegions } from "../regions";
 import { openToken, sealToken } from "../tokens";
 
 const convexMutation = vi.hoisted(() => vi.fn());
@@ -126,6 +126,19 @@ describe("an edit to one passage", () => {
   it("is refused when the passage has changed or gone", () => {
     expect(editRegion(content, { region: buyers!.region, base: "older", how: "replace", text: "x" })).toMatchObject({ ok: false, reason: "changed", current: { text: "Buyers pay more." } });
     expect(editRegion(content, { region: "nowhere", base: "x", how: "replace", text: "x" })).toEqual({ ok: false, reason: "missing" });
+  });
+
+  it("names what an edit wrote though a Word file gave it an id of its own", () => {
+    const before = documentFromMarkdown("Same words.\n\nThe end.", null);
+    const end = documentRegions(before)[1]!;
+    const edited = editRegion(before, { region: end.region, base: end.base, how: "insert_after", text: "Same words." });
+    if (!edited.ok) throw new Error(edited.reason);
+    const sent = edited.content;
+    const [id] = edited.regions;
+    const saved = JSON.parse(JSON.stringify(sent).replaceAll(id!, "docx:paragraph:1"));
+    expect(writtenRegions(before, sent, [id!], saved)).toMatchObject([{ region: "docx:paragraph:1", text: "Same words." }]);
+    expect(writtenRegions(before, sent, [id!], sent)).toMatchObject([{ region: id }]);
+    expect(writtenRegions(before, sent, [id!], before)).toEqual([]);
   });
 });
 

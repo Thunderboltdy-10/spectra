@@ -1,7 +1,7 @@
 import "server-only";
 import { convexMutation } from "@/lib/convex-server";
 import { ConvexHarnessBackend } from "@/app/api/spectra/run/harness/convex-backend";
-import { documentRegions, editRegion, placePicture, showsPicture, type Picture, type Region, type RegionEdit, type RegionEditResult } from "./regions";
+import { documentRegions, editRegion, placePicture, showsPicture, writtenRegions, type Picture, type Region, type RegionEdit, type RegionEditResult } from "./regions";
 import { PASSAGE_CHANGED } from "@/features/spectra/operations/passage-edit";
 import { sha256 } from "./tokens";
 
@@ -95,25 +95,25 @@ async function changeDocument(input: Asked, change: Change): Promise<EditOutcome
     await settle(false, why);
     return outcome;
   };
-  const saved = async (title: string, next: RegionEditResult & { ok: true }): Promise<EditOutcome> => {
+  const saved = async (title: string, before: unknown, next: RegionEditResult & { ok: true }): Promise<EditOutcome> => {
     const after = await backend.getArtifact(artifactId, signal).catch(() => null);
     const receipt: EditReceipt = {
       change: change.saved,
       title,
-      regions: documentRegions(after?.content ?? next.content).filter(({ region }) => next.regions.includes(region)).slice(0, 6).map((region) => ({ ...region, text: region.text.slice(0, 900) })),
+      regions: writtenRegions(before, next.content, next.regions, after?.content ?? next.content).slice(0, 6).map((region) => ({ ...region, text: region.text.slice(0, 900) })),
       at: Date.now(),
     };
     await settle(true, JSON.stringify(receipt));
     return { state: "saved", replayed: false, receipt };
   };
-  let sent: { title: string; next: RegionEditResult & { ok: true } } | null = null;
+  let sent: { title: string; before: unknown; next: RegionEditResult & { ok: true } } | null = null;
   try {
     const current = await backend.getArtifact(artifactId, signal);
     if (!current || current.type !== "document") return await stop({ state: "missing" }, "That document can't be opened.");
     if (!current.canEdit) return await stop({ state: "read_only" }, "That document is read-only for this person.");
     const next = change.write(current.content);
     if (!next.ok) return await stop(refusedBy(next), `The passage was ${next.reason}.`);
-    sent = { title: current.title, next };
+    sent = { title: current.title, before: current.content, next };
     // Only the passage is sent. It is put into the document as it is when the save goes in.
     const result = await backend.updateArtifact(
       { id: artifactId, type: "document", content: null, passageEdit: next.passage, toolCallId: `assistant:${editId}`, approved: false },
@@ -123,12 +123,12 @@ async function changeDocument(input: Asked, change: Change): Promise<EditOutcome
       const reason = result.pause ? "This change needs the person's approval in Spectra." : result.content;
       return await stop({ state: "refused", reason }, reason);
     }
-    return await saved(current.title, next);
+    return await saved(sent.title, sent.before, sent.next);
   } catch (error) {
     const why = String(error);
     // An error doesn't say whether the change landed; the save's own receipt does.
     const { landed } = await settle(false, "The edit didn't go through.").catch(() => ({ landed: null }));
-    if (landed && sent) return await saved(sent.title, sent.next);
+    if (landed && sent) return await saved(sent.title, sent.before, sent.next);
     if (landed === null) {
       console.error("[assistants] an edit ended without an answer", why.slice(0, 300));
       return { state: "uncertain" };

@@ -62,6 +62,26 @@ describe("a folder that goes away and comes back", () => {
     expect(backlog?.files).toMatchObject([{ grantId: "grant_c1", path: "B.docx", direction: "toSpectra", stage: "moving", why: "upload" }]);
   });
 
+  it("keeps each file its own when the disk gave one's old id to another", async () => {
+    const t = setupTest();
+    await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Biology", grantId: "grant_c2", rootKey: "3".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 2, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    const file = (name: string, id: string, bytes: string) => ({ localResourceId: "lr_" + id.repeat(16), relativePath: name, size: 12, contentHash: bytes.repeat(64), nativeFormat: "docx" });
+    const page = async (...resources: ReturnType<typeof file>[]) => {
+      const { registrations } = await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources });
+      return registrations.map((registration) => ("workId" in registration ? registration.workId : undefined));
+    };
+    const [spacing] = await page(file("IA spacing.docx", "a", "1"));
+    const [graphs] = await page(file("IA graphs.docx", "b", "2"));
+    // Both were saved anew since. The folder comes back, and "a" is now the graphs' id.
+    expect(await page(file("IA graphs.docx", "a", "2"), file("IA spacing.docx", "c", "1"))).toEqual([graphs, spacing]);
+    const names = await t.run(async (ctx) => (await ctx.db.query("orgNodes").collect()).filter((node) => node.kind === "work").map((node) => node.name).sort());
+    expect(names).toEqual(["IA graphs.docx", "IA spacing.docx"]);
+  });
+
   it("survives two folders of one name where it files things", async () => {
     const t = setupTest();
     const fixture = await seedBridge(t);

@@ -15,6 +15,23 @@ export function chooseReplicaContinuity<T>(
   )[0]?.value;
 }
 
+export type SeenAt = { mountId?: unknown; relativePath?: string; contentHash?: string };
+
+/**
+ * The works a file found on a computer may be. A disk gives a file a new id
+ * when a program saves it anew, and can give the old id to another file: what
+ * stands where a work stood is that work, unless its bytes say it is the one
+ * its id names, moved over it.
+ */
+export function sameFileCandidates<T extends SeenAt>(candidates: readonly T[], found: SeenAt): T[] {
+  const here = candidates.filter((candidate) => candidate.mountId === found.mountId && candidate.relativePath === found.relativePath);
+  if (!here.length || here.length === candidates.length) return [...candidates];
+  const has = (candidate: T) => Boolean(found.contentHash) && candidate.contentHash === found.contentHash;
+  if (here.some(has)) return here;
+  const moved = candidates.filter((candidate) => !here.includes(candidate) && has(candidate));
+  return moved.length ? moved : here;
+}
+
 export type ReplicaWriteCandidate = {
   replicaId: unknown;
   state: string;

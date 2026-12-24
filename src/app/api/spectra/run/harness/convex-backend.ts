@@ -45,6 +45,7 @@ import { attachmentParts, readPlaces } from "./environment";
 import { localFileCountForApplicationCommand } from "./authority";
 import { executeApplicationCommand, executeOperation, rows, type EffectContext } from "./effects";
 import { act, mutate, query, safeJson } from "./io";
+import { keptMail, mailTrouble, type MailStatus } from "./kept-mail";
 import { openSyncedFile, readFromBackup, readStoredFile, workBehindRow } from "./stored-files";
 import { isSchoolApiPurpose, readSchoolApi, readSchoolTaskOfWork } from "./school-read";
 import { executeThreadRead } from "./thread-read";
@@ -1273,7 +1274,12 @@ export class ConvexHarnessBackend implements HarnessBackend {
       new Intl.DateTimeFormat("en-GB", { timeZone: this.timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
     const line = (mail: Kept) =>
       `- [${mail.id}] ${when(mail.receivedAt)} from ${mail.from}: ${mail.subject}${mail.unread ? " (unread)" : ""}${mail.hasAttachments ? " (has files)" : ""}${mail.snippet ? `\n  ${mail.snippet}` : ""}`;
-    const status = await query<object, { on: boolean; readable: number; keptAt: number | null } | null>("mailStore:status", {}).catch(() => null);
+    const status = await keptMail({
+      status: () => query<object, MailStatus>("mailStore:status", {}).catch(() => null),
+      fetch: () => mutate("mail:checkOnOpen", {}).catch(() => null),
+      pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    });
+    const trouble = mailTrouble(status);
     if (!status?.readable) return "No email account Spectra can read is connected. The user can connect Outlook or Gmail in Connections.";
     if (!status.on) return "The user switched off keeping their email in Spectra (Mail settings), so it can't be read here.";
     if (input.id) {
@@ -1287,9 +1293,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
     const filtered = input.words && input.days ? found.filter((mail) => mail.receivedAt >= Date.now() - input.days! * 86_400_000) : found;
     if (!filtered.length)
       return status.keptAt
-        ? `No email ${input.words ? `matches "${input.words}"` : `came in over the last ${input.days ?? 7} days`}.`
-        : "Spectra is still bringing the user's email in; try again in a minute.";
-    return clip(`${filtered.length} email${filtered.length === 1 ? "" : "s"}, newest first. Read one whole with its id.\n${filtered.map(line).join("\n")}`);
+        ? `No email ${input.words ? `matches "${input.words}"` : `came in over the last ${input.days ?? 7} days`}.${trouble ? ` ${trouble}` : ""}`
+        : trouble ?? "Spectra is still bringing the user's email in; try again in a minute.";
+    return clip(`${trouble ? `${trouble}\n` : ""}${filtered.length} email${filtered.length === 1 ? "" : "s"}, newest first. Read one whole with its id.\n${filtered.map(line).join("\n")}`);
   }
 
   async handOff(to: string, reason: string): Promise<LoadedAgent | null> {

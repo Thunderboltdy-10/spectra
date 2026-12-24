@@ -1,7 +1,9 @@
 import type { Editor } from "@tiptap/core";
-import type { Transaction } from "@tiptap/pm/state";
-import type { NodeView } from "@tiptap/pm/view";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import { Decoration, DecorationSet, type NodeView } from "@tiptap/pm/view";
 import { isLocalCollaborativeDocumentChange } from "./collaboration-change";
+import { CONTENTS_ROW, showPlace } from "./document-places";
 import { pagesOfBlocks } from "./page-flow";
 import { documentHeadings, isOwnContents, isTocField, wordTocField, type ListedHeading } from "./word-fields";
 
@@ -126,11 +128,7 @@ export function contentsView(editor: Editor, getPos: () => number | undefined): 
   dom.addEventListener("click", (event) => {
     const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-row]") : null;
     const heading = row && listed[Number(row.dataset.row)];
-    const place = heading && editor.view.nodeDOM(heading.pos);
-    if (!(place instanceof HTMLElement)) return;
-    event.preventDefault();
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    place.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+    if (heading && showPlace(editor.view, heading.pos)) event.preventDefault();
   });
 
   return {
@@ -146,4 +144,45 @@ export function contentsView(editor: Editor, getPos: () => number | undefined): 
       views.get(editor)?.delete(own);
     },
   };
+}
+
+/** Word's own names for the styles of its contents rows, in the languages it writes them in. */
+const ROW_STYLE = /^(?:TOC|TDC|TM|Verzeichnis|Sommario|Sumrio|ndice|Inhopg|Spistreci)\d$/iu;
+
+/** A paragraph that is one row of a contents Word laid out itself. */
+function isWordRow(node: ProseMirrorNode) {
+  if (node.type.name !== "paragraph") return false;
+  const listed = ROW_STYLE.test(String(node.attrs.styleId ?? ""))
+    || (node.firstChild?.marks.some((mark) => /^#_Toc/u.test(String(mark.attrs.href ?? ""))) ?? false);
+  return listed && CONTENTS_ROW.test(node.textContent);
+}
+
+function wordRows(doc: ProseMirrorNode) {
+  const marks: Decoration[] = [];
+  doc.forEach((node, pos) => {
+    if (!isWordRow(node)) return;
+    marks.push(Decoration.node(pos, pos + node.nodeSize, { class: "document-contents-line" }));
+    // The last tab is where the dots go; one before it stands between a number and its heading.
+    let tab = -1;
+    node.descendants((child, offset) => {
+      const at = child.isText ? child.text!.lastIndexOf("\t") : -1;
+      if (at >= 0) tab = pos + 1 + offset + at;
+      return true;
+    });
+    if (tab >= 0) marks.push(Decoration.inline(tab, tab + 1, { class: "document-contents-dots" }));
+  });
+  return DecorationSet.create(doc, marks);
+}
+
+/** The contents Word laid out, drawn as contents: the heading, dots, its page at the margin. */
+export function wordContentsRows() {
+  const key = new PluginKey<DecorationSet>("spectraWordContentsRows");
+  return new Plugin<DecorationSet>({
+    key,
+    state: {
+      init: (_, state) => wordRows(state.doc),
+      apply: (transaction, rows, _before, after) => (transaction.docChanged ? wordRows(after.doc) : rows),
+    },
+    props: { decorations: (state) => key.getState(state) },
+  });
 }

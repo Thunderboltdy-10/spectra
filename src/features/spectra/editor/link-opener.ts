@@ -2,6 +2,7 @@ import { Extension, getMarkRange } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { toast } from "@/components/ui/toast";
+import { CONTENTS_ROW, placeInDocument, showPlace } from "./document-places";
 
 /** Where a link in an editor may go: web pages and mail, nothing that runs. */
 function openableHref(href: string | null) {
@@ -24,7 +25,8 @@ class LinkChip {
 
   constructor(private readonly view: EditorView) {}
 
-  show(anchor: HTMLElement, href: string, position: number) {
+  /** `place` is given for a link to somewhere in this document, which is gone to and not copied. */
+  show(anchor: HTMLElement, href: string, position: number, place?: { title: string; go: () => void }) {
     this.hide();
     this.anchor = anchor;
     const chip = document.createElement("div");
@@ -35,14 +37,16 @@ class LinkChip {
     go.href = href;
     go.target = "_blank";
     go.rel = "noopener noreferrer";
-    go.textContent = shortAddress(href);
-    go.title = `Open ${href}`;
+    go.textContent = place ? place.title : shortAddress(href);
+    go.title = place ? `Go to ${place.title}` : `Open ${href}`;
     go.addEventListener("click", (event) => {
       event.preventDefault();
       this.hide();
-      open(href);
+      if (place) place.go();
+      else open(href);
     });
-    chip.append(go, this.button("Copy", () => void navigator.clipboard?.writeText(href).then(() => toast.success("Link copied."))));
+    chip.append(go);
+    if (!place) chip.append(this.button("Copy", () => void navigator.clipboard?.writeText(href).then(() => toast.success("Link copied."))));
     chip.append(this.button("Unlink", () => {
       const type = this.view.state.schema.marks.link;
       const at = Math.min(position, this.view.state.doc.content.size);
@@ -106,12 +110,17 @@ class LinkChip {
 /**
  * Links in an editor: while reading, a click opens one. While editing, a click
  * puts the caret in its words and shows where it goes, to open from there;
- * Ctrl (or ⌘) and click opens it at once. Each opens in a new tab.
+ * Ctrl (or ⌘) and click opens it at once. Each opens in a new tab, except one
+ * to a place in the same document, which is scrolled to; a row of contents goes
+ * there on a plain click.
  */
 export const LinkOpener = Extension.create({
   name: "spectraLinkOpener",
   addProseMirrorPlugins() {
     let chip: LinkChip | null = null;
+    // A link in a part that can't be edited is followed by the browser too, on
+    // the click that comes after this press: one already seen to is not.
+    let seenTo = false;
     return [
       new Plugin({
         key: new PluginKey("spectraLinkOpener"),
@@ -120,9 +129,41 @@ export const LinkOpener = Extension.create({
           return chip;
         },
         props: {
+          handleDOMEvents: {
+            mousedown: () => {
+              seenTo = false;
+              return false;
+            },
+            click: (view, event) => {
+              const anchor = (event.target as HTMLElement | null)?.closest?.<HTMLElement>("a[href]");
+              const inside = anchor?.getAttribute("href")?.startsWith("#");
+              if (anchor && (inside || seenTo)) event.preventDefault();
+              // From the keyboard there is no press before the click.
+              if (anchor && inside && event.detail === 0) {
+                const pos = placeInDocument(view.state.doc, anchor.getAttribute("href")!, anchor.textContent ?? "");
+                if (pos !== null) showPlace(view, pos);
+              }
+              seenTo = false;
+              return false;
+            },
+          },
           handleClick(view, position, event) {
             if (event.button !== 0 || event.shiftKey) return false;
             const anchor = (event.target as HTMLElement | null)?.closest?.<HTMLElement>("a[href]");
+            const inside = anchor?.getAttribute("href")?.startsWith("#") ? anchor.getAttribute("href") : null;
+            if (anchor && inside) {
+              const words = anchor.textContent ?? "";
+              const pos = placeInDocument(view.state.doc, inside, words);
+              if (pos === null) return false;
+              const go = () => showPlace(view, pos);
+              if (view.editable && !(event.ctrlKey || event.metaKey) && !CONTENTS_ROW.test(words)) {
+                const title = view.state.doc.nodeAt(pos)?.textContent.trim() || "the place it names";
+                if (view.state.selection.empty) chip?.show(anchor, inside, position, { title, go });
+                return false;
+              }
+              event.preventDefault();
+              return go();
+            }
             const href = openableHref(anchor?.getAttribute("href") ?? null);
             if (!anchor || !href) return false;
             if (view.editable && !(event.ctrlKey || event.metaKey)) {
@@ -130,6 +171,7 @@ export const LinkOpener = Extension.create({
               return false;
             }
             event.preventDefault();
+            seenTo = true;
             open(href);
             return true;
           },

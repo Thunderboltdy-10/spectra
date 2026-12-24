@@ -24,7 +24,7 @@ use spectra_bridge_core::folder_rules::KeptAsIsGate;
 use spectra_bridge_core::fs::{
     FsError, Grant, GrantRegistry, SafeWriter, SyncedFile, WriteRequest, resolve_write_target,
 };
-use spectra_bridge_core::identity::{AdoptionCandidate, adopt, local_resource_id};
+use spectra_bridge_core::identity::{AdoptionCandidate, adopt, distinct_resource_id, local_resource_id};
 use spectra_bridge_core::journal::{Journal, NativeAckItem, OpState, ResourceRecord};
 use spectra_bridge_core::platform::{HostPlatform, OsFileIdentity, Platform};
 use spectra_bridge_core::activity::{Way, moving};
@@ -2328,15 +2328,27 @@ fn adopt_resource_record(
         .iter()
         .map(adoption_candidate)
         .collect::<Vec<_>>();
-    let adopted_id = adopt(
+    let adopted = adopt(
         &candidates,
         Some(os_identity),
         &relative_path,
         hash,
         generation,
     )
-    .map(|candidate| candidate.local_resource_id.clone())
-    .unwrap_or_else(|| local_resource_id(os_identity));
+    .map(|candidate| candidate.local_resource_id.clone());
+    let adopted_id = match adopted {
+        Some(id) => id,
+        None => {
+            let id = local_resource_id(os_identity);
+            // Not that file by its disk id, place or bytes, yet the id is taken: it stays the other's.
+            match journal.resource_by_id(&id)? {
+                Some(other) if other.grant_id == grant.id && other.path_key != relative_path => {
+                    distinct_resource_id(&id, &relative_path)
+                }
+                _ => id,
+            }
+        }
+    };
     let previous = journal.resource_by_id(&adopted_id)?;
     Ok((
         ResourceRecord {
@@ -9251,6 +9263,28 @@ mod tests {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
+        }
+
+        #[test]
+        fn a_disk_id_given_to_a_new_file_leaves_the_file_that_had_it_alone() {
+            use crate::adopt_resource_record;
+            use spectra_bridge_core::platform::OsFileIdentity;
+            let folder = Folder::new();
+            let grant = folder.grant();
+            let journal = Journal::in_memory().unwrap();
+            let id = |file_index| OsFileIdentity { volume: 7, file_index };
+            let take = |name: &str, bytes: &str, disk: &OsFileIdentity| {
+                let (record, _) = adopt_resource_record(&grant, &journal, &grant.device_root().join(name), bytes, disk, 1).unwrap();
+                journal.upsert_resource(&record).unwrap();
+                record.local_resource_id
+            };
+            let essay = take("Essay.docx", "one", &id(10));
+            assert_eq!(take("Essay.docx", "two", &id(11)), essay, "saved anew, it is still the essay");
+            let notes = take("Notes.docx", "three", &id(10));
+            assert_ne!(notes, essay);
+            assert_eq!(journal.resource_by_id(&essay).unwrap().unwrap().path_key, "Essay.docx");
+            assert_eq!(take("Notes.docx", "four", &id(12)), notes);
+            assert_eq!(take("Final.docx", "two", &id(11)), essay, "renamed, it is still the essay");
         }
 
         fn set_mtime(path: &std::path::Path, time: SystemTime) {

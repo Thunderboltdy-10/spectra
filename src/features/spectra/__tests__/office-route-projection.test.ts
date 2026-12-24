@@ -363,7 +363,11 @@ describe("Office lens route projection boundary", () => {
         },
         pptxBase,
       ).operations,
-    ).toEqual([{ kind: "add-text-box", slideId: "slide-1", text: "Added" }]);
+    ).toEqual([
+      // A slide with a name of its own keeps it when its first words arrive.
+      { kind: "name-slide", slideId: "slide-1", title: "One" },
+      expect.objectContaining({ kind: "write-object", slideId: "slide-1", object: expect.objectContaining({ type: "text", x: 100, y: 100, width: 300, height: 80, content: expect.objectContaining({ text: "Added" }) }) }),
+    ]);
   });
 
   it("treats absent and explicit zero freeze panes as the same native state", () => {

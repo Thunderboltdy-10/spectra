@@ -270,12 +270,14 @@ export function capabilityGhostIssues(
 
     const availability = definition.availability(strictNativeContext(type));
     if (definition.native.delta) {
-      if (!LENS_DELTA_KINDS[type].has(definition.native.delta)) {
-        issues.push(
-          `${definition.id}: names lens delta "${definition.native.delta}", which the ${type} lens schema does not implement.`,
-        );
-      } else {
-        claimed.get(type)!.add(definition.native.delta);
+      for (const delta of [definition.native.delta, ...(definition.native.alsoWrites ?? [])]) {
+        if (!LENS_DELTA_KINDS[type].has(delta)) {
+          issues.push(
+            `${definition.id}: names lens delta "${delta}", which the ${type} lens schema does not implement.`,
+          );
+        } else {
+          claimed.get(type)!.add(delta);
+        }
       }
       if (availability.state !== "enabled") {
         issues.push(

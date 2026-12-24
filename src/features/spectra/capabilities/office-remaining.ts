@@ -34,6 +34,7 @@ type SpecOptions<T extends OfficeWorkType> = {
   requires?: WorkCapability | false;
   exposed?: boolean;
   delta?: OfficeLensDeltaKind<T>;
+  alsoWrites?: readonly OfficeLensDeltaKind<T>[];
   reason?: string;
   touches?: readonly FidelityRegionKey[];
   manifest?: string;
@@ -58,6 +59,7 @@ function defineRemaining<T extends OfficeWorkType>(
       native = {
         touches: options.touches ?? [],
         delta: options.delta,
+        ...(options.alsoWrites ? { alsoWrites: options.alsoWrites } : {}),
         ...(options.reason ? { unavailableReason: options.reason } : {}),
       };
     } else if (options.reason) {
@@ -1540,7 +1542,7 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "slide.duplicate",
     "Copy this slide, its objects and its notes.",
-    { delta: "duplicate-slide", touches: ["slides"] },
+    { delta: "duplicate-slide", alsoWrites: ["copy-object"], touches: ["slides"] },
   ],
   [
     "design.open",
@@ -1575,12 +1577,12 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "slide.setTitle",
     "Set the title of this slide.",
-    { params: text, delta: "set-title", touches: ["slides"], field: true },
+    { params: text, delta: "name-slide", alsoWrites: ["set-title"], touches: ["slides"], field: true },
   ],
   [
     "insert.textBox",
     "Add a text frame on this slide.",
-    { delta: "add-text-box", touches: SHAPES, manifest: "create_object" },
+    { delta: "write-object", alsoWrites: ["add-text-box"], touches: SHAPES, manifest: "create_object" },
   ],
   [
     "insert.placeholderText",
@@ -1590,7 +1592,7 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "insert.shape",
     "Insert a shape on this slide.",
-    { reason: R.newShape, touches: SHAPES },
+    { delta: "write-object", exposed: false, touches: SHAPES },
   ],
   [
     "insert.image",
@@ -1605,12 +1607,12 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "insert.chart",
     "Insert a chart on this slide.",
-    { reason: R.newChart, touches: ["charts"], manifest: "generate_chart" },
+    { delta: "write-object", touches: ["charts"], manifest: "generate_chart" },
   ],
   [
     "insert.table",
     "Insert a table on this slide.",
-    { reason: R.newTable, touches: ["tables"] },
+    { delta: "write-object", exposed: false, touches: ["tables"] },
   ],
   [
     "table.cellText",
@@ -1652,8 +1654,8 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
     "Apply a slide layout.",
     {
       params: text,
-      reason: R.layout,
-      touches: ["layouts"],
+      delta: "set-geometry",
+      touches: SHAPES,
       manifest: "apply_layout",
       field: true,
     },
@@ -1661,7 +1663,7 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "design.resetPlaceholders",
     "Reset placeholders to the layout.",
-    { reason: R.layout, touches: ["layouts"] },
+    { delta: "set-geometry", touches: SHAPES, exposed: false },
   ],
   [
     "design.applyTheme",
@@ -1677,7 +1679,7 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "design.background",
     "Set the slide background.",
-    { params: text, reason: R.background, field: true },
+    { params: text, delta: "set-background", touches: ["slides"], exposed: false, field: true },
   ],
   [
     "design.slideSize",
@@ -1722,12 +1724,12 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "arrange.align",
     "Align the selected objects.",
-    { params: text, reason: R.geometry, touches: SHAPES, field: true },
+    { params: text, delta: "set-geometry", exposed: false, touches: SHAPES, field: true },
   ],
   [
     "arrange.distribute",
     "Distribute the selected objects.",
-    { params: text, reason: R.geometry, touches: SHAPES, field: true },
+    { params: text, delta: "set-geometry", exposed: false, touches: SHAPES, field: true },
   ],
   [
     "arrange.group",
@@ -1737,27 +1739,27 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "arrange.ungroup",
     "Ungroup the selected objects.",
-    { reason: R.group, touches: SHAPES },
+    { delta: "order-objects", alsoWrites: ["remove-object"], exposed: false, touches: SHAPES },
   ],
   [
     "arrange.bringForward",
     "Bring the selection forward one step.",
-    { reason: R.order, touches: SHAPES },
+    { delta: "order-objects", exposed: false, touches: SHAPES },
   ],
   [
     "arrange.sendBackward",
     "Send the selection backward one step.",
-    { reason: R.order, touches: SHAPES },
+    { delta: "order-objects", exposed: false, touches: SHAPES },
   ],
   [
     "arrange.bringToFront",
     "Bring the selection to the front.",
-    { reason: R.order, touches: SHAPES },
+    { delta: "order-objects", exposed: false, touches: SHAPES },
   ],
   [
     "arrange.sendToBack",
     "Send the selection to the back.",
-    { reason: R.order, touches: SHAPES },
+    { delta: "order-objects", exposed: false, touches: SHAPES },
   ],
   [
     "arrange.geometry.x",
@@ -1856,8 +1858,9 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
     "Set an animation on the selected object.",
     {
       params: text,
-      reason: R.animation,
-      touches: ["animations"],
+      delta: "mark-object",
+      exposed: false,
+      touches: SHAPES,
       field: true,
     },
   ],
@@ -1866,8 +1869,9 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
     "Set how long the object animation lasts.",
     {
       params: num,
-      reason: R.animation,
-      touches: ["animations"],
+      delta: "mark-object",
+      exposed: false,
+      touches: SHAPES,
       field: true,
     },
   ],
@@ -1876,8 +1880,9 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
     "Set the delay before the object animation.",
     {
       params: num,
-      reason: R.animation,
-      touches: ["animations"],
+      delta: "mark-object",
+      exposed: false,
+      touches: SHAPES,
       field: true,
     },
   ],
@@ -1996,32 +2001,32 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "format.border",
     "Set the outline colour of the selected shape.",
-    { params: maybeText, reason: R.shapeStyle, touches: SHAPES, field: true },
+    { params: maybeText, delta: "set-shape-style", exposed: false, touches: SHAPES, field: true },
   ],
   [
     "format.borderWidth",
     "Set the outline width of the selected shape.",
-    { params: num, reason: R.shapeStyle, touches: SHAPES, field: true },
+    { params: num, delta: "set-shape-style", exposed: false, touches: SHAPES, field: true },
   ],
   [
     "format.cornerRadius",
     "Set the corner radius of the selected shape.",
-    { params: num, reason: R.shapeStyle, touches: SHAPES, field: true },
+    { params: num, delta: "set-shape-style", exposed: false, touches: SHAPES, field: true },
   ],
   [
     "format.opacity",
     "Set the opacity of the selected shape.",
-    { params: num, reason: R.shapeStyle, touches: SHAPES, field: true },
+    { params: num, delta: "set-shape-style", exposed: false, touches: SHAPES, field: true },
   ],
   [
     "format.shadow",
     "Set a shadow on the selected shape.",
-    { params: bool, reason: R.shapeStyle, touches: SHAPES },
+    { params: bool, delta: "set-shape-style", exposed: false, touches: SHAPES },
   ],
   [
     "arrange.lock",
     "Lock the selected object.",
-    { params: bool, reason: R.objectState, touches: SHAPES },
+    { params: bool, delta: "set-object-state", exposed: false, touches: SHAPES },
   ],
   [
     "arrange.hideObject",
@@ -2036,22 +2041,22 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
   [
     "image.fit",
     "Fit this picture inside its frame.",
-    { params: text, reason: R.crop, touches: ["media"], field: true },
+    { params: text, delta: "fit-image", exposed: false, touches: ["media"], field: true },
   ],
   [
     "image.mask",
     "Mask this picture.",
-    { params: text, reason: R.crop, touches: ["media"], field: true },
+    { params: text, delta: "fit-image", exposed: false, touches: ["media"], field: true },
   ],
   [
     "image.cropX",
     "Crop this picture horizontally.",
-    { params: num, delta: "set-image-crop", touches: ["media"], field: true },
+    { params: num, delta: "fit-image", alsoWrites: ["set-image-crop"], touches: ["media"], field: true },
   ],
   [
     "image.cropY",
     "Crop this picture vertically.",
-    { params: num, reason: R.crop, touches: ["media"], field: true },
+    { params: num, delta: "fit-image", exposed: false, touches: ["media"], field: true },
   ],
   [
     "image.replace",

@@ -44,11 +44,14 @@ describe("PPTX readback checks", () => {
     expect(signature(lostParagraph)).not.toBe(signature(normalized));
   });
 
-  it("refuses a text mirror that disagrees with its authored rich paragraphs", () => {
+  it("takes a box's words from its paragraphs, whatever its plain copy says", () => {
     const base = fixture();
     const requested = structuredClone(base);
     requested.slides[0]!.objects[2]!.content = { ...content("Authored paragraph"), text: "A different request", nativeShapeId: "3" };
-    expect(() => normalizePptxProjectionForReadback(requested, base)).toThrow(/authored.*paragraph/);
+    const normalized = normalizePptxProjectionForReadback(requested, base);
+    expect(normalized.slides[0]!.objects[2]!.content).toMatchObject({ text: "Authored paragraph" });
+    expect(normalized.slides[0]!.text).toContain("Authored paragraph");
+    expect(normalized.slides[0]!.text).not.toContain("A different request");
   });
 
   it("keeps first-match duplicate semantics across a batch of added slides", () => {
@@ -75,13 +78,22 @@ describe("PPTX readback checks", () => {
     expect(signature(normalized)).not.toBe(signature(base));
   });
 
-  it.each(["title", "text", "readingOrder"] as const)("refuses an unmodeled independent %s edit before comparing native output", (field) => {
+  it("works a slide's words and layers out from its objects, never refusing the save", () => {
     const base = fixture();
     const requested = structuredClone(base);
-    if (field === "title") requested.slides[0]!.title = "Not in title object";
-    if (field === "text") requested.slides[0]!.text = ["Not in any native object"];
-    if (field === "readingOrder") requested.slides[0]!.objects[0]!.readingOrder = 3;
-    expect(() => normalizePptxProjectionForReadback(requested, base)).toThrow(/native|authored|title object/);
+    requested.slides[0]!.text = ["Not in any native object"];
+    requested.slides[0]!.objects[0]!.readingOrder = 3;
+    const normalized = normalizePptxProjectionForReadback(requested, base);
+    expect(normalized.slides[0]!.text).toEqual(base.slides[0]!.text);
+    expect(normalized.slides[0]!.objects.map((item) => item.readingOrder)).toEqual(requested.slides[0]!.objects.map((_, index) => index));
+  });
+
+  it("keeps a slide name that isn't its title box's words", () => {
+    const base = fixture();
+    const requested = structuredClone(base);
+    requested.slides[0]!.title = "Not in title object";
+    expect(normalizePptxProjectionForReadback(requested, base).slides[0]!.title).toBe("Not in title object");
+    expect(pptxOperationsBetween(base, requested)).toEqual([{ kind: "name-slide", slideId: "slide", title: "Not in title object" }]);
   });
 
   it.each(["title", "body", "table", "style", "order"] as const)("still detects a real %s change that the native writer failed to save", (field) => {
@@ -97,12 +109,12 @@ describe("PPTX readback checks", () => {
     expect(signature(desired)).not.toBe(signature(base));
   });
 
-  it("refuses topology edits when native text is not fully represented, while preserving unrelated changes", () => {
+  it("lets an object go even when the slide holds words the page can't show", () => {
     const base = fixture();
     base.slides[0]!.text.push("Unknown native paragraph");
     const desired = structuredClone(base);
     desired.slides[0]!.objects.pop();
-    expect(() => normalizePptxProjectionForReadback(desired, base)).toThrow(/outside the modeled/);
+    expect(normalizePptxProjectionForReadback(desired, base).slides[0]!.objects).toHaveLength(base.slides[0]!.objects.length - 1);
     const style = structuredClone(base);
     style.slides[0]!.objects[0]!.style = { fill: "#FF0000" };
     expect(normalizePptxProjectionForReadback(style, base).slides[0]!.text).toEqual(base.slides[0]!.text);

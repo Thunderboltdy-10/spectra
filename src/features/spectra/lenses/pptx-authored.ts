@@ -69,3 +69,19 @@ export function sameMeaning(left: unknown, right: unknown) {
 export function sameAuthored(left: PresentationObject, right: PresentationObject) {
   return sameMeaning(authoredObject(left), authoredObject(right));
 }
+
+/** The page's own colours, by the names its styles use. */
+const TOKENS: Record<string, string> = {
+  "var(--accent-mint)": "159B76", "var(--accent)": "6A4DE8", "var(--bg-elevated)": "FFFEFD", "var(--bg-primary)": "FBFAF8",
+  "var(--bg-secondary)": "F6F4F0", "var(--text-primary)": "211F1C", "var(--text-secondary)": "65615B", "var(--border-strong)": "D4D0C8",
+};
+
+export function nativeColor(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  const raw = TOKENS[value.trim()] ?? value.trim();
+  const short = raw.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+  if (short) return short.slice(1).map((digit) => digit + digit).join("").toUpperCase();
+  const channels = raw.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i);
+  if (channels) return channels.slice(1, 4).map((channel) => Math.min(255, Number(channel)).toString(16).padStart(2, "0")).join("").toUpperCase();
+  return raw.match(/^#?([0-9a-f]{6})$/i)?.[1]?.toUpperCase();
+}

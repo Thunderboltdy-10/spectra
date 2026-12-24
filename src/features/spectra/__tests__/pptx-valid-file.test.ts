@@ -70,7 +70,7 @@ const of = (content: PresentationContent, type: PresentationObject["type"], slid
 const text = (item: PresentationObject) => item.content as { text: string; paragraphs?: Array<{ runs: Array<Record<string, unknown>>; [key: string]: unknown }> };
 
 const edits: Record<string, (content: PresentationContent) => void> = {
-  words: (content) => { const item = of(content, "text")[0]!; item.content = { ...text(item), text: "Enzymes at work", paragraphs: [{ runs: [{ text: "Enzymes at work" }] }] }; },
+  words: (content) => { const item = of(content, "text")[0]!; item.content = { ...text(item), text: "Enzymes at work", paragraphs: [{ runs: [{ text: "Enzymes at work" }] }] }; content.slides[0]!.title = "Enzymes at work"; },
   runs: (content) => { const item = of(content, "text")[1]!; item.content = { ...text(item), text: "Fast\nSpecific", paragraphs: [{ runs: [{ text: "Fa", bold: true, color: "#cc0000", fontSizePt: 30 }, { text: "st", hyperlink: { kind: "external", url: "https://example.com/" } }], bullet: "numbered", level: 1, alignment: "center" }, { runs: [{ text: "Specific", italic: true, underline: true, strike: true, fontFamily: "Georgia" }], bullet: "none" }] }; },
   place: (content) => { Object.assign(of(content, "text")[1]!, { x: 100, y: 200, width: 300, height: 100, rotation: 12 }); },
   look: (content) => { const item = of(content, "shape")[0] ?? of(content, "text")[2]!; item.style = { ...item.style, fill: "#ffcc00", stroke: "#111111", strokeWidth: 3, opacity: 0.6 }; },
@@ -125,6 +125,9 @@ const edits: Record<string, (content: PresentationContent) => void> = {
     content.slides[0]!.objects.push(object("go", "text", 500, { text: "See sources", paragraphs: [{ runs: [{ text: "See " }, { text: "sources", hyperlink: { kind: "slide", slideId: "end" } }] }] }));
     of(content, "text")[1]!.hyperlink = { kind: "slide", slideId: "end" };
   },
+  ground: (content) => { content.slides[0]!.background = "#123456"; delete content.slides[1]!.background; },
+  shadow: (content) => { const box = content.slides[0]!.objects[2]; if (box) box.style = { ...box.style, shadow: true, cornerRadius: 10 }; },
+  lock: (content) => { content.slides[1]!.objects.forEach((item) => { item.locked = true; }); content.slides[0]!.objects.at(-1)!.locked = true; },
   named: (content) => { content.slides[1]!.title = "What we found"; },
   order: (content) => { content.slides.reverse(); },
   gone: (content) => { content.slides[0]!.objects.splice(1, 1); },
@@ -139,8 +142,8 @@ describe("a PowerPoint file Spectra has written to", () => {
       try {
         const { content, requested, read, again } = await saved(start, change);
         const back = pptxArtifactContent(read) as PresentationContent;
-        const said = (slides: PresentationContent["slides"]) => slides.map((slide) => ({ id: slide.id, title: slide.title, hidden: Boolean(slide.hidden), notes: slide.speakerNotes ?? "", objects: [...slide.objects].sort((left, right) => left.id < right.id ? -1 : 1).map((item) => ({
-          ...canonicalSemanticValue(plain(authoredObject(item))) as object, id: item.id, altText: item.altText ?? "", hidden: Boolean(item.hidden),
+        const said = (slides: PresentationContent["slides"]) => slides.map((slide) => ({ id: slide.id, title: slide.title, hidden: Boolean(slide.hidden), background: slide.background?.toUpperCase(), notes: slide.speakerNotes ?? "", objects: [...slide.objects].sort((left, right) => left.id < right.id ? -1 : 1).map((item) => ({
+          ...canonicalSemanticValue(plain(authoredObject(item))) as object, id: item.id, altText: item.altText ?? "", hidden: Boolean(item.hidden), locked: Boolean(item.locked),
           at: [item.x, item.y, item.width, item.height, item.rotation].map((value) => Math.round(value * 100) / 100),
         })) }));
         const lost = officeReadbackLoss(requested, read, false);
@@ -153,6 +156,32 @@ describe("a PowerPoint file Spectra has written to", () => {
     if (OUT) writeFileSync(`${OUT}/failures.json`, JSON.stringify(failures, null, 1));
     expect(failures).toEqual({});
   }, 60_000);
+
+  it("keeps what an older page never knew was there", async () => {
+    const opened = await pptxLens.open(await edited(await deck(), (content) => {
+      content.slides[0]!.background = "#102030";
+      const points = of(content, "text")[1]!;
+      points.content = { ...text(points), paragraphs: [{ runs: [{ text: "One\ntwo", color: "#ff0000", fontFamily: "Georgia" }] }, { runs: [{ text: "" }] }, { runs: [{ text: "Three", color: "#00ff00" }] }] };
+    }));
+    const base = opened.projection as PptxProjection;
+    const older = pptxArtifactContent(base) as PresentationContent;
+    delete older.nativeBinding!.reading;
+    for (const slide of older.slides) {
+      delete slide.background;
+      for (const item of slide.objects) {
+        item.locked = !item.locked;
+        const value = item.content as Record<string, unknown>;
+        for (const key of ["nativeLook", "nativeColors"]) delete value[key];
+        const paragraphs = value.paragraphs as Array<{ runs: Array<Record<string, unknown>> }> | undefined;
+        if (paragraphs) value.paragraphs = paragraphs.filter((paragraph) => paragraph.runs.some((run) => run.text)).map((paragraph) => ({ ...paragraph, runs: paragraph.runs.map((run) => ({ text: String(run.text).replaceAll("\n", ""), ...(run.bold ? { bold: true } : {}), ...(run.fontFamily ? { fontFamily: run.fontFamily } : {}), ...(run.fontSizePt ? { fontSizePt: run.fontSizePt } : {}) })) }));
+      }
+    }
+    expect(pptxProjectionUpdateFromContent(older, base, { objectLists: "complete" }).operations.filter((operation) => operation.kind !== "format-rich-text" || JSON.stringify(operation).includes("One"))).toEqual([]);
+    const title = of(older, "text")[0]!;
+    title.content = { text: "Enzymes now", paragraphs: [{ runs: [{ text: "Enzymes now" }] }] };
+    const { operations } = pptxProjectionUpdateFromContent(older, base, { objectLists: "complete" });
+    expect(operations).toEqual([expect.objectContaining({ kind: "format-rich-text", paragraphs: [{ runs: [expect.objectContaining({ text: "Enzymes now", color: "#23322D" })] }] })]);
+  });
 
   it("goes on being the page's own, one save after another", async () => {
     let payload = await deck();

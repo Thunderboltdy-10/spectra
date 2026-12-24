@@ -236,10 +236,17 @@ describe("presentation command set", () => {
 
     const context = fullContext("strict-native", fidelity);
     const byId = new Map(commands().map((command) => [command.id, command]));
-    // A command that writes a preserved region is refused with the lens's own
-    // sentence rather than a generic one.
-    const layoutCommand = byId.get("presentation.design.applyLayout")!;
-    expect(layoutCommand.availability(context).state).toBe("disabled");
+    // What the file has no place for is refused with a sentence of its own.
+    expect(byId.get("presentation.design.slideSize")!.availability(context).state).toBe("disabled");
+    // What the page can draw, a linked deck can hold.
+    for (const id of ["insert.textBox", "insert.shape", "insert.chart", "insert.table", "insert.image", "design.applyLayout", "design.background"])
+      expect(byId.get(`presentation.${id}`)!.availability(context).state, id).toBe("enabled");
+    // These wait only for something to be selected.
+    for (const id of ["arrange.align", "arrange.ungroup", "arrange.bringToFront", "arrange.lock", "format.shadow", "format.border", "image.fit", "image.mask", "animate.object"]) {
+      const command = byId.get(`presentation.${id}`)!;
+      expect(command.nativeDelta, id).toBeDefined();
+      expect(command.touches?.every((region) => fidelity[region] !== "PRESERVED"), id).toBe(true);
+    }
     // And a native region stays live, so the gate is a gate and not a wall.
     expect(byId.get("presentation.slide.setTitle")!.availability(context).state).toBe(
       "enabled",

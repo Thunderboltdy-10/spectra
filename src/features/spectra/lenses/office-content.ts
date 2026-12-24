@@ -17,6 +17,7 @@ import { convertSizes, excelWidthToPixels, pixelsToExcelWidth, pixelsToPoints, p
 import { dateToSerial } from "../sheets/excel-serial";
 import * as z from "zod";
 import {
+  PPTX_READING,
   pptxProjectionSchema,
   pptxTransitionSchema,
   pptxImageAssetSchema,
@@ -32,7 +33,7 @@ import { xlsxFormulaSupport } from "./xlsx-formula-support";
 import { coordinateToAddress, parseAddress, columnName } from "../sheets/model";
 import { quoteSheetPrefix } from "../sheets/formula-refs";
 import { normalizeNativeFontFamily } from "../office-fonts";
-import { sameAuthored, sameMeaning, slideChart } from "./pptx-authored";
+import { nativeColor, sameAuthored, sameMeaning, slideChart } from "./pptx-authored";
 import { normalizePptxProjectionForReadback, pptxTitleFromObjects, pptxTextFromObjects } from "./pptx-readback";
 
 function codedOfficeContentError(code: string, message: string) {
@@ -905,6 +906,7 @@ export function pptxArtifactContent(
         title: slide.title,
         ...(slide.layoutPartName ? { layoutId: slide.layoutPartName } : {}),
         ...(slide.hidden ? { hidden: true } : {}),
+        ...(slide.background ? { background: slide.background } : {}),
         // The lens reads the file's notes pages, so the studio has to receive
         // them. Dropping them here made an opened deck look as though it had no
         // speaker notes at all, and then saving could only ever write them back
@@ -1601,6 +1603,7 @@ export function xlsxProjectionUpdateFromContent(
 
 const pptxEditorContentSchema = z
   .object({
+    nativeBinding: z.object({ reading: z.number().optional() }).passthrough().optional(),
     theme: z.object({ fonts: z.object({ heading: z.string().optional(), body: z.string().optional() }).passthrough().optional() }).passthrough().optional(),
     slides: z.array(
       z
@@ -1608,6 +1611,7 @@ const pptxEditorContentSchema = z
           id: z.string(),
           title: z.string().optional(),
           speakerNotes: z.string().optional(),
+          background: z.string().optional(),
           hidden: z.boolean().optional(),
           transition: pptxTransitionSchema.optional(),
           objects: z
@@ -1678,6 +1682,55 @@ function drawnOrder(objects: PresentationObject[]): PresentationObject[] {
   return result.length === objects.length ? result : objects;
 }
 
+/**
+ * A page made from an older reading of its file says nothing of what that
+ * reader left out: colours the theme gives, blank lines, line breaks. Taken as
+ * they stand, its first save would strip them from the file, so what the page
+ * doesn't mention is filled in from the file.
+ */
+function withUnread(page: PptxProjection["slides"][number]["objects"][number], file: PptxProjection["slides"][number]["objects"][number]) {
+  type Paragraph = PresentationParagraph;
+  const words = (paragraph: Paragraph) => paragraph.runs.map((run) => run.text).join("").replaceAll("\n", "");
+  const filled = (paragraph: Paragraph, from: Paragraph | undefined): Paragraph => {
+    if (!from?.runs.length) return paragraph;
+    const alike = paragraph.runs.length === from.runs.length;
+    return {
+      ...paragraph,
+      runs: paragraph.runs.map((run, index) => {
+        const source = alike ? from.runs[index]! : from.runs[0]!;
+        return {
+          ...(source.color ? { color: source.color } : {}), ...run,
+          ...(run.fontFamily?.startsWith("+") && source.fontFamily ? { fontFamily: source.fontFamily } : {}),
+          text: alike && source.text.replaceAll("\n", "") === run.text ? source.text : run.text,
+        };
+      }),
+    };
+  };
+  const paragraphs = (mine: unknown, theirs: unknown) => {
+    if (!Array.isArray(mine) || !Array.isArray(theirs)) return mine;
+    const own = mine as Paragraph[], from = theirs as Paragraph[];
+    const worded = from.filter(words);
+    if (own.length === worded.length && own.length !== from.length) {
+      let next = 0;
+      return from.map((entry) => words(entry) ? filled(own[next++]!, entry) : entry);
+    }
+    return own.map((entry, index) => filled(entry, worded.find((candidate) => words(candidate) === words(entry)) ?? worded[index]));
+  };
+  const own = record(page.content), from = record(file.content);
+  const cells = (rows: unknown[]) => rows.map((row, rowIndex) => Array.isArray(row) ? row.map((cell, columnIndex) => {
+    const source = record((from.rows as unknown[][])[rowIndex]?.[columnIndex]);
+    return record(cell).paragraphs ? { ...record(cell), paragraphs: paragraphs(record(cell).paragraphs, source.paragraphs) } : cell;
+  }) : row);
+  return {
+    ...page, locked: file.locked,
+    content: typeof page.content !== "object" || page.content === null ? page.content : {
+      ...own,
+      ...(own.paragraphs ? { paragraphs: paragraphs(own.paragraphs, from.paragraphs) } : {}),
+      ...(Array.isArray(own.rows) && Array.isArray(from.rows) ? { rows: cells(own.rows) } : {}),
+    },
+  };
+}
+
 /** The one Presentation editor-model -> PPTX projection transform. */
 export function pptxProjectionFromContent(
   content: unknown,
@@ -1688,6 +1741,7 @@ export function pptxProjectionFromContent(
   const raw = pptxEditorContentSchema.parse(content);
   const baseById = new Map(base.slides.map((slide) => [slide.id, slide]));
   if (!raw.slides.length) return base;
+  const olderReading = raw.nativeBinding !== undefined && (raw.nativeBinding.reading ?? 1) < PPTX_READING;
   const { heading, body } = raw.theme?.fonts ?? {};
   const fonts = options?.objectLists === "complete" && base.nativeBinding.themeFonts
     ? {
@@ -1743,6 +1797,7 @@ export function pptxProjectionFromContent(
           transition: next.transition ?? { kind: "none" },
           hasTiming: false,
           ...(next.hidden ? { hidden: true } : {}),
+          ...(next.background ? { background: next.background } : {}),
           speakerNotes: next.speakerNotes ?? "",
         };
       const previousById = new Map(slide.objects.map((object) => [object.id, object]));
@@ -1761,7 +1816,8 @@ export function pptxProjectionFromContent(
             const place = (value: Record<string, unknown>, isPlace: boolean) => Object.fromEntries(Object.entries(value).filter(([key]) => (key.startsWith("native") && key !== "nativeAppearance") === isPlace));
             content = { ...(originalContent.nativeAppearance && !originalContent.nativeAuthored ? { nativeAppearance: originalContent.nativeAppearance } : {}), ...place(originalContent, true), ...place(authored, false) };
           }
-          return { ...previous, ...incoming, content };
+          const resolved = { ...previous, ...incoming, content };
+          return olderReading ? withUnread(resolved, previous) : resolved;
         }
         let suffix = objectIndex + 1;
         while (occupiedIds.has(`${next.id}:spectra:${suffix}`)) suffix += 1;
@@ -1790,6 +1846,7 @@ export function pptxProjectionFromContent(
         hidden: Object.prototype.hasOwnProperty.call(next, "hidden") || completeObjects
           ? next.hidden === true || undefined
           : slide.hidden,
+        background: next.background ?? (completeObjects && !olderReading && slide.ownBackground ? undefined : slide.background),
         speakerNotes: next.speakerNotes ?? slide.speakerNotes,
         // Slide.text mirrors the paragraphs PowerPoint reads, not one entry per
         // object; derive it from the objects only where the file's mirror
@@ -1957,11 +2014,18 @@ export function pptxOperationsBetween(
     const moved = (["x", "y", "width", "height"] as const).some(
       (key) => Math.round(object[key] * emuPerUnit) !== Math.round(previousObject[key] * emuPerUnit),
     ) || Math.round(object.rotation * 60000) !== Math.round(previousObject.rotation * 60000);
-    if (moved && !object.locked)
+    if (moved)
       operations.push({ kind: "set-geometry", slideId: slide.id, shapeId, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation });
     if (isAuthored(previousObject)) return;
     const style = object.style ?? {};
     const oldStyle = previousObject.style ?? {};
+    if (object.type === "image") {
+      // One the page placed, or was told how to show, is fitted to its frame again whenever either changes.
+      const crop = value.crop, fitted = (candidate: PptxObject) => ({ fit: candidate.style?.fit === "cover" ? "cover" as const : "contain" as const, ...(typeof candidate.style?.focalX === "number" ? { focalX: candidate.style.focalX } : {}), ...(typeof candidate.style?.focalY === "number" ? { focalY: candidate.style.focalY } : {}), mask: typeof candidate.style?.mask === "string" ? candidate.style.mask : "none" });
+      const reshaped = object.width !== previousObject.width || object.height !== previousObject.height || value.assetId !== objectData(previousObject).assetId;
+      if (!equal(fitted(object), fitted(previousObject)) || (reshaped && !crop && (typeof value.assetId === "string" || object.style?.fit !== undefined)))
+        operations.push({ kind: "fit-image", slideId: slide.id, shapeId, ...fitted(object) });
+    }
     const restyled = (keys: readonly string[]) => keys.some((key) => !equal(style[key], oldStyle[key]));
     if (object.type === "text") {
       const nextParagraphs = paragraphsOf(object);
@@ -2026,23 +2090,12 @@ export function pptxOperationsBetween(
       }));
     }
     if (object.type !== "chart" && object.type !== "table" && object.type !== "group" && object.type !== "embed") {
-      const changed = Object.fromEntries(["fill", "stroke", "strokeWidth", "cornerRadius", "radius", "opacity"].filter((key) => !equal(style[key], oldStyle[key])).map((key) => [key, style[key]]));
+      const changed = Object.fromEntries(["fill", "stroke", "strokeWidth", "cornerRadius", "radius", "opacity", "shadow"].filter((key) => !equal(style[key], oldStyle[key])).map((key) => [key, style[key]]));
       if (Object.keys(changed).length) operations.push({ kind: "set-shape-style", slideId: slide.id, shapeId, style: changed });
     }
-    if (object.type === "image") {
-      const cropFromStyle = (look: Record<string, unknown> | undefined) => {
-        if (!look || (look.fit !== "cover" && look.focalX === undefined && look.focalY === undefined)) return undefined;
-        const focalX = typeof look.focalX === "number" ? Math.max(0, Math.min(100, look.focalX)) : 50;
-        const focalY = typeof look.focalY === "number" ? Math.max(0, Math.min(100, look.focalY)) : 50;
-        return { left: Math.max(0, focalX - 50), top: Math.max(0, focalY - 50), right: Math.max(0, 50 - focalX), bottom: Math.max(0, 50 - focalY) };
-      };
-      const cropOf = (candidate: PptxObject) => {
-        const { crop } = objectData(candidate);
-        return crop && typeof crop === "object" ? crop as Record<string, unknown> : cropFromStyle(candidate.style);
-      };
-      const crop = cropOf(object);
-      if (crop && !equal(crop, cropOf(previousObject)))
-        operations.push({ kind: "set-image-crop", slideId: slide.id, shapeId, crop: { left: Number(crop.left ?? 0), top: Number(crop.top ?? 0), right: Number(crop.right ?? 0), bottom: Number(crop.bottom ?? 0) } });
+    if (object.type === "image" && value.crop && !equal(value.crop, objectData(previousObject).crop)) {
+      const crop = record(value.crop);
+      operations.push({ kind: "set-image-crop", slideId: slide.id, shapeId, crop: { left: Number(crop.left ?? 0), top: Number(crop.top ?? 0), right: Number(crop.right ?? 0), bottom: Number(crop.bottom ?? 0) } });
     }
     const differs = operations.length > start || !sameAuthored(object as PresentationObject, previousObject as PresentationObject);
     if (differs && !sameAuthored(object as PresentationObject, previousObject as PresentationObject) && ["text", "shape", "table", "image"].includes(object.type) && (saysMoreThanPowerPoint(object) || saysMoreThanPowerPoint(previousObject)))
@@ -2057,6 +2110,8 @@ export function pptxOperationsBetween(
     const nextTitle = pptxTitleFromObjects(slide.objects);
     if (known && slide.title !== (nextTitle === pptxTitleFromObjects(old.objects) ? old.title : nextTitle))
       operations.push({ kind: "name-slide", slideId: slide.id, title: slide.title });
+    if (slide.background ? nativeColor(slide.background) && !equal(slide.background, old.background) : old.ownBackground)
+      operations.push({ kind: "set-background", slideId: slide.id, color: slide.background ?? null });
     if (slide.speakerNotes !== old.speakerNotes)
       operations.push({ kind: "set-notes", slideId: slide.id, text: slide.speakerNotes });
     if (slide.transition && !equal(slide.transition, old.transition ?? { kind: "none" }))
@@ -2098,7 +2153,7 @@ export function pptxOperationsBetween(
         if (!image) continue;
         operations.push({ kind: "insert-image", slideId: slide.id, objectId: object.id, image, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation, ...(object.altText !== undefined ? { altText: object.altText } : {}), ...(object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}) });
         change(slide, object, { ...object, style: undefined, hyperlink: undefined, componentId: undefined, animation: undefined, content: { ...objectData(object), crop: undefined } }, object.id);
-        if (object.hidden) operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: object.id, hidden: true });
+        if (object.hidden || object.locked) operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: object.id, ...(object.hidden ? { hidden: true } : {}), ...(object.locked ? { locked: true } : {}) });
       } else if (DRAWN_BY_SPECTRA.has(object.type) && !(object.type === "text" && !textOf(object).trim() && !objectData(object).nativeAppearance))
         operations.push({ kind: "write-object", slideId: slide.id, object, ...(object === title ? { title: true } : {}) });
       else continue;
@@ -2121,8 +2176,10 @@ export function pptxOperationsBetween(
       const id = previousObject && nativeId(previousObject);
       if (!previousObject || !id) continue;
       const orderChanged = object.readingOrder !== previousObject.readingOrder && !orderKept;
-      if (Boolean(object.hidden) !== Boolean(previousObject.hidden) || orderChanged || object.parentId !== previousObject.parentId)
-        operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: id, ...(Boolean(object.hidden) !== Boolean(previousObject.hidden) ? { hidden: Boolean(object.hidden) } : {}), ...(orderChanged && object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}), ...(object.parentId !== undefined ? { parentId: object.parentId ?? null } : {}) });
+      // The title box was held in place here before PowerPoint's own lock was read; that is not a lock to write.
+      const locked = Boolean(object.locked) !== Boolean(previousObject.locked) && !isAuthored(previousObject) && objectData(object).nativeShapeKind !== "placeholder";
+      if (Boolean(object.hidden) !== Boolean(previousObject.hidden) || locked || orderChanged || object.parentId !== previousObject.parentId)
+        operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: id, ...(locked ? { locked: Boolean(object.locked) } : {}), ...(Boolean(object.hidden) !== Boolean(previousObject.hidden) ? { hidden: Boolean(object.hidden) } : {}), ...(orderChanged && object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}), ...(object.parentId !== undefined ? { parentId: object.parentId ?? null } : {}) });
     }
   });
   operations.unshift(...births, ...copies);

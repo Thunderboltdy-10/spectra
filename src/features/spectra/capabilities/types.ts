@@ -44,6 +44,8 @@ export type NativeCapability<T extends OfficeWorkType = OfficeWorkType> = {
    * explicit refusal in strict-native mode, never an optimistic capability.
    */
   delta?: OfficeLensDeltaKind<T>;
+  /** Other lens operations the same change can come out as. */
+  alsoWrites?: readonly OfficeLensDeltaKind<T>[];
   /** Required when `delta` is absent, and shown unchanged on every surface. */
   unavailableReason?: string;
 };

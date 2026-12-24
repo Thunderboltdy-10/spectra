@@ -729,6 +729,9 @@ export const pptxTransitionSchema = z.object({
 });
 export type PptxTransition = z.infer<typeof pptxTransitionSchema>;
 
+/** Goes up when the reader starts to say something it used to leave out. */
+export const PPTX_READING = 2;
+
 export const pptxSlideProjectionSchema = z
   .object({
     id: z.string(),
@@ -743,6 +746,9 @@ export const pptxSlideProjectionSchema = z
     transition: pptxTransitionSchema.optional(),
     hasTiming: z.boolean(),
     hidden: z.boolean().optional(),
+    /** The colour behind the slide, and whether it is the slide's own. */
+    background: z.string().optional(),
+    ownBackground: z.boolean().optional(),
     speakerNotes: z.string(),
     notesPartName: z.string().optional(),
   })
@@ -754,6 +760,8 @@ export const pptxProjectionSchema = z
       .object({
         ...nativeBindingBase,
         format: z.enum(["pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam"]),
+        /** Which reader this came from: one that knew less left things out without meaning them gone. */
+        reading: z.number().int().positive().optional(),
         // Bound by the authenticated route, never by the format lens. These
         // two small values let the client resolve native picture parts without
         // duplicating package bytes into artifact content.
@@ -806,7 +814,7 @@ export const pptxOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set-table-cell-format"), slideId: z.string(), shapeId: z.string(), row: z.number().int().nonnegative(), column: z.number().int().nonnegative(), format: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ kind: z.literal("set-chart"), slideId: z.string(), shapeId: z.string(), chartType: z.enum(["bar", "column", "line", "pie", "area"]).optional(), title: z.string().nullable().optional(), categories: z.array(z.string()), series: z.array(z.object({ id: z.string().optional(), name: z.string(), categories: z.array(z.string()), values: z.array(z.number()) }).strict()), showLegend: z.boolean().optional(), axisTitle: z.string().nullable().optional(), valueAxisTitle: z.string().nullable().optional(), sourceArtifactId: z.string().optional(), sourceChartId: z.string().optional(), sourceRevision: z.string().optional(), sourceKind: z.enum(["artifact", "sheets_range"]).optional(), sourceRange: z.string().optional(), sourceLive: z.boolean().optional() }).strict(),
   z.object({ kind: z.literal("group-objects"), slideId: z.string(), groupId: z.string(), childShapeIds: z.array(z.string()).min(2), x: z.number(), y: z.number(), width: z.number(), height: z.number(), rotation: z.number(), readingOrder: z.number().int().nonnegative().optional() }).strict(),
-  z.object({ kind: z.literal("set-object-state"), slideId: z.string(), shapeId: z.string(), hidden: z.boolean().optional(), readingOrder: z.number().int().nonnegative().optional(), parentId: z.string().nullable().optional(), childIds: z.array(z.string()).optional() }).strict(),
+  z.object({ kind: z.literal("set-object-state"), slideId: z.string(), shapeId: z.string(), hidden: z.boolean().optional(), locked: z.boolean().optional(), readingOrder: z.number().int().nonnegative().optional(), parentId: z.string().nullable().optional(), childIds: z.array(z.string()).optional() }).strict(),
   z.object({ kind: z.literal("remove-object"), slideId: z.string(), shapeId: z.string() }).strict(),
   // One of the page's own objects, drawn new or, with a shapeId, drawn again where it stood.
   z.object({ kind: z.literal("write-object"), slideId: z.string(), object: presentationObjectProjectionSchema, shapeId: z.string().optional(), title: z.boolean().optional() }).strict(),
@@ -815,6 +823,8 @@ export const pptxOperationSchema = z.discriminatedUnion("kind", [
   // What the page says about an object that PowerPoint has no words for.
   z.object({ kind: z.literal("mark-object"), slideId: z.string(), shapeId: z.string(), object: presentationObjectProjectionSchema }).strict(),
   z.object({ kind: z.literal("order-objects"), slideId: z.string(), objectIds: z.array(z.string()) }).strict(),
+  z.object({ kind: z.literal("set-background"), slideId: z.string(), color: z.string().max(100).nullable() }).strict(),
+  z.object({ kind: z.literal("fit-image"), slideId: z.string(), shapeId: z.string(), fit: z.enum(["contain", "cover"]), focalX: z.number().optional(), focalY: z.number().optional(), mask: z.string().optional() }).strict(),
   z.object({ kind: z.literal("name-slide"), slideId: z.string(), title: z.string() }).strict(),
   z.object({ kind: z.literal("set-theme-fonts"), heading: z.string().optional(), body: z.string().optional() }).strict(),
   z.object({ kind: z.literal("duplicate-slide"), slideId: z.string(), newSlideId: z.string(), title: z.string().optional(), pageTitle: z.string().optional(), objectIds: z.record(z.string(), z.string()).optional() }).strict(),

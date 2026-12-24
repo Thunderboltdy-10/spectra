@@ -30,6 +30,11 @@ export function pptxTextFromObjects(objects: readonly PresentationObject[]): str
   });
 }
 
+/** The object a slide takes its name from: its title box, else the first with words. */
+function titleObject(objects: readonly PresentationObject[]) {
+  return objects.find((object) => record(object.content).nativeShapeKind === "placeholder") ?? objects.find((object) => pptxTextFromObjects([object]).length > 0);
+}
+
 export function pptxTitleFromObjects(objects: readonly PresentationObject[], text = pptxTextFromObjects(objects)): string {
   const title = objects.find((object) => record(object.content).nativeShapeKind === "placeholder");
   if (!title) return text[0] ?? "";
@@ -68,14 +73,33 @@ export function normalizePptxProjectionForReadback(requested: PptxProjection, be
       const object = normalizeObjectTextMirror(value);
       return previousObjects.get(object.id)?.readingOrder === undefined && previousObjects.has(object.id) ? object : { ...object, readingOrder: index };
     });
-    return { ...slide, objects, text: coversText ? nextText : slide.text };
+    return { ...slide, title: followedTitle(slide, objects, previous), objects, text: coversText ? nextText : slide.text };
   }) };
+}
+
+/**
+ * A slide named by its words is renamed with them, whoever wrote them; a name
+ * of its own stays, and so does one whose words only moved to another layer.
+ */
+function followedTitle(slide: PptxSlideProjection, objects: readonly PresentationObject[], previous: PptxSlideProjection) {
+  if (slide.title !== previous.title || previous.title !== pptxTitleFromObjects(previous.objects)) return slide.title;
+  const named = titleObject(previous.objects);
+  const kept = named && objects.find((object) => object.id === named.id);
+  return pptxTitleFromObjects(kept ? [kept] : objects) || slide.title;
+}
+
+/** Drawn from the file for the page to show, and no part of what the page says. */
+function withoutLook(object: PresentationObject): PresentationObject {
+  const content = record(object.content);
+  if (content.nativeLook === undefined && content.nativeColors === undefined) return object;
+  const { nativeLook: _look, nativeColors: _colors, ...rest } = content;
+  return { ...object, content: rest };
 }
 
 /** Shared native readback content; transition is a primary authored field.
  * Object keys are ordered so the digest compares meaning, not field order. */
 export function pptxSemanticContent(projection: Pick<PptxProjection, "slides"> & Partial<Pick<PptxProjection, "nativeBinding">>) {
-  return ordered(projection.slides.map(({ id, title, text, objects, hidden, speakerNotes, transition }: PptxSlideProjection) => ({ id, title, text, objects: projection.nativeBinding ? objects.map((object, index) => pptxImageReadbackObject(onFileGrid(withoutPlaceInFile(object), projection.nativeBinding!.canvasWidthEmu ?? 12192000), index, projection.nativeBinding!)) : objects, hidden, speakerNotes, ...(transition ? { transition } : {}) })));
+  return ordered(projection.slides.map(({ id, title, text, objects, hidden, background, ownBackground, speakerNotes, transition }: PptxSlideProjection) => ({ id, title, text, objects: projection.nativeBinding ? objects.map((object, index) => pptxImageReadbackObject(onFileGrid(withoutLook(withoutPlaceInFile(object)), projection.nativeBinding!.canvasWidthEmu ?? 12192000), index, projection.nativeBinding!)) : objects, hidden, ...(ownBackground && background ? { background: background.toUpperCase() } : {}), speakerNotes, ...(transition ? { transition } : {}) })));
 }
 
 /** An object Spectra drew is the page's own: where the file keeps it says nothing about what it is. */

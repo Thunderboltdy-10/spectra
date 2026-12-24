@@ -70,47 +70,16 @@ export const SHEETS_NATIVE_REASONS = {
 } as const;
 
 export const PRESENTATION_STRICT_REASONS = {
-  duplicateSlide:
-    "Duplicating this slide would have to clone every linked PowerPoint relationship, including media and charts. Duplicate it in PowerPoint.",
-  layout:
-    "This file gets layouts from its PowerPoint masters, which Spectra preserves but cannot reassign. Choose the layout in PowerPoint.",
-  theme:
-    "Spectra preserves the PowerPoint theme exactly as saved and cannot replace its theme parts. Change the theme in PowerPoint.",
-  background:
-    "Spectra preserves slide background fills but cannot write them into the linked file. Change the background in PowerPoint.",
   slideSize:
     "The linked file keeps the slide size it was saved with because resizing would rewrite every layout and master. Change the slide size in PowerPoint.",
   transition:
     "Spectra preserves PowerPoint transitions but cannot change them in the linked deck. Change the transition in PowerPoint.",
-  animation:
-    "Spectra preserves PowerPoint animation timing exactly but cannot author timing entries. Change the animation in PowerPoint.",
-  textStyle: PRESENTATION_TEXT_FORMAT_NATIVE_REASON,
-  shapeStyle:
-    "Spectra preserves PowerPoint shape fills, lines, and effects but cannot rewrite them. Restyle the shape in PowerPoint.",
-  geometry:
-    "Spectra can move one native PowerPoint shape precisely, but multi-object alignment needs every selected shape to have a stable native identity. Align or distribute this selection in PowerPoint.",
-  newShape:
-    "Spectra writes basic text boxes into a linked deck but not other PowerPoint shape types. Add this shape in PowerPoint.",
   newEquation:
     "Spectra preserves equations already in a PowerPoint file but cannot author a new equation shape. Add it in PowerPoint.",
-  newChart:
-    "Spectra preserves PowerPoint charts with their data but cannot create a new native chart. Add the chart in PowerPoint.",
-  newTable:
-    "Spectra preserves PowerPoint tables but cannot create a new native table. Add the table in PowerPoint.",
   newMedia:
     "Spectra preserves linked PowerPoint media but cannot add a new picture, audio clip, or video to the file. Add the media in PowerPoint.",
   embed:
     "A live Spectra reference has no PowerPoint representation. Unlink the deck before inserting it, or add a normal link in PowerPoint.",
-  group:
-    "Spectra preserves existing PowerPoint groups but cannot create or break apart native shape groups. Group or ungroup the shapes in PowerPoint.",
-  order:
-    "Spectra preserves the linked slide's native shape tree and cannot rewrite stacking order safely. Reorder the shape in PowerPoint.",
-  deleteObject:
-    "Spectra cannot remove a PowerPoint shape and everything attached to it safely. Delete it in PowerPoint.",
-  crop:
-    "Spectra preserves the linked picture's native crop but cannot change it safely. Crop the picture in PowerPoint.",
-  chartData:
-    "The linked PowerPoint chart keeps its own data, which Spectra preserves but cannot rewrite. Edit or relink the chart data in PowerPoint.",
   citations:
     "PowerPoint has no matching object for a Spectra citation. Unlink the deck first, or add the citation as ordinary slide text in PowerPoint.",
   component:
@@ -119,8 +88,6 @@ export const PRESENTATION_STRICT_REASONS = {
     "Spectra preserves the linked deck's PowerPoint sections but cannot rewrite their native list. Add, rename, or move sections in PowerPoint.",
   slideNumbers:
     "Spectra preserves PowerPoint slide-number placeholders but cannot add or remove them in a linked deck. Change slide numbers in PowerPoint.",
-  objectState:
-    "Spectra preserves a PowerPoint shape's lock and visibility settings but cannot rewrite them. Lock, unlock, hide, or show the shape in PowerPoint.",
   autoAdvance:
     "Spectra preserves PowerPoint slide timing but cannot write auto-advance timing into a linked deck. Set the advance timing in PowerPoint.",
   importCopy:

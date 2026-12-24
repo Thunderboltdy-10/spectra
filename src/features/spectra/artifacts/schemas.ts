@@ -444,6 +444,7 @@ export const presentationContentSchema = z
     nativeBinding: z
       .object({
         ...officeNativeBindingBase,
+        reading: z.number().int().positive().optional(),
         format: z.enum([
           "pptx",
           "pptm",

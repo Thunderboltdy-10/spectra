@@ -801,7 +801,6 @@ export function presentationCommandBindings(
       hint: "Pick a shape from the library",
       touches: SHAPES,
       manifestOps: ["create_object"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.newShape },
       control: { kind: "menu", options: PRESENTATION_SHAPES },
       onSelect: (value) =>
         handlers.insert.shape(stringParam(value) ?? "rounded-rectangle"),
@@ -846,7 +845,6 @@ export function presentationCommandBindings(
       hint: "A chart you can bind to a Sheets range",
       touches: ["charts"],
       manifestOps: ["generate_chart"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.newChart },
       onSelect: () => handlers.insert.chart(),
     },
     {
@@ -859,7 +857,6 @@ export function presentationCommandBindings(
       requires: "edit",
       hint: "A simple grid on the slide",
       touches: ["tables"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.newTable },
       onSelect: () => handlers.insert.table(),
     },
     {
@@ -920,7 +917,6 @@ export function presentationCommandBindings(
       hint: "Rearranges this slide into a layout, keeping its content",
       touches: ["layouts"],
       manifestOps: ["apply_layout"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.layout },
       control: {
         kind: "select",
         options: PRESENTATION_LAYOUTS,
@@ -942,7 +938,6 @@ export function presentationCommandBindings(
       requires: "edit",
       hint: "Returns this slide's objects to the positions and sizes its layout gives them",
       touches: ["layouts"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.layout },
       onSelect: () => handlers.design.resetPlaceholders(),
     },
     {
@@ -977,7 +972,6 @@ export function presentationCommandBindings(
       requires: "edit",
       hint: "Fills this one slide behind its objects",
       touches: ["slides"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.background },
       control: {
         kind: "color",
         value: state.background,
@@ -1192,7 +1186,6 @@ export function presentationCommandBindings(
         ? "Releases the objects in this group"
         : "Select a group to release it",
       touches: SHAPES,
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.group },
       onSelect: () => handlers.arrange.ungroup(),
     },
     {
@@ -1206,7 +1199,6 @@ export function presentationCommandBindings(
       disabled: !single,
       hint: "One step up the stack, and up the reading order with it",
       touches: SHAPES,
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.order },
       onSelect: () => handlers.arrange.order("forward"),
     },
     {
@@ -1220,7 +1212,6 @@ export function presentationCommandBindings(
       disabled: !single,
       hint: "One step down the stack",
       touches: SHAPES,
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.order },
       onSelect: () => handlers.arrange.order("backward"),
     },
     {
@@ -1236,7 +1227,6 @@ export function presentationCommandBindings(
         ? "Puts this object above everything else on the slide"
         : "Select an object to change its stacking order",
       touches: SHAPES,
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.order },
       onSelect: () => handlers.arrange.order("front"),
     },
     {
@@ -1252,7 +1242,6 @@ export function presentationCommandBindings(
         ? "Puts this object behind everything else on the slide"
         : "Select an object to change its stacking order",
       touches: SHAPES,
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.order },
       onSelect: () => handlers.arrange.order("back"),
     },
     {
@@ -1437,10 +1426,9 @@ export function presentationCommandBindings(
       requires: "edit",
       disabled: !single,
       hint: single
-        ? "How the selected object arrives on the slide"
+        ? "How the selected object arrives when you present in Spectra"
         : "Select an object to animate it",
       touches: ["animations"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.animation },
       control: {
         kind: "select",
         options: PRESENTATION_OBJECT_ANIMATIONS,
@@ -1466,7 +1454,6 @@ export function presentationCommandBindings(
           ? "Give the object an animation first"
           : "How long the animation runs, in milliseconds",
       touches: ["animations"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.animation },
       control: {
         kind: "numeric",
         value: selection.animationDurationMs,
@@ -1492,7 +1479,6 @@ export function presentationCommandBindings(
       disabled: !single || selection.animationKind === "none",
       hint: "Milliseconds after the slide arrives",
       touches: ["animations"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.animation },
       control: {
         kind: "numeric",
         value: selection.animationDelayMs,
@@ -1870,7 +1856,6 @@ export function presentationCommandBindings(
       active: selection.shadow,
       hint: "Lifts the object off the slide a little",
       touches: SHAPES,
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.shapeStyle },
       onSelect: () => handlers.object.toggleShadow(),
     },
 
@@ -1887,7 +1872,6 @@ export function presentationCommandBindings(
       disabled: !single,
       active: selection.locked,
       hint: "A locked object cannot be dragged or resized on the stage",
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.objectState },
       onSelect: () => handlers.arrange.toggleLock(),
     },
     {
@@ -1933,7 +1917,6 @@ export function presentationCommandBindings(
       disabled: !isImage,
       hint: isImage ? "Fit the whole picture, or crop it to fill" : "Select a picture",
       touches: ["images"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.crop },
       control: {
         kind: "segmented",
         options: PRESENTATION_IMAGE_FITS,
@@ -1955,7 +1938,6 @@ export function presentationCommandBindings(
       disabled: !isImage,
       hint: isImage ? "Square, rounded or circular" : "Select a picture",
       touches: ["images"],
-      strictNative: { available: false, reason: PRESENTATION_STRICT_REASONS.crop },
       control: {
         kind: "menu",
         options: PRESENTATION_IMAGE_MASKS,

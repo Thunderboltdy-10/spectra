@@ -5,7 +5,7 @@ import { canonicalJsonValue } from "../../../../shared/canonical-json";
 import { normalizeNativeFontFamily } from "../office-fonts";
 import { nativePresentationParagraph, presentationObjectParagraphs, type PresentationObject, type PresentationParagraph } from "../presentation/model";
 import { sha256Payload } from "./docx-lens";
-import type { AuthoredObject } from "./pptx-authored";
+import { nativeColor, type AuthoredObject } from "./pptx-authored";
 import type { PptxNativeAppearance } from "./pptx-lens";
 
 /**
@@ -113,21 +113,6 @@ export const PRESENTATION_SHAPE_PRESETS: Record<string, string> = {
 /** Drawn on the page from their fill alone. */
 const WITHOUT_EDGE = new Set(["triangle", "diamond", "chevron", "arrow-right", "callout", "line"]);
 
-const TOKENS: Record<string, string> = {
-  "var(--accent-mint)": "159B76", "var(--accent)": "6A4DE8", "var(--bg-elevated)": "FFFEFD", "var(--bg-primary)": "FBFAF8",
-  "var(--bg-secondary)": "F6F4F0", "var(--text-primary)": "211F1C", "var(--text-secondary)": "65615B", "var(--border-strong)": "D4D0C8",
-};
-
-export function nativeColor(value: unknown) {
-  if (typeof value !== "string") return undefined;
-  const raw = TOKENS[value.trim()] ?? value.trim();
-  const short = raw.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
-  if (short) return short.slice(1).map((digit) => digit + digit).join("").toUpperCase();
-  const channels = raw.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i);
-  if (channels) return channels.slice(1, 4).map((channel) => Math.min(255, Number(channel)).toString(16).padStart(2, "0")).join("").toUpperCase();
-  return raw.match(/^#?([0-9a-f]{6})$/i)?.[1]?.toUpperCase();
-}
-
 const number = (value: unknown, fallback: number) => Number.isFinite(Number(value ?? undefined)) ? Number(value) : fallback;
 const escape = (value: unknown) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 
@@ -203,6 +188,10 @@ export type ObjectPlace = { id: number; name?: string; width: number; height: nu
 
 const body = (tag: string, attributes: string, inside = "") => `<${tag}><a:bodyPr ${attributes}>${inside}</a:bodyPr><a:lstStyle/></${tag}>`;
 
+/** The shadow the page draws under an object. */
+const SHADOW = `<a:effectLst><a:outerShdw blurRad="243840" dist="146304" dir="5400000" algn="t" rotWithShape="0"><a:srgbClr val="17221E"><a:alpha val="26000"/></a:srgbClr></a:outerShdw></a:effectLst>`;
+export const objectShadow = () => parseXml(SHADOW.replace("<a:effectLst>", `<a:effectLst xmlns:a="${DRAWINGML_NAMESPACE}">`)).root;
+
 /** A page object as PowerPoint draws it. `place` is its size in the file's units; where it stands is set once it is on its slide. */
 export function drawObject(object: PresentationObject, place: ObjectPlace, fonts: ThemeFonts, more: { placeholder?: { type: string; idx?: string }; chartId?: string; tableStyle?: XmlElement } = {}): WrittenObject {
   const style = object.style ?? {};
@@ -266,7 +255,7 @@ export function drawObject(object: PresentationObject, place: ObjectPlace, fonts
   const edge = drawn && WITHOUT_EDGE.has(shape) ? undefined : nativeColor(style.stroke) ?? (drawn ? "82B79B" : nativeColor(appearance.line));
   const thickness = Math.max(0, Math.round(number(style.strokeWidth, appearance.lineWidth ?? 1) * 12_700));
   const line = edge && thickness ? `<a:ln w="${thickness}">${paint(edge, opacity)}${appearance.dashed ? `<a:prstDash val="dash"/>` : ""}</a:ln>` : drawn ? "<a:ln><a:noFill/></a:ln>" : "";
-  const shadow = style.shadow === true ? `<a:effectLst><a:outerShdw blurRad="243840" dist="146304" dir="5400000" algn="t" rotWithShape="0"><a:srgbClr val="17221E"><a:alpha val="26000"/></a:srgbClr></a:outerShdw></a:effectLst>` : "";
+  const shadow = style.shadow === true ? SHADOW : "";
   const placeholder = more.placeholder ? `<p:nvPr><p:ph type="${escape(more.placeholder.type)}"${more.placeholder.idx ? ` idx="${escape(more.placeholder.idx)}"` : ""}/></p:nvPr>` : "<p:nvPr/>";
   const inset = object.type === "shape" ? 195_072 : 0;
   const anchor = object.type === "shape" || appearance.anchor === "middle" ? "ctr" : appearance.anchor === "bottom" ? "b" : "t";

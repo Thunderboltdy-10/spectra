@@ -177,6 +177,7 @@ export type PresentationContent = {
   };
   nativeBinding?: {
     version: 1;
+    reading?: number;
     format: "pptx" | "pptm" | "potx" | "potm" | "ppsx" | "ppsm" | "ppam";
     profile: "strict-native" | "enhanced" | "spectra-native";
     macroEnabled: boolean;
@@ -1076,6 +1077,7 @@ export function normalizePresentationContent(
           profile: nativeProfile,
           macroEnabled: nativeBindingSource.macroEnabled,
           semanticDigest: nativeBindingSource.semanticDigest,
+          ...(typeof nativeBindingSource.reading === "number" ? { reading: nativeBindingSource.reading } : {}),
           ...(typeof nativeBindingSource.canvasWidthEmu === "number" ? { canvasWidthEmu: nativeBindingSource.canvasWidthEmu } : {}),
           ...(typeof nativeBindingSource.canvasHeightEmu === "number" ? { canvasHeightEmu: nativeBindingSource.canvasHeightEmu } : {}),
           ...(typeof nativeBindingSource.sourceArtifactId === "string"

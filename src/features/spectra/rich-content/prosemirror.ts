@@ -1,5 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { stackOf } from "../editor/reference-stack";
+import { documentChartOf, documentChartSvg } from "../lenses/document-chart";
+import { chartDescription } from "../lenses/document-chart-words";
 import {
   richContentAst,
   type RichAlign,
@@ -294,6 +296,11 @@ function blocksFrom(nodes: readonly Json[] | undefined, context: ReadContext): R
       case "image":
         blocks.push({ type: "media", url: String(node.attrs?.src ?? ""), alt: String(node.attrs?.alt ?? "") });
         break;
+      case "chart": {
+        const chart = documentChartOf(node.attrs?.data);
+        if (chart) blocks.push({ type: "code_block", language: "svg", code: documentChartSvg(chart, 576, 336), info: chart.title ?? chartDescription(chart), figure: true });
+        break;
+      }
       case "visual": {
         // A drawing without a script reads as a figure; anything that runs stays a named place.
         const title = String(node.attrs?.title || "Visual");

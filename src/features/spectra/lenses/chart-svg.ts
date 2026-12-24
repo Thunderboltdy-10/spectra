@@ -1,7 +1,7 @@
 import type { SlideChart } from "./pptx-authored";
 
 /**
- * An Office graph drawn as an SVG picture: scatter, line, column and bar, with
+ * An Office graph drawn as an SVG picture: scatter, line, area, pie, column and bar, with
  * their axis titles, legend, error bars and trend lines. Word's are drawn from
  * what Word cached in the file, PowerPoint's from what the page says now.
  */
@@ -9,11 +9,13 @@ import type { SlideChart } from "./pptx-authored";
 const FONT = "Calibri, Carlito, 'Segoe UI', Arial, sans-serif";
 
 export type Marker = "none" | "circle" | "square" | "diamond" | "triangle" | "x" | "plus" | "star" | "dash" | "dot";
-export type ErrorBars = { direction: "x" | "y"; type: "both" | "plus" | "minus"; plus: (index: number, value: number) => number; minus: (index: number, value: number) => number };
-export type Trendline = { kind: "linear" | "exp" | "log" | "poly" | "power" | "movingAvg"; order: number; period: number; color?: string; name?: string };
+export type ErrorBars = { direction: "x" | "y"; type: "both" | "plus" | "minus"; plus: (index: number, value: number) => number; minus: (index: number, value: number) => number; color?: string };
+export type Trendline = { kind: "linear" | "exp" | "log" | "poly" | "power" | "movingAvg"; order: number; period: number; color?: string; name?: string; /** A straight line says its equation and R² beside it. */ equation?: boolean };
 export type ChartSeries = {
   name: string;
   color: string;
+  /** A pie's own colour for each slice. */
+  slices?: string[];
   line: boolean;
   marker: Marker;
   markerSize: number;
@@ -25,7 +27,10 @@ export type ChartSeries = {
 };
 export type ChartAxis = { title?: string; min?: number; max?: number; majorUnit?: number; format?: string; reversed: boolean; deleted: boolean; gridlines: boolean; log?: number };
 export type DrawnChart = {
-  kind: "scatter" | "line" | "column" | "bar";
+  kind: "scatter" | "line" | "area" | "pie" | "column" | "bar";
+  /** The air between two groups of bars, in widths of one bar. */
+  gap?: number;
+  boldTitle?: boolean;
   stacked: "none" | "stacked" | "percent";
   title?: string;
   categories: string[];
@@ -192,10 +197,11 @@ export function chartSvg(chart: DrawnChart, width: number, height: number, groun
   let left = 8;
   let right = width - 8;
   if (chart.title) {
-    out.push(`<text x="${round(width / 2)}" y="${round(top + 16)}" text-anchor="middle" font-size="16" fill="${ink}">${escapeXml(chart.title)}</text>`);
+    out.push(`<text x="${round(width / 2)}" y="${round(top + 16)}" text-anchor="middle" ${chart.boldTitle ? 'font-size="15" font-weight="700"' : 'font-size="16"'} fill="${ink}">${escapeXml(chart.title)}</text>`);
     top += 26;
   }
-  const legendEntries = chart.series.flatMap((series) => [
+  const sliceColor = (index: number) => chart.series[0]?.slices?.[index] ?? chart.series[0]?.color ?? ink;
+  const legendEntries = chart.kind === "pie" ? (chart.series[0]?.y ?? []).map((_, index) => ({ name: chart.categories[index] || String(index + 1), color: sliceColor(index), line: false, marker: "none" as Marker, bar: true })) : chart.series.flatMap((series) => [
     { name: series.name, color: series.color, line: series.line, marker: series.marker, bar: !categorical || chart.kind === "line" ? false : true },
     ...series.trendlines.map((trendline) => ({ name: trendline.name ?? `${trendlineName(trendline)} (${series.name})`, color: trendline.color ?? series.color, line: true, marker: "none" as Marker, bar: false })),
   ]);
@@ -234,6 +240,11 @@ export function chartSvg(chart: DrawnChart, width: number, height: number, groun
       if (chart.legend === "t") top += block + 6;
       else bottom -= block + 6;
     }
+  }
+
+  if (chart.kind === "pie") {
+    out.push(pieSlices(chart.series[0]?.y ?? [], sliceColor, (left + right) / 2, (top + bottom) / 2, Math.max(4, Math.min(right - left, bottom - top) / 2 - 4)));
+    return framed(out, "", chart, width, height, ground);
   }
 
   // Value ranges.
@@ -302,8 +313,13 @@ export function chartSvg(chart: DrawnChart, width: number, height: number, groun
     ? project(valueScale, point, left, right, valueAxis.reversed)
     : project(valueScale, point, bottom, top, valueAxis.reversed);
   const band = (horizontalBars ? bottom - top : right - left) / categoryCount;
-  const categoryAt = (index: number) => horizontalBars
-    ? (categoryAxis.reversed ? bottom - band * (index + 0.5) : top + band * (index + 0.5))
+  // An area runs from edge to edge; a line's points stand over the middle of their names.
+  const edges = chart.kind === "area" && categoryCount > 1 ? (right - left) / (categoryCount - 1) : undefined;
+  const categoryAt = (index: number) => edges !== undefined
+    ? (categoryAxis.reversed ? right - edges * index : left + edges * index)
+    : horizontalBars
+    // Office counts sideways bars up from the bottom, the first set of each group lowest.
+    ? (categoryAxis.reversed ? top + band * (index + 0.5) : bottom - band * (index + 0.5))
     : (categoryAxis.reversed ? right - band * (index + 0.5) : left + band * (index + 0.5));
   const xAt = (point: number) => xScale ? project(xScale, point, left, right, chart.x.reversed) : categoryAt(point);
 
@@ -347,10 +363,11 @@ export function chartSvg(chart: DrawnChart, width: number, height: number, groun
   // Bars.
   if (chart.kind === "column" || chart.kind === "bar") {
     const groups = chart.stacked === "none" ? chart.series.length : 1;
-    const gap = 0.6;
+    const gap = chart.gap ?? 1.5;
     const barSize = band / (groups + gap);
     const positiveBase = new Array<number>(categoryCount).fill(0);
     const negativeBase = new Array<number>(categoryCount).fill(0);
+    const reaches: string[] = [];
     chart.series.forEach((series, seriesIndex) => {
       series.y.forEach((raw, index) => {
         if (raw === null) return;
@@ -365,39 +382,56 @@ export function chartSvg(chart: DrawnChart, width: number, height: number, groun
           base[index] = to;
         }
         const center = categoryAt(index);
-        const offset = chart.stacked === "none" ? (seriesIndex - (groups - 1) / 2) * barSize : 0;
+        const offset = chart.stacked === "none" ? (seriesIndex - (groups - 1) / 2) * barSize * (horizontalBars === categoryAxis.reversed ? 1 : -1) : 0;
         const a = valueAt(from);
         const b = valueAt(to);
         out.push(horizontalBars
           ? `<rect x="${round(Math.min(a, b))}" y="${round(center + offset - barSize / 2)}" width="${round(Math.abs(b - a))}" height="${round(barSize)}" fill="${series.color}"/>`
           : `<rect x="${round(center + offset - barSize / 2)}" y="${round(Math.min(a, b))}" width="${round(barSize)}" height="${round(Math.abs(b - a))}" fill="${series.color}"/>`);
+        if (chart.stacked === "none") for (const bars of series.errorBars) {
+          if (bars.direction !== "y") continue;
+          const low = valueAt(bars.type === "plus" ? point : point - Math.abs(bars.minus(index, point)));
+          const high = valueAt(bars.type === "minus" ? point : point + Math.abs(bars.plus(index, point)));
+          if (Math.abs(high - low) > 0.1) reaches.push(errorBar(center + offset, low, high, horizontalBars, bars.color ?? ink));
+        }
       });
     });
+    out.push(...reaches);
   }
 
   // Lines, markers, error bars and trendlines.
   const clip = `<clipPath id="plot"><rect x="${round(left)}" y="${round(top)}" width="${round(right - left)}" height="${round(bottom - top)}"/></clipPath>`;
   const plotted: string[] = [];
-  if (chart.kind === "scatter" || chart.kind === "line") {
+  if (chart.kind === "scatter" || chart.kind === "line" || chart.kind === "area") {
     for (const series of chart.series) {
       const points = series.y.flatMap((point, index) => {
         const x = series.x[index];
         return point === null || x === null || x === undefined ? [] : [[x, point, index] as const];
       });
+      if (chart.kind === "area" && points.length > 1) {
+        const [from, to] = [xAt(points[0]![0]), xAt(points.at(-1)![0])];
+        plotted.push(`<path d="M${round(from)} ${round(zero)}${points.map(([x, y]) => `L${round(xAt(x))} ${round(valueAt(y))}`).join("")}L${round(to)} ${round(zero)}Z" fill="${series.color}"/>`);
+      }
       if (series.line && points.length > 1) {
         const coordinates = points.map(([x, y]) => [xAt(x), valueAt(y)] as const);
         plotted.push(`<path d="${series.smooth ? smoothPath(coordinates) : coordinates.map(([x, y], index) => `${index ? "L" : "M"}${round(x)} ${round(y)}`).join("")}" fill="none" stroke="${series.color}" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"/>`);
       }
       for (const bars of series.errorBars) {
+        if (bars.direction === "y") {
+          for (const [x, y, index] of points) {
+            const low = valueAt(bars.type === "plus" ? y : y - Math.abs(bars.minus(index, y)));
+            const high = valueAt(bars.type === "minus" ? y : y + Math.abs(bars.plus(index, y)));
+            if (Math.abs(high - low) > 0.1) plotted.push(errorBar(xAt(x), low, high, false, bars.color ?? series.color));
+          }
+          continue;
+        }
         const paths = points.map(([x, y, index]) => {
-          const base = bars.direction === "y" ? y : x;
+          const base = x;
           const high = bars.type === "minus" ? base : base + Math.abs(bars.plus(index, base));
           const low = bars.type === "plus" ? base : base - Math.abs(bars.minus(index, base));
-          return bars.direction === "y"
-            ? `M${round(xAt(x))} ${round(valueAt(low))}L${round(xAt(x))} ${round(valueAt(high))}`
-            : `M${round(xAt(low))} ${round(valueAt(y))}L${round(xAt(high))} ${round(valueAt(y))}`;
+          return `M${round(xAt(low))} ${round(valueAt(y))}L${round(xAt(high))} ${round(valueAt(y))}`;
         });
-        if (paths.length) plotted.push(`<path d="${paths.join("")}" stroke="${series.color}" stroke-width="1" fill="none"/>`);
+        if (paths.length) plotted.push(`<path d="${paths.join("")}" stroke="${bars.color ?? series.color}" stroke-width="1" fill="none"/>`);
       }
       if (series.marker !== "none" && points.length <= 5_000)
         plotted.push(`<g fill="${series.color}" stroke="${series.color}">${points.map(([x, y]) => markerPath(series.marker, xAt(x), valueAt(y), series.markerSize + 1)).join("")}</g>`);
@@ -430,12 +464,58 @@ export function chartSvg(chart: DrawnChart, width: number, height: number, groun
         .map(([x, y], index) => `${index ? "L" : "M"}${round(xAt(categorical ? x - 1 : x))} ${round(valueAt(y))}`)
         .join("");
       if (path) plotted.push(`<path d="${path}" fill="none" stroke="${color}" stroke-width="1.5" stroke-dasharray="4 3"/>`);
+      if (trendline.equation && trendline.kind === "linear") {
+        const said = lineSays(points, curve);
+        const at = Math.max(top + font, Math.min(bottom - font * 2, valueAt(curve(to)) - font * 2));
+        said.forEach((line, index) => plotted.push(`<text x="${round(right - 4)}" y="${round(at + index * font * 1.3)}" text-anchor="end" font-size="${font}" fill="${ink}" stroke="#FFFFFF" stroke-width="3" paint-order="stroke">${escapeXml(line)}</text>`));
+      }
     }
   }
   if (plotted.length) out.push(`<g clip-path="url(#plot)">${plotted.join("")}</g>`);
 
+  return framed(out, clip, chart, width, height, ground);
+}
+
+function framed(out: string[], clip: string, chart: DrawnChart, width: number, height: number, ground: string) {
   const label = chart.title ?? chart.series.map((series) => series.name).join(", ");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${round(width)}" height="${round(height)}" viewBox="0 0 ${round(width)} ${round(height)}" role="img" aria-label="${escapeXml(`Chart: ${label}`)}" font-family="${FONT}"><defs>${clip}</defs>${ground ? `<rect width="100%" height="100%" fill="${ground}"/>` : ""}${out.join("")}</svg>`;
+}
+
+/** An error bar with its two ends, at `at` along the categories. */
+function errorBar(at: number, low: number, high: number, sideways: boolean, color: string) {
+  const [a, b, c, d] = [round(at), round(low), round(high), 4];
+  const path = sideways
+    ? `M${b} ${a}L${c} ${a}M${b} ${round(at - d)}V${round(at + d)}M${c} ${round(at - d)}V${round(at + d)}`
+    : `M${a} ${b}L${a} ${c}M${round(at - d)} ${b}H${round(at + d)}M${round(at - d)} ${c}H${round(at + d)}`;
+  return `<path d="${path}" stroke="${color}" stroke-width="1" fill="none"/>`;
+}
+
+function pieSlices(values: ReadonlyArray<number | null>, color: (index: number) => string, x: number, y: number, radius: number) {
+  const sizes = values.map((value) => Math.max(0, value ?? 0));
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  if (!total) return `<circle cx="${round(x)}" cy="${round(y)}" r="${round(radius)}" fill="none" stroke="#BFBFBF"/>`;
+  const point = (share: number) => `${round(x + radius * Math.sin(share * 2 * Math.PI))} ${round(y - radius * Math.cos(share * 2 * Math.PI))}`;
+  let from = 0;
+  return sizes.map((size, index) => {
+    const share = size / total;
+    const start = from;
+    from += share;
+    if (!share) return "";
+    return share > 0.9999
+      ? `<circle cx="${round(x)}" cy="${round(y)}" r="${round(radius)}" fill="${color(index)}"/>`
+      : `<path d="M${round(x)} ${round(y)}L${point(start)}A${round(radius)} ${round(radius)} 0 ${share > 0.5 ? 1 : 0} 1 ${point(from)}Z" fill="${color(index)}" stroke="#FFFFFF" stroke-width="1.5"/>`;
+  }).join("");
+}
+
+/** What Excel writes beside a straight line of best fit. */
+function lineSays(points: ReadonlyArray<readonly [number, number]>, line: (x: number) => number) {
+  const start = line(0);
+  const slope = line(1) - start;
+  const mean = points.reduce((sum, [, y]) => sum + y, 0) / points.length;
+  const spread = points.reduce((sum, [, y]) => sum + (y - mean) ** 2, 0);
+  const missed = points.reduce((sum, [x, y]) => sum + (y - line(x)) ** 2, 0);
+  const shown = (number: number) => String(Number(number.toPrecision(5)));
+  return [`y = ${shown(slope)}x ${start < 0 ? "−" : "+"} ${shown(Math.abs(start))}`, `R² = ${spread ? (1 - missed / spread).toFixed(4).replace(/0+$/, "").replace(/\.$/, "") : "1"}`];
 }
 
 function trendlineName(trendline: Trendline) {
@@ -471,7 +551,7 @@ export type SlideChartLook = Pick<DrawnChart, "kind" | "stacked" | "legend"> & {
   y: Omit<ChartAxis, "title">;
   series: Array<Omit<ChartSeries, "name" | "x" | "y" | "errorBars" | "trendlines"> & {
     /** The reach of each point's bars. */
-    errorBars?: Array<Pick<ErrorBars, "direction" | "type"> & { plus: number[]; minus: number[] }>;
+    errorBars?: Array<Pick<ErrorBars, "direction" | "type" | "color"> & { plus: number[]; minus: number[] }>;
     trendlines?: Trendline[];
   }>;
 };
@@ -495,7 +575,7 @@ export function slideChartSvg(chart: SlideChart, look: SlideChartLook, width: nu
         name: series.name,
         x: series.values.map((_, point) => scatter ? Number.isFinite(Number(names[point] || NaN)) ? Number(names[point]) : point + 1 : point),
         y: [...series.values],
-        errorBars: errorBars.map(({ direction, type, plus, minus }) => ({ direction, type, plus: (point: number) => plus[point] ?? plus.at(-1) ?? 0, minus: (point: number) => minus[point] ?? minus.at(-1) ?? 0 })),
+        errorBars: errorBars.map(({ direction, type, color, plus, minus }) => ({ direction, type, ...(color ? { color } : {}), plus: (point: number) => plus[point] ?? plus.at(-1) ?? 0, minus: (point: number) => minus[point] ?? minus.at(-1) ?? 0 })),
         trendlines,
       };
     }),

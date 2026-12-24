@@ -8,7 +8,7 @@ export { formatChartNumber } from "./chart-svg";
  *
  * Spectra never edits a chart: the part stays exactly as Word wrote it. This
  * turns its cached series into an SVG picture so the chart shows where it sits
- * in the document. Scatter, line, column and bar charts are drawn with their
+ * in the document. Scatter, line, area, pie, column and bar charts are drawn with their
  * axis titles, legend, error bars and trendlines; anything else is a frame at
  * the chart's own size that says to edit it in Word.
  */
@@ -115,13 +115,15 @@ function errorBarsOf(series: XmlElement, scatter: boolean): ErrorBars[] {
     const type = (value(bars, "errBarType") ?? "both") as ErrorBars["type"];
     const kind = value(bars, "errValType") ?? "fixedVal";
     const amount = numberValue(bars, "val") ?? 1;
+    const drawn = shapeLine(child(bars, "spPr")).color;
+    const color = drawn ? { color: drawn } : {};
     if (kind === "cust") {
       const plus = cachedNumbers(child(bars, "plus"));
       const minus = cachedNumbers(child(bars, "minus"));
-      return [{ direction, type, plus: (index) => plus[index] ?? 0, minus: (index) => minus[index] ?? 0 }];
+      return [{ direction, type, ...color, plus: (index) => plus[index] ?? 0, minus: (index) => minus[index] ?? 0 }];
     }
-    if (kind === "fixedVal") return [{ direction, type, plus: () => amount, minus: () => amount }];
-    if (kind === "percentage") return [{ direction, type, plus: (_index, point) => Math.abs(point) * amount / 100, minus: (_index, point) => Math.abs(point) * amount / 100 }];
+    if (kind === "fixedVal") return [{ direction, type, ...color, plus: () => amount, minus: () => amount }];
+    if (kind === "percentage") return [{ direction, type, ...color, plus: (_index, point) => Math.abs(point) * amount / 100, minus: (_index, point) => Math.abs(point) * amount / 100 }];
     return [];
   });
 }
@@ -137,6 +139,7 @@ function trendlinesOf(series: XmlElement): Trendline[] {
       period: Math.max(2, Math.min(255, numberValue(trendline, "period") ?? 2)),
       ...(shapeLine(child(trendline, "spPr")).color ? { color: shapeLine(child(trendline, "spPr")).color } : {}),
       ...(name ? { name } : {}),
+      ...(value(trendline, "dispEq") === "1" ? { equation: true } : {}),
     }];
   });
 }
@@ -174,7 +177,7 @@ export function parseWordChart(xml: string, palette: readonly string[] = PALETTE
   const plotArea = child(chart, "plotArea");
   if (!plotArea) return null;
   const groups = plotArea.elements().filter((element) => element.localName.endsWith("Chart"));
-  const supported = groups.filter((group) => ["scatterChart", "lineChart", "barChart"].some((name) => isChart(group, name)));
+  const supported = groups.filter((group) => ["scatterChart", "lineChart", "areaChart", "pieChart", "barChart"].some((name) => isChart(group, name)));
   if (!supported.length || supported.length !== groups.length) return null;
   const kinds = new Set(supported.map((group) => group.localName));
   if (kinds.size > 1 && !(kinds.size === 2 && kinds.has("scatterChart") && kinds.has("lineChart"))) return null;
@@ -182,7 +185,9 @@ export function parseWordChart(xml: string, palette: readonly string[] = PALETTE
   const scatter = isChart(first, "scatterChart");
   const bar = isChart(first, "barChart");
   const grouping = value(first, "grouping");
-  const kind: DrawnChart["kind"] = scatter ? "scatter" : bar ? (value(first, "barDir") === "bar" ? "bar" : "column") : "line";
+  const pie = isChart(first, "pieChart");
+  const area = isChart(first, "areaChart");
+  const kind: DrawnChart["kind"] = scatter ? "scatter" : pie ? "pie" : area ? "area" : bar ? (value(first, "barDir") === "bar" ? "bar" : "column") : "line";
   let categories: string[] = [];
   const series: ChartSeries[] = [];
   for (const group of supported) {
@@ -196,7 +201,7 @@ export function parseWordChart(xml: string, palette: readonly string[] = PALETTE
       const markerElement = child(element, "marker");
       const symbol = value(markerElement, "symbol") as Marker | undefined;
       const markerColor = colorOf(child(child(markerElement, "spPr"), "solidFill")) ?? shapeLine(child(markerElement, "spPr")).color;
-      const color = (bar ? fill : line.color) ?? fill ?? markerColor ?? palette[index % palette.length]!;
+      const color = (bar || area ? fill : line.color) ?? fill ?? markerColor ?? palette[index % palette.length]!;
       const name = cachedStrings(child(child(element, "tx"), "strRef"))[0] ?? child(child(element, "tx"), "v")?.text() ?? `Series ${index + 1}`;
       const ySource = groupScatter ? child(element, "yVal") : child(element, "val");
       const xSource = groupScatter ? child(element, "xVal") : child(element, "cat");
@@ -211,11 +216,13 @@ export function parseWordChart(xml: string, palette: readonly string[] = PALETTE
         x = y.map((_point, point) => point);
       }
       const defaultLine = groupScatter ? !["marker", "none"].includes(style ?? "") : !bar;
+      const slices = new Map(pie ? children(element, "dPt").map((point) => [numberValue(point, "idx"), colorOf(child(child(point, "spPr"), "solidFill"))]) : []);
       series.push({
         name,
         color,
-        line: !bar && (line.shown ?? defaultLine),
-        marker: bar ? "none" : symbol && MARKERS.has(symbol) ? symbol : groupScatter ? "circle" : "none",
+        ...(pie ? { slices: y.map((_point, point) => slices.get(point) ?? palette[point % palette.length]!) } : {}),
+        line: !bar && !pie && !area && (line.shown ?? defaultLine),
+        marker: bar || pie || area ? "none" : symbol && MARKERS.has(symbol) ? symbol : groupScatter ? "circle" : "none",
         markerSize: Math.max(2, Math.min(72, numberValue(markerElement, "size") ?? 5)),
         smooth: value(element, "smooth") === "1" || (groupScatter && style?.startsWith("smooth") === true),
         x,
@@ -237,6 +244,7 @@ export function parseWordChart(xml: string, palette: readonly string[] = PALETTE
   const title = titleText(child(chart, "title")) ?? (child(chart, "title") && series.length === 1 ? series[0]!.name : undefined);
   return {
     kind,
+    ...(bar && numberValue(first, "gapWidth") !== undefined ? { gap: numberValue(first, "gapWidth")! / 100 } : {}),
     stacked: grouping === "percentStacked" ? "percent" : grouping === "stacked" ? "stacked" : "none",
     ...(title ? { title } : {}),
     categories,
@@ -271,7 +279,8 @@ function inThemeColors(xml: string, color: (name: string) => string | undefined)
 export function slideChartLook(xml: string, color: (name: string) => string | undefined): SlideChartLook | undefined {
   const accents = [1, 2, 3, 4, 5, 6].map((slot) => { const named = color(`accent${slot}`)?.replace("#", ""); return named ? `#${named}` : PALETTE[slot - 1]!; });
   const chart = parseWordChart(inThemeColors(xml, color), accents);
-  if (!chart || chart.series.some((series) => series.y.length > 500)) return undefined;
+  // The page's own pies and areas already look like PowerPoint's.
+  if (!chart || chart.kind === "pie" || chart.kind === "area" || chart.series.some((series) => series.y.length > 500)) return undefined;
   const axis = ({ title: _title, ...rest }: ChartAxis) => rest;
   return {
     kind: chart.kind,
@@ -281,9 +290,9 @@ export function slideChartLook(xml: string, color: (name: string) => string | un
     ...(chart.legend ? { legend: chart.legend } : {}),
     series: chart.series.map(({ name: _name, x, y, errorBars, trendlines, ...look }) => ({
       ...look,
-      ...(errorBars.length ? { errorBars: errorBars.map(({ direction, type, plus, minus }) => {
+      ...(errorBars.length ? { errorBars: errorBars.map(({ direction, type, color, plus, minus }) => {
         const values = (direction === "x" ? x : y).map((value) => value ?? 0);
-        return { direction, type, plus: values.map((value, index) => plus(index, value)), minus: values.map((value, index) => minus(index, value)) };
+        return { direction, type, ...(color ? { color } : {}), plus: values.map((value, index) => plus(index, value)), minus: values.map((value, index) => minus(index, value)) };
       }) } : {}),
       ...(trendlines.length ? { trendlines } : {}),
     })),

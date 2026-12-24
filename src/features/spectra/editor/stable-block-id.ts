@@ -23,6 +23,7 @@ const REGION_NODE_TYPES = [
   "pageBreak",
   "horizontalRule",
   "visual",
+  "chart",
 ] as const;
 
 function createBlockId() {

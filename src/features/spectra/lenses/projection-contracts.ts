@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { placedChartSchema } from "./document-chart";
 import { wordNoteContentSchema, wordNoteOperationSchemas, wordCommentBoundarySchema, wordRevisionInlineSchema, wordReviewOperationSchemas } from "./docx-academic-schema";
 import { wordCitationInlineSchema, wordBibliographyInlineSchema, wordCitationOperationSchemas, wordSourceSchema } from "./docx-citation-schema";
 
@@ -368,7 +369,10 @@ export const docxOperationSchema = z.discriminatedUnion("kind", [
     list: z.object({ format: z.enum(["bullet", "decimal"]), level: z.number().int().min(0).max(8), group: z.string().min(1).max(300) }).strict().optional(),
     // A paragraph whose properties (list numbering, style, spacing) the new one copies.
     likeRegionId: z.string().min(1).max(300).optional(),
+    /** The paragraph is a graph: a chart of Word's own, with its numbers. */
+    chart: placedChartSchema.optional(),
     listLevel: z.number().int().min(0).max(8).optional() }).strict(),
+  z.object({ kind: z.literal("update-chart"), regionId: z.string(), chart: placedChartSchema }).strict(),
   docxInsertTableOperationSchema,
   z.object({ kind: z.literal("delete-region"), regionId: z.string() }).strict(),
   z.object({

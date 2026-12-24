@@ -1,3 +1,4 @@
+import type { OfficeDocument } from "@ariadng/office/document";
 import type { Presentation } from "@ariadng/office/pptx";
 import type { OpcPart } from "@ariadng/office/opc";
 import { insertInSchemaOrder } from "@ariadng/office/schema";
@@ -27,15 +28,17 @@ function columnRange(formula: string | undefined) {
 }
 
 function seriesRange(series: XmlElement | undefined, part: "cat" | "val") {
-  return columnRange(series?.find(CHART_NS, part)?.elements()[0]?.find(CHART_NS, "f")?.text());
+  return columnRange((series?.find(CHART_NS, part) ?? series?.find(CHART_NS, part === "cat" ? "xVal" : "yVal"))?.elements()[0]?.find(CHART_NS, "f")?.text());
 }
+
+type ChartNumbers = { categories: ReadonlyArray<string | number | null>; series: ReadonlyArray<{ name: string; categories?: readonly string[]; values: ReadonlyArray<number | null> }> };
 
 /**
  * Puts the graph's numbers in its own sheet, where it already reads them or,
  * for a new one, names across the top and categories down the side. Says
  * which cells each series reads.
  */
-async function writeNumbers(workbook: Workbook, chart: SlideChart, current: XmlElement[]) {
+export async function writeChartNumbers(workbook: Workbook, chart: ChartNumbers, current: XmlElement[]) {
   const first = seriesRange(current[0], "val");
   const named = first ? workbook.sheet(first.sheet) : undefined;
   const sheet = named ?? workbook.sheets()[0]!;
@@ -48,7 +51,7 @@ async function writeNumbers(workbook: Workbook, chart: SlideChart, current: XmlE
   const rows = Math.max(1, categories.length, ...chart.series.map((series) => series.values.length));
   const prefix = quoteSheetPrefix(sheet.name);
   const cells = (column: number) => `${prefix}$${columnName(column)}$${top}:$${columnName(column)}$${top + rows - 1}`;
-  const fill = (column: number, values: ReadonlyArray<string | number>, old: number) => {
+  const fill = (column: number, values: ReadonlyArray<string | number | null>, old: number) => {
     for (let row = 0; row < Math.max(rows, old); row += 1) sheet.setCell(`${columnName(column)}${top + row}`, values[row] ?? null);
   };
   const height = (part: "cat" | "val", index: number) => { const range = named ? seriesRange(current[index], part) : undefined; return range ? range.last - range.first + 1 : 0; };
@@ -60,6 +63,8 @@ async function writeNumbers(workbook: Workbook, chart: SlideChart, current: XmlE
   await resizeTable(workbook, sheet, top - 1, top + rows - 1, Math.max(across, ...places));
   return {
     sheet: sheet.name,
+    /** Its last column and its rows of numbers, for what is written beside them. */
+    place: { last: Math.max(across, ...places), top, rows },
     range: `${prefix}$${columnName(across)}$${top - 1}:$${columnName(Math.max(across, ...places))}$${top + rows - 1}`,
     series: chart.series.map((series, index) => ({ name: series.name, categories: cells(across), values: cells(places[index]!) })),
   };
@@ -98,7 +103,7 @@ async function resizeTable(workbook: Workbook, sheet: ReturnType<Workbook["sheet
   }
 }
 
-function asSheetChart(chart: SlideChart, numbers: Awaited<ReturnType<typeof writeNumbers>>) {
+function asSheetChart(chart: SlideChart, numbers: Awaited<ReturnType<typeof writeChartNumbers>>) {
   return {
     id: "chart", type: chart.chartType ?? "bar", sourceRange: numbers.range, title: chart.title ?? "",
     ...(chart.axisTitle ? { xTitle: chart.axisTitle } : {}), ...(chart.valueAxisTitle ? { yTitle: chart.valueAxisTitle } : {}),
@@ -107,50 +112,60 @@ function asSheetChart(chart: SlideChart, numbers: Awaited<ReturnType<typeof writ
   } satisfies XlsxChartProjection;
 }
 
-function nextPart(deck: Presentation, name: (index: number) => string) {
+/** A slide deck or a Word document: whatever holds the graph. */
+type Owner = { office: OfficeDocument };
+
+export function nextOfficePart(owner: Owner, name: (index: number) => string) {
   let index = 1;
-  while (deck.office.package.getPart(name(index))) index += 1;
+  while (owner.office.package.getPart(name(index))) index += 1;
   return name(index);
 }
 
-/** Gives a graph a sheet of its own to be edited from in PowerPoint. */
-function attachWorkbook(deck: Presentation, chartPart: OpcPart, root: XmlElement, payload: Uint8Array) {
-  const name = nextPart(deck, (index) => `/ppt/embeddings/Microsoft_Excel_Sheet${index}.xlsx`);
-  deck.office.package.addPart(name, CT_WORKBOOK, payload);
+/** Gives a graph a sheet of its own to be edited from in Office. */
+export function attachWorkbook(owner: Owner, folder: "/ppt" | "/word", chartPart: OpcPart, root: XmlElement, payload: Uint8Array) {
+  const name = nextOfficePart(owner, (index) => `${folder}/embeddings/Microsoft_Excel_Sheet${index}.xlsx`);
+  owner.office.package.addPart(name, CT_WORKBOOK, payload);
   const relation = chartPart.relationships().add({ type: PACKAGE_REL, target: `../embeddings/${name.split("/").at(-1)}` });
   const old = root.find(CHART_NS, "externalData");
   if (old) root.removeChild(old);
   insertInSchemaOrder(root, parseXml(`<c:externalData xmlns:c="${CHART_NS}" xmlns:r="${REL}" r:id="${relation.id}"><c:autoUpdate val="0"/></c:externalData>`).root);
 }
 
+/** The sheet a graph keeps its numbers in, and how to put it back; a new one where there is none that opens. */
+export async function chartWorkbook(owner: Owner, folder: "/ppt" | "/word", chartPart: OpcPart, root: XmlElement) {
+  const relation = chartPart.relationships().byType(PACKAGE_REL).find((candidate) => candidate.targetMode !== "External");
+  const part = relation && owner.office.package.relatedPart(chartPart, relation.id);
+  let workbook: Workbook | undefined;
+  if (part) try { workbook = await Workbook.open(await part.read()); } catch { /* A sheet that can't be opened is replaced by one that can. */ }
+  const known = Boolean(workbook);
+  return {
+    workbook: workbook ?? Workbook.create(),
+    known,
+    write: (payload: Uint8Array) => { if (known) part!.write(payload); else attachWorkbook(owner, folder, chartPart, root, payload); },
+  };
+}
+
 /** Adds a new graph's parts to the file and links them to its slide. */
 export async function createSlideChart(deck: Presentation, slidePartName: string, chart: SlideChart) {
   const workbook = Workbook.create();
-  const numbers = await writeNumbers(workbook, chart, []);
+  const numbers = await writeChartNumbers(workbook, chart, []);
   const document = standardChartDocument(workbook, asSheetChart(chart, numbers), numbers.sheet);
   insertInSchemaOrder(document.root, parseXml(TEXT).root);
-  const name = nextPart(deck, (index) => `/ppt/charts/chart${index}.xml`);
+  const name = nextOfficePart(deck, (index) => `/ppt/charts/chart${index}.xml`);
   const part = deck.office.package.addPart(name, CT_CHART, serializeXml(document));
-  attachWorkbook(deck, part, (await deck.office.xml(name)).root, await workbook.save());
+  attachWorkbook(deck, "/ppt", part, (await deck.office.xml(name)).root, await workbook.save());
   deck.office.markDirty(name);
   return deck.office.package.getPart(slidePartName)!.relationships().add({ type: CHART_REL, target: `../charts/${name.split("/").at(-1)}` }).id;
 }
 
 async function writeData(deck: Presentation, chartPart: OpcPart, root: XmlElement, chart: SlideChart) {
-  const relation = chartPart.relationships().byType(PACKAGE_REL).find((candidate) => candidate.targetMode !== "External");
-  const workbookPart = relation && deck.office.package.relatedPart(chartPart, relation.id);
-  let workbook: Workbook | undefined;
-  if (workbookPart) try { workbook = await Workbook.open(await workbookPart.read()); } catch { /* A sheet that can't be opened is replaced by one that can. */ }
-  const known = Boolean(workbook);
-  workbook ??= Workbook.create();
+  const { workbook, known, write } = await chartWorkbook(deck, "/ppt", chartPart, root);
   const type = chart.chartType ?? chartTypeAndElement(root).type;
-  const numbers = await writeNumbers(workbook, chart, known ? chartSeriesNodes(root) : []);
+  const numbers = await writeChartNumbers(workbook, chart, known ? chartSeriesNodes(root) : []);
   const asked = { ...asSheetChart(chart, numbers), type };
   if (type !== "histogram" && type !== chartTypeAndElement(root).type) setChartType(root, type);
   updateChartSeries(workbook, root, asked, numbers.sheet);
-  const payload = await workbook.save();
-  if (known) workbookPart!.write(payload);
-  else attachWorkbook(deck, chartPart, root, payload);
+  write(await workbook.save());
 }
 
 /** What stands over a graph: its title or, unless the file says not to, the name of its only series. */

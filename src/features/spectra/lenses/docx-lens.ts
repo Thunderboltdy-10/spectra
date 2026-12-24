@@ -11,7 +11,9 @@ import type { WordCommentData } from "./docx-academic-schema";
 import { academicMappingParts, appendWordBibliography, appendWordCitation, bibliographyContainer, citationMappings, collectWordSources, projectAcademicFields, wordSourceParts, writeCitationMapping } from "./docx-citations";
 import type { WordSource, WordCitationInline } from "./docx-citation-schema";
 import { applyDocumentAcademicOperations } from "../commands/office/document-academic-operations";
+import { chartMeaning } from "./document-chart";
 import { latexToEquation } from "./equation-interchange";
+import { appendDocxChart, docxChartIn, updateDocxChart } from "./docx-charts";
 import { stableHex, writtenBlockHex } from "./written-block-ids";
 import { docxOperationsBetween } from "./document-projection";
 import { crossReferenceAnchor, internalAnchor, isCrossReferenceAnchor } from "./word-bookmarks";
@@ -1965,6 +1967,10 @@ async function insertParagraph(
   if (operation.inlineContent) await replaceParagraphRich(document, paragraph, operation.inlineContent, options);
   // `addParagraph` writes text verbatim; a line break or tab must become Word's own token.
   else if (/[\t\n]/.test(operation.text)) replaceParagraphText(document, paragraph, operation.text);
+  if (operation.chart) {
+    for (const run of paragraph.element.findAll(WML_NAMESPACE, "r")) paragraph.element.removeChild(run);
+    await appendDocxChart(document, paragraph.element, operation.chart);
+  }
   // AI/cloud projections can give an inserted block an identity whose stable
   // Word paraId is already present on the native placeholder it replaces.
   // Pick a deterministic unused ID before the later delete/reorder operations
@@ -4593,6 +4599,7 @@ async function projectDocumentPass(
           : styleId;
       const listNumber = list ? countList(list) : undefined;
       const charts = wordChartsIn(document, element);
+      const ownChart = charts.length === 1 && !readOnly ? await docxChartIn(document, element) : undefined;
       const runFormat = readOnly ? undefined : uniformRunFormat(paragraph);
       const ownFormat = readOnly ? undefined : projectedParagraphFormat(paragraph);
       const paragraphFormat = ownFormat && list && closesUp(paragraph.element.find(WML_NAMESPACE, "pPr"), closeUp.has(styleId ?? "Normal"))
@@ -4643,7 +4650,7 @@ async function projectDocumentPass(
             : {}),
           ...(readOnly ? { nativeReadOnly: true } : {}),
           // Word's charts in this paragraph, drawn read-only from their parts.
-          ...(charts.length ? { wordCharts: charts } : {}),
+          ...(ownChart ? { chart: ownChart } : charts.length ? { wordCharts: charts } : {}),
           // Formatting travels with the block so a writer sees the file's own
           // bold and leading rather than Spectra defaults, and so materialize
           // can tell an edit from an unchanged value. A read-only paragraph
@@ -5082,6 +5089,7 @@ function writtenContent(block: DocxProjection["blocks"][number]) {
   };
   if (block.type === "table")
     return (block.rows ?? []).map((row, r) => row.map((cell, c) => inline(block.richRows?.[r]?.[c], cell)).join("")).join("");
+  if (block.attrs?.chart) return chartMeaning(block.attrs.chart);
   if (block.type === "equation") return `${equationForm(block.latex ?? block.text)}`;
   return inline(block.inlineContent, block.text);
 }
@@ -5103,7 +5111,7 @@ export function docxReadbackLoss(readback: DocxProjection, requested: DocxProjec
   for (let index = 0; index < Math.max(want.length, got.length); index++) {
     if (want[index]?.content === got[index]?.content) continue;
     const at = want[index] ?? got[index]!;
-    return { regionId: want[index]?.id, readbackId: got[index]?.id, message: `"${spaced(at.text).slice(0, 60)}" did not reach Word as it was written`, want: want[index]?.content, got: got[index]?.content };
+    return { regionId: want[index]?.id, readbackId: got[index]?.id, message: `${at.text.trim() ? `"${spaced(at.text).slice(0, 60)}"` : "A chart"} did not reach Word as it was written`, want: want[index]?.content, got: got[index]?.content };
   }
   return null;
 }
@@ -5416,6 +5424,10 @@ async function applyTrackedDelta(
           await replaceParagraphRich(document, region.paragraph, wordsWithAnchors(block.inlineContent, operation.text), options);
         else replaceParagraphText(document, region.paragraph, operation.text);
       }
+    } else if (operation.kind === "update-chart") {
+      if (!region.paragraph || !(await updateDocxChart(document, region.paragraph.element, operation.chart)))
+        throw new DocxLensError("DOCX_UNSUPPORTED_EDIT", "This graph has changed in Word. Edit it there, or delete it and add it again.");
+      document._markMainDirty();
     } else if (operation.kind === "apply-style") {
       if (!region.paragraph)
         throw new DocxLensError(

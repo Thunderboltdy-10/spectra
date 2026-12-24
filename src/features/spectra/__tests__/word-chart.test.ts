@@ -47,9 +47,9 @@ describe("a Word chart, drawn from its cached values", () => {
     expect(svg).toContain("Measured &amp; fitted");
     expect(svg).toContain('stroke-dasharray="4 3"');
     expect(svg).not.toMatch(/<script|on\w+=/iu);
-    const pie = `<c:chartSpace xmlns:c="${C}"><c:chart><c:plotArea><c:pieChart><c:ser><c:idx val="0"/></c:ser></c:pieChart></c:plotArea></c:chart></c:chartSpace>`;
-    expect(parseWordChart(pie)).toBeNull();
-    expect(renderWordChartSvg(pie, 400, 200)).toContain("Edit it in Word");
+    const ring = `<c:chartSpace xmlns:c="${C}"><c:chart><c:plotArea><c:doughnutChart><c:ser><c:idx val="0"/></c:ser></c:doughnutChart></c:plotArea></c:chart></c:chartSpace>`;
+    expect(parseWordChart(ring)).toBeNull();
+    expect(renderWordChartSvg(ring, 400, 200)).toContain("Edit it in Word");
     expect(renderWordChartSvg("<not xml", 400, 200)).toContain("Edit it in Word");
   });
 

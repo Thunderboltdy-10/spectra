@@ -1067,6 +1067,51 @@ button.work-embed-title:hover {
   margin-top: 4px;
 }
 
+/* A graph the page draws from its own numbers (editor/chart-node). It stands
+   in the text as in the Word file, as wide as it is there. */
+.document-chart {
+  margin: 0 0 var(--paragraph-after, 8px);
+}
+.document-chart-picture {
+  position: relative;
+  max-width: 100%;
+}
+.document-chart img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.document-chart[data-selected] .document-chart-picture {
+  border-radius: 2px;
+  outline: 2px solid color-mix(in oklab, var(--brand-primary) 45%, transparent);
+  outline-offset: 4px;
+}
+.document-chart-actions {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+.ProseMirror[contenteditable="true"] .document-chart-actions {
+  display: flex;
+}
+.document-chart:is(:hover, :focus-within, [data-selected]) .document-chart-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .document-chart-actions { opacity: 1; }
+}
+@media print {
+  .document-chart-actions { display: none !important; }
+}
+
 /* A visual the page keeps itself (editor/visual-node): its name beneath, as a
    figure has, and what can be done with it beside that where the page is edited. */
 .document-visual {

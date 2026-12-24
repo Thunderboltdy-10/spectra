@@ -33,8 +33,26 @@ described. Place each figure right under the passage it explains, never gathered
 
 - a process, cycle, structure, graph, geometry or cause and effect → a diagram or an
   interactive visual, drawn into the page (below);
+- measured or counted numbers (results, a survey, figures over time) → a chart (below);
 - the same attributes over several things → a table;
 - a formula in use → a worked example, with its graph when the shape matters.
+
+A chart is a fence with one JSON object. It is a real chart: the user can edit its numbers on the
+page, and a Word file gets it as a chart of Word's own.
+
+    ```chart
+    {"type": "scatter", "title": "…", "xTitle": "Temperature (°C)", "yTitle": "Mean time (s)",
+     "categories": [20, 30, 40], "series": [{"name": "Mean time", "values": [410, 260, 150], "errors": [12, 9, 6]}],
+     "trendline": true}
+    ```
+
+`type` is `column`, `bar`, `line`, `area`, `pie` or `scatter`. Two measured quantities are a
+scatter graph, whose categories are the x values; groups to compare are columns; change over time
+is a line. Name both axes with their units. `errors` are the ± of each value, only when they are
+known or worked out from the user's own trials, and `trendline` only where a straight line fits.
+Use the numbers in the document or its data, never made-up ones. In a report the caption under the
+chart says what it shows, so leave `title` out there. Never draw a graph of numbers as an SVG or
+with characters in a table.
 
 Draw a visual into the page with a fence: the title after `visual`, then an HTML or SVG fragment
 with its own inline `<style>` and `<script>`. Load the `frontend-design` skill first; it has the

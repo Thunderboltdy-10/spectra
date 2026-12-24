@@ -353,6 +353,11 @@ const DOCUMENT_SPECS: Spec<"document">[] = [
     },
   ],
   [
+    "insert.chart",
+    "Insert a chart at the caret, drawn from the table the caret is in when there is one.",
+    { delta: "insert-paragraph", touches: ["charts"], manifest: "insert_blocks" },
+  ],
+  [
     "insert.image",
     "Place a picture from this device.",
     { delta: "insert-image", touches: ["images"] },

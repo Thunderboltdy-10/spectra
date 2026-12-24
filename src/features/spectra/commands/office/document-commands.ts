@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   AlignLeft,
+  BarChart3,
   BookMarked,
   BookOpen,
   Braces,
@@ -746,6 +747,8 @@ function paragraphBindings(handlers: DocumentCommandHandlers): CommandBinding[] 
 
 export type DocumentInsertHandlers = {
   table: () => void;
+  /** A chart of the table the caret is in, or a new one to put numbers in. */
+  chart: () => void;
   image: () => void;
   /** Opens the link editor for the current selection. */
   link: () => void;
@@ -821,6 +824,19 @@ function insertBindings(handlers: DocumentCommandHandlers): CommandBinding[] {
       touches: ["tableStructure"],
       manifestOps: ["create_table"],
       onSelect: () => insert.table(),
+    },
+    {
+      id: "insert.chart",
+      label: "Chart",
+      icon: BarChart3,
+      tab: "Insert",
+      group: "Tables",
+      priority: "essential",
+      requires: "edit",
+      disabled,
+      hint: "A chart you can edit in Word too. With the caret in a table, a chart of its numbers",
+      touches: ["charts"],
+      onSelect: () => insert.chart(),
     },
     {
       id: "insert.image",
@@ -2109,6 +2125,7 @@ export function documentStubHandlers(): DocumentCommandHandlers {
     spellcheck: { active: true, toggle: noop, review: noop },
     insert: {
       table: noop,
+      chart: noop,
       image: noop,
       link: noop,
       linkActive: true,

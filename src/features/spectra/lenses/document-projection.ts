@@ -16,6 +16,7 @@ import {
   CELL_PARAGRAPH_BREAK,
 } from "../../../../shared/document-projection.mjs";
 import { withItsLines } from "./chrome-text";
+import { chartMeaning, placedChartSchema } from "./document-chart";
 import { crossReferenceAnchor } from "./word-bookmarks";
 import { equationNodeToLatex, latexToEquation } from "./equation-interchange";
 import { directFormatBlocks } from "./direct-run-format";
@@ -784,6 +785,7 @@ export function docxOperationsBetween(
           : {}),
         ...(block.type === "list" && isNewDocxList(block.attrs?.list) ? { list: block.attrs.list } : {}),
         ...(insertLike?.get(block.id) ?? {}),
+        ...(block.attrs?.chart ? { chart: placedChartSchema.parse(block.attrs.chart) } : {}),
       });
       const equation = block.inlineContent?.find((item) => item.kind === "equation");
       if (equation) operations.push({
@@ -791,6 +793,11 @@ export function docxOperationsBetween(
         display: block.attrs?.display === "inline" || equation.display === "inline" ? "inline" : "block",
         ...(block.attrs?.alignment === "left" || block.attrs?.alignment === "right" || block.attrs?.alignment === "center" ? { alignment: block.attrs.alignment } : {}),
       });
+      return;
+    }
+    if (block.attrs?.chart) {
+      if (chartMeaning(block.attrs.chart) !== chartMeaning(old.attrs?.chart))
+        operations.push({ kind: "update-chart", regionId: block.id, chart: placedChartSchema.parse(block.attrs.chart) });
       return;
     }
     if (block.type === "table" && old.type === "table") {

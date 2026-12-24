@@ -101,7 +101,7 @@ function documentProblems(content: unknown) {
   chunks.forEach((chunk, index) => {
     if (KEEP_MARKER.test(chunk.markdown)) return;
     const bare = chunk.markdown.replace(/^#+\s*|^[-*>]\s*|\[[ x]\]\s*/gm, "").trim();
-    if (chunk.node.type === "horizontalRule" || chunk.node.type === "visual") return;
+    if (chunk.node.type === "horizontalRule" || chunk.node.type === "visual" || chunk.node.type === "chart") return;
     if (!bare && !(index === 0 && chunks.length === 1)) problems.push(`block ${index + 1} (${chunk.node.type}) is empty`);
     else if (bare && isPlaceholder(bare)) problems.push(`block ${index + 1} holds placeholder text "${bare}"`);
   });
@@ -114,7 +114,7 @@ function measure(type: AuthoredType, content: unknown): { count: number; noun: s
   const value = record(content);
   switch (type) {
     case "document":
-      return { count: documentForReading(content).replace(/```visual[\s\S]*?\n```/g, "").split(/\s+/).filter(Boolean).length, noun: "word" };
+      return { count: documentForReading(content).replace(/```(?:visual|chart)[\s\S]*?\n```/g, "").split(/\s+/).filter(Boolean).length, noun: "word" };
     case "presentation":
       return { count: list(value.slides).length, noun: "slide" };
     case "sheets":

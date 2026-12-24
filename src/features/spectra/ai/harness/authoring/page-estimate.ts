@@ -93,6 +93,7 @@ function blockHeight(node: PmNode, width: number): number {
     return (Number.isFinite(height) && height > 0 ? height : 0.56 * width) + GAP;
   }
   if (type === "visual") return 0.6 * width + GAP;
+  if (type === "chart") return ((Number(node.attrs?.heightEmu) || 1) / (Number(node.attrs?.widthEmu) || 1)) * width + GAP;
   if (type === "horizontalRule") return 2 * BODY + GAP;
   if (type === "equation" || type === "mathBlock" || type === "blockMath") return 3 * BODY + GAP;
   // Anything else: its text as prose, or one line.

@@ -706,6 +706,13 @@ function visualNode(block, nativeAttrs) {
   };
 }
 
+/** A graph the page draws from its own numbers. */
+function chartNode(block, nativeAttrs) {
+  const chart = record(record(block.attrs).chart);
+  if (!Array.isArray(record(chart.data).series)) return null;
+  return { type: "chart", attrs: { ...nativeAttrs, data: chart.data, widthEmu: chart.widthEmu, heightEmu: chart.heightEmu } };
+}
+
 export function docxRichBlockToJson(value, binding) {
   const block = record(value);
   if (
@@ -722,8 +729,8 @@ export function docxRichBlockToJson(value, binding) {
     ...(nativeReadOnly ? { nativeReadOnly: true } : {}),
   };
 
-  const visual = visualNode(block, nativeAttrs);
-  if (visual) return visual;
+  const drawn = visualNode(block, nativeAttrs) ?? chartNode(block, nativeAttrs);
+  if (drawn) return drawn;
   if (block.type === "equation") {
     const equation = Array.isArray(block.inlineContent)
       ? block.inlineContent.find((item) => item?.kind === "equation")
@@ -1518,6 +1525,13 @@ export function documentBlocksFromJson(json) {
         text: String(node.attrs?.title ?? "") || "Visual",
         attrs: { visual: { title: String(node.attrs?.title ?? ""), html: String(node.attrs?.html ?? "") } },
       };
+    if (node?.type === "chart")
+      return {
+        id,
+        type: "paragraph",
+        text: "",
+        attrs: { chart: { data: node.attrs?.data, widthEmu: node.attrs?.widthEmu, heightEmu: node.attrs?.heightEmu } },
+      };
     if (node?.type === "spectraReference")
       return {
         id,
@@ -1596,11 +1610,11 @@ function coveredBlockIds(node) {
 }
 
 function containsCanonicalReference(node) {
-  return node?.type === "spectraReference" || node?.type === "visual" || (node?.content ?? []).some(containsCanonicalReference);
+  return node?.type === "spectraReference" || node?.type === "visual" || node?.type === "chart" || (node?.content ?? []).some(containsCanonicalReference);
 }
 
 function retainCanonicalReference(node, block) {
-  if (node.type === "spectraReference" || node.type === "visual" || !block) return node;
+  if (node.type === "spectraReference" || node.type === "visual" || node.type === "chart" || !block) return node;
   // A block mirror cannot describe where an atom belongs inside a list,
   // callout or table cell. Keep an unchanged canonical subtree, and reject a
   // mirror-only rewrite that would otherwise flatten its nested references.

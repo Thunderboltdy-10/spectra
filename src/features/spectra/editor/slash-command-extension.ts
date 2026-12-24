@@ -72,6 +72,7 @@ export const DOCUMENT_SLASH_COMMANDS: readonly SlashCommandSpec[] = [
   { id: "page-break", commandId: "document.insert.pageBreak", label: "Page break", description: "Start what follows on a new page", icon: "minus", section: "Blocks", aliases: ["pagebreak", "newpage"] },
   { id: "section-break", commandId: "document.insert.sectionBreak", label: "Section break", description: "Start a section with its own page setup", icon: "columns", section: "Blocks", aliases: ["section"] },
   { id: "table", commandId: "document.insert.table", label: "Table", description: "Insert a 3 × 3 table", icon: "table", section: "Media", aliases: ["grid"] },
+  { id: "chart", commandId: "document.insert.chart", label: "Chart", description: "Columns, a line, points or a pie, from your numbers", icon: "chart", section: "Media", aliases: ["graph", "plot", "scatter"] },
   { id: "image", commandId: "document.insert.image", label: "Image", description: "Insert an image from your device", icon: "image", section: "Media", aliases: ["picture", "photo"] },
   { id: "reference", commandId: "document.insert.reference", label: "Embed", description: "Show another artifact here, live, without copying it", icon: "link", section: "Media", aliases: ["reference", "artifact", "work"], opensPicker: true },
   { id: "link", commandId: "document.insert.link", label: "Link", description: "Link the selection to a web address", icon: "link", section: "Media", aliases: ["url", "href"] },

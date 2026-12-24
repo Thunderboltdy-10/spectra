@@ -13,6 +13,8 @@ import {
   type PmMark,
   type PmNode,
 } from "./markdown";
+import { documentChartOf } from "../../../lenses/document-chart";
+import { chartDescription } from "../../../lenses/document-chart-words";
 import { combineMarks, withLookOfOldWords } from "./carry-formatting";
 import { closestText, locateAll, resolveRanges, spliceRanges } from "./locate";
 import { pagesNote } from "./page-estimate";
@@ -428,7 +430,10 @@ export function documentReadback(content: unknown, previous?: unknown) {
   const chunks = documentChunks(content);
   // A rewritten block keeps its id, so a change is a block whose text moved on.
   const beforeById = new Map(previous ? documentChunks(previous).map((chunk) => [chunk.id, chunk.markdown]) : []);
-  const shown = (chunk: DocumentChunk) => (chunk.node.type === "visual" ? `(visual: ${String(chunk.node.attrs?.title ?? "")})` : chunk.markdown);
+  const shown = ({ node, markdown }: DocumentChunk) => {
+    const chart = node.type === "chart" ? documentChartOf(node.attrs?.data) : null;
+    return node.type === "visual" ? `(visual: ${String(node.attrs?.title ?? "")})` : chart ? `(${chartDescription(chart)})` : markdown;
+  };
   const markdown = chunks.map(shown).join("\n\n");
   const lines: string[] = [];
   const outline = documentOutline(documentContentToProseMirrorJson(content) as PmNode);

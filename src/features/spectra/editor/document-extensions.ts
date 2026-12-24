@@ -36,6 +36,7 @@ import {
   WordField,
 } from "./reference-citation-nodes";
 import { StableBlockId } from "./stable-block-id";
+import { ChartNode } from "./chart-node";
 import { VisualNode } from "./visual-node";
 import { WordChart } from "./word-chart";
 
@@ -262,6 +263,7 @@ export function documentSchemaExtensions(options: DocumentSchemaOptions = {}): A
     Equation,
     InlineEquation,
     VisualNode,
+    ChartNode,
     SpectraReferenceNode,
     SpectraCitationNode,
     WordCommentBoundary,

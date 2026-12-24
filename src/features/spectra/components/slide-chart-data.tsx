@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -12,10 +12,15 @@ import type { SlideChart } from "../lenses/pptx-authored";
 type Place = { row: number; column: number };
 
 /** A graph's numbers, beside the graph: names down the side, one column for each set of numbers. */
-export function SlideChartData({ chart, kind, followed, anchor, canChangeType, onChange, onType, onUnlink, onClose, onClosed, onFocus, onBlur }: {
+export function SlideChartData({ chart, kind, types = SLIDE_CHART_TYPES, blank = 0, children, followed, anchor, canChangeType, onChange, onType, onUnlink, onClose, onClosed, onFocus, onBlur }: {
   chart: SlideChart;
   /** What PowerPoint calls a graph the page has no name for, such as a scatter graph. */
   kind?: string;
+  types?: ReadonlyArray<{ value: string; label: string }>;
+  /** What an empty cell counts as. */
+  blank?: 0 | null;
+  /** More switches under its words. */
+  children?: ReactNode;
   /** The sheet its numbers come from, where they aren't its own. */
   followed?: string;
   anchor: () => Element | null;
@@ -37,7 +42,7 @@ export function SlideChartData({ chart, kind, followed, anchor, canChangeType, o
   const said = dataOf(chart);
   const grid = said === typed.from ? typed.grid : chartGrid(chart);
   const write = (next: ChartGrid, words: Partial<SlideChart> = {}) => {
-    const changed = { ...gridChart(next, chart), ...words };
+    const changed = { ...gridChart(next, chart, blank), ...words };
     setTyped({ grid: next, from: dataOf(changed) });
     onChange(changed);
   };
@@ -103,7 +108,7 @@ export function SlideChartData({ chart, kind, followed, anchor, canChangeType, o
             ariaLabel="Chart type"
             size="sm"
             value={kind ? "own" : chart.chartType ?? "column"}
-            options={[...(kind ? [{ value: "own", label: kind }] : []), ...SLIDE_CHART_TYPES]}
+            options={[...(kind ? [{ value: "own", label: kind }] : []), ...types]}
             disabled={!canChangeType}
             onChange={(type) => { if (type !== "own") onType(type); }}
           />
@@ -121,6 +126,7 @@ export function SlideChartData({ chart, kind, followed, anchor, canChangeType, o
             </>
           )}
         </div>
+        {children}
         {followed ? (
           <p className="slide-chart-data-note">
             Its numbers come from {followed}, and change with it.

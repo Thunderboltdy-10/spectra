@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, BookMarked, ImageIcon, Info, Lightbulb, Link2, PenLine, Table } from "lucide-react";
+import { AlertTriangle, BarChart3, BookMarked, ImageIcon, Info, Lightbulb, Link2, PenLine, Table } from "lucide-react";
 import type { SlashCommandItem } from "./slash-command-extension";
 
 /*
@@ -28,6 +28,7 @@ const marks: Record<string, ReactNode> = {
   minus: rule("divider"),
   columns: rule("section"),
   table: icon(Table),
+  chart: icon(BarChart3),
   image: icon(ImageIcon),
   link: icon(Link2),
   book: icon(BookMarked),

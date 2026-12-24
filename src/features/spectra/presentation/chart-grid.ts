@@ -17,7 +17,7 @@ export function chartGrid(chart: SlideChart): ChartGrid {
   const count = Math.max(names.length, ...series.map(({ values }) => values.length));
   return [
     ["", ...series.map(({ name }) => name)],
-    ...Array.from({ length: count }, (_, row) => [names[row] ?? "", ...series.map(({ values }) => values[row] === undefined ? "" : String(values[row]))]),
+    ...Array.from({ length: count }, (_, row) => [names[row] ?? "", ...series.map(({ values }) => values[row] === undefined || values[row] === null ? "" : String(values[row]))]),
   ];
 }
 
@@ -35,7 +35,7 @@ const numberIn = (cell: string | undefined) => {
 };
 
 /** The graph these cells say. Empty lines at the end, and lines emptied by hand, are left out. */
-export function gridChart(grid: ChartGrid, chart: SlideChart): SlideChart {
+export function gridChart(grid: ChartGrid, chart: SlideChart, blank: 0 | null = 0): SlideChart {
   const written = (cell: string | undefined) => Boolean(cell?.trim());
   const [head = [], ...body] = grid;
   const rows = body.filter((row) => row.some(written));
@@ -47,7 +47,7 @@ export function gridChart(grid: ChartGrid, chart: SlideChart): SlideChart {
     ...(chart.series[column - 1]?.id ? { id: chart.series[column - 1]!.id } : {}),
     name: head[column]!.trim() || `Series ${column}`,
     categories,
-    values: rows.map((row) => numberIn(row[column])),
+    values: rows.map((row) => (written(row[column]) ? numberIn(row[column]) : blank)) as number[],
   }));
   return { ...chart, categories, series: [...series, ...rest.map((entry) => ({ ...entry, categories, values: categories.map((_, index) => entry.values[index] ?? 0) }))] };
 }

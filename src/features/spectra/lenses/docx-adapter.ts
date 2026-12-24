@@ -1,5 +1,7 @@
 import { Document, WML_NAMESPACE } from "@ariadng/office/docx";
 import { parseXml, serializeNode, XmlElement, XmlText } from "@ariadng/office/xml";
+import { placedChartSchema } from "./document-chart";
+import { appendDocxChart } from "./docx-charts";
 import { latexToEquation } from "./equation-interchange";
 import { internalAnchor } from "./word-bookmarks";
 import { writeStyleCatalogue } from "./spectra-word-styles";
@@ -910,6 +912,11 @@ export async function exportDocxCopy(
       }
       if (node.type === "image") {
         await appendParagraph(document, { type: "paragraph", content: [node] }, undefined, options.resolveAsset);
+        continue;
+      }
+      if (node.type === "chart") {
+        const paragraph = await appendParagraph(document, { type: "paragraph", attrs: { blockId: record(node.attrs).blockId } }, undefined, options.resolveAsset);
+        await appendDocxChart(document, paragraph.element, placedChartSchema.parse({ data: record(node.attrs).data, widthEmu: record(node.attrs).widthEmu, heightEmu: record(node.attrs).heightEmu }));
         continue;
       }
       if (node.type === "visual") {

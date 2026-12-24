@@ -28,6 +28,7 @@
  */
 
 import { normalizeMath } from "../../../rich-content/markdown";
+import { DOCUMENT_CHART_SIZE, readDocumentChart } from "../../../lenses/document-chart";
 import { checkWidgetHtml } from "../../../widgets/widget-document";
 import { AuthoringError } from "./shared";
 import { TABLE_STYLES, type TableLines } from "../../../editor/table-styles";
@@ -246,7 +247,7 @@ function indentOf(line: string) {
 }
 
 const LIST_ITEM = /^( *)([-*+]|\d+[.)])\s+(.*)$/;
-const FENCE = /^ {0,3}(```+|~~~+)\s*(visual\s[^`]*|[\w+#.-]*)\s*$/;
+const FENCE = /^ {0,3}(```+|~~~+)\s*((?:visual|chart)\s[^`]*|[\w+#.-]*)\s*$/;
 
 const PAGE_BREAK = /^(?:\[\[page-?break\]\]|\\(?:newpage|pagebreak|clearpage))$/i;
 const TOC = /^\[\[(?:toc|contents)\]\]$/i;
@@ -505,6 +506,17 @@ function visualBlock(name: string, html: string): PmNode {
   return { type: "visual", attrs: { title, html: html.trim() } };
 }
 
+/** A graph of real numbers, drawn on the page and a chart of Word's own in a Word file. */
+function chartBlock(name: string, source: string): PmNode {
+  try {
+    const written = JSON.parse(source) as Record<string, unknown>;
+    const data = readDocumentChart(name.trim() && !written.title ? { ...written, title: name.trim() } : written);
+    return { type: "chart", attrs: { data, ...DOCUMENT_CHART_SIZE } };
+  } catch (error) {
+    throw new AuthoringError(`The chart${name.trim() ? ` "${name.trim()}"` : ""}: ${error instanceof SyntaxError ? "its JSON can't be read. Write one JSON object, with no comments or trailing commas." : error instanceof Error ? error.message : "it can't be drawn."}`);
+  }
+}
+
 export function parseBlocks(markdown: string, nested = false): PmNode[] {
   const normalised = normalizeMathOutsideFences(markdown.replace(/\r\n?/g, "\n"));
   const lines = (nested ? normalised : inlineNoteDefinitions(normalised)).split("\n");
@@ -558,6 +570,10 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
       const text = body.join("\n");
       if (/^visual(?:\s|$)/.test(fence[2] ?? "")) {
         nodes.push(visualBlock(fence[2]!.slice("visual".length), text));
+        continue;
+      }
+      if (/^chart(?:\s|$)/.test(fence[2] ?? "")) {
+        nodes.push(chartBlock(fence[2]!.slice("chart".length), text));
         continue;
       }
       nodes.push({
@@ -780,6 +796,7 @@ const MARKDOWN_NODES = new Set([
   "codeBlock",
   "equation",
   "visual",
+  "chart",
   "table",
   "tableRow",
   "tableHeader",
@@ -848,6 +865,8 @@ export function serializeBlock(node: PmNode): string {
       const marker = /^\s*```/m.test(html) ? "~~~" : "```";
       return `${marker}visual ${String(node.attrs?.title ?? "").replace(/[`\n]/g, "")}`.trimEnd() + `\n${html}\n${marker}`;
     }
+    case "chart":
+      return `\`\`\`chart\n${JSON.stringify(node.attrs?.data ?? {})}\n\`\`\``;
     case "equation":
       return `$$\n${String(node.attrs?.latex ?? "")}\n$$`;
     case "horizontalRule":

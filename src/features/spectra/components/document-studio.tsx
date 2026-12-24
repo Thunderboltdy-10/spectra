@@ -67,6 +67,7 @@ import { CircleSlash, MoreHorizontal } from "@/components/icons/glyph-icons";
 import { FloatingMenu, useStudioContextItems, useLatest, type StudioMenuGroup, type StudioMenuItem } from "./studio-context-menu";
 import type * as Y from "yjs";
 import { createKeptWork } from "../bridge/device-works";
+import { insertChartAtCaret } from "../editor/chart-node";
 import type { VisualStorage } from "../editor/visual-node";
 import { widgetArtifactArgs } from "../widgets/widget-artifact";
 import { toast } from "@/components/ui/toast";
@@ -3177,6 +3178,7 @@ export function DocumentStudio({
             .updateAttributes("table", { spectraAuthored: true })
             .run(),
         ),
+      chart: () => withEdit(() => insertChartAtCaret(editor!)),
       image: () => imageRef.current?.click(),
       link: () =>
         setLinkDraft(
@@ -3679,6 +3681,7 @@ export function DocumentStudio({
         onSelect: () => undefined,
         items: [
           { key: "insert-table", label: "Table", onSelect: run("insert.table") },
+          { key: "insert-chart", label: target.closest("td, th") ? "Chart of this table" : "Chart", onSelect: run("insert.chart") },
           { key: "insert-image", label: "Image", onSelect: run("insert.image") },
           { key: "insert-divider", label: "Divider", onSelect: run("insert.divider") },
         ],

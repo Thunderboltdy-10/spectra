@@ -1597,7 +1597,7 @@ function setErrorBars(workbook: Workbook, chartRoot: XmlElement, source: string 
 }
 
 /** Gives a chart the title, axes, key, best-fit line and error bars asked for. What already is as asked keeps the file's own styling. */
-function writeChartDetails(workbook: Workbook, chartRoot: XmlElement, chart: XlsxChartProjection, defaultSheet: string) {
+export function writeChartDetails(workbook: Workbook, chartRoot: XmlElement, chart: XlsxChartProjection, defaultSheet: string) {
   const current = chartDetails(chartRoot, defaultSheet) as Pick<XlsxChartProjection, "xTitle" | "yTitle" | "trendline" | "errorBars">;
   const owner = child(chartRoot, CHART_NS, "chart");
   if (owner && chartText(chartRoot) !== chart.title) setChartHeading(owner, chart.title);

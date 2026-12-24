@@ -2,6 +2,7 @@
 
 import { getArtifactAssets, getSpectraArtifact, type SpectraArtifact } from "../data/api";
 import { requestSpectra } from "../data/request";
+import { documentChartOf, documentChartSvg } from "../lenses/document-chart";
 import type { DocumentJsonNode } from "../lenses/document-projection";
 import { exportFileNames, exportPlan, OFFICE_EXTENSION, type ExportFormat, type ExportKind, type ExportPacking, type ExportWork } from "./export-plan";
 import { printerOf } from "./printers";
@@ -312,6 +313,12 @@ async function writeBlocks(book: PdfBook, blocks: readonly Json[], indent = 0, m
           book.text((row.content ?? []).map((cell) => plainText(cell).replace(/\s+/g, " ").trim()).join("   |   "), { size: 10, indent, gap: 4 });
         book.text("", { size: 4 });
         break;
+      case "chart": {
+        const chart = documentChartOf(block.attrs?.data);
+        const picture = chart ? await pictureOf(svgSource(documentChartSvg(chart, 576, 336))) : undefined;
+        if (picture) book.image(picture, indent, 1);
+        break;
+      }
       case "image":
       case "visual": {
         const attrs = block.attrs ?? {};

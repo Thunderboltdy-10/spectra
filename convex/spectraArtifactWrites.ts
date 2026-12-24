@@ -79,6 +79,9 @@ export const preparationContext = internalQuery({
   },
 });
 
+/** How long a reply may rework what it has just made without asking. */
+const OWN_FIRST_TRY_MS = 10 * 60_000;
+
 export const commitPreparation = internalMutation({
   args: { ...preparationArgs, prepared: v.array(v.object({ operationId: v.id("spectraOperations"), scope: v.any(), reason: v.optional(v.string()), removedPages: v.optional(v.array(v.string())) })) },
   handler: async (ctx, args) => {
@@ -100,7 +103,9 @@ export const commitPreparation = internalMutation({
       if (scope.sourceContentIdentity !== await artifactSourceIdentity(ctx, artifact)) throw new Error("AI_ARTIFACT_PREPARATION_CHANGED");
       const categories: PermissionCategory[] = scope.kind === "archive" || scope.kind === "full_content_delete" ? ["permanent_delete"] : [];
       // Removing a page (or a slide) is the destructive edit inside a work: it asks.
-      const removed = (prepared.removedPages ?? []).slice(0, 6);
+      // Not for one this same reply is still making: those pages are its own first try, nobody's work.
+      const ownFirstTry = artifact.createdFrom?.runId === run._id && Date.now() - artifact.createdAt < OWN_FIRST_TRY_MS;
+      const removed = ownFirstTry ? [] : (prepared.removedPages ?? []).slice(0, 6);
       if (scope.kind === "update" && removed.length) {
         categories.push("remove_pages");
         const names = removed.map((name) => `“${name.slice(0, 60)}”`).join(", ");

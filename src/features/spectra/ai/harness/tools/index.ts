@@ -9,7 +9,7 @@ import { askUserTool, showWidgetTool, updateTodosTool, handOffTool } from "./int
 import { runPythonTool } from "./python";
 import { viewBoardTool } from "./board";
 import { describeAppTool } from "./app-map";
-import type { HarnessSession } from "./shared";
+import { withRealIds, type HarnessSession } from "./shared";
 
 export { createSession, type HarnessSession } from "./shared";
 
@@ -47,5 +47,8 @@ export function buildHarnessTools(session: HarnessSession): AnyHarnessTool[] {
     // Spectra's own agents are always there to hand to, so this is offered wherever the backend can record it.
     ...(session.agents.length && session.backend.handOff ? [handOffTool(session)] : []),
   ] as AnyHarnessTool[];
-  return [...offered, ...commandTools([...offered, ...runOnlyTools(session)], offered)];
+  return [...offered, ...commandTools([...offered, ...runOnlyTools(session)], offered)].map((tool) => {
+    const { parse } = tool;
+    return { ...tool, parse: (raw: Record<string, unknown>) => { const args = withRealIds(session, raw); return parse ? parse(args) : args; } };
+  });
 }

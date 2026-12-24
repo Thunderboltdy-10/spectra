@@ -74,6 +74,39 @@ export function rememberTitle(session: HarnessSession, id: string, title: string
   if (id && title) session.titles.set(id, { title, type });
 }
 
+/** One text becomes the other in at most two typed, dropped or changed characters. */
+function nearlySame(a: string, b: string) {
+  if (Math.abs(a.length - b.length) > 2) return false;
+  let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j += 1)
+      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length]! <= 2;
+}
+
+/**
+ * A model copying a long id sometimes drops or changes a character, and the
+ * call then fails with nothing it can act on. An id a character or two away
+ * from exactly one the run has in front of it is that one. Real ids never
+ * come that close to each other.
+ */
+export function withRealIds(session: HarnessSession, raw: Record<string, unknown>) {
+  const real = (value: unknown) => {
+    if (typeof value !== "string" || !/^[a-z0-9]{24,40}$/.test(value) || session.titles.has(value)) return value;
+    const near = [...session.titles.keys()].filter((id) => nearlySame(value, id));
+    return near.length === 1 ? near[0] : value;
+  };
+  const inside = (value: unknown, key = ""): unknown => {
+    if (Array.isArray(value)) return value.map((entry) => inside(entry, key));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, inside(entry, name)]));
+    return /Ids?$/.test(key) ? real(value) : value;
+  };
+  return inside(raw) as Record<string, unknown>;
+}
+
 /** "*Photosynthesis*", or a plain fallback when the title is unknown. */
 export function titled(session: HarnessSession, id: unknown, fallback = "an item") {
   const known = typeof id === "string" ? session.titles.get(id) : undefined;

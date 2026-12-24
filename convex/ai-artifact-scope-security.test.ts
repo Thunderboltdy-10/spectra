@@ -75,6 +75,20 @@ async function fixture(type: "artifact.archive" | "artifact.update" = "artifact.
 }
 
 describe("artifact preparation and archive approval boundary", () => {
+  it("lets a reply take a page out of what it has just made, and asks once that has been around for a while", async () => {
+    const f = await fixture("artifact.update");
+    const main = { id: "canvas", name: "Canvas" };
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.artifactId, { blueprintKey: "whiteboard", content: { pages: [main, { id: "scratch", name: "Practice" }] },
+        createdFrom: { source: "ai", operationId: f.ids.operationId, runId: f.ids.runId }, createdAt: Date.now() - 20_000 });
+      await ctx.db.patch(f.ids.operationId, { input: { artifactId: f.ids.artifactId, blueprintKey: "whiteboard", content: { pages: [main] } } });
+    });
+    const prepared = () => f.actor.action(prepare, { ...f.attempt, operationId: f.ids.operationId });
+    expect(await prepared()).toEqual({ approvalReasons: [] });
+    await f.t.run(ctx => ctx.db.patch(f.ids.artifactId, { createdAt: Date.now() - 60 * 60_000 }));
+    expect(await prepared()).toEqual({ approvalReasons: ["Remove the page “Practice”?"], approvalCategories: ["remove_pages"] });
+  });
+
   it("asks again for a later page removal, even after Always allow, keeping each edit bound to its own scope", async () => {
     const f = await fixture("artifact.update");
     const main = { id: "canvas", name: "Canvas" };

@@ -7,6 +7,7 @@ import { emptyLoopState, runHarnessLoop, type ModelCaller } from "../loop";
 import { MemoryBackend } from "../memory-backend";
 import { permissionDecision, readPermissionPrefs } from "../permissions";
 import { buildHarnessTools, createSession } from "../tools";
+import { rememberTitle, withRealIds } from "../tools/shared";
 import { runOnlyTools } from "../tools/commands";
 import type { HarnessMessage, ModelTurn } from "../types";
 
@@ -52,6 +53,25 @@ function setup(backend = new MemoryBackend(), ai: unknown = {}) {
 }
 
 describe("harness tools", () => {
+  it("reads an id the model copied a character short as the artifact it stands for", () => {
+    const { session, tools } = setup();
+    const deck = "r97k2hy8sj9xsqg24jvc0j9d3x8mpdw3";
+    rememberTitle(session, deck, "Temperature and amylase activity", "presentation");
+    rememberTitle(session, "r97radt15xjnqgn7t0991278098mqsge", "Amylase report", "document");
+    const show = tools.find((tool) => tool.name === "show_work")!;
+    const shown = (artifactId: string) => (show.parse!({ artifactId }) as { artifactId: string }).artifactId;
+    expect(shown(deck.slice(0, -1))).toBe(deck);
+    expect(shown(deck.replace("9x", "x9"))).toBe(deck);
+    // Another id altogether is left for the backend to answer.
+    const other = "r97ktvjskj28221m8g1byyymsd8mqbbv";
+    expect(shown(other)).toBe(other);
+    // Two that are equally near are never guessed between.
+    rememberTitle(session, `${deck.slice(0, -1)}4`, "Another deck", "presentation");
+    expect(shown(deck.slice(0, -1))).toBe(deck.slice(0, -1));
+    // Words are never touched.
+    expect(withRealIds(session, { artifactId: deck, name: deck.slice(1), targetIds: [other] })).toEqual({ artifactId: deck, name: deck.slice(1), targetIds: [other] });
+  });
+
   it("tells the model which listed and searched artifact is kept on a computer", async () => {
     const { backend, run } = setup();
     let results: unknown[] = [];

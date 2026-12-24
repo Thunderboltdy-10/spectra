@@ -83,6 +83,26 @@ function child(root: XmlElement | undefined, namespace: string | null, localName
   return root?.find(namespace, localName);
 }
 
+/** The relationship an element points at, whatever prefix the file writes it with. */
+function relationshipId(node: XmlElement | undefined) {
+  return node?.getAttributeNs(REL, "id") ?? node?.getAttribute("r:id");
+}
+
+/**
+ * Says what `r:` means on sheets that use it without having said so. Spectra
+ * once wrote such files when a sheet got its first chart, and Excel calls
+ * them damaged; the next save puts them right.
+ */
+export async function declareRelationshipPrefix(workbook: Workbook) {
+  for (const sheet of workbook.sheets()) {
+    const root = (await workbook.office.xml(sheet.partName)).root;
+    if (root.resolvePrefix("r")) continue;
+    if (!root.elements().some((node) => [node, ...node.elements()].some((item) => item.getAttribute("r:id") !== undefined && !item.resolvePrefix("r")))) continue;
+    root.setAttribute("xmlns:r", REL);
+    workbook.office.markDirty(sheet.partName);
+  }
+}
+
 function textOf(node: XmlElement | undefined) {
   return node?.text() ?? "";
 }
@@ -316,13 +336,26 @@ function tableFilters(tableRoot: XmlElement) {
   });
 }
 
+/** The column a table is sorted by. Excel keeps the sort beside the filter; earlier Spectra files had it inside, by number. */
+function tableSort(tableRoot: XmlElement, range: string): XlsxTableProjection["sort"] {
+  const filter = child(tableRoot, SML, "autoFilter");
+  const state = child(tableRoot, SML, "sortState") ?? child(filter, SML, "sortState");
+  const condition = child(state, SML, "sortCondition");
+  const by = rangePart(condition?.getAttribute("ref") ?? "");
+  const table = rangePart(range);
+  const column = by && table ? by.start.col - table.start.col : state?.getAttribute("column") !== undefined ? numericAttribute(state.getAttribute("column")) : undefined;
+  if (column === undefined || column < 0) return undefined;
+  const falling = (condition ?? state)!.getAttribute("descending");
+  return { column, direction: falling === "1" || falling === "true" ? "desc" : "asc" };
+}
+
 async function projectTables(workbook: Workbook, sheet: Worksheet): Promise<XlsxTableProjection[]> {
   const result: XlsxTableProjection[] = [];
   for (const table of await sheet.tables()) {
     const tablePart = workbook.office.package.getPart(table.partName);
     const tableRoot = tablePart ? (await workbook.office.xml(table.partName)).root : undefined;
     const style = tableRoot?.find(SML, "tableStyleInfo")?.getAttribute("name") ?? table.style;
-    const sort = tableRoot?.find(SML, "autoFilter")?.find(SML, "sortState");
+    const sort = tableRoot ? tableSort(tableRoot, table.range) : undefined;
     result.push({
       id: `xlsx:table:${table.partName}`,
       name: table.name,
@@ -332,9 +365,7 @@ async function projectTables(workbook: Workbook, sheet: Worksheet): Promise<Xlsx
       totalsRow: table.totalsRow,
       style,
       filters: tableRoot ? tableFilters(tableRoot) : [],
-      ...(sort?.getAttribute("column") !== undefined
-        ? { sort: { column: numericAttribute(sort.getAttribute("column")), direction: sort.getAttribute("descending") === "1" ? "desc" as const : "asc" as const } }
-        : {}),
+      ...(sort ? { sort } : {}),
       partName: table.partName,
     });
   }
@@ -554,7 +585,7 @@ type WorksheetDrawing = { part: NonNullable<ReturnType<typeof sheetPart>>; ancho
 /** The worksheet's drawing part and its cell anchors, or nothing. */
 async function worksheetDrawing(workbook: Workbook, sheet: Worksheet, worksheetRoot: XmlElement): Promise<WorksheetDrawing | undefined> {
   const part = sheetPart(workbook, sheet);
-  const drawingRef = child(worksheetRoot, SML, "drawing")?.getAttribute("r:id");
+  const drawingRef = relationshipId(child(worksheetRoot, SML, "drawing"));
   if (!part || !drawingRef) return undefined;
   const drawingPart = workbook.office.package.relatedPart(part, drawingRef);
   if (!drawingPart) return undefined;
@@ -653,7 +684,7 @@ async function projectCharts(workbook: Workbook, sheet: Worksheet, known?: Works
   for (const anchor of drawing.anchors) {
     const frame = firstDescendant(anchor, DRAWING_NS, "graphicFrame");
     const chartNode = firstDescendant(frame ?? anchor, CHART_NS, "chart") ?? firstDescendant(frame ?? anchor, CHART_EX_NS, "chart");
-    const chartRef = chartNode?.getAttribute("r:id");
+    const chartRef = relationshipId(chartNode);
     if (!chartRef) continue;
     const chartPart = workbook.office.package.relatedPart(drawingPart, chartRef);
     if (!chartPart) continue;
@@ -740,22 +771,6 @@ export function nativeSheetById(workbook: Workbook, sheetId: string, aliases = n
 
 function workbookRoot(workbook: Workbook) {
   return workbook._internal().workbook.doc.root;
-}
-
-const WORKBOOK_CHILD_ORDER = [
-  "fileVersion", "fileSharing", "workbookPr", "workbookProtection", "bookViews", "sheets",
-  "functionGroups", "externalReferences", "definedNames", "calcPr", "oleSize",
-  "customWorkbookViews", "pivotCaches", "smartTagPr", "smartTags", "webPublishing",
-  "fileRecoveryPr", "extLst",
-];
-
-function insertWorkbookChild(root: XmlElement, node: XmlElement) {
-  const wanted = WORKBOOK_CHILD_ORDER.indexOf(node.localName);
-  const reference = root.elements().find((candidate) => {
-    const index = WORKBOOK_CHILD_ORDER.indexOf(candidate.localName);
-    return index >= 0 && wanted >= 0 && index > wanted;
-  });
-  root.insertBefore(node, reference ?? null);
 }
 
 function workbookSheetsElement(workbook: Workbook) {
@@ -935,9 +950,24 @@ function setWorksheetRange(root: XmlElement, ref: string) {
   let dimension = child(root, SML, "dimension");
   if (!dimension) {
     dimension = new XmlElement("dimension", root.lookupPrefix(SML) ?? null);
-    root.insertBefore(dimension, root.elements()[0] ?? null);
+    insertInSchemaOrder(root, dimension);
   }
   dimension.setAttribute("ref", fullRange(ref));
+}
+
+/** Keeps the sheet's stated size true to its cells: some programs read no further than it says. */
+export async function coverCells(workbook: Workbook, partName: string, refs: string[]) {
+  const dimension = child((await workbook.office.xml(partName)).root, SML, "dimension");
+  const stated = rangePart(dimension?.getAttribute("ref") ?? "");
+  if (!dimension || !stated) return;
+  const size = { start: stated.start, end: stated.end };
+  for (const ref of refs) {
+    const cell = rangePart(ref);
+    if (!cell) continue;
+    size.start = { row: Math.min(size.start.row, cell.start.row), col: Math.min(size.start.col, cell.start.col) };
+    size.end = { row: Math.max(size.end.row, cell.end.row), col: Math.max(size.end.col, cell.end.col) };
+  }
+  dimension.setAttribute("ref", `${columnName(size.start.col - 1)}${size.start.row}:${columnName(size.end.col - 1)}${size.end.row}`);
 }
 
 function setHiddenRows(root: XmlElement, hiddenRows: number[]) {
@@ -981,8 +1011,7 @@ function setHiddenColumns(root: XmlElement, hiddenColumns: number[], widths: Rec
   let cols = child(root, SML, "cols");
   if (!cols && values.size) {
     cols = new XmlElement("cols", root.lookupPrefix(SML) ?? null);
-    const reference = root.elements().find((node) => ["sheetData", "sheetCalcPr", "sheetProtection"].includes(node.localName));
-    root.insertBefore(cols, reference ?? null);
+    insertInSchemaOrder(root, cols);
   }
   if (!cols) return;
   for (const old of [...cols.elements()].filter((node) => node.localName === "col")) cols.removeChild(old);
@@ -1010,7 +1039,7 @@ export async function setXlsxSheetProperties(workbook: Workbook, sheet: Workshee
   if (typeof properties.showGridlines === "boolean" || typeof properties.showHeadings === "boolean") {
     const views = child(root, SML, "sheetViews") ?? (() => {
       const created = new XmlElement("sheetViews", root.lookupPrefix(SML) ?? null);
-      root.insertBefore(created, root.elements().find((node) => node.localName === "sheetFormatPr") ?? null);
+      insertInSchemaOrder(root, created);
       return created;
     })();
     const current = view ?? (() => { const created = new XmlElement("sheetView", views.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null); created.setAttribute("workbookViewId", "0"); views.appendChild(created); return created; })();
@@ -1019,10 +1048,10 @@ export async function setXlsxSheetProperties(workbook: Workbook, sheet: Workshee
   }
   if (typeof properties.tabColor === "string" || properties.tabColor === null) {
     let sheetPr = child(root, SML, "sheetPr");
-    if (!sheetPr) { sheetPr = new XmlElement("sheetPr", root.lookupPrefix(SML) ?? null); root.insertBefore(sheetPr, root.elements()[0] ?? null); }
+    if (!sheetPr) { sheetPr = new XmlElement("sheetPr", root.lookupPrefix(SML) ?? null); insertInSchemaOrder(root, sheetPr); }
     const current = child(sheetPr, SML, "tabColor");
     if (properties.tabColor === null || properties.tabColor === "") { if (current) sheetPr.removeChild(current); }
-    else { const color = current ?? new XmlElement("tabColor", sheetPr.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null); color.setAttribute("rgb", String(properties.tabColor).replace(/^#/, "FF")); if (!current) sheetPr.appendChild(color); }
+    else { const color = current ?? new XmlElement("tabColor", sheetPr.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null); color.setAttribute("rgb", String(properties.tabColor).replace(/^#/, "FF")); if (!current) insertInSchemaOrder(sheetPr, color); }
   }
   if (Array.isArray(properties.hiddenRows)) setHiddenRows(root, properties.hiddenRows.filter((value): value is number => typeof value === "number"));
   if (Array.isArray(properties.hiddenColumns)) setHiddenColumns(root, properties.hiddenColumns.filter((value): value is number => typeof value === "number"), typeof properties.columnWidths === "object" && properties.columnWidths ? properties.columnWidths as Record<string, number> : {});
@@ -1303,7 +1332,7 @@ function ensureHiddenDefinedName(workbook: Workbook, name: string, reference: st
   let names = root.find(SML, "definedNames");
   if (!names) {
     names = new XmlElement("definedNames", root.lookupPrefix(SML) ?? null);
-    insertWorkbookChild(root, names);
+    insertInSchemaOrder(root, names);
   }
   let node = names.elements().find((candidate) => candidate.localName === "definedName" && candidate.getAttribute("name")?.toLowerCase() === name.toLowerCase());
   if (!node) {
@@ -1716,7 +1745,7 @@ async function updateChartAnchor(workbook: Workbook, chart: XlsxChartProjection)
   const document = await workbook.office.xml(chart.drawingPartName);
   const anchor = document.root.elements().find((candidate) =>
     (candidate.localName === "twoCellAnchor" || candidate.localName === "oneCellAnchor")
-      && (firstDescendant(candidate, CHART_NS, "chart")?.getAttribute("r:id") === chart.anchorId || firstDescendant(candidate, CHART_EX_NS, "chart")?.getAttribute("r:id") === chart.anchorId),
+      && (relationshipId(firstDescendant(candidate, CHART_NS, "chart")) === chart.anchorId || relationshipId(firstDescendant(candidate, CHART_EX_NS, "chart")) === chart.anchorId),
   );
   if (!anchor) return;
   const right = chart.position.x + chart.position.width;
@@ -1800,8 +1829,9 @@ async function createNativeChart(workbook: Workbook, sheet: Worksheet, chart: Xl
   const worksheetDocument = await workbook.office.xml(sheet.partName);
   const worksheetRoot = worksheetDocument.root;
   const drawingElement = child(worksheetRoot, SML, "drawing");
-  if (drawingElement?.getAttribute("r:id")) {
-    const existing = packageModel.relatedPart(sheetPart(workbook, sheet)!, drawingElement.getAttribute("r:id")!);
+  const drawingId = relationshipId(drawingElement);
+  if (drawingId) {
+    const existing = packageModel.relatedPart(sheetPart(workbook, sheet)!, drawingId);
     if (!existing) throw new Error("The worksheet drawing relationship is broken.");
     drawingPart = existing; drawingPartName = existing.name; drawingRoot = (await workbook.office.xml(existing.name)).root;
   } else {
@@ -1810,7 +1840,7 @@ async function createNativeChart(workbook: Workbook, sheet: Worksheet, chart: Xl
     drawingPart = packageModel.addPart(drawingPartName, CT_DRAWING, serializeXml(drawingDocument));
     drawingRoot = (await workbook.office.xml(drawingPartName)).root;
     const rel = sheetPart(workbook, sheet)!.relationships().add({ type: DRAWING_REL, target: relativeTarget(sheet.partName, drawingPartName) });
-    const element = new XmlElement("drawing", worksheetRoot.lookupPrefix(SML) ?? null); element.setAttribute("r:id", rel.id); worksheetRoot.appendChild(element); workbook.office.markDirty(sheet.partName);
+    const element = new XmlElement("drawing", worksheetRoot.lookupPrefix(SML) ?? null); element.setAttribute(`${worksheetRoot.ensurePrefix(REL, "r")}:id`, rel.id); insertInSchemaOrder(worksheetRoot, element); workbook.office.markDirty(sheet.partName);
   }
   const relation = drawingPart!.relationships().add({ type: modern ? CHART_EX_REL : CHART_REL, target: relativeTarget(drawingPartName, chartPartName) });
   const shapeIds = allDescendants(drawingRoot, DRAWING_NS, "cNvPr")
@@ -1838,8 +1868,8 @@ async function removeNativeChart(workbook: Workbook, sheet: Worksheet, chartId: 
   const drawingPart = workbook.office.package.getPart(chart.drawingPartName);
   const relation = drawingPart?.relationships().all().find((candidate) => (candidate.type === CHART_REL || candidate.type === CHART_EX_REL) && workbook.office.package.relatedPart(drawingPart, candidate.id)?.name === chart.partName);
   const anchor = drawingRoot.elements().find((candidate) =>
-    firstDescendant(candidate, CHART_NS, "chart")?.getAttribute("r:id") === relation?.id ||
-    firstDescendant(candidate, CHART_EX_NS, "chart")?.getAttribute("r:id") === relation?.id,
+    relationshipId(firstDescendant(candidate, CHART_NS, "chart")) === relation?.id ||
+    relationshipId(firstDescendant(candidate, CHART_EX_NS, "chart")) === relation?.id,
   );
   if (anchor) drawingRoot.removeChild(anchor);
   if (relation) drawingPart?.relationships().remove(relation.id);
@@ -1871,22 +1901,42 @@ async function upsertNativeTable(workbook: Workbook, sheet: Worksheet, table: Xl
   root.setAttribute("totalsRowCount", table.totalsRow ? "1" : "0"); root.setAttribute("headerRowCount", table.headerRow ? "1" : "0");
   if (table.columns.length) {
     let columns = child(root, SML, "tableColumns");
-    if (!columns) { columns = new XmlElement("tableColumns", root.lookupPrefix(SML) ?? null); root.appendChild(columns); }
-    for (const old of [...columns.elements()].filter((node) => node.localName === "tableColumn")) columns.removeChild(old);
+    if (!columns) { columns = new XmlElement("tableColumns", root.lookupPrefix(SML) ?? null); insertInSchemaOrder(root, columns); }
+    // A column keeps what the file says about it, such as the formula it fills down.
+    const held = columns.elements().filter((node) => node.localName === "tableColumn");
+    const byName = new Map(held.map((node) => [node.getAttribute("name"), node]));
+    const free = held.filter((node) => !table.columns.includes(node.getAttribute("name") ?? ""));
+    let nextId = Math.max(0, ...held.map((node) => Number(node.getAttribute("id")) || 0));
+    for (const old of held) columns.removeChild(old);
     columns.setAttribute("count", String(table.columns.length));
-    table.columns.forEach((column, index) => {
-      const item = new XmlElement("tableColumn", columns!.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null);
-      item.setAttribute("id", String(index + 1)); item.setAttribute("name", column); columns!.appendChild(item);
-    });
+    for (const name of table.columns) {
+      const item = byName.get(name) ?? free.shift() ?? new XmlElement("tableColumn", columns.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null);
+      byName.delete(name);
+      if (!item.getAttribute("id")) item.setAttribute("id", String(nextId += 1));
+      item.setAttribute("name", name);
+      columns.appendChild(item);
+    }
   }
   const styleName = table.style === "plain" ? null : table.style === "striped" ? "TableStyleMedium2" : table.style === "accent" ? "TableStyleMedium4" : table.style ?? null;
   const style = child(root, SML, "tableStyleInfo");
   if (!styleName && style) root.removeChild(style);
-  else if (styleName) { const currentStyle = style ?? new XmlElement("tableStyleInfo", root.lookupPrefix(SML) ?? null); currentStyle.setAttribute("name", styleName); currentStyle.setAttribute("showFirstColumn", "0"); currentStyle.setAttribute("showLastColumn", "0"); currentStyle.setAttribute("showRowStripes", "1"); currentStyle.setAttribute("showColumnStripes", "0"); if (!style) root.appendChild(currentStyle); }
+  else if (styleName && style?.getAttribute("name") !== styleName) { const currentStyle = style ?? new XmlElement("tableStyleInfo", root.lookupPrefix(SML) ?? null); currentStyle.setAttribute("name", styleName); currentStyle.setAttribute("showFirstColumn", "0"); currentStyle.setAttribute("showLastColumn", "0"); currentStyle.setAttribute("showRowStripes", "1"); currentStyle.setAttribute("showColumnStripes", "0"); if (!style) insertInSchemaOrder(root, currentStyle); }
   let autoFilter = child(root, SML, "autoFilter");
   if (!autoFilter && (table.filters?.length || table.sort)) {
     autoFilter = new XmlElement("autoFilter", root.lookupPrefix(SML) ?? null);
-    root.appendChild(autoFilter);
+    insertInSchemaOrder(root, autoFilter);
+  }
+  const area = rangePart(table.range);
+  for (const old of root.elements().filter((node) => node.localName === "sortState")) root.removeChild(old);
+  if (table.sort && area) {
+    const cells = (from: number, to: number) => `${columnName(from - 1)}${area.start.row + (table.headerRow ? 1 : 0)}:${columnName(to - 1)}${area.end.row - (table.totalsRow ? 1 : 0)}`;
+    const state = new XmlElement("sortState", root.lookupPrefix(SML) ?? null);
+    state.setAttribute("ref", cells(area.start.col, area.end.col));
+    const condition = new XmlElement("sortCondition", root.lookupPrefix(SML) ?? null);
+    if (table.sort.direction === "desc") condition.setAttribute("descending", "1");
+    condition.setAttribute("ref", cells(area.start.col + table.sort.column, area.start.col + table.sort.column));
+    state.appendChild(condition);
+    insertInSchemaOrder(root, state);
   }
   if (autoFilter) {
     autoFilter.setAttribute("ref", fullRange(table.range));
@@ -1900,13 +1950,7 @@ async function upsertNativeTable(workbook: Workbook, sheet: Worksheet, table: Xl
         item.setAttribute("val", value instanceof Date ? value.toISOString() : value === null ? "" : String(value));
         filters.appendChild(item);
       }
-      filterColumn.appendChild(filters); autoFilter.appendChild(filterColumn);
-    }
-    if (table.sort) {
-      const sortState = new XmlElement("sortState", autoFilter.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null);
-      sortState.setAttribute("column", String(table.sort.column));
-      sortState.setAttribute("descending", table.sort.direction === "desc" ? "1" : "0");
-      autoFilter.appendChild(sortState);
+      filterColumn.appendChild(filters); insertInSchemaOrder(autoFilter, filterColumn);
     }
   }
   workbook.office.markDirty(current.partName);
@@ -1919,7 +1963,7 @@ async function removeNativeTable(workbook: Workbook, sheet: Worksheet, tableId: 
   const root = (await workbook.office.xml(sheet.partName)).root;
   const tableParts = child(root, SML, "tableParts");
   const rel = sheetPartValue.relationships().all().find((candidate) => candidate.type === TABLE_REL && workbook.office.package.relatedPart(sheetPartValue, candidate.id)?.name === table.partName);
-  const entry = tableParts?.elements().find((candidate) => candidate.getAttribute("r:id") === rel?.id);
+  const entry = tableParts?.elements().find((candidate) => relationshipId(candidate) === rel?.id);
   if (entry && tableParts) tableParts.removeChild(entry);
   if (rel) sheetPartValue.relationships().remove(rel.id);
   if (tableParts && !tableParts.elements().length) root.removeChild(tableParts);
@@ -1933,16 +1977,6 @@ function knownValidationType(type: string | undefined) {
 
 function knownConditionalType(type: string | undefined) {
   return type === "cellIs" || type === "containsText" || type === "colorScale";
-}
-
-function insertWorksheetChild(root: XmlElement, node: XmlElement) {
-  const order = ["conditionalFormatting", "dataValidations", "hyperlinks", "printOptions", "pageMargins", "pageSetup", "drawing", "legacyDrawing", "tableParts", "extLst"];
-  const wanted = order.indexOf(node.localName);
-  const reference = root.elements().find((candidate) => {
-    const index = order.indexOf(candidate.localName);
-    return index >= 0 && index > wanted;
-  });
-  root.insertBefore(node, reference ?? null);
 }
 
 function appendXmlText(parent: XmlElement, localName: string, value: string) {
@@ -1979,8 +2013,7 @@ async function ensureDxf(workbook: Workbook, fillColor: unknown, textColor: unkn
   if (!dxfs) {
     dxfs = new XmlElement("dxfs", root.lookupPrefix(SML) ?? null);
     dxfs.setAttribute("count", "0");
-    const reference = root.elements().find((node) => node.localName === "cellStyles");
-    root.insertBefore(dxfs, reference ?? null);
+    insertInSchemaOrder(root, dxfs);
   }
   const fill = colorRgb(fillColor);
   const text = colorRgb(textColor);
@@ -1993,8 +2026,8 @@ async function ensureDxf(workbook: Workbook, fillColor: unknown, textColor: unkn
   if (fill) {
     const fillNode = new XmlElement("fill", dxf.lookupPrefix(SML) ?? null);
     const pattern = new XmlElement("patternFill", fillNode.lookupPrefix(SML) ?? null); pattern.setAttribute("patternType", "solid");
-    const foreground = new XmlElement("fgColor", pattern.lookupPrefix(SML) ?? null); foreground.setAttribute("rgb", fill); pattern.appendChild(foreground);
-    const background = new XmlElement("bgColor", pattern.lookupPrefix(SML) ?? null); background.setAttribute("indexed", "64"); pattern.appendChild(background);
+    // A rule's colour is the background one; Excel would paint the other black.
+    for (const name of ["fgColor", "bgColor"]) { const color = new XmlElement(name, pattern.lookupPrefix(SML) ?? null); color.setAttribute("rgb", fill); pattern.appendChild(color); }
     fillNode.appendChild(pattern); dxf.appendChild(fillNode);
   }
   const index = dxfs.elements().filter((node) => node.localName === "dxf").length;
@@ -2058,7 +2091,7 @@ async function writeNativeValidations(workbook: Workbook, sheet: Worksheet, rule
   const unknown = container?.elements().filter((node) => !knownValidationType(node.getAttribute("type"))) ?? [];
   const desired = rules.filter((rule) => knownValidationType(typeof rule.type === "string" ? rule.type : undefined));
   if (!unknown.length && !desired.length) { if (container) root.removeChild(container); workbook.office.markDirty(sheet.partName); return; }
-  if (!container) { container = new XmlElement("dataValidations", root.lookupPrefix(SML) ?? null); insertWorksheetChild(root, container); }
+  if (!container) { container = new XmlElement("dataValidations", root.lookupPrefix(SML) ?? null); insertInSchemaOrder(root, container); }
   for (const node of [...container.elements()]) if (knownValidationType(node.getAttribute("type"))) container.removeChild(node);
   for (const rule of desired) container.appendChild(await dataValidationXml(rule, container.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null));
   container.setAttribute("count", String(container.elements().length));
@@ -2081,7 +2114,7 @@ async function writeNativeConditionalFormats(workbook: Workbook, sheet: Workshee
     if (!desired.length || typeof group.sqref !== "string") continue;
     const node = new XmlElement("conditionalFormatting", root.lookupPrefix(SML) ?? null); node.setAttribute("sqref", group.sqref);
     for (const rule of desired) { priority += 1; node.appendChild(await conditionalRuleXml(workbook, rule, priority, node.lookupPrefix(SML) ?? root.lookupPrefix(SML) ?? null)); }
-    insertWorksheetChild(root, node);
+    insertInSchemaOrder(root, node);
   }
   if (groups.length || existing.length) workbook.office.markDirty(sheet.partName);
 }

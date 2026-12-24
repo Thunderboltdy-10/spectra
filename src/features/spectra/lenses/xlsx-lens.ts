@@ -3,6 +3,7 @@ import { Workbook, XLFN_FUNCTIONS, parseCellRef, type CellStyleUpdate } from "@a
 import { dateToSerial } from "../sheets/excel-serial";
 import { plainFormula } from "../sheets/formula-text";
 import { comparePackageVerdicts as comparePackages } from "./package-verdicts";
+import { insertInSchemaOrder } from "@ariadng/office/schema";
 import { XmlElement, XmlText } from "@ariadng/office/xml";
 import { OFFICE_ARCHIVE_LIMITS, prepareBoundedArchiveBytes } from "../../../../shared/parser-limits";
 import { sha256Payload } from "./docx-lens";
@@ -29,6 +30,8 @@ import {
 } from "./xlsx-formula-support";
 import { refreshXlsxFormulaResults } from "./xlsx-cache-policy";
 import {
+  coverCells,
+  declareRelationshipPrefix,
   applyXlsxNativeOperation,
   nativeSheetById,
   projectXlsxSheet,
@@ -90,32 +93,13 @@ function columnName(index: number) {
   return result || "A";
 }
 
-const WORKSHEET_CHILD_ORDER = [
-  "sheetPr", "dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData",
-  "sheetCalcPr", "sheetProtection", "protectedRanges", "scenarios", "autoFilter",
-  "sortState", "dataConsolidate", "customSheetViews", "mergeCells", "phoneticPr",
-  "conditionalFormatting", "dataValidations", "hyperlinks", "printOptions", "pageMargins",
-  "pageSetup", "headerFooter", "rowBreaks", "colBreaks", "customProperties", "cellWatches",
-  "ignoredErrors", "smartTags", "drawing", "legacyDrawing", "legacyDrawingHF", "picture",
-  "oleObjects", "controls", "webPublishItems", "tableParts", "extLst",
-];
-
-function insertWorksheetChild(root: XmlElement, child: XmlElement) {
-  const wanted = WORKSHEET_CHILD_ORDER.indexOf(child.localName);
-  const reference = root.elements().find((candidate) => {
-    const index = WORKSHEET_CHILD_ORDER.indexOf(candidate.localName);
-    return index >= 0 && index > wanted;
-  });
-  root.insertBefore(child, reference ?? null);
-}
-
 async function setWorksheetFreeze(workbook: Workbook, partName: string, rows: number, columns: number) {
   const doc = await workbook.office.xml(partName);
   let views = doc.root.find(SML, "sheetViews");
   const prefix = doc.root.lookupPrefix(SML) ?? null;
   if (!views) {
     views = new XmlElement("sheetViews", prefix);
-    insertWorksheetChild(doc.root, views);
+    insertInSchemaOrder(doc.root, views);
   }
   let view = views.find(SML, "sheetView");
   if (!view) {
@@ -448,6 +432,7 @@ async function applyDelta(carry: LensPreservedCarry<XlsxProjection>, delta: Xlsx
   const workbook = await Workbook.open(carry.safePayload ?? carry.payload);
   const operations = delta.kind === "ai-edit" ? delta.operations : [delta];
   let formulaCachesNeedInvalidation = false;
+  const written = new Map<string, string[]>();
   const aliases = new Map<string, number>();
   for (const operation of operations) {
     if ([
@@ -477,6 +462,8 @@ async function applyDelta(carry: LensPreservedCarry<XlsxProjection>, delta: Xlsx
       continue;
     }
     parseCellRef(operation.ref);
+    if (!written.has(sheet.partName)) written.set(sheet.partName, []);
+    written.get(sheet.partName)!.push(operation.ref);
     if (operation.kind !== "set-cell-format") await giveCellsTheirOwnFormulas(workbook, sheet, operation.ref);
     if (operation.kind === "set-formula") {
       sheet.setFormula(operation.ref, operation.formula);
@@ -499,6 +486,8 @@ async function applyDelta(carry: LensPreservedCarry<XlsxProjection>, delta: Xlsx
     await refreshXlsxFormulaResults(workbook);
   if (formulaCachesNeedInvalidation || operations.some((operation) => operation.kind === "upsert-chart" || operation.kind === "upsert-table"))
     await updateNativeChartCaches(workbook);
+  for (const [partName, refs] of written) await coverCells(workbook, partName, refs);
+  await declareRelationshipPrefix(workbook);
   return workbook.save();
 }
 

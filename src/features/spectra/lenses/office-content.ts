@@ -29,7 +29,7 @@ import {
 } from "./projection-contracts";
 import { formulaIdentity, plainFormula } from "../sheets/formula-text";
 import { xlsxFormulaSupport } from "./xlsx-formula-support";
-import { parseAddress, columnName } from "../sheets/model";
+import { coordinateToAddress, parseAddress, columnName } from "../sheets/model";
 import { quoteSheetPrefix } from "../sheets/formula-refs";
 import { normalizeNativeFontFamily } from "../office-fonts";
 import { normalizePptxProjectionForReadback, pptxTitleFromObjects, pptxTextFromObjects } from "./pptx-readback";
@@ -569,9 +569,7 @@ export function xlsxArtifactContent(projection: XlsxProjection): SheetsContent {
         id: table.id,
         name: table.name,
         range: table.range,
-        ...(table.style && /^TableStyle/i.test(table.style)
-          ? { style: /Medium|Light|Dark/i.test(table.style) ? "striped" as const : "plain" as const }
-          : {}),
+        ...(tableLook(table.style) ? { style: tableLook(table.style) } : {}),
         ...(table.totalsRow ? { totalsRow: true } : {}),
         filters: (table.filters ?? []).map((filter) => ({
           column: filter.column,
@@ -1109,37 +1107,41 @@ export function xlsxProjectionFromContent(
             : {}),
         };
       });
-      // Yjs preserves insertion order, while native XLSX readback is ordered by
-      // worksheet coordinate. Canonicalize the projection so semantic digests
-      // do not depend on when a distant cell was inserted into the editor map.
-      cells.sort((left, right) => {
-        const leftCoordinate = cellCoordinates.get(left.ref);
-        const rightCoordinate = cellCoordinates.get(right.ref);
-        if (!leftCoordinate || !rightCoordinate) return left.ref.localeCompare(right.ref);
-        return leftCoordinate.row - rightCoordinate.row || leftCoordinate.column - rightCoordinate.column;
-      });
       const tables = Array.isArray(nextRecord.tables)
         ? nextRecord.tables.flatMap((candidate) => {
             const table = record(candidate);
             if (typeof table.name !== "string" || typeof table.range !== "string") return [];
             const previous = (sheet.tables ?? []).find((item) => item.id === table.id || item.name === table.name);
+            const headed = table.headerRow !== false;
+            const names = headed ? tableHeaderNames(cells, table.range) : [];
+            // Excel names a table's columns by their header cells and calls the file damaged when the two disagree.
+            const renamed = headed && (!previous || !sameData(names, tableHeaderNames(sheet.cells, previous.range)));
+            if (renamed) writeTableHeaders(cells, table.range, names, sheet.id);
             return [{
               id: typeof table.id === "string" ? table.id : previous?.id ?? `xlsx:table:${sheet.id}:${table.name}`,
               name: table.name,
               range: table.range,
-              columns: Array.isArray(table.columns)
-                ? table.columns.filter((entry): entry is string => typeof entry === "string")
-                : previous?.columns ?? [],
+              columns: renamed ? names.map((name) => name.replace(/\r?\n/g, "_x000a_")) : previous?.columns ?? [],
               headerRow: table.headerRow !== false,
               totalsRow: table.totalsRow === true,
               ...(Object.prototype.hasOwnProperty.call(table, "style")
-                ? { style: table.style === null || table.style === "plain" ? null : typeof table.style === "string" && table.style.startsWith("TableStyle") ? table.style : table.style === "striped" ? "TableStyleMedium2" : table.style === "accent" ? "TableStyleMedium4" : previous?.style ?? null }
+                ? { style: previous?.style && table.style === tableLook(previous.style) ? previous.style : table.style === null || table.style === "plain" ? null : typeof table.style === "string" && table.style.startsWith("TableStyle") ? table.style : table.style === "striped" ? "TableStyleMedium2" : table.style === "accent" ? "TableStyleMedium4" : previous?.style ?? null }
                 : previous?.style ? { style: previous.style } : {}),
               filters: Array.isArray(table.filters) ? table.filters : previous?.filters ?? [],
+              ...(table.sort ? { sort: table.sort as NonNullable<typeof previous>["sort"] } : {}),
               ...(previous?.partName ? { partName: previous.partName } : {}),
             }];
           })
         : sheet.tables ?? [];
+      // Yjs preserves insertion order, while native XLSX readback is ordered by
+      // worksheet coordinate. Canonicalize the projection so semantic digests
+      // do not depend on when a distant cell was inserted into the editor map.
+      cells.sort((left, right) => {
+        const leftCoordinate = (cellCoordinates.get(left.ref) ?? parseAddress(left.ref));
+        const rightCoordinate = (cellCoordinates.get(right.ref) ?? parseAddress(right.ref));
+        if (!leftCoordinate || !rightCoordinate) return left.ref.localeCompare(right.ref);
+        return leftCoordinate.row - rightCoordinate.row || leftCoordinate.column - rightCoordinate.column;
+      });
       const nextCharts = Array.isArray(nextRecord.charts) ? nextRecord.charts : [];
       const heldCharts = new Set(nextCharts.map((candidate) => record(candidate).id));
       const charts = Array.isArray(nextRecord.charts)
@@ -1239,7 +1241,7 @@ export function xlsxProjectionFromContent(
       tables: Array.isArray(nextRecord.tables) ? nextRecord.tables.flatMap((candidate) => {
         const table = record(candidate);
         if (typeof table.name !== "string" || typeof table.range !== "string") return [];
-        return [{ id: typeof table.id === "string" ? table.id : `xlsx:table:${next.id}:${table.name}`, name: table.name, range: table.range, columns: Array.isArray(table.columns) ? table.columns.filter((entry): entry is string => typeof entry === "string") : [], headerRow: table.headerRow !== false, totalsRow: table.totalsRow === true, ...(table.style === "striped" ? { style: "TableStyleMedium2" } : table.style === "accent" ? { style: "TableStyleMedium4" } : {}), filters: Array.isArray(table.filters) ? table.filters : [] }];
+        return [{ id: typeof table.id === "string" ? table.id : `xlsx:table:${next.id}:${table.name}`, name: table.name, range: table.range, columns: Array.isArray(table.columns) ? table.columns.filter((entry): entry is string => typeof entry === "string") : [], headerRow: table.headerRow !== false, totalsRow: table.totalsRow === true, ...(table.style === "striped" ? { style: "TableStyleMedium2" } : table.style === "accent" ? { style: "TableStyleMedium4" } : {}), filters: Array.isArray(table.filters) ? table.filters : [], ...(table.sort ? { sort: table.sort as { column: number; direction: "asc" | "desc" } } : {}) }];
       }) : [],
       charts: Array.isArray(nextRecord.charts) ? nextRecord.charts.flatMap((candidate) => {
         const chart = record(candidate);
@@ -1269,6 +1271,47 @@ function canonicalChartRange(value: string, defaultSheet: string) {
   const local = bang >= 0 ? value.slice(bang + 1) : value;
   const absoluteLocal = local.split(":").map((part) => part.replace(/^\$?([A-Z]{1,3})\$?([1-9][0-9]*)$/i, (_match, column: string, row: string) => `$${column.toUpperCase()}$${row}`)).join(":");
   return `${quoteSheetPrefix(rawSheet)}${absoluteLocal}`;
+}
+
+/** How the page shows one of Excel's sixty table styles; the file keeps its own until the page asks for another. */
+function tableLook(style: string | null | undefined) {
+  return style && /^TableStyle/i.test(style) ? (/Medium|Light|Dark/i.test(style) ? "striped" as const : "plain" as const) : undefined;
+}
+
+type ProjectedCells = Array<{ ref: string; value: unknown; id?: string }>;
+
+function headerRefs(range: string) {
+  const area = parseRange(range.replaceAll("$", ""));
+  if (!area) return [];
+  const row = Math.min(area.start.row, area.end.row);
+  const first = Math.min(area.start.column, area.end.column);
+  return Array.from({ length: Math.abs(area.end.column - area.start.column) + 1 }, (_, index) => coordinateToAddress({ row, column: first + index }));
+}
+
+/** What Excel would call a table's columns: their header cells, with an empty one numbered and a repeated one told apart. */
+function tableHeaderNames(cells: ProjectedCells, range: string) {
+  const refs = headerRefs(range);
+  const wanted = new Set(refs);
+  const texts = new Map(cells.filter((cell) => wanted.has(cell.ref)).map((cell) => [cell.ref, cell.value === null || cell.value === undefined ? "" : String(cell.value)]));
+  const used = new Set<string>();
+  return refs.map((ref, index) => {
+    const base = texts.get(ref)?.trim() ? texts.get(ref)! : `Column${index + 1}`;
+    let name = base;
+    for (let suffix = 2; used.has(name.toLowerCase()); suffix += 1) name = `${base}${suffix}`;
+    used.add(name.toLowerCase());
+    return name;
+  });
+}
+
+function writeTableHeaders(cells: ProjectedCells, range: string, names: string[], sheetId: string) {
+  headerRefs(range).forEach((ref, index) => {
+    const at = cells.findIndex((cell) => cell.ref === ref);
+    if (at >= 0 && cells[at]!.value === names[index]) return;
+    const { formula: _formula, formulaSupport: _support, formulaCache: _cache, ...held } = (at >= 0 ? cells[at]! : { id: `xlsx:${sheetId.replace(/^xlsx:sheet:/, "")}:${ref}`, ref }) as Record<string, unknown>;
+    const next = { ...held, value: names[index] } as ProjectedCells[number];
+    if (at >= 0) cells[at] = next;
+    else cells.push(next);
+  });
 }
 
 function contentChartSeries(series: NonNullable<XlsxProjection["sheets"][number]["charts"]>[number]["series"]) {

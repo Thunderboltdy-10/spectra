@@ -1584,9 +1584,11 @@ function carriedParagraphFormat(node) {
   const format = paragraphFormatFromAttrs(imageAlignment ? { ...attrs, textAlign: imageAlignment } : attrs);
   // Single spacing and no space, chosen for the paragraph, are formatting too.
   const chosen = ["lineSpacing", "spacingAfter", "spacingBefore"].some((key) => typeof attrs[key] === "number");
-  return chosen || Object.keys(paragraphAttrsFromFormat(format)).length
-    ? { paragraphFormat: format }
-    : {};
+  if (!chosen && !Object.keys(paragraphAttrsFromFormat(format)).length) return {};
+  // Spacing the paragraph never chose is its style's: a centred line isn't also a line without space.
+  for (const [key, field] of [["lineSpacing", "lineSpacing"], ["spacingAfter", "spacingAfterPoints"], ["spacingBefore", "spacingBeforePoints"]])
+    if (typeof attrs[key] !== "number") delete format[field];
+  return { paragraphFormat: format };
 }
 
 const MIRROR_KEYS = ["type", "text", "rows", "richRows", "inlineContent", "attrs"];

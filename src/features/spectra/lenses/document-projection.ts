@@ -1459,6 +1459,9 @@ export function docxProjectionFromContent(
       recovered.text.trimEnd() !== previous.text.trimEnd());
     const { inlineContent: _previousInline, ...previousWithoutInline } = previous ?? ({} as Partial<DocxProjection["blocks"][number]>);
     const attrs = previous?.attrs || incoming.attrs ? { ...(previous?.attrs ?? {}), ...(incoming.attrs ?? {}) } : undefined;
+    // Spacing the page doesn't speak of stays as the file has it.
+    if (attrs && previous?.attrs?.paragraphFormat && incoming.attrs?.paragraphFormat)
+      attrs.paragraphFormat = { ...(previous.attrs.paragraphFormat as object), ...(incoming.attrs.paragraphFormat as object) };
     if (attrs && previous) {
       // What the editor says of the paragraph as it stands is not a change to it.
       const asRead = untouched.get(previous.id)?.attrs;

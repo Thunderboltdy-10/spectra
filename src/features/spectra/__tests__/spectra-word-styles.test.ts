@@ -3,6 +3,7 @@ import JSZip from "jszip";
 import { documentCopyLook, exportDocxCopy } from "../lenses/docx-adapter";
 import { docxLens } from "../lenses/docx-lens";
 import { SPECTRA_DOCUMENT_LOOKS, spectraLookCatalogue } from "../lenses/spectra-word-styles";
+import { documentBlocksFromJson, documentContentToProseMirrorJson, docxProjectionFromContent } from "../lenses/document-projection";
 import { wordStyleOptions } from "../editor/word-style-options";
 import { wordStyleSheet } from "../editor/word-style-sheet";
 
@@ -64,6 +65,38 @@ describe("a document made in Spectra, in Word", () => {
     // A page nobody chose a look for has its paragraphs apart too.
     const plain = await JSZip.loadAsync((await exportDocxCopy(essay)).bytes);
     expect(await plain.file("word/styles.xml")!.async("string")).toMatch(/<w:pPrDefault[^>]*><w:pPr><w:spacing w:after="160"/u);
+  });
+
+  it("a centred or hanging paragraph keeps the space its style gives it, in a copy and in a linked file", async () => {
+    const line = (text: string, attrs: Record<string, unknown> = {}) => ({ type: "paragraph", attrs, content: [{ type: "text", text }] });
+    const shapes = [line("Centred", { blockId: "new-1", textAlign: "center" }), line("Clark, M.", { blockId: "new-2", firstLineIndent: -36, indentLevel: 1 }), line("Tight", { blockId: "new-3", textAlign: "center", spacingAfter: 0, lineSpacing: 1 })];
+    const spacing = async (bytes: Uint8Array, text: string) => {
+      const body = await (await JSZip.loadAsync(bytes)).file("word/document.xml")!.async("string");
+      return /<w:spacing[^>]*>/u.exec(body.split("<w:p ").concat(body.split("<w:p>")).find((part) => part.includes(`>${text}<`) && part.length < 900) ?? "")?.[0] ?? null;
+    };
+    const copy = (await exportDocxCopy({ type: "doc", content: [line("Body"), ...shapes] }, { styles: spectraLookCatalogue("essay") })).bytes;
+    expect(await spacing(copy, "Centred")).toBeNull();
+    expect(await spacing(copy, "Clark, M.")).toBeNull();
+    expect(await spacing(copy, "Tight")).toContain('w:after="0"');
+
+    const linked = await docxLens.open((await exportDocxCopy({ type: "doc", content: [line("Body")] }, { styles: spectraLookCatalogue("essay") })).bytes);
+    const page = documentContentToProseMirrorJson(linked.projection) as { type: "doc"; content: unknown[] };
+    const save = async (from: typeof linked, content: unknown[]) => {
+      const { projection } = docxProjectionFromContent({ ...from.projection, tiptap: { type: "doc", content }, blocks: documentBlocksFromJson({ type: "doc", content } as never) }, from.projection);
+      const bytes = await docxLens.materialize({ carry: from.preservedCarry, projection });
+      return { bytes, opened: await docxLens.open(bytes) };
+    };
+    const first = await save(linked, [...page.content, ...shapes]);
+    expect(await spacing(first.bytes, "Centred")).toBeNull();
+    expect(await spacing(first.bytes, "Clark, M.")).toBeNull();
+    expect(await spacing(first.bytes, "Tight")).toContain('w:after="0"');
+    // The page still says nothing of the space when the line is changed next: the file keeps its own.
+    const id = first.opened.projection.blocks.find((block) => block.text === "Centred")!.id;
+    const again = (documentContentToProseMirrorJson(first.opened.projection) as { content: { attrs?: Record<string, unknown> }[] }).content
+      .map((node) => node.attrs?.blockId === id ? line("Centred", { blockId: id, textAlign: "right" }) : node);
+    const second = await save(first.opened, again);
+    expect(await spacing(second.bytes, "Centred")).toBeNull();
+    expect(second.opened.projection.blocks.find((block) => block.id === id)!.attrs?.paragraphFormat).toMatchObject({ alignment: "right", spacingAfterPoints: 8, lineSpacing: 1.5 });
   });
 
   it("draws a quote on the page as its file has it, unless the file is Word's own", () => {

@@ -2085,7 +2085,7 @@ export function pptxOperationsBetween(
         operations.push({ kind: "format-rich-text", slideId: slide.id, shapeId, paragraphs: nextParagraphs.map(nativeParagraph) });
       else if (textOf(object) !== textOf(previousObject))
         operations.push({ kind: "set-text", slideId: slide.id, paragraphIndex: 0, shapeId, text: textOf(object) });
-      if (restyled(["fontFamily", "fontSize", "fontWeight", "italic", "underline", "textDecoration", "color", "align"])) {
+      if (restyled(["fontFamily", "fontSize", "fontWeight", "italic", "underline", "textDecoration", "color", "align", "lineHeight"])) {
         const said = (key: string) => style[key] !== undefined || oldStyle[key] !== undefined;
         operations.push({
           kind: "format-text",
@@ -2100,6 +2100,7 @@ export function pptxOperationsBetween(
             ...(said("textDecoration") ? { strike: typeof style.textDecoration === "string" ? style.textDecoration === "line-through" : null } : {}),
             ...(said("color") ? { color: typeof style.color === "string" ? style.color : null } : {}),
             ...(said("align") ? { align: style.align === "left" || style.align === "center" || style.align === "right" || style.align === "justify" ? style.align : null } : {}),
+            ...(said("lineHeight") ? { lineHeight: typeof style.lineHeight === "number" ? style.lineHeight : null } : {}),
           },
         });
       }

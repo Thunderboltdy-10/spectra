@@ -4,7 +4,9 @@ import { SuggestInput, type Suggestion } from "@/components/ui/suggest-input";
 import { SheetRangeInput } from "./sheet-range-input";
 import { IslandMark } from "@/components/ui/island-marks";
 import { pasteAtCaret, useStudioContextItems } from "./studio-context-menu";
-import { generateJSON } from "@tiptap/core";
+import { generateJSON, type ChainedCommands } from "@tiptap/core";
+import { useEditorState, type Editor } from "@tiptap/react";
+import { boxAlignment, boxList, boxSays, holdsWords, listBox, restyleBox } from "../presentation/text-look";
 import { fieldExtensions } from "../editor/field-extensions";
 import { richContentFromProseMirror, richContentToSlideParagraphs } from "../rich-content";
 import { cleanOfficeHtml, pastedFiles } from "../rich-content/clipboard";
@@ -26,6 +28,7 @@ import {
   Download,
   FileArchive,
   ImagePlus,
+  Group as GroupIcon,
   Italic,
   Layers3,
   Link2,
@@ -40,6 +43,7 @@ import {
   StickyNote,
   Table2,
   Trash2,
+  Ungroup,
   Type,
   Underline,
   Upload,
@@ -68,7 +72,6 @@ import {
   newSlideFor,
   placeOnSlide,
   normalizePresentationContent,
-  presentationObjectParagraphs,
   presentationObjectText,
   presentationParagraphsAreNative,
   presentationParagraphsText,
@@ -148,6 +151,7 @@ import { FileViewer, type ViewedFile } from "../files/file-viewer";
 import { ImportOriginal } from "../files/import-original";
 import {
   SlideCanvas,
+  nativeLook,
   styleValue,
   tableRows,
   type ResizeHandle,
@@ -156,6 +160,7 @@ import {
 import { SlideChartData } from "./slide-chart-data";
 import { changeTable, hasMergedCells, withCellParagraphs, type TableCellAt } from "../presentation/table";
 import { slideChart, type SlideChart as SlideChartContent } from "../lenses/pptx-authored";
+import type { PptxNativeAppearance } from "../lenses/pptx-lens";
 import { SelectField } from "@/components/ui/select";
 import {
   applyLinkedChartResolution,
@@ -239,103 +244,16 @@ const INSPECTOR_SECTIONS = [
  * Object formatting, declared once. Each tool states what it toggles and how it
  * reads its own state, so the pane cannot show a pressed control that is not.
  */
-const OBJECT_FORMAT_TOOLS: ReadonlyArray<{
-  id: string;
-  icon: LucideIcon;
-  label: (object: PresentationObject) => string;
-  pressed?: (object: PresentationObject) => boolean;
-  apply: (object: PresentationObject) => void;
-}> = [
-  {
-    id: "bold",
-    icon: Bold,
-    label: () => "Bold",
-    pressed: (object) => Number(styleValue(object, "fontWeight", 400)) >= 600,
-    apply: (object) => {
-      object.style = {
-        ...object.style,
-        fontWeight:
-          Number(styleValue(object, "fontWeight", 400)) >= 600 ? 400 : 700,
-      };
-    },
-  },
-  {
-    id: "italic",
-    icon: Italic,
-    label: () => "Italic",
-    pressed: (object) => Boolean(styleValue(object, "italic", false)),
-    apply: (object) => {
-      object.style = {
-        ...object.style,
-        italic: !styleValue(object, "italic", false),
-      };
-    },
-  },
-  {
-    id: "underline",
-    icon: Underline,
-    label: () => "Underline",
-    pressed: (object) => Boolean(styleValue(object, "underline", false)),
-    apply: (object) => {
-      object.style = {
-        ...object.style,
-        underline: !styleValue(object, "underline", false),
-      };
-    },
-  },
-  ...(
-    [
-      ["left", AlignLeft, "Align left"],
-      ["center", AlignCenter, "Align center"],
-      ["right", AlignRight, "Align right"],
-    ] as const
-  ).map(([align, icon, label]) => ({
-    id: `align-${align}`,
-    icon,
-    label: () => label,
-    pressed: (object: PresentationObject) =>
-      styleValue(object, "align", "left") === align,
-    apply: (object: PresentationObject) => {
-      object.style = { ...object.style, align };
-    },
-  })),
-  {
-    id: "bulleted-list",
-    icon: List,
-    label: () => "Bulleted list",
-    // Real bullets on every paragraph, as PowerPoint holds them. A "• " typed
-    // before each line used to stand in, which exported as text and could not
-    // be numbered, nested or ticked.
-    pressed: (object) =>
-      presentationObjectParagraphs(object).every(
-        (paragraph) => paragraph.bullet === "bullet" && paragraph.checked === undefined,
-      ),
-    apply: (object) => {
-      const paragraphs = presentationObjectParagraphs(object);
-      const bulleted = paragraphs.every(
-        (paragraph) => paragraph.bullet === "bullet" && paragraph.checked === undefined,
-      );
-      Object.assign(
-        object,
-        withPresentationObjectParagraphs(
-          object,
-          paragraphs.map(({ checked: _checked, ...paragraph }) => ({
-            ...paragraph,
-            bullet: bulleted ? "none" : "bullet",
-          })),
-        ),
-      );
-    },
-  },
-  {
-    id: "lock",
-    icon: Lock,
-    label: (object) => (object.locked ? "Unlock object" : "Lock object"),
-    pressed: (object) => Boolean(object.locked),
-    apply: (object) => {
-      object.locked = !object.locked;
-    },
-  },
+/** The inspector's own few buttons, each the bar's command. */
+const OBJECT_FORMAT_TOOLS: ReadonlyArray<{ command: string; value?: string; icon: LucideIcon; label: string }> = [
+  { command: "format.bold", icon: Bold, label: "Bold" },
+  { command: "format.italic", icon: Italic, label: "Italic" },
+  { command: "format.underline", icon: Underline, label: "Underline" },
+  { command: "format.align", value: "left", icon: AlignLeft, label: "Align left" },
+  { command: "format.align", value: "center", icon: AlignCenter, label: "Align center" },
+  { command: "format.align", value: "right", icon: AlignRight, label: "Align right" },
+  { command: "format.list.bullet", icon: List, label: "Bulleted list" },
+  { command: "arrange.lock", icon: Lock, label: "Lock object" },
 ];
 /**
  * A select that carries the registry's own refusal. When a command is not
@@ -380,11 +298,30 @@ const mediaOf = (object: PresentationObject) => {
 
 /** How big a picture is, where the browser can tell. */
 async function pictureSize(file: Blob) {
-  const bitmap = file.type.startsWith("image/") ? await createImageBitmap(file).catch(() => undefined) : undefined;
-  if (!bitmap) return undefined;
-  const { width, height } = bitmap;
-  bitmap.close();
-  return width && height ? { width, height } : undefined;
+  if (!file.type.startsWith("image/")) return undefined;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const { width, height } = bitmap;
+    bitmap.close();
+    return width && height ? { width, height } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The look of the words selected in a text box, for the bar. */
+function saidByWords(editor: Editor) {
+  const marks = editor.getAttributes("textStyle") as { fontFamily?: string | null; fontSize?: string | null; color?: string | null };
+  const block = editor.getAttributes("paragraph") as { textAlign?: string | null };
+  return {
+    selected: !editor.state.selection.empty,
+    bold: editor.isActive("bold"), italic: editor.isActive("italic"), underline: editor.isActive("underline"), strike: editor.isActive("strike"),
+    fontFamily: marks.fontFamily || undefined,
+    fontSize: parseFloat(marks.fontSize ?? "") || undefined,
+    color: marks.color || undefined,
+    align: block.textAlign || undefined,
+    list: editor.isActive("bulletList") ? "bullet" : editor.isActive("orderedList") ? "numbered" : undefined,
+  };
 }
 
 let localIdCounter = 0;
@@ -953,6 +890,7 @@ export function PresentationStudio({
     deleteSelectedObject: () => void;
     moveSelectedLayer: (direction: -1 | 1) => void;
     duplicateChosen: () => void;
+    takeUp: (objectId: string) => PresentationObject[];
     moveChosen: (across: number, down: number) => void;
     chooseAll: () => void;
     copyChosen: (cut?: boolean) => { text: string; html: string } | undefined;
@@ -975,8 +913,7 @@ export function PresentationStudio({
     }
     const objectId = target.closest("[data-object-id]")?.getAttribute("data-object-id");
     if (objectId) {
-      setSelectedObjectId(objectId);
-      setLayerSelection((chosen) => chosen.includes(objectId) ? chosen : [objectId]);
+      const chosen = verbs()?.takeUp(objectId) ?? [];
       const field = target.closest("[contenteditable='true']");
       const copy = (cut?: boolean) => {
         const held = verbs()?.copyChosen(cut);
@@ -988,6 +925,8 @@ export function PresentationStudio({
         { key: "paste", kind: "tool" as const, label: "Paste", hint: "Ctrl V", onSelect: () => verbs()?.pasteFromMenu(field) },
       ]]), [
         { key: "object-copy", label: "Duplicate", icon: Copy, hint: "Ctrl D", onSelect: () => verbs()?.duplicateChosen() },
+        ...(chosen.length > 1 ? [{ key: "object-group", label: "Group", icon: GroupIcon, hint: "Ctrl G", onSelect: () => runCommandRef.current("arrange.group") }] : []),
+        ...(chosen.length === 1 && chosen[0]!.type === "group" ? [{ key: "object-ungroup", label: "Ungroup", icon: Ungroup, onSelect: () => runCommandRef.current("arrange.ungroup") }] : []),
         { key: "object-front", label: "Bring forward", icon: ArrowUp, onSelect: () => verbs()?.moveSelectedLayer(1) },
         { key: "object-back", label: "Send backward", icon: ArrowDown, onSelect: () => verbs()?.moveSelectedLayer(-1) },
         { key: "object-delete", label: "Delete", icon: Trash2, danger: true, onSelect: () => verbs()?.deleteSelectedObject() },
@@ -1005,6 +944,8 @@ export function PresentationStudio({
   });
   /** A text box just drawn, which takes the caret once it is on the slide. */
   const [freshTextId, setFreshTextId] = useState<string>();
+  /** The box that is being written in, for as long as nothing else on the slide is taken up. */
+  const [writing, setWriting] = useState<{ objectId: string; editor: Editor }>();
   /** The table cell last written in; it has the caret while there is a place for one. */
   const [tableCell, setTableCell] = useState<{ objectId: string; row: number; column: number; caret?: "all" | { x: number; y: number } }>();
   const tableCellRef = useRef(tableCell);
@@ -1087,6 +1028,8 @@ export function PresentationStudio({
   const mediaTargetRef = useRef<{ slideId: string; objectId?: string } | undefined>(undefined);
   const importInputRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<DragState | undefined>(undefined);
+  /** What a press on the slide landed on, for the click that ends it. */
+  const pressRef = useRef<{ objectId: string; group?: string; moved?: boolean } | undefined>(undefined);
   /**
    * A typing session (a slide text box or the speaker notes, from focus to
    * blur) commits every keystroke but is one undo step. `after` gathers only
@@ -1115,6 +1058,8 @@ export function PresentationStudio({
   const selectedObject = activeSlide.objects.find(
     (object) => object.id === selectedObjectId,
   );
+  const writer = writing && writing.objectId === selectedObjectId && !writing.editor.isDestroyed && !readOnly ? writing.editor : null;
+  const said = useEditorState({ editor: writer, selector: ({ editor }) => editor && saidByWords(editor) });
   const selectedTextPreset =
     selectedObject?.type === "text"
       ? Number(styleValue(selectedObject, "fontSize", 42)) >= 44
@@ -1368,6 +1313,7 @@ export function PresentationStudio({
       // A box that was just inserted asks for the caret; once left it must
       // not, or it would take the caret straight back.
       setFreshTextId(undefined);
+      setWriting(undefined);
       target.blur();
       studioRef.current
         .querySelector<HTMLElement>(".presentation-stage")
@@ -1469,14 +1415,11 @@ export function PresentationStudio({
       if (!event.ctrlKey && !event.metaKey) return;
       const target = event.target as HTMLElement | null;
       const key = event.key.toLowerCase();
-      if (target?.matches("input, textarea, select")) return;
-      if (key === "d" && !event.shiftKey && !event.altKey) {
-        // The browser's own Ctrl+D would bookmark the page.
-        event.preventDefault();
-        runCommandRef.current("arrange.duplicate");
+      if (
+        target?.matches("input, textarea, select") ||
+        target?.isContentEditable
+      )
         return;
-      }
-      if (target?.isContentEditable) return;
       if (key === "a" && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         slideVerbs.current?.chooseAll();
@@ -1551,7 +1494,7 @@ export function PresentationStudio({
     );
   }
   useLayoutEffect(() => {
-    slideVerbs.current = { addSlide, duplicateSlide, deleteSlide, moveSlide, addObject, deleteSelectedObject, moveSelectedLayer, duplicateChosen, moveChosen, chooseAll, copyChosen, paste, pasteFromMenu };
+    slideVerbs.current = { addSlide, duplicateSlide, deleteSlide, moveSlide, addObject, deleteSelectedObject, moveSelectedLayer, duplicateChosen, takeUp, moveChosen, chooseAll, copyChosen, paste, pasteFromMenu };
   });
   function addSlide() {
     const slide = newSlideFor(deck);
@@ -1627,9 +1570,10 @@ export function PresentationStudio({
     });
     setDraggingSlideId(undefined);
   }
-  function addObject(type: PresentationObjectType) {
+  function addObject(type: PresentationObjectType, prepare?: (object: PresentationObject) => void) {
     const ordinal = activeSlide.objects.length + 1;
     const object = type === "text" ? createPresentationTextBox(ordinal) : createPresentationObject(type, ordinal);
+    prepare?.(object);
     mutate((draft) => {
       placeOnSlide(draft.slides[activeSlideIndex]!, object, slideHeight);
     });
@@ -1637,7 +1581,7 @@ export function PresentationStudio({
     setLayerSelection([object.id]);
     onActiveRegionChange?.(object.id);
     // A new text box takes the caret, so writing starts where it was drawn; so does a new table, and a new graph asks for its numbers.
-    if (type === "text") setFreshTextId(object.id);
+    if (type === "text" || (type === "shape" && object.style?.shape !== "line")) setFreshTextId(object.id);
     if (type === "table") openTableCell({ objectId: object.id, row: 0, column: 0, caret: "all" });
     if (type === "chart") setChartOpenId(object.id);
   }
@@ -1652,7 +1596,7 @@ export function PresentationStudio({
       caption: { fontSize: 15, fontWeight: 520, color: body },
     } as const;
     updateSelected((object) => {
-      object.style = { ...object.style, ...tokens[preset] };
+      restyleBox(object, tokens[preset]);
       object.height = Math.max(
         preset === "title"
           ? 130
@@ -1666,15 +1610,28 @@ export function PresentationStudio({
     });
   }
   function selectObject(objectId?: string, additive = false) {
-    setSelectedObjectId(objectId);
-    setLayerSelection((selection) => {
-      if (!objectId) return [];
-      if (!additive) return [objectId];
-      return selection.includes(objectId)
-        ? selection.filter((id) => id !== objectId)
-        : [...selection, objectId];
-    });
-    onActiveRegionChange?.(objectId ?? activeSlide.id);
+    const already = layerSelection.length ? layerSelection : selectedObjectId ? [selectedObjectId] : [];
+    const chosen = !objectId ? [] : !additive ? [objectId] : already.includes(objectId) ? already.filter((id) => id !== objectId) : [...already, objectId];
+    const lead = objectId && chosen.includes(objectId) ? objectId : chosen.at(-1);
+    setSelectedObjectId(lead);
+    setLayerSelection(chosen);
+    onActiveRegionChange?.(lead ?? activeSlide.id);
+  }
+  /**
+   * A click on the slide. What was just dragged stays chosen, and a member of a
+   * group stands for the group until the group itself is chosen.
+   */
+  function clickObject(objectId?: string, additive = false) {
+    const press = pressRef.current;
+    pressRef.current = undefined;
+    if (press?.moved) return;
+    const group = press?.objectId === objectId ? press?.group : undefined;
+    selectObject(group ?? objectId, additive);
+  }
+  /** The group to act on when one of its members is pressed: none once the group is chosen, or one of its members is. */
+  function groupOf(object: PresentationObject, inside: boolean) {
+    const group = activeSlide.objects.find((candidate) => candidate.id === object.parentId);
+    return group && !(inside && selectedObjectId === group.id) && selectedObject?.parentId !== group.id ? group : undefined;
   }
   function arrangeSelection(
     mode:
@@ -1806,6 +1763,15 @@ export function PresentationStudio({
   /** What the keys, the menu and a drag act on: all that is chosen, a group with what it holds. */
   function chosenObjects() {
     return pickedObjects(activeSlide, layerSelection.length ? layerSelection : selectedObjectId ? [selectedObjectId] : []);
+  }
+  /** A right-click acts on all that is chosen when it lands on it, and on what it lands on otherwise. */
+  function takeUp(objectId: string) {
+    const already = activeSlide.objects.filter((object) => layerSelection.length ? layerSelection.includes(object.id) : object.id === selectedObjectId);
+    const object = activeSlide.objects.find((candidate) => candidate.id === objectId);
+    if (!object || already.includes(object)) return already;
+    const lead = groupOf(object, false) ?? object;
+    if (!already.includes(lead)) selectObject(lead.id);
+    return already.includes(lead) ? already : [lead];
   }
   function chooseAll() {
     const all = activeSlide.objects.filter((object) => !object.parentId && !object.hidden).map((object) => object.id);
@@ -2079,9 +2045,13 @@ export function PresentationStudio({
     setSectionDraft("");
   }
   function beginDrag(
-    object: PresentationObject,
+    pressed: PresentationObject,
     event: ReactPointerEvent<HTMLDivElement>,
   ) {
+    pressRef.current = { objectId: pressed.id, group: groupOf(pressed, true)?.id };
+    // Shift adds to what is chosen, on the click.
+    if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey) return;
+    const object = groupOf(pressed, false) ?? pressed;
     if (readOnly || object.locked) return;
     event.preventDefault();
     event.stopPropagation();
@@ -2263,6 +2233,7 @@ export function PresentationStudio({
     setGuides({});
     const gesture = gestureDeckRef.current;
     if (gesture) {
+      if (pressRef.current) pressRef.current.moved = true;
       // Only the moved/resized objects come from the gesture copy; everything
       // a collaborator changed during the drag stays theirs.
       const next = normalizePresentationContent(
@@ -2396,10 +2367,12 @@ export function PresentationStudio({
       object.content = { ...kept, chartType: type };
     });
   }
-  function beginText(objectId: string) {
+  function beginText(objectId: string, editor?: Editor | null) {
     beginTyping();
+    if (editor) setWriting({ objectId, editor });
     setFreshTextId(undefined);
     setSelectedObjectId(objectId);
+    setLayerSelection((chosen) => chosen.includes(objectId) ? chosen : [objectId]);
     onActiveRegionChange?.(objectId);
   }
   function chooseMedia(kind: "image" | "video", replace = false) {
@@ -2809,43 +2782,11 @@ export function PresentationStudio({
    * it does the drawing, so the menu cannot promise a shape that does not exist.
    */
   function addShape(shape: string) {
-    const object = createPresentationObject("shape", activeSlide.objects.length + 1);
-    object.style = { ...object.style, shape };
-    if (shape === "line") {
+    addObject("shape", (object) => {
+      object.style = { ...object.style, shape };
+      if (shape !== "line") return;
       object.height = 4;
       object.style = { ...object.style, fill: deck.theme.tokens?.accent };
-    }
-    mutate((draft) => {
-      draft.slides[activeSlideIndex]!.objects.push(object);
-    });
-    setSelectedObjectId(object.id);
-    setLayerSelection([object.id]);
-    onActiveRegionChange?.(object.id);
-  }
-  /**
-   * Slide text is plain text, so a list is a real prefix on every line rather
-   * than a paragraph property Spectra cannot round-trip. Toggling off removes
-   * exactly what toggling on added.
-   */
-  function toggleObjectList(kind: "bullet" | "numbered") {
-    updateSelected((object) => {
-      const current = styleValue(object, "listStyle", "none");
-      const lines = presentationObjectText(object)
-        .split(/\r?\n/)
-        .map((line) => line.replace(/^\s*(?:•\s+|\d+\.\s+)/, ""));
-      const next = current === kind ? "none" : kind;
-      const rendered =
-        next === "none"
-          ? lines
-          : lines.map((line, index) =>
-              line.trim()
-                ? next === "bullet"
-                  ? `• ${line}`
-                  : `${index + 1}. ${line}`
-                : line,
-            );
-      Object.assign(object, withPresentationObjectText(object, rendered.join("\n")));
-      object.style = { ...object.style, listStyle: next };
     });
   }
   /** Reads the deck and reports through the one status line this studio has. */
@@ -2922,6 +2863,92 @@ export function PresentationStudio({
   const chartOpen = readOnly ? undefined : activeSlide.objects.find((object) => object.id === chartOpenId && object.type === "chart");
   const chartOpenKey = chartOpen?.id;
   const chartAnchor = useCallback(() => studioRef.current?.querySelector(`.presentation-stage [data-object-id="${chartOpenKey}"]`) ?? null, [chartOpenKey]);
+  /*
+   * The text tools work on the words that are selected in a box, and on whole
+   * boxes when none are: every one that is chosen, a group's as well.
+   */
+  const boxes = chosenObjects().filter(holdsWords);
+  const lead = selectedObject && holdsWords(selectedObject) ? selectedObject : boxes[0];
+  const boxLook = (key: string, fallback: string | number | boolean) => lead ? styleValue(lead, key, fallback) : fallback;
+  const ownPaint = (lead?.content as { nativeAppearance?: PptxNativeAppearance } | undefined)?.nativeAppearance;
+  const paintOf = (key: "fill" | "stroke") => {
+    const colour = String(boxLook(key, "") || ownPaint?.[key === "fill" ? "fill" : "line"] || "");
+    return colour.startsWith("#") ? colour : null;
+  };
+  const boxFlag = { bold: Number(boxLook("fontWeight", 600)) >= 600, italic: boxLook("italic", false) === true, underline: boxLook("underline", false) === true, strike: boxLook("textDecoration", "none") === "line-through" };
+  const words = said?.selected ? writer : null;
+  const updateChosen = (recipe: (object: PresentationObject) => void, held: (object: PresentationObject) => boolean = holdsWords) => {
+    const ids = new Set(chosenObjects().filter((object) => held(object)).map((object) => object.id));
+    if (ids.size) mutate((draft) => draft.slides[activeSlideIndex]!.objects.forEach((object) => { if (ids.has(object.id)) recipe(object); }));
+  };
+  const restyle = (look: Parameters<typeof restyleBox>[1]) => updateChosen((object) => restyleBox(object, look));
+  /** Runs a change on the words being written. The caret goes back first: a field only keeps what is written in it. */
+  const write = (editor: Editor, change: (chain: ChainedCommands) => ChainedCommands) => {
+    editor.view.focus();
+    change(editor.chain()).run();
+  };
+  const flag = (name: "bold" | "italic" | "underline" | "strike", on: Parameters<typeof restyleBox>[1], off: Parameters<typeof restyleBox>[1]) => {
+    const active = words ? said![name] || boxFlag[name] : Boolean(lead && boxSays(lead, name, boxFlag[name]));
+    return {
+      active,
+      toggle: () => {
+        if (!words) return restyle(active ? off : on);
+        if (!boxFlag[name] || said![name]) write(words, (chain) => chain.toggleMark(name));
+        if (!boxFlag[name]) return;
+        // The box itself says so: the rest of it keeps the look as its own, and these words lose it.
+        const { from, to } = words.state.selection;
+        write(words, (chain) => chain.selectAll().setMark(name).setTextSelection({ from, to }).unsetMark(name));
+        restyleOnly(off);
+      },
+    };
+  };
+  /** Changes what a box says of all its words, leaving what they say themselves. */
+  const restyleOnly = (style: Record<string, unknown>) => updateSelected((object) => { object.style = { ...object.style, ...style }; });
+  const list = (kind: "bullet" | "numbered") => {
+    const active = writer ? said?.list === kind : Boolean(lead && boxList(lead, (nativeLook(lead) as { bullet?: "bullet" | "numbered" } | undefined)?.bullet) === kind);
+    return {
+      active,
+      toggle: () => writer
+        ? write(writer, (chain) => kind === "bullet" ? chain.toggleBulletList() : chain.toggleOrderedList())
+        : updateChosen((object) => listBox(object, active ? "none" : kind)),
+    };
+  };
+  const ownAlignment = String(boxLook("align", lead?.type === "shape" ? "center" : "left"));
+  const spacing = Number(boxLook("lineHeight", 0));
+  const textFormat = {
+    fontFamily: {
+      value: (words && said!.fontFamily) || (lead && boxSays(lead, "fontFamily", (boxLook("fontFamily", "") as string) || undefined)),
+      set: (family: string) => words ? write(words, (chain) => chain.setFontFamily(family)) : restyle({ fontFamily: family }),
+    },
+    fontSize: {
+      value: (words && said!.fontSize) || (lead ? boxSays(lead, "fontSizePt", Number(boxLook("fontSize", 42))) : undefined),
+      set: (size: number) => words ? write(words, (chain) => chain.setFontSize(`${size}pt`)) : restyle({ fontSize: size }),
+    },
+    bold: flag("bold", { fontWeight: 700 }, { fontWeight: 430 }),
+    italic: flag("italic", { italic: true }, { italic: false }),
+    underline: flag("underline", { underline: true }, { underline: false }),
+    strike: flag("strike", { textDecoration: "line-through" }, { textDecoration: "none" }),
+    color: {
+      value: (words && said!.color) || (lead && boxSays(lead, "color", (boxLook("color", "") as string) || undefined)) || null,
+      set: (color: string | null) => words ? write(words, (chain) => color ? chain.setColor(color) : chain.unsetColor()) : restyle({ color: color ?? undefined }),
+    },
+    alignment: {
+      value: writer ? said?.align ?? ownAlignment : lead && boxAlignment(lead, ownAlignment),
+      set: (align: string) => writer ? write(writer, (chain) => chain.setTextAlign(align)) : restyle({ align }),
+    },
+    lineHeight: {
+      // What a PowerPoint box says is of the text's size, where single spacing is 1.2.
+      value: spacing ? Math.round((typeof lead?.style?.lineHeight === "number" ? spacing : spacing / 1.2) * 100) / 100 : undefined,
+      set: (lineHeight: number) => restyle({ lineHeight }),
+    },
+    bulletList: list("bullet"),
+    numberedList: list("numbered"),
+    clear: () => words
+      ? write(words, (chain) => chain.unsetAllMarks())
+      : restyle({ fontFamily: undefined, fontWeight: undefined, italic: undefined, underline: undefined, textDecoration: undefined, color: undefined }),
+    disabled: !boxes.length,
+    generalPins: [],
+  } satisfies PresentationHandlers["textFormat"];
   const presentationHandlers: PresentationHandlers = {
     state: {
       slideCount: deck.slides.length,
@@ -2984,18 +3011,12 @@ export function PresentationStudio({
         width: selectedObject?.width ?? 400,
         height: selectedObject?.height ?? 220,
         rotation: selectedObject?.rotation ?? 0,
-        fill: selectedObject
-          ? (selectedStyle("fill", "") as string) || null
-          : null,
-        stroke: selectedObject
-          ? (selectedStyle("stroke", "") as string) || null
-          : null,
-        strokeWidth: Number(selectedStyle("strokeWidth", 1)),
-        cornerRadius: Number(selectedStyle("cornerRadius", 24)),
-        opacity: Math.round(
-          Number(selectedStyle("opacity", 1)) * 100,
-        ),
-        shadow: selectedStyle("shadow", false) === true,
+        fill: paintOf("fill"),
+        stroke: paintOf("stroke"),
+        strokeWidth: Number(boxLook("strokeWidth", ownPaint?.lineWidth ?? 1)),
+        cornerRadius: Number(boxLook("cornerRadius", 24)),
+        opacity: Math.round(Number(boxLook("opacity", 1)) * 100),
+        shadow: boxLook("shadow", false) === true,
         imageFit: String(selectedStyle("fit", "contain")),
         imageMask: String(selectedStyle("mask", "none")),
         focalX: Number(selectedStyle("focalX", 50)),
@@ -3038,107 +3059,7 @@ export function PresentationStudio({
       matchCount: searchOpen ? searchMatches.length : undefined,
       matchNoun: "slide",
     },
-    textFormat: {
-      fontFamily: {
-        value: selectedObject
-          ? (selectedStyle("fontFamily", "") as string) || undefined
-          : undefined,
-        set: (family) =>
-          updateSelected((object) => {
-            object.style = { ...object.style, fontFamily: family };
-          }),
-      },
-      fontSize: {
-        value: selectedObject
-          ? Number(selectedStyle("fontSize", 21))
-          : undefined,
-        set: (size) =>
-          updateSelected((object) => {
-            object.style = { ...object.style, fontSize: size };
-          }),
-      },
-      bold: {
-        active: Number(selectedStyle("fontWeight", 430)) >= 600,
-        toggle: () =>
-          updateSelected((object) => {
-            const weight = Number(styleValue(object, "fontWeight", 430));
-            object.style = { ...object.style, fontWeight: weight >= 600 ? 430 : 700 };
-          }),
-      },
-      italic: {
-        active: Boolean(selectedStyle("italic", false)),
-        toggle: () =>
-          updateSelected((object) => {
-            const italic = Boolean(styleValue(object, "italic", false));
-            object.style = { ...object.style, italic: !italic };
-          }),
-      },
-      underline: {
-        active: Boolean(selectedStyle("underline", false)),
-        toggle: () =>
-          updateSelected((object) => {
-            const underlined = Boolean(styleValue(object, "underline", false));
-            object.style = { ...object.style, underline: !underlined };
-          }),
-      },
-      strike: {
-        active:
-          selectedStyle("textDecoration", "none") === "line-through",
-        toggle: () =>
-          updateSelected((object) => {
-            const struck =
-              styleValue(object, "textDecoration", "none") === "line-through";
-            object.style = {
-              ...object.style,
-              textDecoration: struck ? "none" : "line-through",
-            };
-          }),
-      },
-      color: {
-        value: selectedObject
-          ? (selectedStyle("color", "") as string) || null
-          : null,
-        set: (color) =>
-          updateSelected((object) => {
-            object.style = { ...object.style, color: color ?? undefined };
-          }),
-      },
-      alignment: {
-        value: String(selectedStyle("textAlign", "left")),
-        set: (align) =>
-          updateSelected((object) => {
-            object.style = { ...object.style, textAlign: align };
-          }),
-      },
-      lineHeight: {
-        value: Number(selectedStyle("lineHeight", 1.25)),
-        set: (lineHeight) =>
-          updateSelected((object) => {
-            object.style = { ...object.style, lineHeight };
-          }),
-      },
-      bulletList: {
-        active: selectedStyle("listStyle", "none") === "bullet",
-        toggle: () => toggleObjectList("bullet"),
-      },
-      numberedList: {
-        active: selectedStyle("listStyle", "none") === "numbered",
-        toggle: () => toggleObjectList("numbered"),
-      },
-      clear: () =>
-        updateSelected((object) => {
-          object.style = {
-            ...object.style,
-            italic: undefined,
-            underline: undefined,
-            fontWeight: undefined,
-            color: undefined,
-            fontFamily: undefined,
-          };
-        }),
-      disabled: !selectedObject,
-      generalPins: [],
-    },
+    textFormat,
     exporter: {
       noun: "deck",
       busyFormat: ioBusy ? "pptx" : null,
@@ -3316,32 +3237,31 @@ export function PresentationStudio({
       applyTextPreset: (preset) =>
         applyTextPreset(preset as "title" | "subtitle" | "body" | "caption"),
       setFill: (color) =>
-        updateSelected((object) => {
+        updateChosen((object) => {
           object.style = { ...object.style, fill: color ?? undefined };
         }),
       setStroke: (color) =>
-        updateSelected((object) => {
+        updateChosen((object) => {
           object.style = { ...object.style, stroke: color ?? undefined };
         }),
       setStrokeWidth: (width) =>
-        updateSelected((object) => {
+        updateChosen((object) => {
           object.style = { ...object.style, strokeWidth: width };
         }),
       setCornerRadius: (radius) =>
-        updateSelected((object) => {
+        updateChosen((object) => {
           object.style = { ...object.style, cornerRadius: radius };
         }),
       setOpacity: (opacity) =>
-        updateSelected((object) => {
+        updateChosen((object) => {
           object.style = {
             ...object.style,
             opacity: Math.min(1, Math.max(0.1, opacity / 100)),
           };
         }),
       toggleShadow: () =>
-        updateSelected((object) => {
-          const shadow = styleValue(object, "shadow", false) === true;
-          object.style = { ...object.style, shadow: !shadow };
+        updateChosen((object) => {
+          object.style = { ...object.style, shadow: boxLook("shadow", false) !== true };
         }),
       setAltText: (altText) =>
         updateSelected((object) => {
@@ -3739,6 +3659,8 @@ export function PresentationStudio({
             <div
               className="presentation-stage"
               data-studio-clipboard=""
+              onPointerDownCapture={() => { pressRef.current = undefined; }}
+              onFocus={(event) => { if (event.target === event.currentTarget) setWriting(undefined); }}
               // Focus rests here when Escape steps out of a text box, so the
               // next key still belongs to this deck.
               tabIndex={-1}
@@ -3766,7 +3688,7 @@ export function PresentationStudio({
                 showGuides={showGuides}
                 aiChangedPaths={aiChangedPaths}
                 readOnly={readOnly}
-                onSelectObject={(id, additive) => selectObject(id, additive)}
+                onSelectObject={clickObject}
                 onPointerDown={beginDrag}
                 onResizePointerDown={beginResize}
                 onPointerMove={moveDrag}
@@ -3776,7 +3698,7 @@ export function PresentationStudio({
                 onTextBlur={finishTyping}
                 focusTextId={freshTextId}
                 tableWriting={tableWriting}
-                onOpenObject={(object) => setChartOpenId(object.id)}
+                onOpenObject={(object) => object.type === "chart" ? setChartOpenId(object.id) : setFreshTextId(object.id)}
               />
               {chartOpen ? (
                 <SlideChartData
@@ -4194,23 +4116,30 @@ export function PresentationStudio({
                               role="group"
                               aria-label="Format selected object"
                             >
-                              {OBJECT_FORMAT_TOOLS.map((tool) => (
+                              {OBJECT_FORMAT_TOOLS.map((tool) => {
+                                const pressed = tool.value ? textFormat.alignment.value === tool.value
+                                  : tool.command === "format.list.bullet" ? textFormat.bulletList.active
+                                    : tool.command === "arrange.lock" ? selectedObject.locked === true
+                                      : textFormat[tool.command.slice(7) as "bold" | "italic" | "underline"].active;
+                                const label = tool.command === "arrange.lock" && pressed ? "Unlock object" : tool.label;
+                                return (
                                 <button
-                                  key={tool.id}
+                                  key={tool.label}
                                   type="button"
                                   className={INSPECTOR_ICON_BUTTON}
-                                  disabled={readOnly}
-                                  aria-pressed={tool.pressed?.(selectedObject)}
-                                  aria-label={tool.label(selectedObject)}
-                                  title={tool.label(selectedObject)}
-                                  onClick={() => updateSelected(tool.apply)}
+                                  disabled={readOnly || Boolean(commandBlocked(tool.command))}
+                                  aria-pressed={pressed}
+                                  aria-label={label}
+                                  title={label}
+                                  onClick={() => runCommand(tool.command, tool.value)}
                                 >
                                   <tool.icon
                                     className="h-3.5 w-3.5"
                                     aria-hidden="true"
                                   />
                                 </button>
-                              ))}
+                                );
+                              })}
                               <button
                                 type="button"
                                 className={INSPECTOR_ICON_BUTTON}

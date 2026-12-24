@@ -678,7 +678,7 @@ export function createPresentationObject(
       ...base,
       content: { shape: "rounded-rectangle", text: "" },
       // A pale blue with a blue edge: black text reads on it, and it prints.
-      style: { fill: SHAPE_FILL, stroke: SHAPE_EDGE, radius: 12 },
+      style: { fill: SHAPE_FILL, stroke: SHAPE_EDGE, radius: 12, fontSize: 20, fontWeight: 430, color: INK },
     };
   if (type === "chart")
     return {
@@ -760,8 +760,8 @@ export function placeOnSlide(slide: PresentationSlide, object: PresentationObjec
     const free = (y: number) => taken.every((other) => other.y >= y + object.height || other.y + other.height <= y || other.x >= object.x + object.width || other.x + other.width <= object.x);
     const rows = Array.from({ length: Math.max(0, Math.floor((canvasHeight - object.height - 20) / 20)) }, (_, index) => object.y + index * 20).filter((y) => y + object.height <= canvasHeight - 20);
     object.y = rows.find(free) ?? object.y;
-  } else if (["table", "chart", "image", "video"].includes(object.type)) {
-    const box = waitingBox(slide);
+  } else if (["table", "chart", "image", "video", "shape"].includes(object.type)) {
+    const box = object.type === "shape" ? undefined : waitingBox(slide);
     if (box) {
       const rows = record(object.content).rows;
       if (object.type === "image") {

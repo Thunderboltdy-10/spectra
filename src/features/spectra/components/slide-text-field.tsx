@@ -136,7 +136,8 @@ export type SlideTextFieldProps = Omit<HTMLAttributes<HTMLDivElement>, "onChange
   style?: CSSProperties;
   hostRef?: Ref<HTMLDivElement>;
   onChange: (paragraphs: PresentationParagraph[]) => void;
-  onFocus: () => void;
+  /** The caret is in the box: its editor, for the tools that work on what is selected. */
+  onFocus: (editor: Editor | null) => void;
   onBlur: () => void;
 };
 
@@ -265,7 +266,7 @@ export function SlideTextField({
         if (focusedRef.current) return;
         focusedRef.current = true;
         setActive(true);
-        onFocus();
+        onFocus(editor);
       }}
       onBlur={(event) => {
         if (within(event.relatedTarget)) return;

@@ -786,6 +786,11 @@ function presentationTextRuns(
   return { runs, fallbackFont };
 }
 
+const alignOf = (object: PresentationObject, own: "left" | "center") => {
+  const align = object.style?.align;
+  return align === "left" || align === "center" || align === "right" || align === "justify" ? align : own;
+};
+
 /**
  * Keep the selected object font in the same lane as the theme fallback. The
  * editor, canvas renderer, and PPTX writer all need the same answer or a font
@@ -898,12 +903,11 @@ export async function buildPresentationPptx(
           italic: Boolean(object.style?.italic),
           underline: object.style?.underline ? { style: "sng" } : undefined,
           color: hex(object.style?.color, "23322D"),
-          align:
-            object.style?.align === "center" || object.style?.align === "right"
-              ? object.style.align
-              : "left",
+          align: alignOf(object, "left"),
+          lineSpacingMultiple: Number(object.style?.lineHeight ?? 0.9),
           breakLine: false,
-          valign: "mid",
+          // Where the page draws it: a text box writes from its top.
+          valign: "top",
           margin: 0,
           fit: "shrink",
         });
@@ -920,7 +924,8 @@ export async function buildPresentationPptx(
             ...options,
             color: hex(object.style?.color, "23322D"),
             fontSize: Number(object.style?.fontSize ?? 18),
-            align: "center",
+            align: alignOf(object, "center"),
+            lineSpacingMultiple: Number(object.style?.lineHeight ?? 0.9),
             valign: "mid",
             margin: 0.05,
           });

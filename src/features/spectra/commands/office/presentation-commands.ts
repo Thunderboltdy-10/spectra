@@ -641,7 +641,7 @@ export function presentationCommandBindings(
   const spread = selection.count >= 3;
   const isText = selection.objectType === "text";
   const isImage = selection.objectType === "image" || selection.objectType === "video";
-  const shaped = selection.objectType === "shape" || selection.objectType === "text";
+  const shaped = selection.objectType === "shape" || selection.objectType === "text" || selection.isGroup;
   const { table, chart } = selection;
   // As in a document's tables, with the same words in the same order.
   const tableLines = [

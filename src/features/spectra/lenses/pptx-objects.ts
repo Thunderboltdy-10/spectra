@@ -181,7 +181,7 @@ function tableGrid(rows: unknown[]) {
 export type WrittenObject = {
   node: XmlElement;
   /** Bodies still to be given their words, once the object stands on its slide and can hold links. */
-  words: Array<{ body: XmlElement; paragraphs: PresentationParagraph[] }>;
+  words: Array<{ body: XmlElement; paragraphs: PresentationParagraph[]; lineHeight?: number }>;
 };
 
 export type ObjectPlace = { id: number; name?: string; width: number; height: number };
@@ -262,5 +262,5 @@ export function drawObject(object: PresentationObject, place: ObjectPlace, fonts
   const node = parseXml(`<p:sp ${NAMESPACES}><p:nvSpPr>${named(more.placeholder ? "Title" : object.type === "shape" ? "Shape" : "TextBox")}<p:cNvSpPr${object.type === "text" && !more.placeholder ? ' txBox="1"' : ""}/>${placeholder}</p:nvSpPr>` +
     `<p:spPr><a:xfrm>${frame}</a:xfrm><a:prstGeom prst="${escape(preset)}"><a:avLst>${guides}</a:avLst></a:prstGeom>${paint(fill, opacity)}${line}${shadow}</p:spPr>` +
     `${body("p:txBody", `wrap="square" lIns="${inset}" tIns="${inset}" rIns="${inset}" bIns="${inset}" anchor="${anchor}"`, "<a:normAutofit/>")}</p:sp>`).root;
-  return { node, words: [{ body: node.find(PML_NAMESPACE, "txBody")!, paragraphs: writtenParagraphs(object, fonts, object.type === "shape" ? { align: "center" } : {}) }] };
+  return { node, words: [{ body: node.find(PML_NAMESPACE, "txBody")!, paragraphs: writtenParagraphs(object, fonts, object.type === "shape" ? { align: "center" } : {}), ...(typeof style.lineHeight === "number" ? { lineHeight: style.lineHeight } : {}) }] };
 }

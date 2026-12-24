@@ -944,7 +944,7 @@ async function slideObjects(
     // Spectra description round-trip instead of being invented alongside one.
     const descr = properties?.getAttribute("descr")?.trim();
     const objectLink = hyperlinkFor(deck, slidePartName, properties);
-    const uniformTextLink = !authored && native.type === "text"
+    const uniformTextLink = !(authored && mark!.made) && native.type === "text"
       ? (() => {
           const links = (native.content.paragraphs as PresentationParagraph[])
             .flatMap((paragraph) => paragraph.runs.map((run) => normalizePresentationHyperlink(run.hyperlink)))
@@ -2058,6 +2058,8 @@ function setTextFormat(shape: XmlElement, format: {
   strike?: boolean | null;
   color?: string | null;
   align?: "left" | "center" | "right" | "justify" | null;
+  /** Of single spacing. */
+  lineHeight?: number | null;
   level?: number | null;
 }) {
   const paragraphs = descendants(shape).filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p");
@@ -2066,6 +2068,12 @@ function setTextFormat(shape: XmlElement, format: {
     if (format.align !== undefined) {
       if (format.align === null) paragraphProperties.removeAttribute("algn");
       else paragraphProperties.setAttribute("algn", format.align === "center" ? "ctr" : format.align === "right" ? "r" : format.align === "justify" ? "just" : "l");
+    }
+    if (format.lineHeight !== undefined) {
+      const line = child(paragraphProperties, DRAWINGML_NAMESPACE, "lnSpc");
+      if (line) paragraphProperties.removeChild(line);
+      if (format.lineHeight !== null)
+        ensureChild(ensureChild(paragraphProperties, DRAWINGML_NAMESPACE, "a", "lnSpc"), DRAWINGML_NAMESPACE, "a", "spcPct").setAttribute("val", String(Math.round(format.lineHeight * 100_000)));
     }
     if (format.level !== undefined) {
       if (format.level === null) paragraphProperties.removeAttribute("lvl");
@@ -2078,12 +2086,13 @@ function setTextFormat(shape: XmlElement, format: {
         else properties.setAttribute("sz", String(Math.round(format.fontSizePt * 100)));
       }
       if (format.bold !== undefined) {
-        if (format.bold === null || !format.bold) properties.removeAttribute("b");
-        else properties.setAttribute("b", "1");
+        // Off is said out loud: a title is bold by its layout otherwise.
+        if (format.bold === null) properties.removeAttribute("b");
+        else properties.setAttribute("b", format.bold ? "1" : "0");
       }
       if (format.italic !== undefined) {
-        if (format.italic === null || !format.italic) properties.removeAttribute("i");
-        else properties.setAttribute("i", "1");
+        if (format.italic === null) properties.removeAttribute("i");
+        else properties.setAttribute("i", format.italic ? "1" : "0");
       }
       if (format.underline !== undefined) {
         if (format.underline === null) properties.removeAttribute("u");
@@ -2183,7 +2192,7 @@ function setBullet(properties: XmlElement, paragraph: PresentationParagraph, siz
  * doesn't show stay. `whole` is for words Spectra wrote itself: they say all
  * of their look, so nothing the slide's layout says about text changes them.
  */
-function writeParagraphs(at: WriteContext, body: XmlElement, paragraphs: PresentationParagraph[], { placeholder = false, whole = false } = {}) {
+function writeParagraphs(at: WriteContext, body: XmlElement, paragraphs: PresentationParagraph[], { placeholder = false, whole = false, lineHeight = 0.9 } = {}) {
   const old = body.elements().filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p").map((node) => {
     const runs = whole ? [] : paragraphRuns(at.deck, at.slidePartName, node, at.looks);
     return { node, runs, look: paragraphLook(node, at.looks) };
@@ -2214,7 +2223,7 @@ function writeParagraphs(at: WriteContext, body: XmlElement, paragraphs: Present
     if (whole || marked(look) !== marked(was) || (!template && placeholder) || (look.level !== was.level && marked(look) !== "none"))
       setBullet(properties, paragraph, runs.find((run) => run.fontSizePt)?.fontSizePt ?? 18);
     if (whole) {
-      for (const [name, unit, value] of [["lnSpc", "spcPct", "90000"], ["spcBef", "spcPts", "0"], ["spcAft", "spcPts", "0"]] as const)
+      for (const [name, unit, value] of [["lnSpc", "spcPct", String(Math.round(lineHeight * 100_000))], ["spcBef", "spcPts", "0"], ["spcAft", "spcPts", "0"]] as const)
         ensureChild(ensureChild(properties, DRAWINGML_NAMESPACE, "a", name), DRAWINGML_NAMESPACE, "a", unit).setAttribute("val", value);
     }
     if (!properties.attributes.length && !properties.elements().length) node.removeChild(properties);
@@ -2620,7 +2629,7 @@ async function writeObject(at: WriteContext, slide: Slide, object: PresentationO
     if (old?.parent) { old.parent.insertBefore(shape, old); old.parent.removeChild(old); }
     else insertInSchemaOrder(shapeTree(root), shape);
     const styled = object.type === "table" && old && !readObjectMark(old)?.made;
-    for (const { body, paragraphs } of drawn.words) writeParagraphs(at, body, paragraphs, { whole: !styled });
+    for (const { body, paragraphs, lineHeight } of drawn.words) writeParagraphs(at, body, paragraphs, { whole: !styled, lineHeight });
   }
   setShapeGeometry(shape, object, canvas);
   setAltText(shape, object.altText ?? "");

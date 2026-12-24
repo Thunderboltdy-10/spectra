@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { DRAWINGML_NAMESPACE, PML_NAMESPACE, Presentation } from "@ariadng/office/pptx";
 import { parseXml, serializeNode, type XmlElement } from "@ariadng/office/xml";
+import { holdsWords, listBox, restyleBox } from "../presentation/text-look";
 import { describe, expect, it } from "vitest";
 import { canonicalSemanticValue } from "../../../../shared/canonical-json";
 import { pptxArtifactContent, pptxProjectionUpdateFromContent } from "../lenses/office-content";
@@ -97,6 +98,8 @@ const edits: Record<string, (content: PresentationContent) => void> = {
   runs: (content) => { const item = of(content, "text")[1]!; item.content = { ...text(item), text: "Fast\nSpecific", paragraphs: [{ runs: [{ text: "Fa", bold: true, color: "#cc0000", fontSizePt: 30 }, { text: "st", hyperlink: { kind: "external", url: "https://example.com/" } }], bullet: "numbered", level: 1, alignment: "center" }, { runs: [{ text: "Specific", italic: true, underline: true, strike: true, fontFamily: "Georgia" }], bullet: "none" }] }; },
   place: (content) => { Object.assign(of(content, "text")[1]!, { x: 100, y: 200, width: 300, height: 100, rotation: 12 }); },
   look: (content) => { const item = of(content, "shape")[0] ?? of(content, "text")[2]!; item.style = { ...item.style, fill: "#ffcc00", stroke: "#111111", strokeWidth: 3, opacity: 0.6 }; },
+  boxLook: (content) => { for (const item of content.slides[0]!.objects.filter(holdsWords)) restyleBox(item, { fontWeight: 430, italic: true, textDecoration: "line-through", align: "center", lineHeight: 1.5 }); },
+  boxList: (content) => { listBox(of(content, "text")[1]!, "numbered"); },
   link: (content) => { of(content, "text")[0]!.hyperlink = { kind: "slide", slideId: content.slides[1]!.id }; },
   words2: (content) => { of(content, "text")[1]!.altText = "Two facts"; },
   text: (content) => { content.slides[0]!.objects.push(object("new-text", "text", 400, { text: "A new line", paragraphs: [{ runs: [{ text: "A new line", bold: true }] }] }, { hyperlink: { kind: "external", url: "https://example.org/" } })); },

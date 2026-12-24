@@ -32,6 +32,7 @@ import { aiRegionAttr, pathTouches } from "./ai-region-path";
 import { SpectraRichContent } from "./spectra-rich-content";
 import type { SlideChartLook } from "../lenses/chart-svg";
 import { SlideChart } from "./slide-chart";
+import type { Editor } from "@tiptap/react";
 import { SlideTextField } from "./slide-text-field";
 import { SlideDiagram } from "./presentation-slide-diagram";
 
@@ -106,7 +107,7 @@ function slideFontStack(family: string) {
 }
 
 /** How a PowerPoint box's words or table look before the page says otherwise, as the lens reads it from the file. */
-function nativeLook(object: PresentationObject) {
+export function nativeLook(object: PresentationObject) {
   const content = object.content && typeof object.content === "object" && !Array.isArray(object.content)
     ? (object.content as Record<string, unknown>)
     : {};
@@ -531,7 +532,7 @@ function PresentationObjectView({
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => void;
   onTextChange: (paragraphs: PresentationParagraph[]) => void;
-  onTextFocus: () => void;
+  onTextFocus: (editor: Editor | null) => void;
   onTextBlur: () => void;
   /** Put the caret in this object's text as soon as it is drawn. */
   focusText?: boolean;
@@ -544,6 +545,8 @@ function PresentationObjectView({
 }) {
   const textRef = useRef<HTMLDivElement>(null);
   const pressedRef = useRef<(TableCellAt & { x: number; y: number }) | undefined>(undefined);
+  /** Whether it was already chosen when it was pressed. */
+  const chosenRef = useRef(false);
   const [textOverflow, setTextOverflow] = useState(false);
   const appearance = nativeAppearance(object);
   const objectContent =
@@ -552,7 +555,7 @@ function PresentationObjectView({
       : {};
   const paragraphs = useMemo(
     () => {
-      if (object.type !== "text") return [];
+      if (object.type !== "text" && object.type !== "shape") return [];
       const written = presentationObjectParagraphs(object);
       const bullet = nativeLook(object)?.bullet;
       // An empty box of a PowerPoint slide starts with the bullet its first words will have.
@@ -632,12 +635,12 @@ function PresentationObjectView({
     fontStyle: styleValue(object, "italic", false)
       ? "italic"
       : "normal",
-    textDecoration: styleValue(object, "underline", false)
-      ? "underline"
-      : "none",
-    textAlign: String(styleValue(object, "align", "left")) as
+    textDecoration: [styleValue(object, "underline", false) && "underline", styleValue(object, "textDecoration", "none") === "line-through" && "line-through"].filter(Boolean).join(" ") || "none",
+    // A shape's words stand in its middle, a text box's at its left.
+    textAlign: String(styleValue(object, "align", object.type === "shape" ? "center" : "left")) as
       "left" | "center" | "right" | "justify",
-    ...(look?.lineHeight ? { lineHeight: look.lineHeight } : {}),
+    // Single spacing is 1.2 of the text's size, as PowerPoint draws it.
+    ...(typeof object.style?.lineHeight === "number" ? { lineHeight: object.style.lineHeight * 1.2 } : look?.lineHeight ? { lineHeight: look.lineHeight } : {}),
     ...(look?.inset ? { padding: look.inset.map((side) => `${side / 10}cqw`).join(" ") } : {}),
     "--slide-gap": look?.gap ? `${(look.gap * drawnScale) / 10}cqw` : undefined,
     "--slide-level-2": look?.levels ? `${look.levels[0]! / look.fontSize!}em` : undefined,
@@ -693,11 +696,23 @@ function PresentationObjectView({
         pressedRef.current = undefined;
         if (tableWriting?.cell && !pressed) return;
         onSelect(more);
+        // A shape that is already chosen is written in with the next click.
+        if (object.type === "shape" && chosenRef.current && !more && onOpen) onOpen();
+        chosenRef.current = false;
         if (pressed && !more && tableWriting && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 4)
           tableWriting.onOpen({ row: pressed.row, column: pressed.column, caret: { x: event.clientX, y: event.clientY } });
       }}
+      // Adding a text box to what is chosen is not writing in it, unless it is
+      // the one being written, where Shift reaches for more of its words.
+      onMouseDownCapture={(event) => {
+        if (!compact && object.type === "text" && (event.shiftKey || event.metaKey || event.ctrlKey) && !event.currentTarget.contains(document.activeElement)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onDoubleClick={compact || !onOpen ? undefined : (event) => { event.stopPropagation(); onOpen(); }}
       onPointerDown={(event) => {
+        chosenRef.current = selected;
         if (pressedRef.current) Object.assign(pressedRef.current, { x: event.clientX, y: event.clientY });
         onPointerDown(event);
       }}
@@ -786,7 +801,27 @@ function PresentationObjectView({
               : {}),
           }}
         >
-          {presentationObjectText(object)}
+          {compact || readOnly ? (
+            presentationObjectText(object).trim() ? (
+              <div className="presentation-shape-text">
+                <SpectraRichContent ast={richContentFromSlideParagraphs(paragraphs)} className="spectra-prose-inherit presentation-object-copy" />
+              </div>
+            ) : null
+          ) : (
+            <SlideTextField
+              hostRef={textRef}
+              className="presentation-shape-text"
+              data-ai-region={aiRegionAttr(aiActive)}
+              {...(path ? targetAttrs(`${path}/text`) : {})}
+              paragraphs={paragraphs}
+              editable={!object.locked}
+              autoFocus={focusText}
+              native={nativeText}
+              onFocus={onTextFocus}
+              onBlur={onTextBlur}
+              onChange={onTextChange}
+            />
+          )}
         </div>
       ) : object.type === "image" ? (
         asset?.downloadUrl ? (
@@ -879,11 +914,7 @@ function PresentationObjectView({
             </button>
           ) : null}
         </div>
-      ) : object.type === "group" ? (
-        <div className="presentation-group-frame">
-          {compact ? null : "Grouped objects"}
-        </div>
-      ) : (
+      ) : object.type === "group" ? null : (
         <div className="presentation-media-missing">{object.type}</div>
       )}
       {textOverflow && !compact ? (
@@ -966,7 +997,7 @@ export function SlideCanvas({
   onPointerMove?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerUp?: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onTextChange?: (objectId: string, paragraphs: PresentationParagraph[]) => void;
-  onTextFocus?: (objectId: string) => void;
+  onTextFocus?: (objectId: string, editor: Editor | null) => void;
   onTextBlur?: () => void;
   /** A text object that takes the caret once drawn, such as a box just inserted. */
   focusTextId?: string;
@@ -1145,11 +1176,11 @@ export function SlideCanvas({
               pointScale={pointScale}
               nativeText={Boolean(deck.nativeBinding) || typeof source.nativeShapeId === "string"}
               onTextChange={(paragraphs) => onTextChange?.(object.id, paragraphs)}
-              onTextFocus={() => onTextFocus?.(object.id)}
+              onTextFocus={(editor) => onTextFocus?.(object.id, editor)}
               onTextBlur={() => onTextBlur?.()}
               focusText={focusTextId === object.id}
               tableWriting={!readOnly && !compact && object.type === "table" && !object.locked ? tableWriting?.(object) : undefined}
-              onOpen={onOpenObject && !readOnly && object.type === "chart" ? () => onOpenObject(object) : undefined}
+              onOpen={onOpenObject && !readOnly && (object.type === "chart" || (object.type === "shape" && !object.locked)) ? () => onOpenObject(object) : undefined}
               path={`/slides/${slideIndex}/objects/${objectIndex}`}
             />
           </div>

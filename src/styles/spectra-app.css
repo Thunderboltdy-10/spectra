@@ -5101,6 +5101,19 @@ button[data-spectra-context-trigger="true"]::after {
   overflow-wrap: break-word;
 }
 
+/* The words of a shape stand in its middle. The shape is taken hold of
+   anywhere, its words included, until they are being written. */
+.presentation-shape-text {
+  width: 100%;
+  max-height: 100%;
+  padding: 1.6cqw;
+  line-height: 1.1;
+}
+
+.presentation-shape-text.presentation-text-field:not([data-editing]) {
+  pointer-events: none;
+}
+
 /* An empty box says where to write, faintly, in its own ink and size. */
 .presentation-text-field .ProseMirror > p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
@@ -5270,16 +5283,6 @@ button[data-spectra-context-trigger="true"]::after {
   background: color-mix(in oklab, var(--danger) 4%, var(--bg-primary));
 }
 
-.presentation-group-frame {
-  width: 100%;
-  height: 100%;
-  border: 1px dashed color-mix(in oklab, var(--brand-primary) 42%, transparent);
-  border-radius: 4px;
-  color: var(--brand-ink);
-  font-size: 0.62cqw;
-  font-weight: 700;
-  pointer-events: none;
-}
 
 .presentation-table {
   width: 100%;

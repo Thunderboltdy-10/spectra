@@ -1,0 +1,206 @@
+import { writeFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { canonicalSemanticValue } from "../../../../shared/canonical-json";
+import { pptxArtifactContent, pptxProjectionUpdateFromContent } from "../lenses/office-content";
+import type { PptxProjection } from "../lenses/projection-contracts";
+import { authoredObject } from "../lenses/pptx-authored";
+import { pptxLens } from "../lenses/pptx-lens";
+import { officeReadbackLoss } from "../lenses/office-save";
+import { buildPresentationPptx } from "../presentation/io";
+import type { PresentationContent, PresentationObject } from "../presentation/model";
+import { officeFileProblems } from "./support/office-validity";
+
+const object = (id: string, type: PresentationObject["type"], y: number, content: unknown, more: Partial<PresentationObject> = {}): PresentationObject =>
+  ({ id, type, x: 60, y, width: 400, height: 80, rotation: 0, content, ...more });
+
+/** A deck as Spectra makes a new one: a title, some points, a shape, a table and a graph. */
+async function deck() {
+  const chart = { chartType: "column", title: "Rate", categories: ["10", "20", "30"], series: [{ name: "Rate", categories: ["10", "20", "30"], values: [1, 3, 2] }], showLegend: false };
+  const content: PresentationContent = {
+    theme: { id: "t", fonts: { heading: "Georgia", body: "Calibri" } },
+    slides: [
+      { id: "one", title: "Enzymes", speakerNotes: "Say hello", objects: [
+        object("title", "text", 30, { text: "Enzymes" }),
+        object("points", "text", 130, { text: "Fast\nSpecific", paragraphs: [{ runs: [{ text: "Fast", bold: true }], bullet: "bullet" }, { runs: [{ text: "Specific" }], bullet: "bullet" }] }),
+        object("box", "shape", 240, { text: "Active site", shape: "rect" }, { style: { fill: "#169b69" } }),
+      ] },
+      { id: "two", title: "Results", objects: [
+        object("table", "table", 60, { rows: [["Temp", "Rate"], ["10", "1"]] }),
+        object("graph", "chart", 260, chart, { height: 220 }),
+      ] },
+    ],
+  };
+  return new Uint8Array(await (await buildPresentationPptx(content, [])).arrayBuffer());
+}
+
+/** For a look at the files themselves, with PowerPoint or against the official schemas. */
+const OUT = process.env.SPECTRA_OFFICE_OUT;
+function keep(name: string, payload: Uint8Array) {
+  if (OUT) writeFileSync(`${OUT}/${name}.pptx`, payload);
+  return payload;
+}
+
+/** Saves a change, then hands back what the page still holds, what the file now says and what a second save would write. */
+async function saved(payload: Uint8Array, change: (content: PresentationContent) => void) {
+  const opened = await pptxLens.open(payload);
+  const content = pptxArtifactContent(opened.projection as PptxProjection) as PresentationContent;
+  change(content);
+  const update = pptxProjectionUpdateFromContent(content, opened.projection as PptxProjection, { objectLists: "complete" });
+  const read = (await pptxLens.open(await pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry }))).projection as PptxProjection;
+  return { content, requested: update.projection, read, again: pptxProjectionUpdateFromContent(content, read, { objectLists: "complete" }).operations };
+}
+
+async function edited(payload: Uint8Array, change: (content: PresentationContent) => void) {
+  const opened = await pptxLens.open(payload);
+  const content = pptxArtifactContent(opened.projection as PptxProjection) as PresentationContent;
+  change(content);
+  const update = pptxProjectionUpdateFromContent(content, opened.projection as PptxProjection, { objectLists: "complete" });
+  return pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry });
+}
+
+/** Spelling the file settles its own way, or data only the page's drawing needs. */
+function plain(value: unknown, key = ""): unknown {
+  if (Array.isArray(value)) return value.map((entry) => plain(entry, key));
+  if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) return value.toUpperCase();
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).filter(([name, entry]) => name !== "nativeAppearance" && !(name === "paragraphs" && key === "rows") && !(name === "id" && key === "series") && !(name === "bullet" && entry === "none")).map(([name, entry]) => [name, plain(entry, name)]));
+}
+
+const of = (content: PresentationContent, type: PresentationObject["type"], slide = 0) => content.slides[slide]!.objects.filter((item) => item.type === type);
+const text = (item: PresentationObject) => item.content as { text: string; paragraphs?: Array<{ runs: Array<Record<string, unknown>>; [key: string]: unknown }> };
+
+const edits: Record<string, (content: PresentationContent) => void> = {
+  words: (content) => { const item = of(content, "text")[0]!; item.content = { ...text(item), text: "Enzymes at work", paragraphs: [{ runs: [{ text: "Enzymes at work" }] }] }; },
+  runs: (content) => { const item = of(content, "text")[1]!; item.content = { ...text(item), text: "Fast\nSpecific", paragraphs: [{ runs: [{ text: "Fa", bold: true, color: "#cc0000", fontSizePt: 30 }, { text: "st", hyperlink: { kind: "external", url: "https://example.com/" } }], bullet: "numbered", level: 1, alignment: "center" }, { runs: [{ text: "Specific", italic: true, underline: true, strike: true, fontFamily: "Georgia" }], bullet: "none" }] }; },
+  place: (content) => { Object.assign(of(content, "text")[1]!, { x: 100, y: 200, width: 300, height: 100, rotation: 12 }); },
+  look: (content) => { const item = of(content, "shape")[0] ?? of(content, "text")[2]!; item.style = { ...item.style, fill: "#ffcc00", stroke: "#111111", strokeWidth: 3, opacity: 0.6 }; },
+  link: (content) => { of(content, "text")[0]!.hyperlink = { kind: "slide", slideId: content.slides[1]!.id }; },
+  words2: (content) => { of(content, "text")[1]!.altText = "Two facts"; },
+  text: (content) => { content.slides[0]!.objects.push(object("new-text", "text", 400, { text: "A new line", paragraphs: [{ runs: [{ text: "A new line", bold: true }] }] }, { hyperlink: { kind: "external", url: "https://example.org/" } })); },
+  shape: (content) => { content.slides[0]!.objects.push(object("new-shape", "shape", 420, { text: "Substrate", shape: "ellipse" }, { style: { fill: "#3366ff", stroke: "#000000", strokeWidth: 2 } })); },
+  table: (content) => { content.slides[0]!.objects.push(object("new-table", "table", 300, { rows: [["pH", "Rate"], ["5", "2"], ["7", "6"]] })); },
+  chart: (content) => { content.slides[0]!.objects.push(object("new-chart", "chart", 300, { chartType: "line", title: "By pH", categories: ["5", "6", "7"], series: [{ id: "s", name: "Rate", categories: ["5", "6", "7"], values: [2, 4, 6] }], axisTitle: "pH", valueAxisTitle: "Rate", showLegend: true }, { height: 200 })); },
+  cell: (content) => { const item = of(content, "table", 1)[0]!; const value = item.content as { rows: Array<Array<{ text: string } | string>> }; const cell = value.rows[1]![1]!; value.rows[1]![1] = typeof cell === "string" ? { text: "9", style: { bold: true, fill: "#ddffee" } } as never : { ...cell, text: "9", paragraphs: undefined, style: { bold: true, fill: "#ddffee" } } as never; },
+  data: (content) => { const item = of(content, "chart", 1)[0]!; const value = item.content as Record<string, unknown> & { series: Array<Record<string, unknown>> }; item.content = { ...value, chartType: "line", title: "Rate by temperature", axisTitle: "Temperature", valueAxisTitle: "Rate", showLegend: true, categories: ["10", "20", "30", "40"], series: [{ ...value.series[0], categories: ["10", "20", "30", "40"], values: [1, 3, 2, 1] }, { id: "again", name: "Again", categories: ["10", "20", "30", "40"], values: [2, 3, 4, 5] }] }; },
+  notes: (content) => { content.slides[0]!.speakerNotes = "Say hello, then the plan"; content.slides[1]!.speakerNotes = "Point at the peak"; },
+  hidden: (content) => { content.slides[1]!.hidden = true; of(content, "text")[1]!.hidden = true; },
+  move: (content) => { content.slides[0]!.transition = { kind: "push", durationMs: 700 }; content.slides[1]!.transition = { kind: "fade" }; },
+  fonts: (content) => { content.theme = { ...content.theme, fonts: { heading: "Verdana", body: "Arial" } }; },
+  slide: (content) => { content.slides.splice(1, 0, { id: "new", title: "Method", speakerNotes: "", objects: [object("m1", "text", 40, { text: "Method" }), object("m2", "text", 160, { text: "One\nTwo", paragraphs: [{ runs: [{ text: "One" }], bullet: "bullet" }, { runs: [{ text: "Two" }], bullet: "bullet" }] })] }); },
+  copy: (content) => { content.slides.push({ ...structuredClone(content.slides[0]!), id: "copied", objects: structuredClone(content.slides[0]!.objects).map((item) => ({ ...item, id: `${item.id}-copy` })) }); },
+  copyAndWrite: (content) => {
+    // As the page copies a slide, and the first thing anyone then does to it.
+    const copy = structuredClone(content.slides[1]!);
+    copy.id = "slide-copy"; copy.title = `${copy.title} copy`;
+    copy.objects = copy.objects.map((item, index) => ({ ...item, id: `object-copy-${index}` }));
+    const table = copy.objects.find((item) => item.type === "table");
+    if (!table) return;
+    (table.content as { rows: Array<Array<{ text: string; paragraphs?: unknown }>> }).rows[1]![1] = { text: "12" };
+    const graph = copy.objects.find((item) => item.type === "chart")!;
+    graph.content = { ...(graph.content as object), title: "Again" };
+    copy.objects.push(object("note", "text", 480, { text: "From the second try" }));
+    content.slides.splice(2, 0, copy);
+  },
+  twins: (content) => {
+    // A shape, a table and a graph PowerPoint made, each copied on its slide.
+    const [first, second] = content.slides;
+    const box = first!.objects.find((item) => (item.content as { nativeAppearance?: unknown }).nativeAppearance);
+    if (box) first!.objects.push({ ...structuredClone(box), id: "box-twin", x: 500, y: 300, readingOrder: 9 });
+    second!.objects.push(...second!.objects.map((item, index) => ({ ...structuredClone(item), id: `twin-${index}`, x: 520, readingOrder: 10 + index })));
+  },
+  group: (content) => {
+    const slide = content.slides[0]!;
+    slide.objects.push(object("dot", "shape", 60, { text: "", shape: "ellipse" }, { x: 700, readingOrder: 20 }), object("dot-name", "text", 160, { text: "A dot" }, { x: 700, readingOrder: 21 }));
+    slide.objects.forEach((item) => { if (item.id.startsWith("dot")) item.parentId = "group-1"; });
+    slide.objects.push({ id: "group-1", type: "group", x: 700, y: 60, width: 400, height: 180, rotation: 0, content: { childIds: ["dot", "dot-name"] }, readingOrder: 19 });
+  },
+  layers: (content) => { const [back, front] = content.slides[0]!.objects; const order = back!.readingOrder; back!.readingOrder = front!.readingOrder; front!.readingOrder = order; },
+  behind: (content) => { content.slides[0]!.objects.forEach((item) => { item.readingOrder = (item.readingOrder ?? 0) + 1; }); content.slides[0]!.objects.push(object("backdrop", "shape", 0, { text: "", shape: "rectangle" }, { width: 900, height: 500, readingOrder: 0 })); },
+  bigger: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: Array<Array<{ text: string }>> }; rows.push([{ text: "20" }, { text: "3" }]); rows.forEach((row, index) => row.push({ text: index ? "ok" : "Note" })); },
+  todo: (content) => { content.slides[0]!.objects.push(object("todo", "text", 380, { text: "Plan\nWrite\nFirst line\nsecond line\nx = 1", paragraphs: [{ runs: [{ text: "Plan" }], checked: true }, { runs: [{ text: "Write" }], checked: false }, { runs: [{ text: "First line\nsecond line" }] }, { runs: [{ text: "x = 1", code: true }] }] }, { style: { fontSize: 20, fontWeight: 400 } })); },
+  shapes: (content) => { ["rounded-rectangle", "rectangle", "ellipse", "pill", "triangle", "diamond", "chevron", "arrow-right", "callout", "line"].forEach((shape, index) => content.slides[1]!.objects.push(object(`shape-${shape}`, "shape", 40 + 45 * index, { text: shape === "line" ? "" : shape, shape }, { height: shape === "line" ? 10 : 40, style: { fill: "#E9EEF8", stroke: "#2B59C3", radius: 12, opacity: index % 2 ? 0.5 : 1, shadow: index === 2 } }))); },
+  merged: (content) => { content.slides[0]!.objects.push(object("merged", "table", 300, { rows: [[{ text: "Both", colSpan: 2 }], [{ text: "Left", rowSpan: 2, style: { bold: true, fill: "#FFEECC" } }, "1"], ["2"]] })); },
+  pointer: (content) => {
+    content.slides.push({ id: "end", title: "Sources", objects: [object("end-title", "text", 40, { text: "Sources" })] });
+    content.slides[0]!.objects.push(object("go", "text", 500, { text: "See sources", paragraphs: [{ runs: [{ text: "See " }, { text: "sources", hyperlink: { kind: "slide", slideId: "end" } }] }] }));
+    of(content, "text")[1]!.hyperlink = { kind: "slide", slideId: "end" };
+  },
+  named: (content) => { content.slides[1]!.title = "What we found"; },
+  order: (content) => { content.slides.reverse(); },
+  gone: (content) => { content.slides[0]!.objects.splice(1, 1); },
+  fewer: (content) => { content.slides.splice(1, 1); },
+};
+
+describe("a PowerPoint file Spectra has written to", () => {
+  it("holds what the page says, and has nothing left to save", async () => {
+    const start = await deck();
+    const failures: Record<string, unknown> = {};
+    for (const [name, change] of Object.entries(edits)) {
+      try {
+        const { content, requested, read, again } = await saved(start, change);
+        const back = pptxArtifactContent(read) as PresentationContent;
+        const said = (slides: PresentationContent["slides"]) => slides.map((slide) => ({ id: slide.id, title: slide.title, hidden: Boolean(slide.hidden), notes: slide.speakerNotes ?? "", objects: [...slide.objects].sort((left, right) => left.id < right.id ? -1 : 1).map((item) => ({
+          ...canonicalSemanticValue(plain(authoredObject(item))) as object, id: item.id, altText: item.altText ?? "", hidden: Boolean(item.hidden),
+          at: [item.x, item.y, item.width, item.height, item.rotation].map((value) => Math.round(value * 100) / 100),
+        })) }));
+        const lost = officeReadbackLoss(requested, read, false);
+        const wrong = { ...(lost ? { lost } : {}), ...(again.length ? { again } : {}) };
+        const page = JSON.stringify(said(content.slides), null, 1).split("\n"), file = JSON.stringify(said(back.slides), null, 1).split("\n");
+        const differs = page.findIndex((line, index) => line !== file[index]);
+        if (differs >= 0 || Object.keys(wrong).length) failures[name] = { ...wrong, ...(differs >= 0 ? { page: page.slice(Math.max(0, differs - 6), differs + 4), file: file.slice(Math.max(0, differs - 6), differs + 4) } : {}) };
+      } catch (error) { failures[name] = String((error as Error).stack).slice(0, 900); }
+    }
+    if (OUT) writeFileSync(`${OUT}/failures.json`, JSON.stringify(failures, null, 1));
+    expect(failures).toEqual({});
+  }, 60_000);
+
+  it("goes on being the page's own, one save after another", async () => {
+    let payload = await deck();
+    const left: Record<string, unknown> = {};
+    for (const [name, change] of Object.entries(edits)) {
+      if (["gone", "fewer", "order"].includes(name)) continue;
+      const opened = await pptxLens.open(payload);
+      const content = pptxArtifactContent(opened.projection as PptxProjection) as PresentationContent;
+      // The same kind of edit again would make the same things twice.
+      try { change(content); } catch { continue; }
+      const seen = new Set<string>();
+      for (const slide of content.slides) {
+        while (seen.has(slide.id)) slide.id += "+";
+        seen.add(slide.id);
+        for (const item of slide.objects) { const id = item.id; while (seen.has(item.id)) item.id += "+"; seen.add(item.id); if (id !== item.id) for (const child of slide.objects) if (child.parentId === id) child.parentId = item.id; }
+      }
+      const update = pptxProjectionUpdateFromContent(content, opened.projection as PptxProjection, { objectLists: "complete" });
+      payload = await pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry });
+      const read = (await pptxLens.open(payload)).projection as PptxProjection;
+      const again = pptxProjectionUpdateFromContent(content, read, { objectLists: "complete" }).operations;
+      const lost = officeReadbackLoss(update.projection, read, false);
+      if (again.length || lost) left[name] = { lost, again };
+    }
+    if (OUT) writeFileSync(`${OUT}/left.json`, JSON.stringify(left, null, 1));
+    expect(left).toEqual({});
+  }, 60_000);
+
+  it("is one PowerPoint opens without repairing it, whatever was changed", async () => {
+    const start = keep("start", await deck());
+    const problems: Record<string, string[]> = {};
+    const base = new Set(officeFileProblems(start));
+    for (const [name, change] of Object.entries(edits)) {
+      try {
+        const found = officeFileProblems(keep(name, await edited(start, change))).filter((item) => !base.has(item));
+        if (found.length) problems[name] = found;
+      } catch (error) { problems[name] = [String(error).slice(0, 300)]; }
+    }
+    expect(problems).toEqual({});
+  });
+
+  it("stays so when everything is changed, one save after another", async () => {
+    let payload = await deck();
+    // The library that makes a new deck puts one harmless thing out of order itself.
+    const base = new Set(officeFileProblems(payload));
+    for (const [name, change] of Object.entries(edits)) {
+      payload = await edited(payload, change);
+      expect([name, officeFileProblems(payload).filter((item) => !base.has(item))]).toEqual([name, []]);
+    }
+    keep("one-after-another", payload);
+  });
+});

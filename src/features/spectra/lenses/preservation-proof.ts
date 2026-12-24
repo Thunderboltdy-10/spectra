@@ -130,7 +130,7 @@ function removalRoots(intent: PreservationIntent): RemovalRoot[] {
     for (const operation of intent.operations) {
       if (operation.kind !== "remove-slide") continue;
       const slide = intent.projection.slides.find((candidate) => candidate.id === operation.slideId);
-      if (slide) roots.push({ part: slide.id.replace(/^pptx:slide:/, ""), owner: "/ppt/presentation.xml", relation: ["slide"], references: 1, slide: true });
+      if (slide) roots.push({ part: slide.partName ?? slide.id.replace(/^pptx:slide:/, ""), owner: "/ppt/presentation.xml", relation: ["slide"], references: 1, slide: true });
     }
   } else if (intent.format === "xlsx") {
     for (const operation of intent.operations) {

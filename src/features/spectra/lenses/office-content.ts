@@ -1,5 +1,5 @@
 import { storedFidelityMap } from "../../../../shared/fidelity-map-storage";
-import { presentationObjectText, type PresentationContent, type PresentationObject, type PresentationParagraph } from "../presentation/model";
+import { nativePresentationParagraph, presentationObjectText, presentationParagraphsAreNative, type PresentationContent, type PresentationObject, type PresentationParagraph } from "../presentation/model";
 import {
   parseRange,
   rangeAddresses,
@@ -32,6 +32,7 @@ import { xlsxFormulaSupport } from "./xlsx-formula-support";
 import { coordinateToAddress, parseAddress, columnName } from "../sheets/model";
 import { quoteSheetPrefix } from "../sheets/formula-refs";
 import { normalizeNativeFontFamily } from "../office-fonts";
+import { sameAuthored, sameMeaning, slideChart } from "./pptx-authored";
 import { normalizePptxProjectionForReadback, pptxTitleFromObjects, pptxTextFromObjects } from "./pptx-readback";
 
 function codedOfficeContentError(code: string, message: string) {
@@ -1600,6 +1601,7 @@ export function xlsxProjectionUpdateFromContent(
 
 const pptxEditorContentSchema = z
   .object({
+    theme: z.object({ fonts: z.object({ heading: z.string().optional(), body: z.string().optional() }).passthrough().optional() }).passthrough().optional(),
     slides: z.array(
       z
         .object({
@@ -1644,24 +1646,36 @@ export type PptxContentProjectionOptions = {
   objectLists?: "complete";
 };
 
-function mapNativeTitleIntent(objects: PresentationObject[], previous: PptxProjection["slides"][number], title: string | undefined) {
-  if (title === undefined || title === previous.title || pptxTitleFromObjects(objects) !== previous.title || pptxTitleFromObjects(previous.objects) !== previous.title) return objects;
-  const placeholder = objects.find((object) => record(object.content).nativeShapeKind === "placeholder");
-  const target = placeholder ?? objects.find((object) => pptxTextFromObjects([object]).length > 0);
-  if (!target || target.type !== "text" || !previous.objects.some((object) => object.id === target.id) || typeof record(target.content).nativeShapeId !== "string") return objects;
-  const content = record(target.content);
-  const paragraphs = (Array.isArray(content.paragraphs) ? content.paragraphs : []) as PresentationParagraph[];
-  if (!paragraphs.every((paragraph) => Array.isArray(paragraph.runs) && paragraph.runs.every((run) => typeof run.text === "string"))) return objects;
-  const index = placeholder ? 0 : paragraphs.findIndex((paragraph) => paragraph.runs.some((run) => run.text.length));
-  if (index < 0) return objects;
-  const next = paragraphs.length ? paragraphs.map((paragraph) => ({ ...paragraph, runs: paragraph.runs.map((run) => ({ ...run })) })) : [{ runs: [{ text: "" }] }];
-  const paragraph = next[index]!;
-  if (!paragraph.runs.length) paragraph.runs.push({ text: title });
-  else paragraph.runs = paragraph.runs.map((run, runIndex) => ({ ...run, text: runIndex === 0 ? title : placeholder ? run.text : "" }));
-  const text = next.map((item) => item.runs.map((run) => run.text).join("")).filter((value) => value.length).join("\n").trim();
-  const originalText = record(previous.objects.find((object) => object.id === target.id)!.content).text;
-  if (typeof content.text === "string" && content.text !== originalText && content.text !== text) return objects;
-  return objects.map((object) => object.id === target.id ? { ...object, content: { ...content, text, paragraphs: next } } : object);
+/**
+ * The objects of a slide from back to front, as the page draws them: by their
+ * numbers, not by their place in the list. A group stands where its topmost
+ * member does, its members with it.
+ */
+function drawnOrder(objects: PresentationObject[]): PresentationObject[] {
+  const ids = new Set(objects.map((object) => object.id));
+  const members = new Map<string | undefined, PresentationObject[]>();
+  for (const object of objects) {
+    const parent = object.parentId !== undefined && object.parentId !== object.id && ids.has(object.parentId) ? object.parentId : undefined;
+    members.set(parent, [...(members.get(parent) ?? []), object]);
+  }
+  const heights = new Map<string, number>();
+  const height = (object: PresentationObject, seen: ReadonlySet<string> = new Set()): number => {
+    if (seen.has(object.id)) return 0;
+    if (!heights.has(object.id)) {
+      const inside = object.type === "group" ? members.get(object.id) ?? [] : [];
+      heights.set(object.id, inside.length ? Math.max(...inside.map((member) => height(member, new Set([...seen, object.id])))) : object.readingOrder ?? objects.indexOf(object));
+    }
+    return heights.get(object.id)!;
+  };
+  const result: PresentationObject[] = [];
+  const add = (parent: string | undefined) => {
+    for (const object of [...(members.get(parent) ?? [])].sort((left, right) => height(left) - height(right))) {
+      result.push(object);
+      if (object.type === "group") add(object.id);
+    }
+  };
+  add(undefined);
+  return result.length === objects.length ? result : objects;
 }
 
 /** The one Presentation editor-model -> PPTX projection transform. */
@@ -1674,8 +1688,17 @@ export function pptxProjectionFromContent(
   const raw = pptxEditorContentSchema.parse(content);
   const baseById = new Map(base.slides.map((slide) => [slide.id, slide]));
   if (!raw.slides.length) return base;
+  const { heading, body } = raw.theme?.fonts ?? {};
+  const fonts = options?.objectLists === "complete" && base.nativeBinding.themeFonts
+    ? {
+        ...base.nativeBinding.themeFonts,
+        ...(heading ? { heading: normalizeNativeFontFamily(heading, base.nativeBinding.themeFonts.heading ?? "Arial") } : {}),
+        ...(body ? { body: normalizeNativeFontFamily(body, base.nativeBinding.themeFonts.body ?? "Arial") } : {}),
+      }
+    : undefined;
   const projection = pptxProjectionSchema.parse({
     ...base,
+    ...(fonts ? { nativeBinding: { ...base.nativeBinding, themeFonts: fonts } } : {}),
     slides: raw.slides.map((next, index) => {
       const slide = baseById.get(next.id);
       const incomingRawObjects = (next.objects ?? []).map(
@@ -1715,7 +1738,7 @@ export function pptxProjectionFromContent(
           index,
           title: next.title ?? "",
           text,
-          objects: incomingObjects,
+          objects: drawnOrder(incomingObjects as PresentationObject[]),
           hasTransition: false,
           transition: next.transition ?? { kind: "none" },
           hasTiming: false,
@@ -1734,9 +1757,9 @@ export function pptxProjectionFromContent(
           const originalContent = record(previous.content);
           if (content && typeof content === "object" && !Array.isArray(content)) {
             const authored = record(content);
-            if (authored.nativeShapeId !== undefined && authored.nativeShapeId !== originalContent.nativeShapeId)
-              throw codedOfficeContentError("PPTX_OBJECT_IDENTITY_CHANGED", "An existing object cannot change its native shape identity.");
-            content = { ...Object.fromEntries(Object.entries(originalContent).filter(([key]) => key.startsWith("native"))), ...authored };
+            // Where the file keeps an object is the file's to say.
+            const place = (value: Record<string, unknown>, isPlace: boolean) => Object.fromEntries(Object.entries(value).filter(([key]) => (key.startsWith("native") && key !== "nativeAppearance") === isPlace));
+            content = { ...(originalContent.nativeAppearance && !originalContent.nativeAuthored ? { nativeAppearance: originalContent.nativeAppearance } : {}), ...place(originalContent, true), ...place(authored, false) };
           }
           return { ...previous, ...incoming, content };
         }
@@ -1753,7 +1776,7 @@ export function pptxProjectionFromContent(
             ...slide.objects.map((object) => resolvedById.get(object.id) ?? object),
             ...resolvedObjects.filter((object) => !previousById.has(object.id)),
           ];
-      const objects = completeObjects ? mapNativeTitleIntent(carriedObjects, slide, next.title) : carriedObjects;
+      const objects = completeObjects ? drawnOrder(carriedObjects as PresentationObject[]) : carriedObjects;
       if (next.transition && slide.hasTransition && !slide.transition)
         throw codedOfficeContentError("PPTX_TRANSITION_PRESERVED", "This slide's native transition is not fully modeled and cannot be replaced losslessly.");
       const transition = next.transition
@@ -1782,91 +1805,76 @@ export function pptxProjectionFromContent(
   return options?.objectLists === "complete" ? normalizePptxProjectionForReadback(projection, base) : projection;
 }
 
+type PptxSlide = PptxProjection["slides"][number];
+type PptxObject = PptxSlide["objects"][number];
+
+/** What Spectra draws itself in a PowerPoint file. */
+const DRAWN_BY_SPECTRA = new Set(["text", "shape", "table", "chart"]);
+
+/** What the page says about an object that PowerPoint's own drawing can't say back. */
+function saysMoreThanPowerPoint(object: PptxObject) {
+  const content = record(object.content);
+  const paragraphs = (Array.isArray(content.paragraphs) ? content.paragraphs : []) as PresentationParagraph[];
+  return Object.values(object.style ?? {}).some((value) => value !== undefined) ||
+    Boolean(object.componentId) || Boolean(object.animation && object.animation.kind !== "none") ||
+    !presentationParagraphsAreNative(paragraphs) ||
+    paragraphs.some((paragraph) => paragraph.runs?.some((run) => [run.bold, run.italic, run.underline, run.strike].includes(false))) ||
+    (Array.isArray(content.rows) && content.rows.some((row) => Array.isArray(row) && row.some((cell) => Object.keys(record(record(cell).style)).some((key) => key !== "fill"))));
+}
+
+/**
+ * The slide a new one was copied from: the one that shares most of its
+ * objects. Two shapes on different slides can carry the same number, so
+ * saying the same counts for more than being numbered the same.
+ */
+function copiedFrom(slide: PptxSlide, slides: readonly PptxSlide[]) {
+  let best: { slide: PptxSlide; ids: Map<string, string>; score: number } | undefined;
+  for (const candidate of slides) {
+    const free = new Set(candidate.objects);
+    const ids = new Map<string, string>();
+    let score = 0;
+    const take = (weight: number, alike: (object: PptxObject, other: PptxObject) => boolean) => {
+      for (const object of slide.objects) {
+        if ([...ids.values()].includes(object.id)) continue;
+        const other = [...free].find((entry) => entry.type === object.type && alike(object, entry));
+        if (!other) continue;
+        free.delete(other);
+        ids.set(other.id, object.id);
+        score += weight;
+      }
+    };
+    const placed = (object: PptxObject, other: PptxObject) => (["x", "y", "width", "height"] as const).every((key) => Math.abs(object[key] - other[key]) < 0.01);
+    const number = (object: PptxObject) => record(object.content).nativeShapeId;
+    const same = (object: PptxObject, other: PptxObject) => sameAuthored(object as PresentationObject, other as PresentationObject);
+    take(4, (object, other) => object.type === "group" ? number(object) !== undefined && number(object) === number(other) : same(object, other) && placed(object, other));
+    take(3, same);
+    take(1, (object, other) => number(object) !== undefined && number(object) === number(other));
+    if (ids.size && ids.size * 2 >= slide.objects.length && score > (best?.score ?? 0)) best = { slide: candidate, ids, score };
+  }
+  return best;
+}
+
 export function pptxOperationsBetween(
   before: PptxProjection,
   after: PptxProjection,
 ): PptxOperation[] {
-  const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
-  const textOf = (object: PptxProjection["slides"][number]["objects"][number]) => presentationObjectText(object as PresentationObject);
-  const paragraphsOf = (object: PptxProjection["slides"][number]["objects"][number]) => {
-    const content = object.content && typeof object.content === "object" ? object.content as Record<string, unknown> : {};
-    return Array.isArray(content.paragraphs) ? content.paragraphs as PresentationParagraph[] : undefined;
+  const equal = sameMeaning;
+  const textOf = (object: PptxObject) => presentationObjectText(object as PresentationObject);
+  const objectData = (object: PptxObject) => record(object.content);
+  const paragraphsOf = (object: PptxObject) => {
+    const { paragraphs } = objectData(object);
+    return Array.isArray(paragraphs) ? paragraphs as PresentationParagraph[] : undefined;
   };
-  const objectData = (object: PptxProjection["slides"][number]["objects"][number]) =>
-    object.content && typeof object.content === "object"
-      ? object.content as Record<string, unknown>
-      : {};
-  const nativeId = (object: PptxProjection["slides"][number]["objects"][number]) => {
+  const nativeId = (object: PptxObject) => {
     const value = objectData(object).nativeShapeId;
     return typeof value === "string" ? value : undefined;
   };
-  const chartData = (object: PptxProjection["slides"][number]["objects"][number]) => {
-    const value = objectData(object);
-    const chartType = ["bar", "column", "line", "pie", "area"].includes(String(value.chartType))
-      ? value.chartType as "bar" | "column" | "line" | "pie" | "area"
-      : undefined;
-    const categories = Array.isArray(value.categories)
-      ? value.categories.map(String)
-      : Array.isArray(value.labels)
-        ? value.labels.map(String)
-        : [];
-    const series = Array.isArray(value.series)
-      ? value.series.flatMap((candidate, index) => {
-          if (!candidate || typeof candidate !== "object") return [];
-          const row = candidate as Record<string, unknown>;
-          return [{
-            ...(typeof row.id === "string" ? { id: row.id } : {}),
-            name: typeof row.name === "string" ? row.name : `Series ${index + 1}`,
-            categories: Array.isArray(row.categories) ? row.categories.map(String) : categories,
-            values: Array.isArray(row.values) ? row.values.map(Number).filter(Number.isFinite) : [],
-          }];
-        })
-      : [{
-          name: "Series 1",
-          categories,
-          values: Array.isArray(value.values) ? value.values.map(Number).filter(Number.isFinite) : [],
-        }];
-    return {
-      ...(chartType ? { chartType } : {}),
-      ...(typeof value.title === "string" ? { title: value.title } : {}),
-      categories,
-      series,
-      ...(typeof value.showLegend === "boolean" ? { showLegend: value.showLegend } : {}),
-      ...(typeof value.axisTitle === "string" ? { axisTitle: value.axisTitle } : {}),
-      ...(typeof value.valueAxisTitle === "string" ? { valueAxisTitle: value.valueAxisTitle } : {}),
-    };
-  };
-  let duplicateSources: Map<string, PptxProjection["slides"][number]> | undefined;
-  const duplicateSource = (slide: PptxProjection["slides"][number]) => {
-    const signature = (candidate: PptxProjection["slides"][number]) => JSON.stringify({
-      title: candidate.title,
-      speakerNotes: candidate.speakerNotes,
-      transition: candidate.transition,
-      objects: candidate.objects.map((object) => ({
-        type: object.type,
-        x: object.x,
-        y: object.y,
-        width: object.width,
-        height: object.height,
-        rotation: object.rotation,
-        content: object.content,
-        style: object.style,
-      })),
-    });
-    // Build only when a slide is added, then reuse for the whole delta. The
-    // previous search reserialized every candidate and the new slide for each
-    // comparison, which made multi-slide additions quadratic in deck size.
-    if (!duplicateSources) {
-      duplicateSources = new Map();
-      for (const candidate of before.slides) {
-        const key = signature(candidate);
-        if (!duplicateSources.has(key)) duplicateSources.set(key, candidate);
-      }
-    }
-    return duplicateSources.get(signature(slide));
-  };
+  const isAuthored = (object: PptxObject) => objectData(object).nativeAuthored === true;
   const previous = new Map(before.slides.map((slide) => [slide.id, slide]));
   const operations: PptxOperation[] = [];
+  // Copies are made first, from the deck as it was opened.
+  const births: PptxOperation[] = [];
+  const copies: PptxOperation[] = [];
   const kept = new Set(after.slides.map((slide) => slide.id));
   for (const old of before.slides)
     if (!kept.has(old.id))
@@ -1878,232 +1886,246 @@ export function pptxOperationsBetween(
     }
     return before.slides.find((slide) => slide.layoutPartName)?.layoutPartName;
   };
-  after.slides.forEach((slide, slideIndex) => {
-    const old = previous.get(slide.id);
-    if (!old) {
-      const duplicate = duplicateSource(slide);
-      if (duplicate) {
-        operations.push({ kind: "duplicate-slide", slideId: duplicate.id, newSlideId: slide.id, ...(slide.title !== duplicate.title ? { title: slide.title } : {}) });
-        return;
-      }
-      const text = slide.objects
-        .filter((object) => object.type === "text")
-        .map((object) => {
-          return textOf(object);
-        })
-        .filter((line) => line.trim() && line.trim() !== slide.title.trim());
-      const layoutPartName = layoutForNewSlideAt(slideIndex);
-      operations.push({
-        kind: "add-slide",
-        slideId: slide.id,
-        ...(layoutPartName ? { layoutPartName } : {}),
-        ...(slide.title ? { title: slide.title } : {}),
-        ...(text.length ? { text } : {}),
-        objects: slide.objects,
-      });
-      if (slide.speakerNotes)
-        operations.push({
-          kind: "set-notes",
-          slideId: slide.id,
-          text: slide.speakerNotes,
-        });
-      if (slide.hidden)
-        operations.push({
-          kind: "set-slide-hidden",
-          slideId: slide.id,
-          hidden: true,
-        });
-      if (slide.transition && slide.transition.kind !== "none")
-        operations.push({ kind: "set-transition", slideId: slide.id, transition: slide.transition });
+
+  /** A new slide, as what it is copied from or as an empty one for its objects to be written on. */
+  const bear = (slide: PptxSlide, index: number): PptxSlide => {
+    const source = copiedFrom(slide, before.slides);
+    if (!source) {
+      const layoutPartName = layoutForNewSlideAt(index);
+      births.push({ kind: "add-slide", slideId: slide.id, ...(layoutPartName ? { layoutPartName } : {}), ...(slide.title ? { title: slide.title } : {}), blank: true });
+      return { ...slide, objects: [], speakerNotes: "", hidden: undefined, transition: undefined };
+    }
+    const objectIds = Object.fromEntries([...source.ids].flatMap(([from, to]) => {
+      const id = nativeId(source.slide.objects.find((object) => object.id === from)!);
+      return id && from !== to ? [[id, to]] : [];
+    }));
+    births.push({
+      kind: "duplicate-slide", slideId: source.slide.id, newSlideId: slide.id,
+      ...(slide.title !== source.slide.title ? { pageTitle: slide.title } : {}),
+      ...(Object.keys(objectIds).length ? { objectIds } : {}),
+    });
+    const idOf = (id: string) => source.ids.get(id) ?? `${slide.id}:copied:${id}`;
+    return {
+      ...source.slide, id: slide.id, title: slide.title,
+      objects: source.slide.objects.map((object) => ({
+        ...object, id: idOf(object.id),
+        ...(object.parentId ? { parentId: idOf(object.parentId) } : {}),
+        content: object.type === "group" ? { ...objectData(object), childIds: (objectData(object).childIds as string[] | undefined)?.map(idOf) } : object.content,
+      })),
+    };
+  };
+
+  /** Something PowerPoint drew that the page holds a copy of. */
+  const copySource = (slide: PptxSlide, object: PptxObject) => {
+    const id = nativeId(object);
+    if (!id || isAuthored(object) || object.type === "group" || typeof objectData(object).assetId === "string") return undefined;
+    const media = (value: PptxObject) => [objectData(value).nativeMediaPart, objectData(value).nativeChartPart];
+    const candidates = before.slides.flatMap((from) => from.objects
+      .filter((candidate) => candidate.type === object.type && nativeId(candidate) === id && !isAuthored(candidate) && equal(media(candidate), media(object)))
+      .map((candidate) => ({ from, object: candidate })));
+    return candidates.find((candidate) => sameAuthored(candidate.object as PresentationObject, object as PresentationObject)) ??
+      candidates.find((candidate) => candidate.from.id === slide.id) ?? candidates[0];
+  };
+
+  const imageAsset = (object: PptxObject) => {
+    const value = objectData(object);
+    const parsed = pptxImageAssetSchema.safeParse({ assetId: value.assetId, mediaType: value.mediaType, sha256: value.sha256, ...(value.name !== undefined ? { name: value.name } : {}) });
+    return parsed.success ? parsed.data : undefined;
+  };
+
+  /** The changes that make what the file has into what the page shows. */
+  const change = (slide: PptxSlide, object: PptxObject, previousObject: PptxObject, shapeId: string) => {
+    const start = operations.length;
+    const value = objectData(object);
+    if (isAuthored(previousObject) && DRAWN_BY_SPECTRA.has(object.type) && !sameAuthored(object as PresentationObject, previousObject as PresentationObject)) {
+      operations.push({ kind: "write-object", slideId: slide.id, object, shapeId });
       return;
     }
-    const derivesTitleFromChangedObjects = pptxTitleFromObjects(old.objects) === old.title
-      && pptxTitleFromObjects(slide.objects) === slide.title;
-    if (slide.title !== old.title && !derivesTitleFromChangedObjects)
-      operations.push({
-        kind: "set-title",
-        slideId: slide.id,
-        text: slide.title,
-      });
-    if (slide.speakerNotes !== old.speakerNotes)
-      operations.push({
-        kind: "set-notes",
-        slideId: slide.id,
-        text: slide.speakerNotes,
-      });
-    if (slide.transition && !equal(slide.transition, old.transition ?? { kind: "none" }))
-      operations.push({ kind: "set-transition", slideId: slide.id, transition: slide.transition });
-    if (Boolean(slide.hidden) !== Boolean(old.hidden))
-      operations.push({
-        kind: "set-slide-hidden",
-        slideId: slide.id,
-        hidden: Boolean(slide.hidden),
-      });
-    const oldObjects = new Map(
-      old.objects.map((object) => [object.id, object]),
-    );
-    const keptObjects = new Set(slide.objects.map((object) => object.id));
-    const retainedOrder = old.objects.filter((candidate) => keptObjects.has(candidate.id)).map((candidate) => candidate.id);
-    const desiredRetainedOrder = slide.objects.filter((candidate) => oldObjects.has(candidate.id)).map((candidate) => candidate.id);
-    const inheritedRemovalOrder = keptObjects.size < old.objects.length && equal(retainedOrder, desiredRetainedOrder);
-    for (const oldObject of old.objects) {
-      if (!keptObjects.has(oldObject.id)) {
-        const id = nativeId(oldObject);
-        if (id) operations.push({ kind: "remove-object", slideId: slide.id, shapeId: id });
-      }
+    if (object.type === "image" && typeof value.assetId === "string") {
+      const prior = objectData(previousObject);
+      const image = ["assetId", "sha256", "mediaType", "name"].some((key) => value[key] !== prior[key]) ? imageAsset(object) : undefined;
+      if (image) operations.push({ kind: "replace-image", slideId: slide.id, shapeId, image });
     }
-    for (const object of slide.objects) {
-      const previousObject = oldObjects.get(object.id);
-      const value = objectData(object);
-      const nextText = textOf(object);
-      if (!previousObject) {
-        if (object.type === "image") {
-          const image = pptxImageAssetSchema.parse({ assetId: value.assetId, mediaType: value.mediaType, sha256: value.sha256, ...(value.name !== undefined ? { name: value.name } : {}) });
-          operations.push({ kind: "insert-image", slideId: slide.id, objectId: object.id, image, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation, ...(object.altText !== undefined ? { altText: object.altText } : {}), ...(object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}) });
-        }
-        if (object.type === "group") {
-          const childShapeIds = slide.objects
-            .filter((candidate) => candidate.parentId === object.id)
-            .map(nativeId)
-            .filter((id): id is string => Boolean(id));
-          if (childShapeIds.length >= 2)
-            operations.push({ kind: "group-objects", slideId: slide.id, groupId: object.id, childShapeIds, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation, ...(object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}) });
-        }
-        if (object.type === "text" && nextText)
-          operations.push({
-            kind: "add-text-box",
-            slideId: slide.id,
-            text: nextText,
-            ...(object.hyperlink ? { hyperlink: object.hyperlink } : {}),
-          });
-        continue;
-      }
-      const previousText = textOf(previousObject);
-      const nativeShapeId = nativeId(object);
-      if (nativeShapeId && object.type === "text" && nextText !== previousText)
-        operations.push({
-          kind: "set-text",
-          slideId: slide.id,
-          paragraphIndex: 0,
-          shapeId: nativeShapeId,
-          text: nextText,
-        });
-      if (!nativeShapeId) continue;
-      if (object.type === "image" && typeof value.assetId === "string") {
-        const prior = objectData(previousObject);
-        if (["assetId", "sha256", "mediaType", "name"].some((key) => value[key] !== prior[key])) {
-          const image = pptxImageAssetSchema.parse({ assetId: value.assetId, mediaType: value.mediaType, sha256: value.sha256, ...(value.name !== undefined ? { name: value.name } : {}) });
-          operations.push({ kind: "replace-image", slideId: slide.id, shapeId: nativeShapeId, image });
-        }
-      }
-      if (equal(object.hyperlink, previousObject.hyperlink) === false)
-        operations.push({
-          kind: "set-object-link",
-          slideId: slide.id,
-          shapeId: nativeShapeId,
-          hyperlink: object.hyperlink ?? null,
-        });
-      if ((object.altText ?? "") !== (previousObject.altText ?? ""))
-        operations.push({
-          kind: "set-alt-text",
-          slideId: slide.id,
-          shapeId: nativeShapeId,
-          text: object.altText ?? "",
-        });
-      // Moved means moved on the file's own grid (whole EMUs, 1/60000°):
-      // anything the file would still hold differently must be written, or
-      // the readback refuses the save.
-      const emuPerUnit = (before.nativeBinding.canvasWidthEmu ?? 12192000) / 1000;
-      const moved = (["x", "y", "width", "height"] as const).some(
-        (key) => Math.round(object[key] * emuPerUnit) !== Math.round(previousObject[key] * emuPerUnit),
-      ) || Math.round(object.rotation * 60000) !== Math.round(previousObject.rotation * 60000);
-      if (moved && !object.locked)
-        operations.push({
-          kind: "set-geometry",
-          slideId: slide.id,
-          shapeId: nativeShapeId,
-          x: object.x,
-          y: object.y,
-          width: object.width,
-          height: object.height,
-          rotation: object.rotation,
-        });
+    if (!equal(object.hyperlink, previousObject.hyperlink))
+      operations.push({ kind: "set-object-link", slideId: slide.id, shapeId, hyperlink: object.hyperlink ?? null });
+    if ((object.altText ?? "") !== (previousObject.altText ?? ""))
+      operations.push({ kind: "set-alt-text", slideId: slide.id, shapeId, text: object.altText ?? "" });
+    // Moved means moved on the file's own grid (whole EMUs, 1/60000°):
+    // anything the file would still hold differently must be written, or
+    // the readback refuses the save.
+    const emuPerUnit = (before.nativeBinding.canvasWidthEmu ?? 12192000) / 1000;
+    const moved = (["x", "y", "width", "height"] as const).some(
+      (key) => Math.round(object[key] * emuPerUnit) !== Math.round(previousObject[key] * emuPerUnit),
+    ) || Math.round(object.rotation * 60000) !== Math.round(previousObject.rotation * 60000);
+    if (moved && !object.locked)
+      operations.push({ kind: "set-geometry", slideId: slide.id, shapeId, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation });
+    if (isAuthored(previousObject)) return;
+    const style = object.style ?? {};
+    const oldStyle = previousObject.style ?? {};
+    const restyled = (keys: readonly string[]) => keys.some((key) => !equal(style[key], oldStyle[key]));
+    if (object.type === "text") {
       const nextParagraphs = paragraphsOf(object);
-      const previousParagraphs = paragraphsOf(previousObject);
-      if (object.type === "text" && nextParagraphs && !equal(nextParagraphs, previousParagraphs)) {
-        operations.push({ kind: "format-rich-text", slideId: slide.id, shapeId: nativeShapeId, paragraphs: nextParagraphs });
-      } else if (object.type === "text" && !equal(object.style, previousObject.style)) {
-        const style = object.style ?? {};
-        const oldStyle = previousObject.style ?? {};
+      if (nextParagraphs && !equal(nextParagraphs, paragraphsOf(previousObject)))
+        operations.push({ kind: "format-rich-text", slideId: slide.id, shapeId, paragraphs: nextParagraphs.map((paragraph) => ({ ...nativePresentationParagraph(paragraph, "bullet"), ...(paragraph.checked !== undefined ? { checked: paragraph.checked } : {}) })) });
+      else if (textOf(object) !== textOf(previousObject))
+        operations.push({ kind: "set-text", slideId: slide.id, paragraphIndex: 0, shapeId, text: textOf(object) });
+      if (restyled(["fontFamily", "fontSize", "fontWeight", "italic", "underline", "textDecoration", "color", "align"])) {
+        const said = (key: string) => style[key] !== undefined || oldStyle[key] !== undefined;
         operations.push({
           kind: "format-text",
           slideId: slide.id,
-          shapeId: nativeShapeId,
+          shapeId,
           format: {
-            ...(style.fontFamily !== undefined || oldStyle.fontFamily !== undefined ? { fontFamily: typeof style.fontFamily === "string" ? normalizeNativeFontFamily(style.fontFamily, "Arial") : null } : {}),
-            ...(style.fontSize !== undefined || oldStyle.fontSize !== undefined ? { fontSizePt: typeof style.fontSize === "number" ? style.fontSize : null } : {}),
-            ...(style.fontWeight !== undefined || oldStyle.fontWeight !== undefined ? { bold: typeof style.fontWeight === "number" ? style.fontWeight >= 600 : null } : {}),
-            ...(style.italic !== undefined || oldStyle.italic !== undefined ? { italic: typeof style.italic === "boolean" ? style.italic : null } : {}),
-            ...(style.underline !== undefined || oldStyle.underline !== undefined ? { underline: typeof style.underline === "boolean" ? style.underline : null } : {}),
-            ...(style.textDecoration !== undefined || oldStyle.textDecoration !== undefined ? { strike: typeof style.textDecoration === "string" ? style.textDecoration === "line-through" : null } : {}),
-            ...(style.color !== undefined || oldStyle.color !== undefined ? { color: typeof style.color === "string" ? style.color : null } : {}),
-            ...(style.align !== undefined || oldStyle.align !== undefined ? { align: style.align === "left" || style.align === "center" || style.align === "right" || style.align === "justify" ? style.align : null } : {}),
+            ...(said("fontFamily") ? { fontFamily: typeof style.fontFamily === "string" ? normalizeNativeFontFamily(style.fontFamily, "Arial") : null } : {}),
+            ...(said("fontSize") ? { fontSizePt: typeof style.fontSize === "number" ? style.fontSize : null } : {}),
+            ...(said("fontWeight") ? { bold: typeof style.fontWeight === "number" ? style.fontWeight >= 600 : null } : {}),
+            ...(said("italic") ? { italic: typeof style.italic === "boolean" ? style.italic : null } : {}),
+            ...(said("underline") ? { underline: typeof style.underline === "boolean" ? style.underline : null } : {}),
+            ...(said("textDecoration") ? { strike: typeof style.textDecoration === "string" ? style.textDecoration === "line-through" : null } : {}),
+            ...(said("color") ? { color: typeof style.color === "string" ? style.color : null } : {}),
+            ...(said("align") ? { align: style.align === "left" || style.align === "center" || style.align === "right" || style.align === "justify" ? style.align : null } : {}),
           },
         });
-      } else if (object.type === "chart" && (!equal(chartData(object), chartData(previousObject)) || !equal(object.sourceBinding, previousObject.sourceBinding))) {
-        const data = chartData(object);
+      }
+    } else if (object.type === "chart") {
+      const data = slideChart(value);
+      const prior = slideChart(previousObject.content);
+      if (!equal(data, prior) || !equal(object.sourceBinding, previousObject.sourceBinding)) {
+        const binding = object.sourceBinding;
         operations.push({
           kind: "set-chart",
           slideId: slide.id,
-          shapeId: nativeShapeId,
+          shapeId,
           ...data,
-          ...(typeof objectData(previousObject).title === "string" && value.title === undefined ? { title: null } : {}),
-          ...(typeof objectData(previousObject).axisTitle === "string" && value.axisTitle === undefined ? { axisTitle: null } : {}),
-          ...(typeof objectData(previousObject).valueAxisTitle === "string" && value.valueAxisTitle === undefined ? { valueAxisTitle: null } : {}),
-          ...(object.sourceBinding?.artifactId ? { sourceArtifactId: object.sourceBinding.artifactId } : {}),
-          ...(object.sourceBinding ? { sourceChartId: typeof value.sourceChartId === "string" ? value.sourceChartId : typeof value.nativeChartPart === "string" ? value.nativeChartPart : undefined } : {}),
-          ...(object.sourceBinding?.versionId ? { sourceRevision: object.sourceBinding.versionId } : {}),
-          ...(object.sourceBinding?.kind ? { sourceKind: object.sourceBinding.kind } : {}),
-          ...(object.sourceBinding?.range ? { sourceRange: object.sourceBinding.range } : {}),
-          ...(object.sourceBinding?.live !== undefined ? { sourceLive: object.sourceBinding.live } : {}),
+          ...(prior.title !== undefined && data.title === undefined ? { title: null } : {}),
+          ...(prior.axisTitle !== undefined && data.axisTitle === undefined ? { axisTitle: null } : {}),
+          ...(prior.valueAxisTitle !== undefined && data.valueAxisTitle === undefined ? { valueAxisTitle: null } : {}),
+          ...(binding?.artifactId ? { sourceArtifactId: binding.artifactId } : {}),
+          ...(binding ? { sourceChartId: typeof value.sourceChartId === "string" ? value.sourceChartId : typeof value.nativeChartPart === "string" ? value.nativeChartPart : undefined } : {}),
+          ...(binding?.versionId ? { sourceRevision: binding.versionId } : {}),
+          ...(binding?.kind ? { sourceKind: binding.kind } : {}),
+          ...(binding?.range ? { sourceRange: binding.range } : {}),
+          ...(binding?.live !== undefined ? { sourceLive: binding.live } : {}),
         });
-      } else if (object.type === "table") {
-        const nextRows = (value.rows ?? []) as unknown[];
-        const oldRows = (objectData(previousObject).rows ?? []) as unknown[];
-        nextRows.forEach((row, rowIndex) => {
-          if (!Array.isArray(row)) return;
-          row.forEach((cell, columnIndex) => {
-            const nextCell = cell && typeof cell === "object" ? cell as Record<string, unknown> : {};
-            const priorRow = Array.isArray(oldRows[rowIndex]) ? oldRows[rowIndex] as unknown[] : [];
-            const priorCell = priorRow[columnIndex] && typeof priorRow[columnIndex] === "object" ? priorRow[columnIndex] as Record<string, unknown> : {};
-            const nextCellText = typeof nextCell.text === "string" ? nextCell.text : String(nextCell.value ?? "");
-            const priorCellText = typeof priorCell.text === "string" ? priorCell.text : String(priorCell.value ?? "");
-            if (nextCellText !== priorCellText) operations.push({ kind: "set-table-cell-text", slideId: slide.id, shapeId: nativeShapeId, row: rowIndex, column: columnIndex, text: nextCellText });
-            if (!equal(nextCell.style, priorCell.style) && nextCell.style && typeof nextCell.style === "object") operations.push({ kind: "set-table-cell-format", slideId: slide.id, shapeId: nativeShapeId, row: rowIndex, column: columnIndex, format: nextCell.style as Record<string, unknown> });
-          });
-        });
-      } else if (!equal(object.style, previousObject.style) && object.style) {
-        operations.push({ kind: "set-shape-style", slideId: slide.id, shapeId: nativeShapeId, style: object.style });
       }
-      if (object.type === "image") {
-        const cropFromStyle = (style: Record<string, unknown> | undefined) => {
-          if (!style || (style.fit !== "cover" && style.focalX === undefined && style.focalY === undefined)) return undefined;
-          const focalX = typeof style.focalX === "number" ? Math.max(0, Math.min(100, style.focalX)) : 50;
-          const focalY = typeof style.focalY === "number" ? Math.max(0, Math.min(100, style.focalY)) : 50;
-          return { left: Math.max(0, focalX - 50), top: Math.max(0, focalY - 50), right: Math.max(0, 50 - focalX), bottom: Math.max(0, 50 - focalY) };
-        };
-        const crop = value.crop && typeof value.crop === "object" ? value.crop as Record<string, unknown> : cropFromStyle(object.style);
-        const previousData = objectData(previousObject);
-        const previousCrop = previousData.crop && typeof previousData.crop === "object" ? previousData.crop as Record<string, unknown> : cropFromStyle(previousObject.style);
-        if (!equal(crop, previousCrop) && crop)
-          operations.push({ kind: "set-image-crop", slideId: slide.id, shapeId: nativeShapeId, crop: { left: Number(crop.left ?? 0), top: Number(crop.top ?? 0), right: Number(crop.right ?? 0), bottom: Number(crop.bottom ?? 0) } });
+    } else if (object.type === "table") {
+      const rows = (Array.isArray(value.rows) ? value.rows : []) as unknown[];
+      const oldRows = (Array.isArray(objectData(previousObject).rows) ? objectData(previousObject).rows : []) as unknown[];
+      const widths = (table: unknown[]) => table.map((row) => Array.isArray(row) ? row.map((cell) => [record(cell).rowSpan ?? 1, record(cell).colSpan ?? 1]) : []);
+      if (!equal(widths(rows), widths(oldRows))) {
+        operations.push({ kind: "write-object", slideId: slide.id, object, shapeId });
+        return;
       }
-      const orderChanged = object.readingOrder !== previousObject.readingOrder && !inheritedRemovalOrder;
-      if (object.hidden !== previousObject.hidden || orderChanged || object.parentId !== previousObject.parentId) {
-        operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: nativeShapeId, ...(object.hidden !== undefined ? { hidden: object.hidden } : {}), ...(orderChanged && object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}), ...(object.parentId !== undefined ? { parentId: object.parentId ?? null } : {}) });
+      rows.forEach((row, rowIndex) => (Array.isArray(row) ? row : []).forEach((cell, columnIndex) => {
+        const nextCell = record(cell);
+        const priorCell = record((oldRows[rowIndex] as unknown[])[columnIndex]);
+        const cellText = (candidate: Record<string, unknown>) => typeof candidate.text === "string" ? candidate.text : String(candidate.value ?? "");
+        if (cellText(nextCell) !== cellText(priorCell)) operations.push({ kind: "set-table-cell-text", slideId: slide.id, shapeId, row: rowIndex, column: columnIndex, text: cellText(nextCell) });
+        const look = record(nextCell.style), oldLook = record(priorCell.style);
+        if (!equal(look, oldLook)) operations.push({ kind: "set-table-cell-format", slideId: slide.id, shapeId, row: rowIndex, column: columnIndex, format: { ...(oldLook.fill !== undefined && look.fill === undefined ? { fill: null } : {}), ...look } });
+      }));
+    }
+    if (object.type !== "chart" && object.type !== "table" && object.type !== "group" && object.type !== "embed") {
+      const changed = Object.fromEntries(["fill", "stroke", "strokeWidth", "cornerRadius", "radius", "opacity"].filter((key) => !equal(style[key], oldStyle[key])).map((key) => [key, style[key]]));
+      if (Object.keys(changed).length) operations.push({ kind: "set-shape-style", slideId: slide.id, shapeId, style: changed });
+    }
+    if (object.type === "image") {
+      const cropFromStyle = (look: Record<string, unknown> | undefined) => {
+        if (!look || (look.fit !== "cover" && look.focalX === undefined && look.focalY === undefined)) return undefined;
+        const focalX = typeof look.focalX === "number" ? Math.max(0, Math.min(100, look.focalX)) : 50;
+        const focalY = typeof look.focalY === "number" ? Math.max(0, Math.min(100, look.focalY)) : 50;
+        return { left: Math.max(0, focalX - 50), top: Math.max(0, focalY - 50), right: Math.max(0, 50 - focalX), bottom: Math.max(0, 50 - focalY) };
+      };
+      const cropOf = (candidate: PptxObject) => {
+        const { crop } = objectData(candidate);
+        return crop && typeof crop === "object" ? crop as Record<string, unknown> : cropFromStyle(candidate.style);
+      };
+      const crop = cropOf(object);
+      if (crop && !equal(crop, cropOf(previousObject)))
+        operations.push({ kind: "set-image-crop", slideId: slide.id, shapeId, crop: { left: Number(crop.left ?? 0), top: Number(crop.top ?? 0), right: Number(crop.right ?? 0), bottom: Number(crop.bottom ?? 0) } });
+    }
+    const differs = operations.length > start || !sameAuthored(object as PresentationObject, previousObject as PresentationObject);
+    if (differs && !sameAuthored(object as PresentationObject, previousObject as PresentationObject) && ["text", "shape", "table", "image"].includes(object.type) && (saysMoreThanPowerPoint(object) || saysMoreThanPowerPoint(previousObject)))
+      operations.push({ kind: "mark-object", slideId: slide.id, shapeId, object });
+  };
+
+  after.slides.forEach((slide, slideIndex) => {
+    const known = previous.get(slide.id);
+    const old = known ?? bear(slide, slideIndex);
+    // PowerPoint knows a slide by the words in its title box. A name that
+    // isn't those words is kept beside the slide, and the box is left alone.
+    const nextTitle = pptxTitleFromObjects(slide.objects);
+    if (known && slide.title !== (nextTitle === pptxTitleFromObjects(old.objects) ? old.title : nextTitle))
+      operations.push({ kind: "name-slide", slideId: slide.id, title: slide.title });
+    if (slide.speakerNotes !== old.speakerNotes)
+      operations.push({ kind: "set-notes", slideId: slide.id, text: slide.speakerNotes });
+    if (slide.transition && !equal(slide.transition, old.transition ?? { kind: "none" }))
+      operations.push({ kind: "set-transition", slideId: slide.id, transition: slide.transition });
+    if (Boolean(slide.hidden) !== Boolean(old.hidden))
+      operations.push({ kind: "set-slide-hidden", slideId: slide.id, hidden: Boolean(slide.hidden) });
+
+    const oldObjects = new Map(old.objects.map((object) => [object.id, object]));
+    const keptObjects = new Set(slide.objects.map((object) => object.id));
+    const retainedOrder = old.objects.filter((candidate) => keptObjects.has(candidate.id)).map((candidate) => candidate.id);
+    const desiredRetainedOrder = slide.objects.filter((candidate) => oldObjects.has(candidate.id)).map((candidate) => candidate.id);
+    let ungrouped = false;
+    for (const object of old.objects) {
+      if (keptObjects.has(object.id)) continue;
+      const id = nativeId(object);
+      if (!id) continue;
+      operations.push({ kind: "remove-object", slideId: slide.id, shapeId: id });
+      ungrouped ||= object.type === "group";
+    }
+    // The title a new slide is known by in PowerPoint: the text that says it, or the largest first one.
+    const title = known ? undefined : slide.objects.find((object) => object.type === "text" && textOf(object).trim() && textOf(object).trim().slice(0, 300) === slide.title.trim()) ??
+      slide.objects.find((object) => object.type === "text" && textOf(object).trim() && Number(object.style?.fontSize ?? 0) >= 36);
+    const added: string[] = [];
+    const groups: PptxObject[] = [];
+    for (const object of slide.objects) {
+      const previousObject = oldObjects.get(object.id);
+      if (previousObject) {
+        const id = nativeId(previousObject);
+        if (id) change(slide, object, previousObject, id);
+        continue;
       }
+      if (object.type === "group") { groups.push(object); continue; }
+      const source = copySource(slide, object);
+      if (source) {
+        copies.push({ kind: "copy-object", slideId: slide.id, objectId: object.id, fromSlideId: source.from.id, shapeId: nativeId(source.object)! });
+        change(slide, object, source.object, object.id);
+      } else if (object.type === "image") {
+        const image = imageAsset(object);
+        if (!image) continue;
+        operations.push({ kind: "insert-image", slideId: slide.id, objectId: object.id, image, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation, ...(object.altText !== undefined ? { altText: object.altText } : {}), ...(object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}) });
+        change(slide, object, { ...object, style: undefined, hyperlink: undefined, componentId: undefined, animation: undefined, content: { ...objectData(object), crop: undefined } }, object.id);
+        if (object.hidden) operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: object.id, hidden: true });
+      } else if (DRAWN_BY_SPECTRA.has(object.type) && !(object.type === "text" && !textOf(object).trim() && !objectData(object).nativeAppearance))
+        operations.push({ kind: "write-object", slideId: slide.id, object, ...(object === title ? { title: true } : {}) });
+      else continue;
+      added.push(object.id);
+    }
+    for (const group of groups) {
+      const childShapeIds = slide.objects.filter((candidate) => candidate.parentId === group.id && (oldObjects.has(candidate.id) || added.includes(candidate.id)))
+        .map((candidate) => oldObjects.has(candidate.id) ? nativeId(oldObjects.get(candidate.id)!) ?? candidate.id : candidate.id);
+      if (childShapeIds.length < 2) continue;
+      operations.push({ kind: "group-objects", slideId: slide.id, groupId: group.id, childShapeIds, x: group.x, y: group.y, width: group.width, height: group.height, rotation: group.rotation, ...(group.readingOrder !== undefined ? { readingOrder: group.readingOrder } : {}) });
+      added.push(group.id);
+    }
+    const written = slide.objects.filter((object) => oldObjects.has(object.id) || added.includes(object.id)).map((object) => object.id);
+    const reorder = added.length > 0 || ungrouped || !known;
+    if (reorder && (ungrouped || groups.length || !equal([...retainedOrder, ...added], written)))
+      operations.push({ kind: "order-objects", slideId: slide.id, objectIds: written.map((id) => oldObjects.has(id) ? nativeId(oldObjects.get(id)!) ?? id : id) });
+    const orderKept = reorder || (keptObjects.size < old.objects.length && equal(retainedOrder, desiredRetainedOrder));
+    for (const object of slide.objects) {
+      const previousObject = oldObjects.get(object.id);
+      const id = previousObject && nativeId(previousObject);
+      if (!previousObject || !id) continue;
+      const orderChanged = object.readingOrder !== previousObject.readingOrder && !orderKept;
+      if (Boolean(object.hidden) !== Boolean(previousObject.hidden) || orderChanged || object.parentId !== previousObject.parentId)
+        operations.push({ kind: "set-object-state", slideId: slide.id, shapeId: id, ...(Boolean(object.hidden) !== Boolean(previousObject.hidden) ? { hidden: Boolean(object.hidden) } : {}), ...(orderChanged && object.readingOrder !== undefined ? { readingOrder: object.readingOrder } : {}), ...(object.parentId !== undefined ? { parentId: object.parentId ?? null } : {}) });
     }
   });
+  operations.unshift(...births, ...copies);
   const orderNow = before.slides
     .filter((slide) => kept.has(slide.id))
     .map((slide) => slide.id);

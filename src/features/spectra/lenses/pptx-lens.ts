@@ -1,8 +1,9 @@
 import { Presentation, DRAWINGML_NAMESPACE, PML_NAMESPACE } from "@ariadng/office/pptx";
 import { resolveRelationshipTarget, type OpcPart } from "@ariadng/office/opc";
 import { comparePackageVerdicts as comparePackages } from "./package-verdicts";
+import { insertInSchemaOrder } from "@ariadng/office/schema";
 import { XmlElement, XmlText } from "@ariadng/office/xml";
-import { Workbook } from "@ariadng/office/xlsx";
+import { canonicalSemanticValue } from "../../../../shared/canonical-json";
 import { OFFICE_ARCHIVE_LIMITS, prepareBoundedArchiveBytes } from "../../../../shared/parser-limits";
 import { normalizePresentationHyperlink, presentationObjectText } from "../presentation/model";
 import type {
@@ -11,6 +12,7 @@ import type {
   PresentationParagraph,
   PresentationTableCell,
   PresentationHyperlink,
+  PresentationTextRun,
 } from "../presentation/model";
 import { sha256Payload } from "./docx-lens";
 import { pptxOperationsBetween } from "./office-content";
@@ -19,7 +21,10 @@ import { pptxProjectionSchema, type PptxProjection, type PptxSemanticDelta } fro
 import { normalizePptxProjectionForReadback, pptxSemanticContent } from "./pptx-readback";
 import { colorIn, drawingColor, drawingFill, drawingPalette, withColorMapOverride, type DrawingPalette } from "./drawingml-colors";
 import { readPptxTransition, writePptxTransition } from "./pptx-transition";
-import { readPptxImageAsset, writePptxImage, type PptxMediaWriteOptions, type PptxMediaReadCache } from "./pptx-media";
+import { pptxImageObjectId, readPptxImageAsset, renamePptxImage, writePptxImage, type PptxMediaWriteOptions, type PptxMediaReadCache } from "./pptx-media";
+import { authoredObject, slideChart, type SlideChart } from "./pptx-authored";
+import { createSlideChart, updateSlideChart } from "./pptx-charts";
+import { drawnDigest, drawObject, nativeColor, readObjectMark, readSlideMark, writeObjectMark, writeSlideMark } from "./pptx-objects";
 
 export type { PptxProjection, PptxSemanticDelta, PptxSlideProjection } from "./projection-contracts";
 
@@ -40,8 +45,9 @@ function shapeId(root: XmlElement) { return firstDescendant(root, PML_NAMESPACE,
 function shapeText(root: XmlElement) {
   return descendants(root)
     .filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p")
-    .map((paragraph) => textNodes(paragraph).map((node) => node.text()).join(""))
-    .filter((value) => value.length > 0)
+    .map((paragraph) => descendants(paragraph).filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && ["t", "br"].includes(node.localName))
+      .map((node) => node.localName === "br" ? "\n" : node.text()).join(""))
+    .filter((value) => value.trim().length > 0)
     .join("\n")
     .trim();
 }
@@ -168,6 +174,8 @@ function placeholderChain(shape: XmlElement, context: SlideContext): XmlElement[
 }
 
 /** What a slide inherits: its layout's and master's placeholders and colours. */
+type Slide = ReturnType<Presentation["slides"]>[number];
+
 type SlideContext = {
   layoutPlaceholders: XmlElement[];
   masterPlaceholders: XmlElement[];
@@ -410,26 +418,27 @@ function pictureMedia(
   };
 }
 
-function runColor(runProperties: XmlElement | undefined) {
-  const color = runProperties
-    ? descendants(runProperties).find((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "srgbClr")?.getAttribute("val")
-    : undefined;
-  return color ? `#${color}` : undefined;
+/** A face the theme names ("+mj-lt") is a heading or body font; the page needs its real name. */
+function themeFace(face: string, fonts: ThemeFonts) {
+  return face.startsWith("+mj") ? fonts?.heading ?? face : face.startsWith("+mn") ? fonts?.body ?? face : face;
 }
 
-function runFormat(runProperties: XmlElement | undefined) {
+function runFormat(runProperties: XmlElement | undefined, palette?: DrawingPalette, fonts?: ThemeFonts) {
   if (!runProperties) return {};
-  const latin = runProperties.elements().find((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "latin");
+  const face = child(runProperties, DRAWINGML_NAMESPACE, "latin")?.getAttribute("typeface");
   const size = Number(runProperties.getAttribute("sz"));
   const underline = runProperties.getAttribute("u");
+  const color = palette
+    ? drawingFill(runProperties, palette)
+    : child(runProperties, DRAWINGML_NAMESPACE, "solidFill")?.elements().find((node) => node.localName === "srgbClr")?.getAttribute("val")?.replace(/^/, "#");
   return {
-    ...(latin?.getAttribute("typeface") ? { fontFamily: latin.getAttribute("typeface")! } : {}),
+    ...(face ? { fontFamily: themeFace(face, fonts) } : {}),
     ...(Number.isFinite(size) && size > 0 ? { fontSizePt: size / 100 } : {}),
-    ...(runProperties.getAttribute("b") === "1" ? { bold: true } : {}),
-    ...(runProperties.getAttribute("i") === "1" ? { italic: true } : {}),
+    ...(["1", "true"].includes(runProperties.getAttribute("b") ?? "") ? { bold: true } : {}),
+    ...(["1", "true"].includes(runProperties.getAttribute("i") ?? "") ? { italic: true } : {}),
     ...(underline && underline !== "none" ? { underline: true } : {}),
     ...(runProperties.getAttribute("strike") === "sngStrike" || runProperties.getAttribute("strike") === "dblStrike" ? { strike: true } : {}),
-    ...(runColor(runProperties) ? { color: runColor(runProperties) } : {}),
+    ...(color && color !== "none" ? { color } : {}),
   };
 }
 
@@ -468,42 +477,50 @@ function inheritedBullets(shape: XmlElement, inherited: readonly XmlElement[], c
   };
 }
 
-function richParagraphs(
-  deck: Presentation,
-  slidePartName: string,
-  root: XmlElement,
-  inheritedBullet?: (level: number) => "bullet" | "numbered" | "none" | undefined,
-): PresentationParagraph[] {
-  return descendants(root)
+type ThemeFonts = { heading?: string; body?: string } | undefined;
+type InheritedBullet = ((level: number) => "bullet" | "numbered" | "none" | undefined) | undefined;
+/** What colours and faces mean on this slide. */
+type Looks = { palette?: DrawingPalette; fonts?: ThemeFonts; bullets?: InheritedBullet };
+
+/** A paragraph's runs, each beside the element it is written in. A line break belongs to the run it ends. */
+function paragraphRuns(deck: Presentation, slidePartName: string, paragraph: XmlElement, looks: Looks) {
+  const runs: Array<{ node: XmlElement; run: PresentationTextRun }> = [];
+  for (const node of descendants(paragraph)) {
+    if (node.namespaceUri() !== DRAWINGML_NAMESPACE) continue;
+    const properties = child(node, DRAWINGML_NAMESPACE, "rPr");
+    if (node.localName === "br") {
+      const last = runs.at(-1);
+      if (last) last.run.text += "\n";
+      else runs.push({ node, run: { text: "\n", ...runFormat(properties, looks.palette, looks.fonts) } });
+    } else if (["r", "fld"].includes(node.localName)) {
+      const text = firstDescendant(node, DRAWINGML_NAMESPACE, "t");
+      const hyperlink = hyperlinkFor(deck, slidePartName, properties);
+      if (text) runs.push({ node, run: { text: text.text(), ...runFormat(properties, looks.palette, looks.fonts), ...(hyperlink ? { hyperlink } : {}) } });
+    }
+  }
+  return runs;
+}
+
+/** Everything about a paragraph but its words. */
+function paragraphLook(paragraph: XmlElement, looks: Looks): Omit<PresentationParagraph, "runs"> {
+  const properties = child(paragraph, DRAWINGML_NAMESPACE, "pPr");
+  const level = Number(properties?.getAttribute("lvl"));
+  const bullet = declaredBullet(properties) ?? looks.bullets?.(Number.isFinite(level) && level >= 0 ? Math.min(8, level) : 0) ?? "none";
+  const alignment = ({ ctr: "center", r: "right", just: "justify" } as const)[properties?.getAttribute("algn") ?? ""];
+  const tick = properties && child(properties, DRAWINGML_NAMESPACE, "buChar")?.getAttribute("char");
+  return {
+    ...(alignment ? { alignment } : {}),
+    ...(Number.isFinite(level) && level >= 0 ? { level } : {}),
+    ...(tick === "☑" || tick === "☐" ? { checked: tick === "☑" } : bullet !== "none" ? { bullet } : {}),
+  };
+}
+
+function richParagraphs(deck: Presentation, slidePartName: string, root: XmlElement, looks: Looks = {}): PresentationParagraph[] {
+  const paragraphs = descendants(root)
     .filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p")
-    .map((paragraph) => {
-      const paragraphProperties = paragraph.elements().find((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "pPr");
-      const level = Number(paragraphProperties?.getAttribute("lvl"));
-      const bullet = declaredBullet(paragraphProperties) ??
-        inheritedBullet?.(Number.isFinite(level) && level >= 0 ? Math.min(8, level) : 0) ??
-        "none";
-      const runs = descendants(paragraph)
-        .filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && ["r", "fld"].includes(node.localName))
-        .flatMap((run) => {
-          const textNode = descendants(run).find((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "t");
-          if (!textNode) return [];
-          const properties = run.elements().find((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "rPr");
-          return [{
-            text: textNode.text(),
-            ...runFormat(properties),
-            ...(hyperlinkFor(deck, slidePartName, properties) ? { hyperlink: hyperlinkFor(deck, slidePartName, properties) } : {}),
-          }];
-        });
-      return {
-        runs,
-        ...(paragraphProperties?.getAttribute("algn") === "ctr" ? { alignment: "center" as const } : {}),
-        ...(paragraphProperties?.getAttribute("algn") === "r" ? { alignment: "right" as const } : {}),
-        ...(paragraphProperties?.getAttribute("algn") === "just" ? { alignment: "justify" as const } : {}),
-        ...(Number.isFinite(level) && level >= 0 ? { level } : {}),
-        ...(bullet !== "none" ? { bullet } : {}),
-      } satisfies PresentationParagraph;
-    })
-    .filter((paragraph) => paragraph.runs.length > 0);
+    .map((paragraph) => ({ runs: paragraphRuns(deck, slidePartName, paragraph, looks).map(({ run }) => run), ...paragraphLook(paragraph, looks) }));
+  // Blank lines between words are part of how a slide reads; a box of nothing but blank lines is an empty box.
+  return paragraphs.some((paragraph) => paragraph.runs.length) ? paragraphs : [];
 }
 
 function cropFor(shape: XmlElement) {
@@ -516,14 +533,14 @@ function cropFor(shape: XmlElement) {
   return { left: number("l"), top: number("t"), right: number("r"), bottom: number("b") };
 }
 
-function tableCells(deck: Presentation, slidePartName: string, shape: XmlElement, palette?: DrawingPalette): Array<Array<PresentationTableCell>> {
+function tableCells(deck: Presentation, slidePartName: string, shape: XmlElement, { palette, fonts }: Looks): Array<Array<PresentationTableCell>> {
   return descendants(shape)
     .filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "tr")
     .map((row) => descendants(row)
       .filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "tc")
       .map((cell) => ({
         text: shapeText(cell),
-        paragraphs: richParagraphs(deck, slidePartName, cell),
+        paragraphs: richParagraphs(deck, slidePartName, cell, { palette, fonts }),
         style: (() => {
           const properties = child(cell, DRAWINGML_NAMESPACE, "tcPr");
           // Theme colours resolve through the deck's palette; without one only
@@ -542,6 +559,7 @@ function tableCells(deck: Presentation, slidePartName: string, shape: XmlElement
 }
 
 const SPECTRA_CHART_SOURCE_NAMESPACE = "urn:spectra:office-bridge";
+const CHART_NAMESPACE = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
 function chartText(root: XmlElement) {
   return descendants(root)
@@ -617,121 +635,177 @@ async function chartFor(
 
 function sceneNodes(root: XmlElement) {
   const tree = descendants(root).find((node) => node.namespaceUri() === PML_NAMESPACE && node.localName === "spTree");
-  if (!tree) return [] as Array<{ node: XmlElement; parentId?: string }>;
-  const result: Array<{ node: XmlElement; parentId?: string }> = [];
-  const walk = (parent: XmlElement, parentId?: string) => {
+  const result: Array<{ node: XmlElement; group?: XmlElement }> = [];
+  const walk = (parent: XmlElement, group?: XmlElement) => {
     for (const node of parent.elements()) {
-      if (node.namespaceUri() !== PML_NAMESPACE) continue;
-      if (["sp", "pic", "graphicFrame", "cxnSp"].includes(node.localName)) result.push({ node, parentId });
-      else if (node.localName === "grpSp") {
-        result.push({ node, parentId });
-        const groupId = shapeId(node);
-        walk(node, groupId);
-      }
+      if (node.namespaceUri() !== PML_NAMESPACE || !SCENE_ELEMENTS.includes(node.localName)) continue;
+      result.push({ node, group });
+      if (node.localName === "grpSp") walk(node, node);
     }
   };
-  walk(tree);
+  if (tree) walk(tree);
   return result;
+}
+
+const NATIVE_SLIDE = "pptx:slide:";
+
+/**
+ * Which of the page's slides each slide in the file is: the one its mark
+ * names, or the part it stands in. PowerPoint copies a mark along with its
+ * slide, so only the first slide that carries one is meant by it.
+ */
+function slideIdentities(deck: Presentation) {
+  const slides = deck.slides();
+  const natives = new Set(slides.map((slide) => `${NATIVE_SLIDE}${slide.partName}`));
+  const ids = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const slide of slides) {
+    const marked = readSlideMark(slide.root())?.id;
+    const id = marked && !natives.has(marked) && !taken.has(marked) ? marked : `${NATIVE_SLIDE}${slide.partName}`;
+    taken.add(id);
+    ids.set(slide.partName, id);
+  }
+  return ids;
+}
+
+/** The same for every object, across the whole deck. */
+function objectIdentities(deck: Presentation, slideIds: ReadonlyMap<string, string>) {
+  const scenes = deck.slides().flatMap((slide) => sceneNodes(slide.root()).flatMap(({ node }) => {
+    const nativeId = shapeId(node);
+    return nativeId ? [{ node, native: `${slideIds.get(slide.partName)}:shape:${nativeId}` }] : [];
+  }));
+  const natives = new Set(scenes.map(({ native }) => native));
+  const ids = new Map<XmlElement, string>();
+  const taken = new Set<string>();
+  for (const { node, native } of scenes) {
+    const marked = readObjectMark(node)?.id ?? pptxImageObjectId(node);
+    const id = marked && !taken.has(marked) && (marked === native || !natives.has(marked)) ? marked : native;
+    taken.add(id);
+    ids.set(node, id);
+  }
+  return ids;
+}
+
+/** What one drawing in the file is, read from the drawing alone. */
+async function nativeReading(
+  deck: Presentation,
+  slidePartName: string,
+  shape: XmlElement,
+  context: SlideContext,
+  fonts?: ThemeFonts,
+  mediaCache?: PptxMediaReadCache,
+): Promise<{ type: PresentationObject["type"]; content: Record<string, unknown> }> {
+  const nativeShapeId = shapeId(shape);
+  const isTitle = ["title", "ctrTitle"].includes(firstDescendant(shape, PML_NAMESPACE, "ph")?.getAttribute("type") ?? "");
+  const inherited = placeholderChain(shape, context);
+  const looks: Looks = { palette: context.palette, fonts, bullets: inheritedBullets(shape, inherited, context) };
+  const graphicUri = shape.localName === "graphicFrame" ? firstDescendant(shape, DRAWINGML_NAMESPACE, "graphicData")?.getAttribute("uri") ?? "" : "";
+  if (shape.localName === "graphicFrame") {
+    if (descendants(shape).some((node) => node.localName === "chart"))
+      return { type: "chart", content: { ...(await chartFor(deck, slidePartName, shape)), nativeShapeId } };
+    if (graphicUri === GRAPHIC_TABLE_URI || firstDescendant(shape, DRAWINGML_NAMESPACE, "tbl"))
+      return { type: "table", content: { rows: tableCells(deck, slidePartName, shape, looks), nativeTable: true, nativeShapeId } };
+    return { type: "embed", content: { nativeShapeId, nativeObject: await nativeObjectFor(deck, slidePartName, shape, context.palette), ...pictureMedia(deck, slidePartName, shape) } };
+  }
+  const appearance = shape.localName === "pic" ? undefined : shapeAppearance(shape, inherited, context);
+  if (shape.localName === "cxnSp")
+    return { type: "shape", content: { nativeShapeId, nativeShapeKind: "shape", ...(appearance ? { nativeAppearance: appearance } : {}) } };
+  const type = shape.localName === "pic" ? "image" as const : "text" as const;
+  const asset = type === "image" ? (await readPptxImageAsset(deck, slidePartName, shape, mediaCache))?.image : undefined;
+  const crop = type === "image" ? cropFor(shape) : undefined;
+  return {
+    type,
+    content: {
+      text: shapeText(shape),
+      paragraphs: richParagraphs(deck, slidePartName, shape, looks),
+      nativeShapeId,
+      nativeParagraphIndex: 0,
+      nativeShapeKind: isTitle ? "placeholder" : "shape",
+      ...(type === "image" ? { ...pictureMedia(deck, slidePartName, shape), ...(crop ? { crop } : {}) } : {}),
+      ...(asset ? { ...asset, nativeMediaSha256: asset.sha256 } : {}),
+      ...(appearance ? { nativeAppearance: appearance } : {}),
+    },
+  };
 }
 
 async function slideObjects(
   deck: Presentation,
   slidePartName: string,
   root: XmlElement,
-  slideId: string,
+  ids: ReadonlyMap<XmlElement, string>,
   context: SlideContext,
+  fonts: ThemeFonts,
   mediaCache?: PptxMediaReadCache,
 ): Promise<PresentationObject[]> {
-  const canvas = context.canvas;
   const objects: PresentationObject[] = [];
-  const scenes = sceneNodes(root);
-  for (const { node: shape, parentId } of scenes) {
-    const nativeShapeId = shapeId(shape);
-    if (!nativeShapeId) continue;
+  const scenes = sceneNodes(root).filter(({ node }) => ids.has(node));
+  const members = (group: XmlElement) => scenes.filter((candidate) => candidate.group === group).map(({ node }) => ids.get(node)!);
+  for (const { node: shape, group } of scenes) {
+    const id = ids.get(shape)!;
+    // Nested groups use the same object-id parent reference as every other child.
+    const parentId = group && members(group).length >= 2 ? ids.get(group) : undefined;
+    const properties = firstDescendant(shape, PML_NAMESPACE, "cNvPr");
     if (shape.localName === "grpSp") {
-      const childIds = scenes
-        .filter((child) => child.parentId === nativeShapeId)
-        .flatMap((child) => shapeId(child.node) ? [`${slideId}:shape:${shapeId(child.node)}`] : []);
+      const childIds = members(shape);
       if (childIds.length < 2) continue;
       objects.push({
-        id: `${slideId}:shape:${nativeShapeId}`,
+        id,
         type: "group",
-        ...shapeGeometry(shape, [], canvas),
-        content: { nativeShapeId, childIds },
-        // Nested groups use the same object-id parent reference as every other child.
-        ...(parentId ? { parentId: `${slideId}:shape:${parentId}` } : {}),
+        ...shapeGeometry(shape, [], context.canvas),
+        content: { nativeShapeId: shapeId(shape), childIds },
+        ...(parentId ? { parentId } : {}),
         readingOrder: objects.length,
       });
       continue;
     }
-    const placeholder = firstDescendant(shape, PML_NAMESPACE, "ph");
-    const isTitle = ["title", "ctrTitle"].includes(placeholder?.getAttribute("type") ?? "");
-    const inherited = placeholderChain(shape, context);
-    const graphicUri = shape.localName === "graphicFrame" ? firstDescendant(shape, DRAWINGML_NAMESPACE, "graphicData")?.getAttribute("uri") ?? "" : "";
-    const type = shape.localName === "pic"
-      ? "image"
-      : shape.localName === "cxnSp"
-        ? "shape"
-        : shape.localName === "graphicFrame"
-          ? descendants(shape).some((node) => node.localName === "chart")
-            ? "chart"
-            : graphicUri === GRAPHIC_TABLE_URI || firstDescendant(shape, DRAWINGML_NAMESPACE, "tbl") ? "table" : "embed"
-          : "text";
-    const appearance = shape.localName === "sp" || shape.localName === "cxnSp" ? shapeAppearance(shape, inherited, context) : undefined;
-    const authoredImage = type === "image" ? await readPptxImageAsset(deck, slidePartName, shape, mediaCache) : undefined;
+    const mark = readObjectMark(shape);
+    const drawn = mark?.authored && mark.digest ? await nativeReading(deck, slidePartName, shape, context, undefined, mediaCache) : undefined;
+    // Still as Spectra left it: the page gets its own object back, with where it stands in the file.
+    const authored = drawn && await drawnDigest(drawn.type, drawn.content) === mark!.digest ? mark!.authored : undefined;
+    const native = drawn && authored ? drawn : await nativeReading(deck, slidePartName, shape, context, fonts, mediaCache);
+    const locators = Object.fromEntries(Object.entries(native.content).filter(([key]) => key.startsWith("native") && !(mark?.made && key === "nativeAppearance")));
+    const content = authored ? { ...(authored.content as object), ...locators, ...(mark!.made ? { nativeAuthored: true } : {}) } : native.content;
     // `descr` is PowerPoint's own alt text, so reading it here is what lets a
     // Spectra description round-trip instead of being invented alongside one.
-    const descr = firstDescendant(shape, PML_NAMESPACE, "cNvPr")?.getAttribute("descr")?.trim();
-    const content = type === "chart"
-      ? { ...(await chartFor(deck, slidePartName, shape)), nativeShapeId }
-      : type === "table"
-        ? { rows: tableCells(deck, slidePartName, shape, context.palette), nativeTable: true, nativeShapeId }
-        : type === "embed"
-          ? { nativeShapeId, nativeObject: await nativeObjectFor(deck, slidePartName, shape, context.palette), ...pictureMedia(deck, slidePartName, shape) }
-          : type === "shape"
-            ? { nativeShapeId, nativeShapeKind: "shape" as const, ...(appearance ? { nativeAppearance: appearance } : {}) }
-            : {
-            text: shapeText(shape),
-            paragraphs: richParagraphs(deck, slidePartName, shape, inheritedBullets(shape, inherited, context)),
-            nativeShapeId,
-            nativeParagraphIndex: 0,
-            nativeShapeKind: isTitle ? "placeholder" as const : "shape" as const,
-            ...(type === "image" ? { ...pictureMedia(deck, slidePartName, shape), ...(cropFor(shape) ? { crop: cropFor(shape) } : {}) } : {}),
-            ...(authoredImage ? { ...authoredImage.image, nativeMediaSha256: authoredImage.image.sha256 } : {}),
-            ...(appearance ? { nativeAppearance: appearance } : {}),
-          };
-    const nativeObjectLink = hyperlinkFor(deck, slidePartName, firstDescendant(shape, PML_NAMESPACE, "cNvPr"));
-    const uniformTextLink = type === "text"
+    const descr = properties?.getAttribute("descr")?.trim();
+    const objectLink = hyperlinkFor(deck, slidePartName, properties);
+    const uniformTextLink = !authored && native.type === "text"
       ? (() => {
-          const links = (content as { paragraphs?: PresentationParagraph[] }).paragraphs
-            ?.flatMap((paragraph) => paragraph.runs.map((run) => normalizePresentationHyperlink(run.hyperlink)))
-            .filter((link): link is PresentationHyperlink => Boolean(link)) ?? [];
+          const links = (native.content.paragraphs as PresentationParagraph[])
+            .flatMap((paragraph) => paragraph.runs.map((run) => normalizePresentationHyperlink(run.hyperlink)))
+            .filter((link): link is PresentationHyperlink => Boolean(link));
           return links.length && links.every((link) => JSON.stringify(link) === JSON.stringify(links[0])) ? links[0] : undefined;
         })()
       : undefined;
-    const chart = type === "chart" ? content as PresentationChartContent : undefined;
-    const hiddenObject = ["1", "true", "on"].includes((firstDescendant(shape, PML_NAMESPACE, "cNvPr")?.getAttribute("hidden") ?? "").toLowerCase());
+    const hyperlink = objectLink ?? uniformTextLink;
+    const chart = native.type === "chart" ? native.content as PresentationChartContent : undefined;
+    const isTitle = native.content.nativeShapeKind === "placeholder";
     objects.push({
-      id: authoredImage?.objectId ?? `${slideId}:shape:${nativeShapeId}`,
-      type,
-      ...shapeGeometry(shape, inherited, canvas),
+      id,
+      type: authored?.type ?? native.type,
+      ...shapeGeometry(shape, placeholderChain(shape, context), context.canvas),
       content,
-      ...(chart?.sourceArtifactId ? {
-        sourceBinding: {
-          artifactId: chart.sourceArtifactId,
-          kind: chart.sourceKind ?? "artifact",
-          ...(chart.sourceRange ? { range: chart.sourceRange } : {}),
-          ...(chart.sourceRevision ? { versionId: chart.sourceRevision } : {}),
-          ...(chart.sourceLive !== undefined ? { live: chart.sourceLive } : {}),
-        },
-      } : {}),
-      ...(hiddenObject ? { hidden: true } : {}),
+      ...(authored
+        ? {
+            ...(authored.style ? { style: authored.style } : {}),
+            ...(authored.sourceBinding ? { sourceBinding: authored.sourceBinding } : {}),
+            ...(authored.componentId ? { componentId: authored.componentId } : {}),
+            ...(authored.animation ? { animation: authored.animation } : {}),
+          }
+        : chart?.sourceArtifactId ? {
+            sourceBinding: {
+              artifactId: chart.sourceArtifactId,
+              kind: chart.sourceKind ?? "artifact",
+              ...(chart.sourceRange ? { range: chart.sourceRange } : {}),
+              ...(chart.sourceRevision ? { versionId: chart.sourceRevision } : {}),
+              ...(chart.sourceLive !== undefined ? { live: chart.sourceLive } : {}),
+            },
+          } : {}),
+      ...(["1", "true", "on"].includes((properties?.getAttribute("hidden") ?? "").toLowerCase()) ? { hidden: true } : {}),
       ...(descr ? { altText: descr } : {}),
-      ...(nativeObjectLink ?? uniformTextLink
-        ? { hyperlink: nativeObjectLink ?? uniformTextLink }
-        : {}),
-      ...(parentId ? { parentId: `${slideId}:shape:${parentId}` } : {}),
-      locked: isTitle,
+      ...(hyperlink ? { hyperlink } : {}),
+      ...(parentId ? { parentId } : {}),
+      locked: mark?.made && authored ? Boolean(authored.locked) : isTitle,
       readingOrder: objects.length,
     } satisfies PresentationObject);
   }
@@ -784,23 +858,56 @@ async function presentationThemeFonts(deck: Presentation) {
     : undefined;
 }
 
+function nativeSlideTitle(slide: Slide) {
+  const title = titleShape(slide.root());
+  return title ? firstText(title) : slide.text()[0] ?? "";
+}
+
+/** The page's own name for a slide, until PowerPoint retitles it. */
+function shownSlideTitle(slide: Slide) {
+  const native = nativeSlideTitle(slide);
+  const mark = readSlideMark(slide.root());
+  return mark?.title !== undefined && mark.nativeTitle === native ? mark.title : native;
+}
+
+async function slideContext(deck: Presentation, slide: Slide, canvas: SlideContext["canvas"], cache: Map<string, Promise<InheritedParts>>): Promise<SlideContext> {
+  const inherited = await inheritedParts(deck, slide.layoutPartName, cache);
+  const styles = inherited.masterRoot ? child(inherited.masterRoot, PML_NAMESPACE, "txStyles") : undefined;
+  return {
+    layoutPlaceholders: placeholdersIn(inherited.layoutRoot),
+    masterPlaceholders: placeholdersIn(inherited.masterRoot),
+    masterBodyStyle: styles ? child(styles, PML_NAMESPACE, "bodyStyle") : undefined,
+    palette: withColorMapOverride(
+      withColorMapOverride(
+        drawingPalette(inherited.themeRoot, inherited.masterRoot ? child(inherited.masterRoot, PML_NAMESPACE, "clrMap") : undefined),
+        inherited.layoutRoot ? child(inherited.layoutRoot, PML_NAMESPACE, "clrMapOvr") : undefined,
+      ),
+      child(slide.root(), PML_NAMESPACE, "clrMapOvr"),
+    ),
+    canvas,
+  };
+}
+
+function slideCanvas(root: XmlElement) {
+  const size = firstDescendant(root, PML_NAMESPACE, "sldSz");
+  return { width: emu(size?.getAttribute("cx"), 12192000), height: emu(size?.getAttribute("cy"), 6858000) };
+}
+
 async function projectPresentation(deck: Presentation, profile: LensCompatibilityProfile) {
   const entries: LensFidelityEntry[] = [];
   const mediaCache: PptxMediaReadCache = new Map();
   const inheritedCache = new Map<string, Promise<InheritedParts>>();
   const presentationXml = await deck.office.xml("/ppt/presentation.xml");
-  const slideSize = firstDescendant(presentationXml.root, PML_NAMESPACE, "sldSz");
-  const canvas = {
-    width: emu(slideSize?.getAttribute("cx"), 12192000),
-    height: emu(slideSize?.getAttribute("cy"), 6858000),
-  };
+  const canvas = slideCanvas(presentationXml.root);
+  const themeFonts = await presentationThemeFonts(deck);
+  const slideIds = slideIdentities(deck);
+  const objectIds = objectIdentities(deck, slideIds);
   const slides = await Promise.all(deck.slides().map(async (slide, index) => {
     const root = slide.root();
     const transition = semanticNode(root, "transition");
     const modeledTransition = transition && transition.parent !== root ? undefined : readPptxTransition(root).transition;
     const timing = semanticNode(root, "timing");
-    const title = titleShape(root);
-    const id = `pptx:slide:${slide.partName}`;
+    const id = slideIds.get(slide.partName)!;
     entries.push({ regionId: id, feature: "slide", class: "NATIVE", partName: slide.partName });
     if (transition) {
       const claim = {
@@ -812,30 +919,13 @@ async function projectPresentation(deck: Presentation, profile: LensCompatibilit
       entries.push(claim);
     }
     if (timing) entries.push({ regionId: `${id}:animation`, feature: "animation", class: "PRESERVED", partName: slide.partName, pathPattern: "timing", namespaceUri: PML_NAMESPACE, readOnly: true });
-    const inherited = await inheritedParts(deck, slide.layoutPartName, inheritedCache);
-    const palette = withColorMapOverride(
-      withColorMapOverride(
-        drawingPalette(inherited.themeRoot, inherited.masterRoot ? child(inherited.masterRoot, PML_NAMESPACE, "clrMap") : undefined),
-        inherited.layoutRoot ? child(inherited.layoutRoot, PML_NAMESPACE, "clrMapOvr") : undefined,
-      ),
-      child(root, PML_NAMESPACE, "clrMapOvr"),
-    );
-    const context: SlideContext = {
-      layoutPlaceholders: placeholdersIn(inherited.layoutRoot),
-      masterPlaceholders: placeholdersIn(inherited.masterRoot),
-      masterBodyStyle: (() => {
-        const styles = inherited.masterRoot ? child(inherited.masterRoot, PML_NAMESPACE, "txStyles") : undefined;
-        return styles ? child(styles, PML_NAMESPACE, "bodyStyle") : undefined;
-      })(),
-      palette,
-      canvas,
-    };
+    const context = await slideContext(deck, slide, canvas, inheritedCache);
     const notesPartName = notesPartNameFor(deck, slide.partName);
     const speakerNotes = notesPartName ? notesText((await deck.office.xml(notesPartName)).root) : "";
     const hidden = ["0", "false", "off"].includes(
       (root.getAttribute("show") ?? "").toLowerCase(),
     );
-    return { id, index, title: title ? firstText(title) : (slide.text()[0] ?? ""), text: [...slide.text()], objects: await slideObjects(deck, slide.partName, root, id, context, mediaCache), ...(slide.layoutPartName ? { layoutPartName: slide.layoutPartName } : {}), hasTransition: Boolean(transition), ...(modeledTransition ? { transition: modeledTransition } : {}), hasTiming: Boolean(timing), ...(hidden ? { hidden: true } : {}), speakerNotes, ...(notesPartName ? { notesPartName } : {}) };
+    return { id, index, title: shownSlideTitle(slide), ...(id === `${NATIVE_SLIDE}${slide.partName}` ? {} : { partName: slide.partName }), text: [...slide.text()], objects: await slideObjects(deck, slide.partName, root, objectIds, context, themeFonts, mediaCache), ...(slide.layoutPartName ? { layoutPartName: slide.layoutPartName } : {}), hasTransition: Boolean(transition), ...(modeledTransition ? { transition: modeledTransition } : {}), hasTiming: Boolean(timing), ...(hidden ? { hidden: true } : {}), speakerNotes, ...(notesPartName ? { notesPartName } : {}) };
   }));
   const partNames = deck.office.package.parts().map((part) => part.name);
   for (const [feature, pattern] of [["master", /\/slideMasters\//i], ["layout", /\/slideLayouts\//i], ["media", /\/media\//i], ["ole", /\/embeddings\//i], ["macro", /\/vbaProject\.bin$/i], ["smartArt", /\/diagrams\//i], ["chart", /\/charts\//i], ["notes", /\/notesSlides\//i], ["unknown-extension", /unknown|future|extension/i]] as const) {
@@ -873,13 +963,18 @@ async function projectPresentation(deck: Presentation, profile: LensCompatibilit
   for (const [feature, cls, reason] of regionClasses) {
     entries.push({ regionId: `pptx:region:${feature}`, feature, class: cls, ...(cls === "PRESERVED" ? { readOnly: true } : {}), ...(reason && cls !== "NATIVE" ? { reason } : {}) });
   }
-  const themeFonts = await presentationThemeFonts(deck);
   const projection = pptxProjectionSchema.parse({ slides, nativeBinding: { version: 1, format: deck.office.format.extension as PptxProjection["nativeBinding"]["format"], profile, macroEnabled: deck.office.format.macroEnabled, semanticDigest: "0".repeat(64), canvasWidthEmu: canvas.width, canvasHeightEmu: canvas.height, ...(themeFonts ? { themeFonts } : {}) } });
   projection.nativeBinding.semanticDigest = await pptxProjectionSemanticDigest(projection);
   return { projection, fidelityMap };
 }
 
-function slideFor(deck: Presentation, slideId: string) { const partName = slideId.replace(/^pptx:slide:/, ""); const slide = deck.slides().find((candidate) => candidate.partName === partName); if (!slide) throw new PptxLensError("PPTX_SLIDE_MISSING", "The target PowerPoint slide no longer exists."); return slide; }
+function slideFor(deck: Presentation, slideId: string) {
+  const ids = slideIdentities(deck);
+  const slides = deck.slides();
+  const slide = slides.find((candidate) => ids.get(candidate.partName) === slideId) ?? slides.find((candidate) => `${NATIVE_SLIDE}${candidate.partName}` === slideId);
+  if (!slide) throw new PptxLensError("PPTX_SLIDE_MISSING", "The target PowerPoint slide no longer exists.");
+  return slide;
+}
 
 const NOTES_SLIDE_RELATIONSHIP = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide";
 const NOTES_MASTER_RELATIONSHIP = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster";
@@ -910,7 +1005,7 @@ function hyperlinkFor(
     return { kind: "external", url: relationship.target };
   if (relationship.type === SLIDE_RELATIONSHIP && relationship.targetMode !== "External") {
     const target = deck.office.package.relatedPart(slidePart ?? null, relationship.id);
-    return target ? { kind: "slide", slideId: `pptx:slide:${target.name}` } : undefined;
+    return target ? { kind: "slide", slideId: slideIdentities(deck).get(target.name) ?? `${NATIVE_SLIDE}${target.name}` } : undefined;
   }
   return undefined;
 }
@@ -961,7 +1056,7 @@ function setHyperlink(
     }
     click.setAttributeNs(OFFICE_RELATIONSHIPS_NAMESPACE, "id", relationship.id);
     if (value.kind === "slide") click.setAttribute("action", "ppaction://hlinksldjump");
-    owner.appendChild(click);
+    insertInSchemaOrder(owner, click);
   }
 }
 
@@ -1170,8 +1265,10 @@ async function ensureNotesPage(deck: Presentation, slidePartName: string) {
   return notesPart.name;
 }
 
+/** A shape by PowerPoint's number for it, or by the page's id for one the page made. */
 function shapeIn(root: XmlElement, id: string) {
-  return descendants(root).find((node) => node.namespaceUri() === PML_NAMESPACE && SCENE_ELEMENTS.includes(node.localName) && shapeId(node) === id);
+  const shapes = descendants(root).filter((node) => node.namespaceUri() === PML_NAMESPACE && SCENE_ELEMENTS.includes(node.localName));
+  return shapes.find((node) => shapeId(node) === id) ?? shapes.find((node) => (readObjectMark(node)?.id ?? pptxImageObjectId(node)) === id);
 }
 
 /** PowerPoint's own alt text lives on `p:cNvPr/@descr`, so that is what moves. */
@@ -1276,7 +1373,7 @@ function addNativeSlide(deck: Presentation, layoutPartName: string | undefined, 
     if (typeof value === "string" && value.trim() && value.trim() !== title?.trim() && !addedText.has(value.trim())) {
       const added = addTextBox(slide.root(), value);
       const paragraphs = object.content && typeof object.content === "object" ? (object.content as { paragraphs?: PresentationParagraph[] }).paragraphs : undefined;
-      if (paragraphs?.length) setRichText(deck, slide.partName, added, paragraphs);
+      if (paragraphs?.length) setRichText({ deck, slidePartName: slide.partName, looks: {}, resolveSlideId: (id) => id }, added, paragraphs);
       const objectLink = normalizePresentationHyperlink(object.hyperlink);
       if (objectLink) {
         const owner = firstDescendant(added, PML_NAMESPACE, "cNvPr");
@@ -1287,6 +1384,33 @@ function addNativeSlide(deck: Presentation, layoutPartName: string | undefined, 
     }
   }
   return slide;
+}
+
+/**
+ * An empty slide for the page's own objects to be drawn on. After a title
+ * slide it takes the look of the slides that follow one.
+ */
+async function addBlankSlide(deck: Presentation, layoutPartName: string | undefined) {
+  const layouts = deck.layouts();
+  const kinds = await Promise.all(layouts.map(async (name) => (await deck.office.xml(name)).root.getAttribute("type") ?? ""));
+  const near = layoutPartName ? layouts.indexOf(layoutPartName) : -1;
+  const plain = ["titleOnly", "obj", "blank"].map((kind) => kinds.indexOf(kind)).find((index) => index >= 0);
+  const index = near >= 0 && !["title", "secHead"].includes(kinds[near]!) ? near : plain ?? Math.max(0, near);
+  const slide = deck.addSlide(layouts.length ? { layoutPartName: layouts[index]! } : {});
+  const tree = shapeTree(slide.root());
+  for (const node of tree.elements()) if (SCENE_ELEMENTS.includes(node.localName)) tree.removeChild(node);
+  deck.office.markDirty(slide.partName);
+  return slide;
+}
+
+function shapeTree(root: XmlElement) {
+  const tree = descendants(root).find((node) => node.namespaceUri() === PML_NAMESPACE && node.localName === "spTree");
+  if (!tree) throw new PptxLensError("PPTX_SHAPE_TREE_MISSING", "The slide has no editable shape tree.");
+  return tree;
+}
+
+function nextShapeId(root: XmlElement) {
+  return Math.max(1, ...descendants(root).filter((node) => node.localName === "cNvPr").map((node) => emu(node.getAttribute("id")))) + 1;
 }
 
 async function removeHyperlinksToSlide(deck: Presentation, targetPartName: string) {
@@ -1339,7 +1463,7 @@ function addTextBox(root: XmlElement, text: string) {
   const sp = new XmlElement("sp", "p");
   const nvSpPr = new XmlElement("nvSpPr", "p"); const cNvPr = new XmlElement("cNvPr", "p"); cNvPr.setAttribute("id", String(id)); cNvPr.setAttribute("name", `Spectra Text ${id}`); nvSpPr.appendChild(cNvPr); nvSpPr.appendChild(new XmlElement("cNvSpPr", "p")); nvSpPr.appendChild(new XmlElement("nvPr", "p"));
   const spPr = new XmlElement("spPr", "p"); const xfrm = new XmlElement("xfrm", "a"); const off = new XmlElement("off", "a"); off.setAttribute("x", "914400"); off.setAttribute("y", "4572000"); const ext = new XmlElement("ext", "a"); ext.setAttribute("cx", "7315200"); ext.setAttribute("cy", "685800"); xfrm.appendChild(off); xfrm.appendChild(ext); spPr.appendChild(xfrm); const geom = new XmlElement("prstGeom", "a"); geom.setAttribute("prst", "rect"); geom.appendChild(new XmlElement("avLst", "a")); spPr.appendChild(geom); sp.appendChild(nvSpPr); sp.appendChild(spPr);
-  const txBody = new XmlElement("txBody", "p"); txBody.appendChild(new XmlElement("bodyPr", "a")); txBody.appendChild(new XmlElement("lstStyle", "a")); const p = new XmlElement("p", "a"); const r = new XmlElement("r", "a"); r.appendChild(new XmlElement("rPr", "a")); const t = new XmlElement("t", "a"); t.appendChild(new XmlText(text)); r.appendChild(t); p.appendChild(r); p.appendChild(new XmlElement("endParaRPr", "a")); txBody.appendChild(p); sp.appendChild(txBody); spTree.appendChild(sp);
+  const txBody = new XmlElement("txBody", "p"); txBody.appendChild(new XmlElement("bodyPr", "a")); txBody.appendChild(new XmlElement("lstStyle", "a")); const p = new XmlElement("p", "a"); const r = new XmlElement("r", "a"); r.appendChild(new XmlElement("rPr", "a")); const t = new XmlElement("t", "a"); t.appendChild(new XmlText(text)); r.appendChild(t); p.appendChild(r); p.appendChild(new XmlElement("endParaRPr", "a")); txBody.appendChild(p); sp.appendChild(txBody); insertInSchemaOrder(spTree, sp);
   return sp;
 }
 
@@ -1406,33 +1530,62 @@ function moveShapeToOrder(root: XmlElement, shapeIdValue: string, order: number)
   tree.insertBefore(shape, reference);
 }
 
+/** Carries a frame from a group's own space into the space around it. */
+function placeThrough(shape: XmlElement, affine: Affine) {
+  const xfrm = ownXfrm(shape);
+  const off = xfrm ? child(xfrm, DRAWINGML_NAMESPACE, "off") : undefined;
+  const ext = xfrm ? child(xfrm, DRAWINGML_NAMESPACE, "ext") : undefined;
+  if (off) {
+    off.setAttribute("x", String(Math.round(affine.tx + emu(off.getAttribute("x")) * affine.sx)));
+    off.setAttribute("y", String(Math.round(affine.ty + emu(off.getAttribute("y")) * affine.sy)));
+  }
+  if (ext) {
+    ext.setAttribute("cx", String(Math.max(1, Math.round(emu(ext.getAttribute("cx")) * affine.sx))));
+    ext.setAttribute("cy", String(Math.max(1, Math.round(emu(ext.getAttribute("cy")) * affine.sy))));
+  }
+}
+
+/** Takes a shape out of the slide, or out of the group it was in, at the size and place it is drawn. */
+function liftOut(shape: XmlElement) {
+  if (shape.parent?.localName === "grpSp") placeThrough(shape, slideAffine(shape));
+  shape.parent?.removeChild(shape);
+}
+
+/** Says which of the page's objects a drawing is; without a name, it goes by its number again. */
+function nameObject(shape: XmlElement, id: string | undefined) {
+  const mark = readObjectMark(shape);
+  if (id || mark) writeObjectMark(shape, { ...mark, id });
+  if (id) renamePptxImage(shape, id);
+}
+
+/** Puts a slide's drawings, inside each group too, in the order the page draws them. Anything the page doesn't know keeps its place. */
+function orderObjects(root: XmlElement, ids: readonly string[]) {
+  const ranks = new Map(ids.flatMap((id, index) => { const node = shapeIn(root, id); return node ? [[node, index] as const] : []; }));
+  const containers = [shapeTree(root), ...descendants(root).filter((node) => node.namespaceUri() === PML_NAMESPACE && node.localName === "grpSp")];
+  for (const container of containers) {
+    const nodes = container.elements().filter((node) => node.namespaceUri() === PML_NAMESPACE && SCENE_ELEMENTS.includes(node.localName));
+    const known = nodes.filter((node) => ranks.has(node));
+    const sorted = [...known].sort((left, right) => ranks.get(left)! - ranks.get(right)!);
+    if (sorted.every((node, index) => node === known[index])) continue;
+    const places = known.map((node) => { const place = new XmlElement("place", "p"); container.insertBefore(place, node); return place; });
+    for (const node of known) container.removeChild(node);
+    places.forEach((place, index) => { container.insertBefore(sorted[index]!, place); container.removeChild(place); });
+  }
+}
+
 function removeShape(root: XmlElement, shapeIdValue: string) {
   const shape = shapeIn(root, shapeIdValue);
   if (!shape || !shape.parent) throw new PptxLensError("PPTX_SHAPE_MISSING", "The object being deleted no longer exists on this slide.");
   if (shape.localName === "grpSp") {
     // The editor's delete and ungroup affordances both remove the group node
     // while keeping its members. Moving the native children out first gives
-    // those two actions the same semantics in PowerPoint and in Spectra.
-    const parent = shape.parent;
-    const children = shape.elements().filter((node) => SCENE_ELEMENTS.includes(node.localName));
-    const reference = shape;
-    // Members leave the group's child space, so each frame is carried
-    // through the group's transform and lands where it was drawn.
-    const affine = groupAffine(shape);
-    for (const childNode of children) {
-      const xfrm = ownXfrm(childNode);
-      const off = xfrm ? child(xfrm, DRAWINGML_NAMESPACE, "off") : undefined;
-      const ext = xfrm ? child(xfrm, DRAWINGML_NAMESPACE, "ext") : undefined;
-      if (off) {
-        off.setAttribute("x", String(Math.round(affine.tx + emu(off.getAttribute("x")) * affine.sx)));
-        off.setAttribute("y", String(Math.round(affine.ty + emu(off.getAttribute("y")) * affine.sy)));
-      }
-      if (ext) {
-        ext.setAttribute("cx", String(Math.max(1, Math.round(emu(ext.getAttribute("cx")) * affine.sx))));
-        ext.setAttribute("cy", String(Math.max(1, Math.round(emu(ext.getAttribute("cy")) * affine.sy))));
-      }
-      shape.removeChild(childNode);
-      parent.insertBefore(childNode, reference);
+    // those two actions the same semantics in PowerPoint and in Spectra, and
+    // each lands where it was drawn.
+    for (const node of shape.elements().filter((candidate) => SCENE_ELEMENTS.includes(candidate.localName))) {
+      const affine = groupAffine(shape);
+      placeThrough(node, affine);
+      shape.removeChild(node);
+      shape.parent.insertBefore(node, shape);
     }
   }
   shape.parent.removeChild(shape);
@@ -1446,6 +1599,7 @@ function setObjectHidden(shape: XmlElement, hidden: boolean) {
 }
 
 function addNativeGroup(root: XmlElement, operation: {
+  groupId?: string;
   childShapeIds: string[];
   x: number;
   y: number;
@@ -1456,7 +1610,7 @@ function addNativeGroup(root: XmlElement, operation: {
 }, canvas = { width: 12192000, height: 6858000 }) {
   const tree = descendants(root).find((node) => node.namespaceUri() === PML_NAMESPACE && node.localName === "spTree");
   if (!tree) throw new PptxLensError("PPTX_SHAPE_TREE_MISSING", "The slide has no editable shape tree.");
-  const children = operation.childShapeIds.map((id) => tree.elements().find((node) => SCENE_ELEMENTS.includes(node.localName) && shapeId(node) === id));
+  const children = operation.childShapeIds.map((id) => shapeIn(root, id));
   if (children.some((node) => !node)) throw new PptxLensError("PPTX_SHAPE_MISSING", "A grouped PowerPoint object no longer exists on this slide.");
   const ids = descendants(tree).filter((node) => node.localName === "cNvPr").map((node) => Number(node.getAttribute("id") ?? 0));
   const id = Math.max(1, ...ids) + 1;
@@ -1483,10 +1637,11 @@ function addNativeGroup(root: XmlElement, operation: {
   grpSpPr.appendChild(xfrm);
   group.appendChild(grpSpPr);
   for (const childNode of children as XmlElement[]) {
-    tree.removeChild(childNode);
+    liftOut(childNode);
     group.appendChild(childNode);
   }
-  tree.appendChild(group);
+  insertInSchemaOrder(tree, group);
+  if (operation.groupId) nameObject(group, operation.groupId);
   setShapeGeometry(group, operation, canvas);
   // The members stay in slide space, so the group's child space is its frame.
   childOff.setAttribute("x", off.getAttribute("x") ?? "0");
@@ -1513,13 +1668,17 @@ async function setThemeFonts(deck: Presentation, fonts: { heading?: string; body
   deck.office.markDirty(themePart.name);
 }
 
-async function duplicateNativeSlide(deck: Presentation, sourceSlideId: string, title: string | undefined) {
+async function duplicateNativeSlide(deck: Presentation, sourceSlideId: string, title: string | undefined, objectIds: Record<string, string> = {}) {
   const source = slideFor(deck, sourceSlideId);
   const copy = deck.addSlide(source.layoutPartName ? { layoutPartName: source.layoutPartName } : {});
   const sourcePart = deck.office.package.getPart(source.partName);
   const copyPart = deck.office.package.getPart(copy.partName);
   if (!sourcePart || !copyPart) throw new PptxLensError("PPTX_SLIDE_MISSING", "The slide could not be duplicated safely.");
-  copyPart.write(await sourcePart.read());
+  const root = copy.root();
+  for (const node of [...root.children]) root.removeChild(node);
+  for (const attribute of [...root.attributes]) root.removeAttribute(attribute.prefix ? `${attribute.prefix}:${attribute.localName}` : attribute.localName);
+  for (const attribute of source.root().attributes) root.setAttribute(attribute.prefix ? `${attribute.prefix}:${attribute.localName}` : attribute.localName, attribute.value);
+  for (const node of source.root().elements()) root.appendChild(node.clone());
   const originalRelationships = sourcePart.relationships().all();
   copyPart.relationships().all().forEach((relation) => copyPart.relationships().remove(relation.id));
   const mapping = new Map<string, OpcPart>([[sourcePart.name.toLowerCase(), copyPart]]);
@@ -1545,11 +1704,13 @@ async function duplicateNativeSlide(deck: Presentation, sourceSlideId: string, t
       target: targetPart ? relativePartTarget(copyPart.name, targetPart.name) : relation.target,
     });
   }
+  // The copy's objects are the page's new ones, not a second set of the old.
+  for (const { node } of sceneNodes(root)) nameObject(node, objectIds[shapeId(node) ?? ""]);
+  deck.office.markDirty(copy.partName);
   if (title) {
-    const copiedRoot = (await deck.office.xml(copy.partName)).root;
-    const titleShapeRoot = titleShape(copiedRoot);
+    const titleShapeRoot = titleShape(root);
     if (titleShapeRoot) replaceShapeText(titleShapeRoot, title);
-    else addTextBox(copiedRoot, title);
+    else addTextBox(root, title);
     deck.office.markDirty(copy.partName);
   }
   return copy;
@@ -1561,8 +1722,8 @@ function child(root: XmlElement, namespace: string, localName: string) {
 
 function ensureChild(root: XmlElement, namespace: string, prefix: string, localName: string) {
   return child(root, namespace, localName) ?? (() => {
-    const element = new XmlElement(localName, prefix);
-    root.appendChild(element);
+    const element = new XmlElement(localName, root.ensurePrefix(namespace, prefix));
+    insertInSchemaOrder(root, element);
     return element;
   })();
 }
@@ -1580,23 +1741,6 @@ function setTextElement(root: XmlElement, value: string) {
   root.appendChild(new XmlText(value));
 }
 
-function nativeColor(value: unknown) {
-  if (typeof value !== "string") return undefined;
-  const tokens: Record<string, string> = {
-    "var(--accent-mint)": "159B76",
-    "var(--accent)": "6A4DE8",
-    "var(--bg-elevated)": "FFFEFD",
-    "var(--bg-primary)": "FBFAF8",
-    "var(--bg-secondary)": "F6F4F0",
-    "var(--text-primary)": "211F1C",
-    "var(--text-secondary)": "65615B",
-    "var(--border-strong)": "D4D0C8",
-  };
-  const raw = tokens[value.trim()] ?? value.trim();
-  const match = raw.match(/^#?([0-9a-f]{6})$/i);
-  return match?.[1]?.toUpperCase();
-}
-
 function ensureRunProperties(run: XmlElement) {
   return child(run, DRAWINGML_NAMESPACE, "rPr") ?? (() => {
     const properties = new XmlElement("rPr", "a");
@@ -1605,13 +1749,31 @@ function ensureRunProperties(run: XmlElement) {
   })();
 }
 
-function ensureColor(properties: XmlElement, color: string) {
-  const fill = ensureChild(properties, DRAWINGML_NAMESPACE, "a", "solidFill");
-  const rgb = ensureChild(fill, DRAWINGML_NAMESPACE, "a", "srgbClr");
-  rgb.setAttribute("val", color);
-  fill.elements()
-    .filter((element) => element !== rgb && ["schemeClr", "scrgbClr", "hslClr", "sysClr", "prstClr"].includes(element.localName))
-    .forEach((element) => fill.removeChild(element));
+const FILLS = new Set(["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"]);
+
+/** Paints a shape, line, cell or run in one colour, or in none at all, in place of whatever painted it. */
+function setFill(owner: XmlElement, color: string | undefined, opacity?: number) {
+  const old = child(owner, DRAWINGML_NAMESPACE, "solidFill");
+  const kept = opacity ?? (old ? emu(firstDescendant(old, DRAWINGML_NAMESPACE, "alpha")?.getAttribute("val"), 100_000) / 100_000 : 1);
+  for (const node of owner.elements()) if (node.namespaceUri() === DRAWINGML_NAMESPACE && FILLS.has(node.localName)) owner.removeChild(node);
+  const prefix = owner.ensurePrefix(DRAWINGML_NAMESPACE, "a");
+  const fill = new XmlElement(color ? "solidFill" : "noFill", prefix);
+  if (color) {
+    const rgb = new XmlElement("srgbClr", prefix);
+    rgb.setAttribute("val", color);
+    if (kept < 1) {
+      const alpha = new XmlElement("alpha", prefix);
+      alpha.setAttribute("val", String(Math.round(Math.max(0, kept) * 100_000)));
+      rgb.appendChild(alpha);
+    }
+    fill.appendChild(rgb);
+  }
+  insertInSchemaOrder(owner, fill);
+}
+
+/** Lets a shape, line or run take its colour from its style again. */
+function clearFill(owner: XmlElement) {
+  for (const node of owner.elements()) if (node.namespaceUri() === DRAWINGML_NAMESPACE && FILLS.has(node.localName)) owner.removeChild(node);
 }
 
 function setTextFormat(shape: XmlElement, format: {
@@ -1626,7 +1788,6 @@ function setTextFormat(shape: XmlElement, format: {
   level?: number | null;
 }) {
   const paragraphs = descendants(shape).filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p");
-  if (!paragraphs.length) throw new PptxLensError("PPTX_TEXT_MISSING", "The target shape has no editable text paragraphs.");
   for (const paragraph of paragraphs) {
     const paragraphProperties = ensureChild(paragraph, DRAWINGML_NAMESPACE, "a", "pPr");
     if (format.align !== undefined) {
@@ -1668,77 +1829,166 @@ function setTextFormat(shape: XmlElement, format: {
       }
       if (format.color !== undefined) {
         const color = nativeColor(format.color);
-        if (color) ensureColor(properties, color);
-        else if (format.color === null) {
-          const fill = child(properties, DRAWINGML_NAMESPACE, "solidFill");
-          if (fill) properties.removeChild(fill);
-        }
+        if (color) setFill(properties, color, 1);
+        else if (format.color === null) clearFill(properties);
       }
     }
     if (!paragraph.elements().some((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "endParaRPr")) paragraph.appendChild(new XmlElement("endParaRPr", "a"));
   }
 }
 
-function setRichText(
-  deck: Presentation,
-  slidePartName: string,
-  shape: XmlElement,
-  paragraphs: PresentationParagraph[],
-  resolveLinkSlideId?: (slideId: string) => string,
-) {
-  const txBody = descendants(shape).find((node) => [PML_NAMESPACE, DRAWINGML_NAMESPACE].includes(node.namespaceUri() ?? "") && node.localName === "txBody");
-  if (!txBody) throw new PptxLensError("PPTX_TEXT_MISSING", "The target PowerPoint object has no editable text body.");
-  txBody.elements()
-    .filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p")
-    .forEach((paragraph) => txBody.removeChild(paragraph));
+/** What writing words needs to know about where they go. */
+type WriteContext = {
+  deck: Presentation;
+  slidePartName: string;
+  looks: Looks;
+  /** A slide added in this save has no part the page knows about. */
+  resolveSlideId: (slideId: string) => string;
+};
+
+/** Changes a run's properties by what the page says differently from what they said. */
+function setRunLook(at: WriteContext, properties: XmlElement, was: Omit<PresentationTextRun, "text">, wanted: Omit<PresentationTextRun, "text">) {
+  const flag = (name: string, value: boolean | undefined, on = "1", off = "0") =>
+    value === undefined ? properties.removeAttribute(name) : properties.setAttribute(name, value ? on : off);
+  if (wanted.fontSizePt !== was.fontSizePt) {
+    if (wanted.fontSizePt === undefined) properties.removeAttribute("sz");
+    else properties.setAttribute("sz", String(Math.round(wanted.fontSizePt * 100)));
+  }
+  if (wanted.bold !== was.bold) flag("b", wanted.bold);
+  if (wanted.italic !== was.italic) flag("i", wanted.italic);
+  if (wanted.underline !== was.underline) flag("u", wanted.underline, "sng", "none");
+  if (wanted.strike !== was.strike) flag("strike", wanted.strike, "sngStrike", "noStrike");
+  if (wanted.color !== was.color) {
+    const color = nativeColor(wanted.color);
+    if (color) setFill(properties, color, 1);
+    else clearFill(properties);
+  }
+  if (wanted.fontFamily !== was.fontFamily) {
+    if (wanted.fontFamily) ensureChild(properties, DRAWINGML_NAMESPACE, "a", "latin").setAttribute("typeface", wanted.fontFamily);
+    else { const latin = child(properties, DRAWINGML_NAMESPACE, "latin"); if (latin) properties.removeChild(latin); }
+  }
+  const link = normalizePresentationHyperlink(wanted.hyperlink);
+  if (sameLook(link, normalizePresentationHyperlink(was.hyperlink))) return;
+  setHyperlink(at.deck, at.slidePartName, properties, link?.kind === "slide" ? { kind: "slide", slideId: at.resolveSlideId(link.slideId) } : link);
+}
+
+function sameLook(left: unknown, right: unknown) {
+  return JSON.stringify(canonicalSemanticValue(left)) === JSON.stringify(canonicalSemanticValue(right));
+}
+
+const BULLETS = new Set(["buNone", "buChar", "buAutoNum", "buBlip", "buFont", "buFontTx", "buSzPct", "buSzPts", "buSzTx", "buClr", "buClrTx"]);
+
+function setBullet(properties: XmlElement, paragraph: PresentationParagraph, sizePt: number) {
+  for (const node of properties.elements()) if (node.namespaceUri() === DRAWINGML_NAMESPACE && BULLETS.has(node.localName)) properties.removeChild(node);
+  const prefix = properties.ensurePrefix(DRAWINGML_NAMESPACE, "a");
+  const add = (name: string, attributes: Record<string, string>) => {
+    const node = new XmlElement(name, prefix);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    insertInSchemaOrder(properties, node);
+  };
+  const marked = paragraph.checked !== undefined || Boolean(paragraph.bullet && paragraph.bullet !== "none");
+  if (paragraph.checked !== undefined) {
+    add("buFont", { typeface: "Segoe UI Symbol" });
+    add("buChar", { char: paragraph.checked ? "☑" : "☐" });
+  } else if (paragraph.bullet === "numbered") {
+    add("buFont", { typeface: "+mj-lt" });
+    add("buAutoNum", { type: "arabicPeriod" });
+  } else if (marked) {
+    add("buFont", { typeface: "Arial" });
+    add("buChar", { char: "•" });
+  } else add("buNone", {});
+  // The words of a list line up beside its marks, a step further in for each level.
+  const hang = marked ? Math.round(sizePt * 12_700 * (paragraph.bullet === "numbered" || paragraph.checked !== undefined ? 1.3 : 0.9)) : 0;
+  properties.setAttribute("marL", String(hang * ((paragraph.level ?? 0) + 1)));
+  properties.setAttribute("indent", String(-hang));
+}
+
+/**
+ * Writes a text body's paragraphs over the ones it has. A paragraph that says
+ * what it said keeps its own element, and a changed one is built from the
+ * nearest old one, so spacing, theme colours and everything else Spectra
+ * doesn't show stay. `whole` is for words Spectra wrote itself: they say all
+ * of their look, so nothing the slide's layout says about text changes them.
+ */
+function writeParagraphs(at: WriteContext, body: XmlElement, paragraphs: PresentationParagraph[], { placeholder = false, whole = false } = {}) {
+  const old = body.elements().filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p").map((node) => {
+    const runs = whole ? [] : paragraphRuns(at.deck, at.slidePartName, node, at.looks);
+    return { node, runs, look: paragraphLook(node, at.looks) };
+  });
+  const free = new Set(old);
+  const kept = paragraphs.map((paragraph) => {
+    const same = [...free].find((candidate) => !whole && sameLook({ ...candidate.look, runs: candidate.runs.map(({ run }) => run) }, paragraph));
+    if (same) free.delete(same);
+    return same;
+  });
+  const prefix = body.ensurePrefix(DRAWINGML_NAMESPACE, "a");
+  paragraphs.forEach((paragraph, index) => {
+    if (kept[index]) { body.removeChild(kept[index].node); body.appendChild(kept[index].node); return; }
+    const { runs, ...look } = paragraph;
+    const template = whole ? undefined : (free.has(old[index]!) ? old[index] : undefined) ?? kept[index - 1] ?? old[Math.min(index, old.length - 1)];
+    const was = template?.look ?? {};
+    const node = new XmlElement("p", prefix);
+    node.appendChild((template && child(template.node, DRAWINGML_NAMESPACE, "pPr")?.clone()) ?? new XmlElement("pPr", prefix));
+    body.appendChild(node);
+    const properties = child(node, DRAWINGML_NAMESPACE, "pPr")!;
+    if (look.level !== was.level) {
+      if (look.level === undefined) properties.removeAttribute("lvl");
+      else properties.setAttribute("lvl", String(Math.min(8, look.level)));
+    }
+    if (whole || (look.alignment ?? "left") !== (was.alignment ?? "left"))
+      properties.setAttribute("algn", look.alignment === "center" ? "ctr" : look.alignment === "right" ? "r" : look.alignment === "justify" ? "just" : "l");
+    const marked = (value: typeof look) => value.checked ?? value.bullet ?? "none";
+    if (whole || marked(look) !== marked(was) || (!template && placeholder) || (look.level !== was.level && marked(look) !== "none"))
+      setBullet(properties, paragraph, runs.find((run) => run.fontSizePt)?.fontSizePt ?? 18);
+    if (whole) {
+      for (const [name, unit, value] of [["lnSpc", "spcPct", "90000"], ["spcBef", "spcPts", "0"], ["spcAft", "spcPts", "0"]] as const)
+        ensureChild(ensureChild(properties, DRAWINGML_NAMESPACE, "a", name), DRAWINGML_NAMESPACE, "a", unit).setAttribute("val", value);
+    }
+    if (!properties.attributes.length && !properties.elements().length) node.removeChild(properties);
+    let last: XmlElement | undefined;
+    runs.forEach((run, position) => {
+      const { text, ...wanted } = run;
+      const looksLike = (candidate: { run: PresentationTextRun }) => { const { text: _text, ...own } = candidate.run; return sameLook(own, wanted); };
+      const source = template && (template.runs.find(looksLike) ?? old.flatMap((candidate) => candidate.runs).find(looksLike) ?? template.runs[Math.min(position, template.runs.length - 1)]);
+      if (source && source.node.localName === "fld" && sameLook(source.run, run)) { node.appendChild(source.node.clone()); return; }
+      const holder = new XmlElement("r", prefix);
+      node.appendChild(holder);
+      holder.appendChild((source && child(source.node, DRAWINGML_NAMESPACE, "rPr")?.clone()) ?? new XmlElement("rPr", prefix));
+      const own = child(holder, DRAWINGML_NAMESPACE, "rPr")!;
+      own.removeAttribute("err");
+      const { text: _text, ...before } = source?.run ?? { text: "" };
+      setRunLook(at, own, before, wanted);
+      if (whole) { own.setAttribute("cap", "none"); own.setAttribute("spc", "0"); }
+      last = own;
+      node.removeChild(holder);
+      text.split(/\r?\n|\v/).forEach((line, lineIndex) => {
+        if (lineIndex) { const lineBreak = new XmlElement("br", prefix); lineBreak.appendChild(own.clone()); node.appendChild(lineBreak); }
+        if (!line) return;
+        const piece = new XmlElement("r", prefix);
+        piece.appendChild(own.clone());
+        const words = new XmlElement("t", prefix);
+        words.appendChild(new XmlText(line));
+        piece.appendChild(words);
+        node.appendChild(piece);
+      });
+    });
+    // What the next words typed here look like, and how tall an empty line stands.
+    const end = new XmlElement("endParaRPr", prefix);
+    const like = last ?? (template && child(template.node, DRAWINGML_NAMESPACE, "endParaRPr"));
+    for (const attribute of like?.attributes ?? []) if (!attribute.prefix) end.setAttribute(attribute.localName, attribute.value);
+    for (const node of like?.elements() ?? []) if (!["hlinkClick", "hlinkMouseOver", "extLst"].includes(node.localName)) end.appendChild(node.clone());
+    node.appendChild(end);
+  });
+  for (const { node } of old) if (!kept.some((candidate) => candidate?.node === node)) body.removeChild(node);
+  if (!paragraphs.length) body.appendChild(new XmlElement("p", prefix));
+}
+
+function setRichText(at: WriteContext, shape: XmlElement, paragraphs: PresentationParagraph[]) {
+  const body = descendants(shape).find((node) => [PML_NAMESPACE, DRAWINGML_NAMESPACE].includes(node.namespaceUri() ?? "") && node.localName === "txBody");
+  if (!body) throw new PptxLensError("PPTX_TEXT_MISSING", "The target PowerPoint object has no editable text body.");
   // A placeholder inherits bullets from its layout and master, so a paragraph
   // without one has to say so or PowerPoint draws the inherited bullet.
-  const placeholder = Boolean(firstDescendant(shape, PML_NAMESPACE, "ph"));
-  for (const input of paragraphs) {
-    const paragraph = new XmlElement("p", "a");
-    const plain = !input.bullet || input.bullet === "none";
-    if (input.alignment || input.level !== undefined || !plain || placeholder) {
-      const properties = new XmlElement("pPr", "a");
-      if (input.alignment) properties.setAttribute("algn", input.alignment === "center" ? "ctr" : input.alignment === "right" ? "r" : input.alignment === "justify" ? "just" : "l");
-      if (input.level !== undefined) properties.setAttribute("lvl", String(input.level));
-      if (input.bullet === "bullet") {
-        const bullet = new XmlElement("buChar", "a");
-        bullet.setAttribute("char", "•");
-        properties.appendChild(bullet);
-      } else if (input.bullet === "numbered") {
-        const numbered = new XmlElement("buAutoNum", "a");
-        numbered.setAttribute("type", "arabicPeriod");
-        properties.appendChild(numbered);
-      } else if (placeholder) {
-        properties.appendChild(new XmlElement("buNone", "a"));
-      }
-      paragraph.appendChild(properties);
-    }
-    for (const inputRun of input.runs) {
-      const run = new XmlElement("r", "a");
-      const properties = new XmlElement("rPr", "a");
-      if (inputRun.fontSizePt !== undefined) properties.setAttribute("sz", String(Math.round(inputRun.fontSizePt * 100)));
-      if (inputRun.bold !== undefined) properties.setAttribute("b", inputRun.bold ? "1" : "0");
-      if (inputRun.italic !== undefined) properties.setAttribute("i", inputRun.italic ? "1" : "0");
-      if (inputRun.underline !== undefined) properties.setAttribute("u", inputRun.underline ? "sng" : "none");
-      if (inputRun.strike !== undefined) properties.setAttribute("strike", inputRun.strike ? "sngStrike" : "noStrike");
-      if (inputRun.fontFamily) ensureChild(properties, DRAWINGML_NAMESPACE, "a", "latin").setAttribute("typeface", inputRun.fontFamily);
-      const color = nativeColor(inputRun.color);
-      if (color) ensureColor(properties, color);
-      const requestedHyperlink = normalizePresentationHyperlink(inputRun.hyperlink);
-      const hyperlink = requestedHyperlink?.kind === "slide"
-        ? { kind: "slide" as const, slideId: resolveLinkSlideId?.(requestedHyperlink.slideId) ?? requestedHyperlink.slideId }
-        : requestedHyperlink;
-      if (hyperlink) setHyperlink(deck, slidePartName, properties, hyperlink);
-      run.appendChild(properties);
-      const text = new XmlElement("t", "a");
-      text.appendChild(new XmlText(inputRun.text));
-      run.appendChild(text);
-      paragraph.appendChild(run);
-    }
-    paragraph.appendChild(new XmlElement("endParaRPr", "a"));
-    txBody.appendChild(paragraph);
-  }
+  writeParagraphs(at, body, paragraphs, { placeholder: Boolean(firstDescendant(shape, PML_NAMESPACE, "ph")) });
 }
 
 function clonePartName(deck: Presentation, sourceName: string) {
@@ -1802,6 +2052,47 @@ async function cloneOwnedPartGraph(
   return copy;
 }
 
+/** Copies a shape PowerPoint drew, with every part it needs, onto a slide. */
+async function copyNativeShape(deck: Presentation, from: Slide, to: Slide, id: string, objectId: string) {
+  const source = shapeIn((await deck.office.xml(from.partName)).root, id);
+  const fromPart = deck.office.package.getPart(from.partName);
+  const toPart = deck.office.package.getPart(to.partName);
+  if (!source || !fromPart || !toPart) throw new PptxLensError("PPTX_SHAPE_MISSING", "The shape being copied no longer exists.");
+  const root = (await deck.office.xml(to.partName)).root;
+  const affine = slideAffine(source);
+  const copy = source.clone();
+  insertInSchemaOrder(shapeTree(root), copy);
+  placeThrough(copy, affine);
+  const mapping = new Map<string, OpcPart>();
+  const linked = async (relationId: string) => {
+    const relation = fromPart.relationships().byId(relationId);
+    if (!relation) return relationId;
+    if (relation.targetMode === "External") return toPart.relationships().add({ type: relation.type, target: relation.target, targetMode: "External" }).id;
+    const target = deck.office.package.relatedPart(fromPart, relationId);
+    if (!target) return relationId;
+    const part = relation.type === SLIDE_RELATIONSHIP || isSharedPptxPart(target) ? target : await cloneOwnedPartGraph(deck, target, mapping);
+    return toPart.relationships().add({ type: relation.type, target: relativePartTarget(toPart.name, part.name) }).id;
+  };
+  for (const node of [copy, ...descendants(copy)])
+    for (const attribute of [...node.attributes])
+      if (attribute.prefix && node.resolvePrefix(attribute.prefix) === OFFICE_RELATIONSHIPS_NAMESPACE && attribute.value)
+        node.setAttributeNs(OFFICE_RELATIONSHIPS_NAMESPACE, attribute.localName, await linked(attribute.value));
+  // A SmartArt's data names the relation of its last drawing in words.
+  for (const part of mapping.values()) {
+    if (!/\/diagrams\/data/i.test(part.name)) continue;
+    const model = descendants((await deck.office.xml(part.name)).root).find((node) => node.localName === "dataModelExt");
+    const drawing = model?.getAttribute("relId");
+    if (!model || !drawing) continue;
+    model.setAttribute("relId", await linked(drawing));
+    deck.office.markDirty(part.name);
+  }
+  let next = nextShapeId(root);
+  for (const node of descendants(copy)) if (node.namespaceUri() === PML_NAMESPACE && node.localName === "cNvPr") node.setAttribute("id", String(next++));
+  nameObject(copy, objectId);
+  deck.office.markDirty(to.partName);
+  return copy;
+}
+
 function exclusiveDependencyRoots(deck: Presentation, part: OpcPart) {
   return part.relationships().all()
     .filter((relation) => relation.targetMode !== "External" && relation.type !== SLIDE_RELATIONSHIP && relation.type !== NOTES_SLIDE_RELATIONSHIP)
@@ -1831,35 +2122,32 @@ function releaseUnreferencedOwnedParts(deck: Presentation, roots: OpcPart[]) {
 function setShapeStyle(shape: XmlElement, style: Record<string, unknown>) {
   const properties = firstDescendant(shape, PML_NAMESPACE, "spPr");
   if (!properties) throw new PptxLensError("PPTX_SHAPE_PROPS_MISSING", "This PowerPoint object has no editable shape properties.");
-  if (Object.prototype.hasOwnProperty.call(style, "fill")) {
-    const fillColor = nativeColor(style.fill);
-    const fill = child(properties, DRAWINGML_NAMESPACE, "solidFill");
-    if (fillColor) ensureColor(properties, fillColor);
-    else if (fill) properties.removeChild(fill);
+  const says = (key: string) => Object.prototype.hasOwnProperty.call(style, key);
+  const opacity = typeof style.opacity === "number" ? Math.max(0, Math.min(1, style.opacity)) : undefined;
+  if (says("fill")) setFill(properties, nativeColor(style.fill), opacity);
+  else if (opacity !== undefined) {
+    const color = firstDescendant(child(properties, DRAWINGML_NAMESPACE, "solidFill") ?? properties, DRAWINGML_NAMESPACE, "srgbClr");
+    if (color?.parent?.localName === "solidFill" && color.parent.parent === properties) setFill(properties, color.getAttribute("val"), opacity);
   }
-  const line = ensureChild(properties, DRAWINGML_NAMESPACE, "a", "ln");
-  if (Object.prototype.hasOwnProperty.call(style, "stroke")) {
-    const strokeColor = nativeColor(style.stroke);
-    if (!strokeColor) {
-      const lineFill = child(line, DRAWINGML_NAMESPACE, "solidFill");
-      if (lineFill) line.removeChild(lineFill);
-    } else {
-    const lineFill = ensureChild(line, DRAWINGML_NAMESPACE, "a", "solidFill");
-    const lineRgb = ensureChild(lineFill, DRAWINGML_NAMESPACE, "a", "srgbClr");
-    lineRgb.setAttribute("val", strokeColor);
-    }
+  if (says("stroke") || typeof style.strokeWidth === "number") {
+    const line = ensureChild(properties, DRAWINGML_NAMESPACE, "a", "ln");
+    if (says("stroke")) setFill(line, nativeColor(style.stroke));
+    if (typeof style.strokeWidth === "number") line.setAttribute("w", String(Math.max(0, Math.round(style.strokeWidth * 12700))));
   }
-  if (typeof style.strokeWidth === "number") line.setAttribute("w", String(Math.max(0, Math.round(style.strokeWidth * 12700))));
   const radius = typeof style.cornerRadius === "number" ? style.cornerRadius : style.radius;
-  if (typeof radius === "number") {
-    const geometry = child(properties, DRAWINGML_NAMESPACE, "prstGeom");
-    if (geometry) geometry.setAttribute("prst", radius > 0 ? "roundRect" : "rect");
-  }
-  if (typeof style.opacity === "number") {
-    const alpha = Math.max(0, Math.min(100000, Math.round(style.opacity * 100000)));
-    const fill = child(properties, DRAWINGML_NAMESPACE, "solidFill");
-    const rgb = fill ? child(fill, DRAWINGML_NAMESPACE, "srgbClr") : undefined;
-    if (rgb) ensureChild(rgb, DRAWINGML_NAMESPACE, "a", "alpha").setAttribute("val", String(alpha));
+  const geometry = child(properties, DRAWINGML_NAMESPACE, "prstGeom");
+  if (typeof radius === "number" && geometry && ["rect", "roundRect"].includes(geometry.getAttribute("prst") ?? "")) {
+    geometry.setAttribute("prst", radius > 0 ? "roundRect" : "rect");
+    const guides = ensureChild(geometry, DRAWINGML_NAMESPACE, "a", "avLst");
+    clearChildren(guides);
+    const extent = child(ownXfrm(shape) ?? geometry, DRAWINGML_NAMESPACE, "ext");
+    const shortest = Math.min(emu(extent?.getAttribute("cx")), emu(extent?.getAttribute("cy")));
+    if (radius > 0 && shortest > 0) {
+      const guide = new XmlElement("gd", guides.ensurePrefix(DRAWINGML_NAMESPACE, "a"));
+      guide.setAttribute("name", "adj");
+      guide.setAttribute("fmla", `val ${Math.min(50_000, Math.round((radius * 12_192 / shortest) * 100_000))}`);
+      guides.appendChild(guide);
+    }
   }
 }
 
@@ -1880,7 +2168,8 @@ function setTableCellFormat(shape: XmlElement, rowIndex: number, columnIndex: nu
   if (!cell) throw new PptxLensError("PPTX_TABLE_CELL_MISSING", "The target PowerPoint table cell no longer exists.");
   const properties = ensureChild(cell, DRAWINGML_NAMESPACE, "a", "tcPr");
   const fillColor = nativeColor(format.fill ?? format.fillColor);
-  if (fillColor) ensureColor(properties, fillColor);
+  if (fillColor) setFill(properties, fillColor);
+  else if (format.fill === null) clearFill(properties);
   setTextFormat(cell, {
     ...(typeof format.fontFamily === "string" ? { fontFamily: format.fontFamily } : {}),
     ...(typeof format.fontSizePt === "number" ? { fontSizePt: format.fontSizePt } : {}),
@@ -1888,6 +2177,7 @@ function setTableCellFormat(shape: XmlElement, rowIndex: number, columnIndex: nu
     ...(typeof format.italic === "boolean" ? { italic: format.italic } : {}),
     ...(typeof format.underline === "boolean" ? { underline: format.underline } : {}),
     ...(typeof format.color === "string" ? { color: format.color } : {}),
+    ...(["left", "center", "right", "justify"].includes(String(format.align)) ? { align: format.align as "left" } : {}),
   });
 }
 
@@ -1898,191 +2188,7 @@ function setTableCellText(shape: XmlElement, rowIndex: number, columnIndex: numb
   replaceShapeText(cell, value);
 }
 
-function updateCache(cache: XmlElement, values: Array<string | number>, numeric: boolean) {
-  const points = cache.elements().filter((node) => node.localName === "pt");
-  points.forEach((point) => cache.removeChild(point));
-  if (numeric) {
-    const format = child(cache, "http://schemas.openxmlformats.org/drawingml/2006/chart", "formatCode") ?? (() => {
-      const created = new XmlElement("formatCode", "c");
-      const before = cache.elements().find((node) => node.localName === "ptCount");
-      cache.insertBefore(created, before ?? null);
-      return created;
-    })();
-    setTextElement(format, "General");
-  }
-  const count = child(cache, "http://schemas.openxmlformats.org/drawingml/2006/chart", "ptCount") ?? (() => {
-    const value = new XmlElement("ptCount", "c");
-    cache.insertBefore(value, cache.elements()[0] ?? null);
-    return value;
-  })();
-  count.setAttribute("val", String(values.length));
-  values.forEach((value, index) => {
-    const point = new XmlElement("pt", "c");
-    point.setAttribute("idx", String(index));
-    const text = new XmlElement("v", "c");
-    text.appendChild(new XmlText(String(value)));
-    point.appendChild(text);
-    cache.appendChild(point);
-  });
-}
-
-function formulaCells(formula: string) {
-  const match = formula.match(/^(?:'([^']+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i);
-  if (!match) return [] as string[];
-  const sheetName = match[1] ?? match[2];
-  void sheetName;
-  const startColumn = match[3]!.toUpperCase();
-  const startRow = Number(match[4]);
-  const endColumn = (match[5] ?? startColumn).toUpperCase();
-  const endRow = Number(match[6] ?? startRow);
-  const columnNumber = (value: string) => [...value].reduce((total, char) => total * 26 + char.charCodeAt(0) - 64, 0);
-  const columnName = (value: number) => {
-    let output = "";
-    for (let current = value; current > 0; current = Math.floor((current - 1) / 26)) output = String.fromCharCode(65 + ((current - 1) % 26)) + output;
-    return output;
-  };
-  const refs: string[] = [];
-  for (let row = startRow; row <= endRow; row += 1) {
-    for (let column = columnNumber(startColumn); column <= columnNumber(endColumn); column += 1) refs.push(`${columnName(column)}${row}`);
-  }
-  return refs;
-}
-
-function formulaShape(formula: string) {
-  const match = formula.match(/^(?:'([^']+)'|([^!]+))!\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i);
-  if (!match) return undefined;
-  return {
-    sheet: match[1] ?? match[2],
-    startColumn: match[3]!.toUpperCase(),
-    startRow: Number(match[4]),
-    endColumn: (match[5] ?? match[3]).toUpperCase(),
-    endRow: Number(match[6] ?? match[4]),
-  };
-}
-
-function columnNumber(value: string) {
-  return [...value].reduce((total, char) => total * 26 + char.charCodeAt(0) - 64, 0);
-}
-
-function columnName(value: number) {
-  let output = "";
-  for (let current = value; current > 0; current = Math.floor((current - 1) / 26))
-    output = String.fromCharCode(65 + ((current - 1) % 26)) + output;
-  return output;
-}
-
-function resizedFormula(formula: string | undefined, seriesIndex: number, count: number, columnBySeries: boolean) {
-  const shape = formula && formulaShape(formula);
-  if (!shape) return formula;
-  const shift = columnBySeries ? seriesIndex : 0;
-  const startColumn = columnName(columnNumber(shape.startColumn) + shift);
-  const endColumn = columnName(columnNumber(shape.endColumn) + shift);
-  const endRow = shape.startRow + Math.max(0, count - 1);
-  const prefix = /'/.test(formula.slice(0, formula.indexOf("!"))) ? `'${shape.sheet}'` : shape.sheet;
-  return `${prefix}!$${startColumn}$${shape.startRow}:$${endColumn}$${endRow}`;
-}
-
-async function updateEmbeddedWorkbook(
-  deck: Presentation,
-  chartPart: OpcPart,
-  root: XmlElement,
-  series: Array<{ name: string; categories: string[]; values: number[] }>,
-) {
-  const packageRelationship = chartPart.relationships().byType("http://schemas.openxmlformats.org/officeDocument/2006/relationships/package")[0];
-  if (!packageRelationship || packageRelationship.targetMode === "External") return;
-  const workbookPart = deck.office.package.relatedPart(chartPart, packageRelationship.id);
-  if (!workbookPart) throw new Error("PPTX_EMBEDDED_WORKBOOK_MISSING");
-  let workbook: Workbook;
-  try { workbook = await Workbook.open(await workbookPart.read()); } catch { throw new Error("PPTX_EMBEDDED_WORKBOOK_UNREADABLE"); }
-  const serNodes = descendants(root).filter((node) => node.localName === "ser");
-  let changed = false;
-  series.forEach((item, index) => {
-    const ser = serNodes[index];
-    if (!ser) return;
-    const write = (referenceName: "tx" | "cat" | "val", values: Array<string | number>) => {
-      const reference = descendants(ser).find((node) => node.localName === referenceName && descendants(node).some((child) => child.localName === "f"));
-      const formula = reference ? descendants(reference).find((node) => node.localName === "f")?.text() : undefined;
-      if (!formula) return;
-      const sheetMatch = formula.match(/^(?:'([^']+)'|([^!]+))!/);
-      const sheet = workbook.sheet(sheetMatch?.[1] ?? sheetMatch?.[2] ?? "");
-      if (!sheet) return;
-      formulaCells(formula).forEach((ref, valueIndex) => {
-        if (values[valueIndex] !== undefined) sheet.setCell(ref, values[valueIndex] as string | number);
-      });
-      changed = true;
-    };
-    write("tx", [item.name]);
-    write("cat", item.categories);
-    write("val", item.values);
-  });
-  if (changed) workbookPart.write(await workbook.save());
-}
-
-function chartTextElement(root: XmlElement, value: string) {
-  const chartNamespace = "http://schemas.openxmlformats.org/drawingml/2006/chart";
-  const owner = root.localName === "catAx" || root.localName === "valAx"
-    ? ensureChild(root, chartNamespace, "c", "title")
-    : root;
-  const tx = ensureChild(owner, chartNamespace, "c", "tx");
-  const rich = ensureChild(tx, "http://schemas.openxmlformats.org/drawingml/2006/chart", "c", "rich");
-  const bodyPr = child(rich, DRAWINGML_NAMESPACE, "bodyPr") ?? (() => {
-    const created = new XmlElement("bodyPr", "a");
-    rich.insertBefore(created, rich.elements()[0] ?? null);
-    return created;
-  })();
-  const firstParagraph = rich.elements().find((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "p");
-  const lstStyle = child(rich, DRAWINGML_NAMESPACE, "lstStyle") ?? (() => {
-    const created = new XmlElement("lstStyle", "a");
-    rich.insertBefore(created, firstParagraph ?? null);
-    return created;
-  })();
-  if (bodyPr.parent === rich && rich.elements()[0] !== bodyPr) {
-    rich.removeChild(bodyPr); rich.insertBefore(bodyPr, rich.elements()[0] ?? null);
-  }
-  if (lstStyle.parent === rich && rich.elements().indexOf(lstStyle) > rich.elements().indexOf(firstParagraph ?? lstStyle)) {
-    rich.removeChild(lstStyle); rich.insertBefore(lstStyle, firstParagraph ?? null);
-  }
-  const paragraph = ensureChild(rich, DRAWINGML_NAMESPACE, "a", "p");
-  const run = ensureChild(paragraph, DRAWINGML_NAMESPACE, "a", "r");
-  const text = ensureChild(run, DRAWINGML_NAMESPACE, "a", "t");
-  setTextElement(text, value);
-}
-
-function setChartType(root: XmlElement, type: "bar" | "column" | "line" | "pie" | "area") {
-  const chartNamespace = "http://schemas.openxmlformats.org/drawingml/2006/chart";
-  const chartRoot = child(root, chartNamespace, "chart");
-  const plotArea = chartRoot && child(chartRoot, chartNamespace, "plotArea");
-  if (!plotArea) return;
-  const localName = type === "line" ? "lineChart" : type === "pie" ? "pieChart" : type === "area" ? "areaChart" : "barChart";
-  const existing = plotArea.elements().find((node) => ["barChart", "lineChart", "pieChart", "areaChart"].includes(node.localName));
-  let chart = existing;
-  if (existing && existing.localName !== localName) {
-    const replacement = new XmlElement(localName, "c");
-    for (const node of existing.elements().slice()) {
-      existing.removeChild(node);
-      replacement.appendChild(node);
-    }
-    plotArea.insertBefore(replacement, existing);
-    plotArea.removeChild(existing);
-    chart = replacement;
-  }
-  if (!chart) return;
-  const barDirection = child(chart, chartNamespace, "barDir");
-  if (localName === "barChart") {
-    const direction = barDirection ?? new XmlElement("barDir", "c");
-    direction.setAttribute("val", type === "column" ? "col" : "bar");
-    if (!barDirection) chart.insertBefore(direction, chart.elements()[0] ?? null);
-  } else if (barDirection) chart.removeChild(barDirection);
-}
-
-async function setChartContent(deck: Presentation, slidePartName: string, shapeIdValue: string, input: {
-  chartType?: "bar" | "column" | "line" | "pie" | "area";
-  title?: string | null;
-  categories: string[];
-  series: Array<{ id?: string; name: string; categories: string[]; values: number[] }>;
-  showLegend?: boolean;
-  axisTitle?: string | null;
-  valueAxisTitle?: string | null;
+async function setChartContent(deck: Presentation, slidePartName: string, shape: XmlElement, input: SlideChart & {
   sourceArtifactId?: string;
   sourceChartId?: string;
   sourceRevision?: string;
@@ -2091,120 +2197,74 @@ async function setChartContent(deck: Presentation, slidePartName: string, shapeI
   sourceLive?: boolean;
 }) {
   const slidePart = deck.office.package.getPart(slidePartName);
-  const shape = slidePart ? shapeIn((await deck.office.xml(slidePartName)).root, shapeIdValue) : undefined;
-  const chartRef = shape ? firstDescendant(shape, "http://schemas.openxmlformats.org/drawingml/2006/chart", "chart") : undefined;
-  const rid = chartRef?.getAttributeNs(OFFICE_RELATIONSHIPS_NAMESPACE, "id");
+  const rid = firstDescendant(shape, CHART_NAMESPACE, "chart")?.getAttributeNs(OFFICE_RELATIONSHIPS_NAMESPACE, "id");
   const chartPart = rid && slidePart ? deck.office.package.relatedPart(slidePart, rid) : undefined;
   if (!chartPart) throw new PptxLensError("PPTX_CHART_MISSING", "The chart has no native chart part to update.");
-  const root = (await deck.office.xml(chartPart.name)).root;
-  const chartNamespace = "http://schemas.openxmlformats.org/drawingml/2006/chart";
-  if (input.chartType) setChartType(root, input.chartType);
-  const chartRoot = child(root, chartNamespace, "chart") ?? root;
-  const chartTitle = firstDescendant(chartRoot, chartNamespace, "title");
-  if (input.title !== undefined) {
-    if (input.title === null) {
-      if (chartTitle) chartRoot.removeChild(chartTitle);
-    } else {
-      const title = chartTitle ?? (() => {
-        const created = new XmlElement("title", "c");
-        const before = chartRoot.elements().find((node) => ["plotArea", "legend", "plotVisOnly", "dispBlanksAs", "showDLbls", "extLst"].includes(node.localName));
-        chartRoot.insertBefore(created, before ?? null);
-        return created;
-      })();
-      chartTextElement(title, input.title);
-    }
-  }
   if (!input.series.length) throw new PptxLensError("PPTX_CHART_EMPTY", "A native PowerPoint chart needs at least one series.");
-  const initialSeriesNodes = descendants(root).filter((node) => node.localName === "ser");
-  const template = initialSeriesNodes[0];
-  const plotChart = template?.parent ?? descendants(root).find((node) => ["barChart", "lineChart", "pieChart", "areaChart"].includes(node.localName));
-  if (!plotChart) throw new PptxLensError("PPTX_CHART_SERIES_MISSING", "The native chart has no editable series container.");
-  const seriesNodes = initialSeriesNodes.slice();
-  while (seriesNodes.length < input.series.length) {
-    const copy = (seriesNodes[seriesNodes.length - 1] ?? template)?.clone();
-    if (!copy) throw new PptxLensError("PPTX_CHART_SERIES_MISSING", "The native chart has no series template for the requested data.");
-    plotChart.appendChild(copy);
-    seriesNodes.push(copy);
+  const root = await updateSlideChart(deck, chartPart, input, slideChart(await chartFor(deck, slidePartName, shape)));
+  // Which of the student's sheets the numbers came from. Nothing is left behind once it is unbound.
+  const uri = "{7C2F2D16-5F5B-4D07-9EA9-SPECTRA-BRIDGE}";
+  const bound = Object.entries({ artifactId: input.sourceArtifactId, chartId: input.sourceChartId, revision: input.sourceRevision, kind: input.sourceKind, range: input.sourceRange, live: input.sourceLive === undefined ? undefined : input.sourceLive ? "1" : "0" })
+    .filter((entry): entry is [string, string] => entry[1] !== undefined);
+  let list = child(root, CHART_NAMESPACE, "extLst");
+  const old = list?.elements().find((node) => node.getAttribute("uri") === uri);
+  if (old) list!.removeChild(old);
+  if (bound.length) {
+    list ??= ensureChild(root, CHART_NAMESPACE, "c", "extLst");
+    const extension = new XmlElement("ext", list.ensurePrefix(CHART_NAMESPACE, "c"));
+    extension.setAttribute("uri", uri);
+    list.appendChild(extension);
+    const source = new XmlElement("source", extension.ensurePrefix(SPECTRA_CHART_SOURCE_NAMESPACE, "spectra"));
+    for (const [name, value] of bound) source.setAttribute(name, value);
+    extension.appendChild(source);
   }
-  const firstTxFormula = template && descendants(template).find((node) => node.localName === "tx")
-    ? descendants(descendants(template).find((node) => node.localName === "tx")!).find((node) => node.localName === "f")?.text()
-    : undefined;
-  const firstCategoryFormula = template && descendants(template).find((node) => node.localName === "cat")
-    ? descendants(descendants(template).find((node) => node.localName === "cat")!).find((node) => node.localName === "f")?.text()
-    : undefined;
-  const firstValueFormula = template && descendants(template).find((node) => node.localName === "val")
-    ? descendants(descendants(template).find((node) => node.localName === "val")!).find((node) => node.localName === "f")?.text()
-    : undefined;
-  input.series.forEach((series, index) => {
-    const node = seriesNodes[index]!;
-    const idx = ensureChild(node, chartNamespace, "c", "idx");
-    const order = ensureChild(node, chartNamespace, "c", "order");
-    idx.setAttribute("val", String(index));
-    order.setAttribute("val", String(index));
-    const tx = ensureChild(node, chartNamespace, "c", "tx");
-    const txRef = ensureChild(tx, chartNamespace, "c", "strRef");
-    const txFormula = descendants(node).find((candidate) => candidate.localName === "tx") === tx
-      ? descendants(txRef).find((candidate) => candidate.localName === "f")?.text() ?? firstTxFormula
-      : firstTxFormula;
-    const txF = ensureChild(txRef, chartNamespace, "c", "f");
-    setTextElement(txF, resizedFormula(txFormula, index, 1, true) ?? `'Sheet1'!$B$1`);
-    updateCache(ensureChild(txRef, chartNamespace, "c", "strCache"), [series.name], false);
-    const categories = series.categories.length ? series.categories : input.categories;
-    const category = ensureChild(ensureChild(node, chartNamespace, "c", "cat"), chartNamespace, "c", "strRef");
-    const categoryF = ensureChild(category, chartNamespace, "c", "f");
-    setTextElement(categoryF, resizedFormula(descendants(category).find((candidate) => candidate.localName === "f")?.text() ?? firstCategoryFormula, index, categories.length, false) ?? `'Sheet1'!$A$2:$A$${Math.max(2, categories.length + 1)}`);
-    updateCache(ensureChild(category, chartNamespace, "c", "strCache"), categories, false);
-    const value = ensureChild(ensureChild(node, chartNamespace, "c", "val"), chartNamespace, "c", "numRef");
-    const valueF = ensureChild(value, chartNamespace, "c", "f");
-    setTextElement(valueF, resizedFormula(descendants(value).find((candidate) => candidate.localName === "f")?.text() ?? firstValueFormula, index, series.values.length, true) ?? `'Sheet1'!$B$2:$B$${Math.max(2, series.values.length + 1)}`);
-    updateCache(ensureChild(value, chartNamespace, "c", "numCache"), series.values, true);
-  });
-  seriesNodes.slice(input.series.length).forEach((node) => node.parent?.removeChild(node));
-  const legend = child(firstDescendant(root, chartNamespace, "chart") ?? root, chartNamespace, "legend");
-  if (input.showLegend === false && legend) chartRoot.removeChild(legend);
-  if (input.showLegend === true && !legend) {
-    const created = new XmlElement("legend", "c");
-    const before = chartRoot.elements().find((node) => ["plotVisOnly", "dispBlanksAs", "showDLbls", "extLst"].includes(node.localName));
-    chartRoot.insertBefore(created, before ?? null);
+  if (list && !list.elements().length) root.removeChild(list);
+}
+
+/** Draws one of the page's objects on a slide, or draws it again where it stood. */
+async function writeObject(at: WriteContext, slide: Slide, object: PresentationObject, canvas: SlideContext["canvas"], fonts: ThemeFonts, options: { shapeId?: string; title?: boolean }) {
+  const { deck } = at;
+  const root = slide.root();
+  const old = options.shapeId ? shapeIn(root, options.shapeId) : undefined;
+  if (options.shapeId && !old) throw new PptxLensError("PPTX_SHAPE_MISSING", "The object being changed no longer exists on this slide.");
+  const chart = object.type === "chart" ? slideChart(object.content) : undefined;
+  let shape: XmlElement;
+  if (old && chart && firstDescendant(old, CHART_NAMESPACE, "chart")) {
+    await setChartContent(deck, slide.partName, old, { ...chart, title: chart.title ?? null, axisTitle: chart.axisTitle ?? null, valueAxisTitle: chart.valueAxisTitle ?? null });
+    shape = old;
+  } else {
+    if (chart && !chart.series.length) throw new PptxLensError("PPTX_CHART_EMPTY", "A native PowerPoint chart needs at least one series.");
+    const held = old && firstDescendant(old, PML_NAMESPACE, "ph");
+    const drawn = drawObject(object, {
+      id: old ? emu(shapeId(old)) : nextShapeId(root),
+      ...(old ? { name: firstDescendant(old, PML_NAMESPACE, "cNvPr")?.getAttribute("name") } : {}),
+      width: Math.round((object.width / 1000) * canvas.width),
+      height: Math.round((object.height / 1000) * canvas.width),
+    }, fonts, {
+      placeholder: held ? { type: held.getAttribute("type") ?? "body", idx: held.getAttribute("idx") } : options.title ? await layoutTitle(deck, slide) : undefined,
+      ...(chart ? { chartId: await createSlideChart(deck, slide.partName, chart) } : {}),
+      tableStyle: old && !readObjectMark(old)?.made ? firstDescendant(old, DRAWINGML_NAMESPACE, "tblPr") : undefined,
+    });
+    shape = drawn.node;
+    if (old?.parent) { old.parent.insertBefore(shape, old); old.parent.removeChild(old); }
+    else insertInSchemaOrder(shapeTree(root), shape);
+    const styled = object.type === "table" && old && !readObjectMark(old)?.made;
+    for (const { body, paragraphs } of drawn.words) writeParagraphs(at, body, paragraphs, { whole: !styled });
   }
-  const axes = descendants(root).filter((node) => node.localName === "catAx" || node.localName === "valAx");
-  if (input.axisTitle !== undefined) {
-    const axis = axes.find((node) => node.localName === "catAx");
-    if (axis) {
-      const title = child(axis, chartNamespace, "title");
-      if (input.axisTitle === null) { if (title) axis.removeChild(title); }
-      else chartTextElement(axis, input.axisTitle);
-    }
-  }
-  if (input.valueAxisTitle !== undefined) {
-    const axis = axes.find((node) => node.localName === "valAx");
-    if (axis) {
-      const title = child(axis, chartNamespace, "title");
-      if (input.valueAxisTitle === null) { if (title) axis.removeChild(title); }
-      else chartTextElement(axis, input.valueAxisTitle);
-    }
-  }
-  const extensionList = ensureChild(root, chartNamespace, "c", "extLst");
-  const extension = extensionList.elements().find((node) => node.namespaceUri() === chartNamespace && node.localName === "ext" && node.getAttribute("uri") === "{7C2F2D16-5F5B-4D07-9EA9-SPECTRA-BRIDGE}") ?? (() => {
-    const created = new XmlElement("ext", "c");
-    created.setAttribute("uri", "{7C2F2D16-5F5B-4D07-9EA9-SPECTRA-BRIDGE}");
-    extensionList.appendChild(created);
-    return created;
-  })();
-  const sourcePrefix = extension.ensurePrefix(SPECTRA_CHART_SOURCE_NAMESPACE, "spectra");
-  const source = extension.elements().find((node) => node.namespaceUri() === SPECTRA_CHART_SOURCE_NAMESPACE && node.localName === "source") ?? (() => {
-    const created = new XmlElement("source", sourcePrefix);
-    extension.appendChild(created);
-    return created;
-  })();
-  for (const [attribute, value] of [["artifactId", input.sourceArtifactId], ["chartId", input.sourceChartId], ["revision", input.sourceRevision], ["kind", input.sourceKind], ["range", input.sourceRange], ["live", input.sourceLive === undefined ? undefined : input.sourceLive ? "1" : "0"]] as const) {
-    if (value !== undefined) source.setAttribute(attribute, value);
-    else source.removeAttribute(attribute);
-  }
-  // Do not leave stale bridge metadata behind after a chart is unbound.
-  if (!input.sourceArtifactId && !input.sourceChartId && !input.sourceRevision && !input.sourceKind && !input.sourceRange && input.sourceLive === undefined) extension.removeChild(source);
-  deck.office.markDirty(chartPart.name);
-  await updateEmbeddedWorkbook(deck, chartPart, root, input.series);
+  setShapeGeometry(shape, object, canvas);
+  setAltText(shape, object.altText ?? "");
+  setObjectHidden(shape, object.hidden === true);
+  const link = normalizePresentationHyperlink(object.hyperlink);
+  setHyperlink(deck, slide.partName, firstDescendant(shape, PML_NAMESPACE, "cNvPr")!, link?.kind === "slide" ? { kind: "slide", slideId: at.resolveSlideId(link.slideId) } : link);
+  return shape;
+}
+
+/** The title box a slide's layout has, so PowerPoint knows the slide's title by it. */
+async function layoutTitle(deck: Presentation, slide: Slide) {
+  if (!slide.layoutPartName || titleShape(slide.root())) return undefined;
+  const title = titleShape((await deck.office.xml(slide.layoutPartName)).root);
+  const held = title && firstDescendant(title, PML_NAMESPACE, "ph");
+  return held ? { type: held.getAttribute("type") ?? "title", ...(held.getAttribute("idx") ? { idx: held.getAttribute("idx") } : {}) } : undefined;
 }
 
 async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: PptxSemanticDelta, options?: PptxMediaWriteOptions) {
@@ -2214,19 +2274,41 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
   // including the order — can still name it.
   const born = new Map<string, string>();
   const resolveSlideId = (slideId: string) => born.get(slideId) ?? slideId;
+  const canvas = slideCanvas((await deck.office.xml("/ppt/presentation.xml")).root);
+  const inheritedCache = new Map<string, Promise<InheritedParts>>();
+  const fonts = await presentationThemeFonts(deck);
+  const writing = async (slide: Slide, shape?: XmlElement): Promise<WriteContext> => {
+    const context = await slideContext(deck, slide, canvas, inheritedCache);
+    return { deck, slidePartName: slide.partName, resolveSlideId, looks: { palette: context.palette, fonts, bullets: shape && inheritedBullets(shape, placeholderChain(shape, context), context) } };
+  };
+  // What the page says about a slide or an object goes beside it last, once it
+  // stands the way it will be read back.
+  const named = new Map<string, { id?: string; title: string }>();
+  const marked = new Map<XmlElement, { slide: Slide; object: PresentationObject; made: boolean }>();
+  const requireShape = (slide: Slide, id: string, code = "PPTX_SHAPE_MISSING", message = "The object being changed no longer exists on this slide.") => {
+    const shape = shapeIn(slide.root(), id);
+    if (!shape) throw new PptxLensError(code, message);
+    return shape;
+  };
+  const birth = (slide: Slide, slideId: string, title: string | undefined) => {
+    born.set(slideId, `${NATIVE_SLIDE}${slide.partName}`);
+    if (!slideId.startsWith(NATIVE_SLIDE)) named.set(slide.partName, { id: slideId, title: title ?? shownSlideTitle(slide) });
+  };
   for (const operation of operations) {
     if (operation.kind === "set-theme-fonts") {
       await setThemeFonts(deck, operation);
       continue;
     }
     if (operation.kind === "add-slide") {
-      const slide = addNativeSlide(deck, operation.layoutPartName, operation.title, operation.text, operation.objects);
-      born.set(operation.slideId, `pptx:slide:${slide.partName}`);
+      const slide = operation.blank
+        ? await addBlankSlide(deck, operation.layoutPartName)
+        : addNativeSlide(deck, operation.layoutPartName, operation.title, operation.text, operation.objects);
+      birth(slide, operation.slideId, operation.title);
       continue;
     }
     if (operation.kind === "duplicate-slide") {
-      const slide = await duplicateNativeSlide(deck, resolveSlideId(operation.slideId), operation.title);
-      born.set(operation.newSlideId, `pptx:slide:${slide.partName}`);
+      const slide = await duplicateNativeSlide(deck, resolveSlideId(operation.slideId), operation.title, operation.objectIds);
+      birth(slide, operation.newSlideId, operation.pageTitle ?? operation.title);
       continue;
     }
     if (operation.kind === "remove-slide") {
@@ -2244,16 +2326,15 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
       continue;
     }
     if (operation.kind === "reorder-slides") {
-      await reorderSlides(deck, operation.order.map((id) => resolveSlideId(id).replace(/^pptx:slide:/, "")));
+      const ids = slideIdentities(deck);
+      const parts = new Map([...ids].map(([partName, id]) => [id, partName]));
+      await reorderSlides(deck, operation.order.map((id) => parts.get(resolveSlideId(id)) ?? resolveSlideId(id).replace(NATIVE_SLIDE, "")));
       continue;
     }
     const slide = slideFor(deck, resolveSlideId(operation.slideId));
     if (operation.kind === "insert-image") {
       const added = await writePptxImage(deck, slide.partName, slide.root(), operation.image, operation.objectId, options);
-      setShapeGeometry(added, operation, {
-        width: carry.projection.nativeBinding.canvasWidthEmu ?? 12192000,
-        height: carry.projection.nativeBinding.canvasHeightEmu ?? 6858000,
-      });
+      setShapeGeometry(added, operation, canvas);
       if (operation.altText !== undefined) setAltText(added, operation.altText);
       if (operation.readingOrder !== undefined) moveShapeToOrder(slide.root(), shapeId(added)!, operation.readingOrder);
     }
@@ -2261,7 +2342,29 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
       const shape = shapeIn(slide.root(), operation.shapeId);
       if (!shape) throw new PptxLensError("PPTX_IMAGE_MISSING", "The picture being replaced no longer exists on this slide.");
       const prior = await readPptxImageAsset(deck, slide.partName, shape);
-      await writePptxImage(deck, slide.partName, slide.root(), operation.image, prior?.objectId ?? `${resolveSlideId(operation.slideId)}:shape:${operation.shapeId}`, options, shape);
+      await writePptxImage(deck, slide.partName, slide.root(), operation.image, prior?.objectId ?? readObjectMark(shape)?.id ?? `${slideIdentities(deck).get(slide.partName)}:shape:${shapeId(shape)}`, options, shape);
+    }
+    else if (operation.kind === "write-object") {
+      const object = operation.object as PresentationObject;
+      const shape = await writeObject(await writing(slide), slide, object, canvas, fonts, operation);
+      marked.set(shape, { slide, object, made: true });
+      if (!object.id.startsWith(NATIVE_SLIDE)) nameObject(shape, object.id);
+      if (operation.shapeId) cleanupSlideHyperlinkRelationships(deck, slide.partName, slide.root());
+      deck.office.markDirty(slide.partName);
+    }
+    else if (operation.kind === "copy-object") {
+      await copyNativeShape(deck, slideFor(deck, resolveSlideId(operation.fromSlideId)), slide, operation.shapeId, operation.objectId);
+    }
+    else if (operation.kind === "mark-object") {
+      marked.set(requireShape(slide, operation.shapeId), { slide, object: operation.object as PresentationObject, made: false });
+      deck.office.markDirty(slide.partName);
+    }
+    else if (operation.kind === "order-objects") {
+      orderObjects(slide.root(), operation.objectIds);
+      deck.office.markDirty(slide.partName);
+    }
+    else if (operation.kind === "name-slide") {
+      named.set(slide.partName, { id: named.get(slide.partName)?.id ?? readSlideMark(slide.root())?.id, title: operation.title });
     }
     else if (operation.kind === "add-text-box") {
       const added = addTextBox(slide.root(), operation.text);
@@ -2273,10 +2376,7 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
       deck.office.markDirty(slide.partName);
     }
     else if (operation.kind === "group-objects") {
-      addNativeGroup((await deck.office.xml(slide.partName)).root, operation, {
-        width: carry.projection.nativeBinding.canvasWidthEmu ?? 12192000,
-        height: carry.projection.nativeBinding.canvasHeightEmu ?? 6858000,
-      });
+      addNativeGroup((await deck.office.xml(slide.partName)).root, operation, canvas);
       deck.office.markDirty(slide.partName);
     }
     else if (operation.kind === "set-title") {
@@ -2331,10 +2431,7 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
     else if (operation.kind === "set-geometry") {
       const shape = shapeIn(slide.root(), operation.shapeId);
       if (!shape) throw new PptxLensError("PPTX_SHAPE_MISSING", "The shape being moved no longer exists on this slide.");
-        setShapeGeometry(shape, operation, {
-          width: carry.projection.nativeBinding.canvasWidthEmu ?? 12192000,
-          height: carry.projection.nativeBinding.canvasHeightEmu ?? 6858000,
-        });
+      setShapeGeometry(shape, operation, canvas);
       deck.office.markDirty(slide.partName);
     }
     else if (operation.kind === "format-text") {
@@ -2346,7 +2443,7 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
     else if (operation.kind === "format-rich-text") {
       const shape = shapeIn(slide.root(), operation.shapeId);
       if (!shape) throw new PptxLensError("PPTX_TEXT_MISSING", "The text object being formatted no longer exists on this slide.");
-      setRichText(deck, slide.partName, shape, operation.paragraphs, (id) => born.get(id) ?? id);
+      setRichText(await writing(slide, shape), shape, operation.paragraphs as PresentationParagraph[]);
       cleanupSlideHyperlinkRelationships(deck, slide.partName, (await deck.office.xml(slide.partName)).root);
       deck.office.markDirty(slide.partName);
     }
@@ -2387,7 +2484,7 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
       deck.office.markDirty(slide.partName);
     }
     else if (operation.kind === "set-chart") {
-      await setChartContent(deck, slide.partName, operation.shapeId, operation);
+      await setChartContent(deck, slide.partName, requireShape(slide, operation.shapeId, "PPTX_CHART_MISSING", "The chart being changed no longer exists on this slide."), operation);
     }
     else if (operation.kind === "set-object-state") {
       if (operation.readingOrder !== undefined) moveShapeToOrder(slide.root(), operation.shapeId, operation.readingOrder);
@@ -2402,6 +2499,20 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
     }
     else { throw new PptxLensError("PPTX_OPERATION_UNSUPPORTED", `Unsupported PowerPoint operation ${(operation as { kind: string }).kind}.`); }
   }
+  const slides = new Set(deck.slides().map((slide) => slide.partName));
+  for (const [partName, { id, title }] of named) {
+    if (!slides.has(partName)) continue;
+    const slide = deck.slides().find((candidate) => candidate.partName === partName)!;
+    writeSlideMark(slide.root(), { id, title, nativeTitle: nativeSlideTitle(slide) });
+    deck.office.markDirty(partName);
+  }
+  for (const [shape, { slide, object, made }] of marked) {
+    if (!slides.has(slide.partName) || !shape.parent) continue;
+    const read = await nativeReading(deck, slide.partName, shape, await slideContext(deck, slide, canvas, inheritedCache));
+    // One the file already numbers for the page needs no other name.
+    const id = object.id.startsWith(NATIVE_SLIDE) ? undefined : object.id;
+    writeObjectMark(shape, { id, digest: await drawnDigest(read.type, read.content), made, authored: authoredObject(object) });
+  }
   return deck.save();
 }
 
@@ -2412,6 +2523,6 @@ export const pptxLens: SpectraLens<PptxProjection, PptxSemanticDelta> = {
   async materialize({ projection, carry, options }) {
     const operations = pptxOperationsBetween(carry.projection, projection);
     return operations.length ? applyDelta(carry, { kind: "ai-edit", operations }, options as PptxMediaWriteOptions | undefined) : carry.payload; },
-  async diffExternal(payloadA, payloadB): Promise<LensExternalDiff> { const [before, after, comparison] = await Promise.all([this.open(payloadA), this.open(payloadB), comparePackages(payloadA, payloadB)]); const previous = new Map(before.projection.slides.map((slide) => [slide.id, slide])); const changes: LensExternalDiff["changes"] = []; for (const slide of after.projection.slides) { const old = previous.get(slide.id); previous.delete(slide.id); if (!old) changes.push({ regionId: slide.id, kind: "insert", after: slide }); else if (JSON.stringify(old) !== JSON.stringify(slide)) changes.push({ regionId: slide.id, kind: "update", before: old, after: slide }); } for (const slide of previous.values()) changes.push({ regionId: slide.id, kind: "delete", before: slide }); const changedParts = comparison.parts.filter((part) => part.verdict !== "identical").map((part) => `/${part.name}`); const semanticParts = ["/ppt/presentation.xml", ...after.projection.slides.flatMap((slide) => [slide.id.replace(/^pptx:slide:/, ""), ...(slide.notesPartName ? [slide.notesPartName] : [])])]; const modeled = new Set([...semanticParts, ...semanticParts.map(relationshipsPartName)]); const preservedPartChanges = changedParts.filter((part) => !modeled.has(part) && !/^\/ppt\/notesMasters\//i.test(part)); return { changes, changedParts, preservedPartChanges }; },
+  async diffExternal(payloadA, payloadB): Promise<LensExternalDiff> { const [before, after, comparison] = await Promise.all([this.open(payloadA), this.open(payloadB), comparePackages(payloadA, payloadB)]); const previous = new Map(before.projection.slides.map((slide) => [slide.id, slide])); const changes: LensExternalDiff["changes"] = []; for (const slide of after.projection.slides) { const old = previous.get(slide.id); previous.delete(slide.id); if (!old) changes.push({ regionId: slide.id, kind: "insert", after: slide }); else if (JSON.stringify(old) !== JSON.stringify(slide)) changes.push({ regionId: slide.id, kind: "update", before: old, after: slide }); } for (const slide of previous.values()) changes.push({ regionId: slide.id, kind: "delete", before: slide }); const changedParts = comparison.parts.filter((part) => part.verdict !== "identical").map((part) => `/${part.name}`); const semanticParts = ["/ppt/presentation.xml", ...after.projection.slides.flatMap((slide) => [slide.partName ?? slide.id.replace(NATIVE_SLIDE, ""), ...(slide.notesPartName ? [slide.notesPartName] : [])])]; const modeled = new Set([...semanticParts, ...semanticParts.map(relationshipsPartName)]); const preservedPartChanges = changedParts.filter((part) => !modeled.has(part) && !/^\/ppt\/notesMasters\//i.test(part)); return { changes, changedParts, preservedPartChanges }; },
   capabilities(profile, _fidelityMap): LensCapabilitySet { const strict = profile === "strict-native"; return { profile, human: [{ id: "edit-slide-title", available: true }, { id: "edit-slide-text", available: true }, { id: "format-rich-text", available: true }, { id: "set-object-link", available: true }, { id: "format-shape", available: true }, { id: "format-table-cell", available: true }, { id: "edit-native-chart", available: true }, { id: "crop-image", available: true }, { id: "insert-image", available: true }, { id: "replace-image", available: true }, { id: "add-basic-text-box", available: true }, { id: "add-slide-on-existing-layout", available: true }, { id: "duplicate-slide", available: true }, { id: "remove-slide", available: true }, { id: "reorder-slides", available: true }, { id: "remove-object", available: true }, { id: "set-slide-hidden", available: true }, { id: "edit-speaker-notes", available: true }, { id: "describe-shape", available: true }, { id: "move-and-resize-shape", available: true }, { id: "edit-native-transition", available: true, reason: "Fade, leftward Push and Dissolve use native effects and exact durations. Unmodeled transitions stay protected on their own slides." }, strict ? { id: "apply-spectra-only-transition", available: false, reason: "This transition has no exact PowerPoint representation in strict native mode." } : { id: "apply-spectra-only-transition", available: true }], aiOperations: ["set_slide_title", "set_slide_text", "format_rich_text", "set_object_link", "set_shape_style", "set_table_cell_format", "set_chart", "crop_image", "insert_image", "replace_image", "add_text_box", "write_speaker_notes", "set_slide_hidden", "set_alt_text", "move_object", "resize_object", "set_transition", "add_slide", "duplicate_slide", "delete_slide", "delete_object", "reorder_slides"] }; },
 };

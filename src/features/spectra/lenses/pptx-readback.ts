@@ -1,5 +1,6 @@
 import type { PptxProjection, PptxSlideProjection } from "./projection-contracts";
 import type { PresentationObject } from "../presentation/model";
+import { withoutNativeKeys } from "./pptx-authored";
 import { ordered, pptxImageReadbackObject } from "./pptx-media-readback";
 
 const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -38,65 +39,50 @@ export function pptxTitleFromObjects(objects: readonly PresentationObject[], tex
   return Array.isArray(runs) ? String(record(runs[0]).text ?? "") : paragraphs(title.content)[0] ?? "";
 }
 
-function refuse(code: string, message: string): never {
-  throw Object.assign(new Error(message), { code });
-}
-
 /** Native shapeText is a display mirror of the rich paragraphs: it omits
- * empty lines and outer whitespace. Keep every authored paragraph/run in the
- * digest and normalize only a mirror proven to describe those same paragraphs. */
+ * empty lines and outer whitespace. The paragraphs are what gets written, so
+ * the mirror says what they say. */
 function normalizeObjectTextMirror(object: PresentationObject): PresentationObject {
   const content = record(object.content);
   if (object.type !== "text" || !Array.isArray(content.paragraphs) || typeof content.text !== "string") return object;
-  const authoredText = paragraphs(content, true).join("\n");
-  const nativeText = paragraphs(content).join("\n").trim();
-  if (content.text !== authoredText && content.text !== nativeText)
-    refuse("PPTX_TEXT_INTENT_UNMODELED", "The text object's display text does not match its authored rich paragraphs.");
-  return { ...object, content: { ...content, text: nativeText } };
+  return { ...object, content: { ...content, text: paragraphs(content).filter((line) => line.trim()).join("\n").trim() } };
 }
 
-/** Resolve only proven derived mirrors. Every object, table cell, run, style,
- * array order and native-only property remains in the digest. An independent
- * title/text/order request that has no matching primary model is refused rather
- * than normalized away. Unknown native text coverage is also refused on change. */
+/** Resolve derived mirrors only. Every object, table cell, run, style, array
+ * order and native-only property remains in the digest. A slide's words are
+ * what its objects say; where the file has words no object shows, they stay
+ * as they were and the readback is compared by what it kept. */
 export function normalizePptxProjectionForReadback(requested: PptxProjection, before: PptxProjection): PptxProjection {
   const previousById = new Map(before.slides.map((slide) => [slide.id, slide]));
   return { ...requested, slides: requested.slides.map((slide) => {
     const previous = previousById.get(slide.id);
-    if (!previous) return { ...slide, objects: slide.objects.map(normalizeObjectTextMirror) };
+    if (!previous) {
+      const objects = slide.objects.map((object, index) => ({ ...normalizeObjectTextMirror(object), readingOrder: index }));
+      return { ...slide, objects, text: pptxTextFromObjects(objects) };
+    }
     const previousObjects = new Map(previous.objects.map((object) => [object.id, object]));
     const previousText = pptxTextFromObjects(previous.objects);
     const nextText = pptxTextFromObjects(slide.objects);
-    const topologyChanged = !equal(previous.objects.map((object) => object.id), slide.objects.map((object) => object.id));
-    const textChanged = !equal(previousText, nextText);
     const coversText = equal(previousText, previous.text);
-    if (!coversText && (topologyChanged || textChanged))
-      refuse("PPTX_TEXT_PROJECTION_INCOMPLETE", "This slide contains native text outside the modeled object paragraphs. Its object or text changes need a complete native mapping.");
-    if (coversText && !equal(slide.text, previous.text) && !equal(slide.text, nextText))
-      refuse("PPTX_TEXT_INTENT_UNMODELED", "The slide text change does not match its authored object paragraphs.");
-    const previousTitle = pptxTitleFromObjects(previous.objects, previousText);
-    const nextTitle = pptxTitleFromObjects(slide.objects, nextText);
-    const coversTitle = previousTitle === previous.title;
-    if (coversTitle && slide.title !== previous.title && slide.title !== nextTitle)
-      refuse("PPTX_TITLE_INTENT_UNMODELED", "Edit the title object's text to save this native slide title.");
-    if (!coversTitle && topologyChanged)
-      refuse("PPTX_TITLE_PROJECTION_INCOMPLETE", "This slide's native title is not represented by a modeled title object.");
     const objects = slide.objects.map((value, index) => {
       const object = normalizeObjectTextMirror(value);
-      const original = previousObjects.get(object.id);
-      if (!original) return object;
-      if (object.readingOrder !== undefined && object.readingOrder !== original.readingOrder && object.readingOrder !== index)
-        refuse("PPTX_OBJECT_ORDER_INTENT_UNMODELED", "The requested native reading order must match the authored object list order.");
-      return original.readingOrder === undefined ? object : { ...object, readingOrder: index };
+      return previousObjects.get(object.id)?.readingOrder === undefined && previousObjects.has(object.id) ? object : { ...object, readingOrder: index };
     });
-    return { ...slide, objects, text: coversText ? nextText : slide.text, title: coversTitle ? nextTitle : slide.title };
+    return { ...slide, objects, text: coversText ? nextText : slide.text };
   }) };
 }
 
 /** Shared native readback content; transition is a primary authored field.
  * Object keys are ordered so the digest compares meaning, not field order. */
 export function pptxSemanticContent(projection: Pick<PptxProjection, "slides"> & Partial<Pick<PptxProjection, "nativeBinding">>) {
-  return ordered(projection.slides.map(({ id, title, text, objects, hidden, speakerNotes, transition }: PptxSlideProjection) => ({ id, title, text, objects: projection.nativeBinding ? objects.map((object, index) => pptxImageReadbackObject(onFileGrid(object, projection.nativeBinding!.canvasWidthEmu ?? 12192000), index, projection.nativeBinding!)) : objects, hidden, speakerNotes, ...(transition ? { transition } : {}) })));
+  return ordered(projection.slides.map(({ id, title, text, objects, hidden, speakerNotes, transition }: PptxSlideProjection) => ({ id, title, text, objects: projection.nativeBinding ? objects.map((object, index) => pptxImageReadbackObject(onFileGrid(withoutPlaceInFile(object), projection.nativeBinding!.canvasWidthEmu ?? 12192000), index, projection.nativeBinding!)) : objects, hidden, speakerNotes, ...(transition ? { transition } : {}) })));
+}
+
+/** An object Spectra drew is the page's own: where the file keeps it says nothing about what it is. */
+function withoutPlaceInFile(object: PresentationObject): PresentationObject {
+  const content = record(object.content);
+  if (!content.nativeAuthored && content.nativeShapeId !== undefined) return object;
+  return { ...object, locked: Boolean(object.locked), content: typeof object.content === "string" ? { text: object.content } : withoutNativeKeys(content) };
 }
 
 /** The file stores geometry in whole EMUs and rotation in 1/60000 degrees, so

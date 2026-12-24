@@ -732,6 +732,8 @@ export type PptxTransition = z.infer<typeof pptxTransitionSchema>;
 export const pptxSlideProjectionSchema = z
   .object({
     id: z.string(),
+    /** The slide's part, when its id is the page's own and doesn't name it. */
+    partName: z.string().optional(),
     index: z.number().int().nonnegative(),
     title: z.string(),
     text: z.array(z.string()),
@@ -791,7 +793,7 @@ export const pptxOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set-slide-hidden"), slideId: z.string(), hidden: z.boolean() }).strict(),
   z.object({ kind: z.literal("set-alt-text"), slideId: z.string(), shapeId: z.string(), text: z.string() }).strict(),
   z.object({ kind: z.literal("set-geometry"), slideId: z.string(), shapeId: z.string(), x: z.number(), y: z.number(), width: z.number(), height: z.number(), rotation: z.number() }).strict(),
-  z.object({ kind: z.literal("format-rich-text"), slideId: z.string(), shapeId: z.string(), paragraphs: z.array(z.object({ runs: z.array(z.object({ text: z.string(), fontFamily: z.string().optional(), fontSizePt: z.number().positive().optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(), strike: z.boolean().optional(), color: z.string().optional(), hyperlink: z.union([z.string(), z.object({ kind: z.literal("external"), url: z.string() }).strict(), z.object({ kind: z.literal("slide"), slideId: z.string() }).strict()]).optional() }).strict()), alignment: z.enum(["left", "center", "right", "justify"]).optional(), level: z.number().int().nonnegative().optional(), bullet: z.enum(["none", "bullet", "numbered"]).optional() }).strict()) }).strict(),
+  z.object({ kind: z.literal("format-rich-text"), slideId: z.string(), shapeId: z.string(), paragraphs: z.array(z.object({ runs: z.array(z.object({ text: z.string(), fontFamily: z.string().optional(), fontSizePt: z.number().positive().optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(), strike: z.boolean().optional(), color: z.string().optional(), hyperlink: z.union([z.string(), z.object({ kind: z.literal("external"), url: z.string() }).strict(), z.object({ kind: z.literal("slide"), slideId: z.string() }).strict()]).optional() }).strict()), alignment: z.enum(["left", "center", "right", "justify"]).optional(), level: z.number().int().nonnegative().optional(), bullet: z.enum(["none", "bullet", "numbered"]).optional(), checked: z.boolean().optional() }).strict()) }).strict(),
   z.object({ kind: z.literal("set-object-link"), slideId: z.string(), shapeId: z.string(), hyperlink: z.union([
     z.string(),
     z.object({ kind: z.literal("external"), url: z.string() }).strict(),
@@ -806,9 +808,17 @@ export const pptxOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("group-objects"), slideId: z.string(), groupId: z.string(), childShapeIds: z.array(z.string()).min(2), x: z.number(), y: z.number(), width: z.number(), height: z.number(), rotation: z.number(), readingOrder: z.number().int().nonnegative().optional() }).strict(),
   z.object({ kind: z.literal("set-object-state"), slideId: z.string(), shapeId: z.string(), hidden: z.boolean().optional(), readingOrder: z.number().int().nonnegative().optional(), parentId: z.string().nullable().optional(), childIds: z.array(z.string()).optional() }).strict(),
   z.object({ kind: z.literal("remove-object"), slideId: z.string(), shapeId: z.string() }).strict(),
+  // One of the page's own objects, drawn new or, with a shapeId, drawn again where it stood.
+  z.object({ kind: z.literal("write-object"), slideId: z.string(), object: presentationObjectProjectionSchema, shapeId: z.string().optional(), title: z.boolean().optional() }).strict(),
+  // A copy of something PowerPoint drew, with every part it needs.
+  z.object({ kind: z.literal("copy-object"), slideId: z.string(), objectId: z.string().min(1).max(500), fromSlideId: z.string(), shapeId: z.string() }).strict(),
+  // What the page says about an object that PowerPoint has no words for.
+  z.object({ kind: z.literal("mark-object"), slideId: z.string(), shapeId: z.string(), object: presentationObjectProjectionSchema }).strict(),
+  z.object({ kind: z.literal("order-objects"), slideId: z.string(), objectIds: z.array(z.string()) }).strict(),
+  z.object({ kind: z.literal("name-slide"), slideId: z.string(), title: z.string() }).strict(),
   z.object({ kind: z.literal("set-theme-fonts"), heading: z.string().optional(), body: z.string().optional() }).strict(),
-  z.object({ kind: z.literal("duplicate-slide"), slideId: z.string(), newSlideId: z.string(), title: z.string().optional() }).strict(),
-  z.object({ kind: z.literal("add-slide"), slideId: z.string(), layoutPartName: z.string().optional(), title: z.string().optional(), text: z.array(z.string()).optional(), objects: z.array(presentationObjectProjectionSchema).optional() }).strict(),
+  z.object({ kind: z.literal("duplicate-slide"), slideId: z.string(), newSlideId: z.string(), title: z.string().optional(), pageTitle: z.string().optional(), objectIds: z.record(z.string(), z.string()).optional() }).strict(),
+  z.object({ kind: z.literal("add-slide"), slideId: z.string(), layoutPartName: z.string().optional(), title: z.string().optional(), text: z.array(z.string()).optional(), objects: z.array(presentationObjectProjectionSchema).optional(), blank: z.boolean().optional() }).strict(),
   z.object({ kind: z.literal("remove-slide"), slideId: z.string() }).strict(),
   z.object({ kind: z.literal("reorder-slides"), order: z.array(z.string()) }).strict(),
 ]);

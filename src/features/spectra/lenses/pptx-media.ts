@@ -46,6 +46,17 @@ function metadata(shape: XmlElement) {
   return assets.length === 1 ? assets[0] : undefined;
 }
 
+/** Which of the page's pictures this is, when Spectra placed it. */
+export function pptxImageObjectId(shape: XmlElement) {
+  const id = shape.localName === "pic" ? metadata(shape)?.getAttribute("objectId") : undefined;
+  return id && id.length <= 500 ? id : undefined;
+}
+
+/** A copy of a picture is another of the page's pictures. */
+export function renamePptxImage(shape: XmlElement, objectId: string) {
+  metadata(shape)?.setAttribute("objectId", objectId);
+}
+
 /** Reads durable identity from our extension but hashes the actual embedded
  * bytes. Extension metadata cannot attest that the native image was saved. */
 export async function readPptxImageAsset(deck: Presentation, slidePartName: string, shape: XmlElement, cache?: PptxMediaReadCache) {

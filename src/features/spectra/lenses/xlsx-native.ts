@@ -373,7 +373,7 @@ async function projectTables(workbook: Workbook, sheet: Worksheet): Promise<Xlsx
 }
 
 /** The words of a chart or axis title, in as many runs as the file split them; a title linked to a cell has that cell's text. */
-function chartTitleText(title: XmlElement | undefined) {
+export function chartTitleText(title: XmlElement | undefined) {
   if (!title) return "";
   const paragraphs = allDescendants(title, A_NS, "p").map((paragraph) => allDescendants(paragraph, A_NS, "t").map((run) => run.text()).join(""));
   return (paragraphs.join(" ").trim() || textOf(firstDescendant(title, CHART_NS, "v"))).trim();
@@ -385,20 +385,20 @@ function chartText(chartRoot: XmlElement) {
   return chartTitleText(child(child(chartRoot, CHART_NS, "chart"), CHART_NS, "title"));
 }
 
-function chartPlots(chartRoot: XmlElement) {
+export function chartPlots(chartRoot: XmlElement) {
   const plotArea = child(child(chartRoot, CHART_NS, "chart"), CHART_NS, "plotArea");
   return { plotArea, plots: plotArea?.elements().filter((node) => node.namespaceUri() === CHART_NS && /Chart$/.test(node.localName)) ?? [] };
 }
 
 /** The axes the chart's first plot is drawn on: the one its categories (or x values) lie along, and the one its values rise along. */
-function chartAxes(chartRoot: XmlElement) {
+export function chartAxes(chartRoot: XmlElement) {
   const { plotArea, plots } = chartPlots(chartRoot);
   const [x, y] = (plots[0]?.findAll(CHART_NS, "axId") ?? []).map((id) =>
     plotArea!.elements().find((node) => /Ax$/.test(node.localName) && child(node, CHART_NS, "axId")?.getAttribute("val") === id.getAttribute("val")));
   return { x, y };
 }
 
-function chartSeriesNodes(chartRoot: XmlElement) {
+export function chartSeriesNodes(chartRoot: XmlElement) {
   return chartPlots(chartRoot).plots.flatMap((plot) => plot.findAll(CHART_NS, "ser"));
 }
 
@@ -504,7 +504,7 @@ function chartSourceRange(series: Array<{ categories?: string; values?: string }
   return absoluteRange(`${quoteSheetPrefix(parsed[0]!.sheet)}$${columnName(startCol - 1)}$${startRow}:$${columnName(endCol - 1)}$${endRow}`, defaultSheet);
 }
 
-function chartTypeAndElement(chartRoot: XmlElement) {
+export function chartTypeAndElement(chartRoot: XmlElement) {
   if (chartRoot.namespaceUri() === CHART_EX_NS || firstDescendant(chartRoot, CHART_EX_NS, "plotArea")) {
     const region = firstDescendant(chartRoot, CHART_EX_NS, "plotAreaRegion");
     const modernSeries = region?.elements().filter((node) => node.namespaceUri() === CHART_EX_NS && node.localName === "series") ?? [];
@@ -1086,7 +1086,7 @@ function chartTitleXml(title: string, axis?: "across" | "up") {
 }
 
 /** Puts new words in a title and keeps how the file styled it; no words take the title away. */
-function setChartTitle(owner: XmlElement, title: string | undefined, axis?: "across" | "up") {
+export function setChartTitle(owner: XmlElement, title: string | undefined, axis?: "across" | "up") {
   const existing = child(owner, CHART_NS, "title");
   const runs = existing ? allDescendants(existing, A_NS, "r") : [];
   if (title && runs.length) {
@@ -1098,6 +1098,14 @@ function setChartTitle(owner: XmlElement, title: string | undefined, axis?: "acr
   }
   if (existing) owner.removeChild(existing);
   if (title) insertInSchemaOrder(owner, chartTitleXml(title, axis));
+}
+
+/** The graph's own title. Without one it says so, or Office puts the only series' name there. */
+export function setChartHeading(chart: XmlElement, title: string | undefined) {
+  setChartTitle(chart, title);
+  const automatic = child(chart, CHART_NS, "autoTitleDeleted") ?? chartNode(chart, "autoTitleDeleted");
+  automatic.setAttribute("val", title ? "0" : "1");
+  if (!automatic.parent) insertInSchemaOrder(chart, automatic);
 }
 
 /** A chart element with the prefix its owner uses: Excel writes `c:`, some programs write none. */
@@ -1538,7 +1546,7 @@ function comboChartPlots(workbook: Workbook, chart: XlsxChartProjection, default
 }
 
 /** Makes the chart's series read the cells asked for, reusing the ones it has so their colours and markers stay. */
-function updateChartSeries(workbook: Workbook, chartRoot: XmlElement, chart: XlsxChartProjection, defaultSheet: string) {
+export function updateChartSeries(workbook: Workbook, chartRoot: XmlElement, chart: XlsxChartProjection, defaultSheet: string) {
   const { plots } = chartPlots(chartRoot);
   const combined = plots.length > 1;
   const requested = combined ? comboSeries(workbook, chart, defaultSheet) : chartSeriesForSource(workbook, chart, defaultSheet) as IndexedChartSeries[];
@@ -1592,13 +1600,7 @@ function setErrorBars(workbook: Workbook, chartRoot: XmlElement, source: string 
 function writeChartDetails(workbook: Workbook, chartRoot: XmlElement, chart: XlsxChartProjection, defaultSheet: string) {
   const current = chartDetails(chartRoot, defaultSheet) as Pick<XlsxChartProjection, "xTitle" | "yTitle" | "trendline" | "errorBars">;
   const owner = child(chartRoot, CHART_NS, "chart");
-  if (owner && chartText(chartRoot) !== chart.title) {
-    setChartTitle(owner, chart.title);
-    // Without this, Excel puts the only series' name where the title was.
-    const automatic = child(owner, CHART_NS, "autoTitleDeleted") ?? chartNode(owner, "autoTitleDeleted");
-    automatic.setAttribute("val", chart.title ? "0" : "1");
-    if (!automatic.parent) insertInSchemaOrder(owner, automatic);
-  }
+  if (owner && chartText(chartRoot) !== chart.title) setChartHeading(owner, chart.title);
   const { x, y } = chartAxes(chartRoot);
   const sideways = child(chartPlots(chartRoot).plots[0], CHART_NS, "barDir")?.getAttribute("val") === "bar";
   if (x && (current.xTitle ?? "") !== (chart.xTitle ?? "")) setChartTitle(x, chart.xTitle, sideways ? "up" : "across");
@@ -1608,7 +1610,7 @@ function writeChartDetails(workbook: Workbook, chartRoot: XmlElement, chart: Xls
   if (!pie && current.errorBars !== chart.errorBars) setErrorBars(workbook, chartRoot, chart.errorBars, defaultSheet);
 }
 
-function setChartLegend(chartRoot: XmlElement, visible: boolean) {
+export function setChartLegend(chartRoot: XmlElement, visible: boolean) {
   if (chartRoot.namespaceUri() === CHART_EX_NS || firstDescendant(chartRoot, CHART_EX_NS, "plotArea")) {
     const chart = child(chartRoot, CHART_EX_NS, "chart");
     if (!chart) return;
@@ -1649,7 +1651,7 @@ function seriesForType(source: XmlElement, type: keyof typeof PLOTS, index: numb
 }
 
 /** Draws the chart's series as another kind of chart. Axes that still fit stay, with their titles and number formats. */
-function setChartType(chartRoot: XmlElement, type: Exclude<XlsxChartProjection["type"], "histogram">) {
+export function setChartType(chartRoot: XmlElement, type: Exclude<XlsxChartProjection["type"], "histogram">) {
   const { plotArea, plots } = chartPlots(chartRoot);
   if (!plotArea || !plots.length) return;
   const series = plots.flatMap((plot) => plot.elements().filter((node) => node.localName === "ser" || node.localName === "histogramSeries"));
@@ -1672,7 +1674,6 @@ function setChartType(chartRoot: XmlElement, type: Exclude<XlsxChartProjection["
       : standardChartPlots(type, series.map((node, index) => seriesForType(node, type, index)));
   for (const node of next) insertInSchemaOrder(plotArea, node);
 }
-
 
 
 async function writeExistingChart(workbook: Workbook, sheet: Worksheet, chart: XlsxChartProjection) {
@@ -1800,6 +1801,20 @@ function ensureChartExAssets(workbook: Workbook, chartPartName: string) {
   ensure(CHART_COLOR_REL, CT_CHART_COLOR, "colors", DEFAULT_CHART_COLOR_XML);
 }
 
+type StandardChartType = Exclude<XlsxChartProjection["type"], "histogram">;
+
+/** A whole graph of its own, reading its cells from the workbook: the one Excel and PowerPoint files are both given. */
+export function standardChartDocument(workbook: Workbook, chart: XlsxChartProjection & { type: StandardChartType }, defaultSheet: string) {
+  const document = parseXml(`<c:chartSpace xmlns:c="${CHART_NS}" xmlns:a="${A_NS}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`);
+  const { plotArea } = chartPlots(document.root);
+  const plots = chart.type === "combo" ? comboChartPlots(workbook, chart, defaultSheet) : standardChartPlots(chart.type, newChartSeries(workbook, chart, defaultSheet));
+  for (const plot of plots) insertInSchemaOrder(plotArea!, plot);
+  writeChartDetails(workbook, document.root, chart, defaultSheet);
+  // One series needs no key, as on the page; a pie's key names its slices.
+  if (chart.showLegend !== false && (chart.type === "pie" || chartSeriesNodes(document.root).length > 1)) setChartLegend(document.root, true);
+  return document;
+}
+
 async function createNativeChart(workbook: Workbook, sheet: Worksheet, chart: XlsxChartProjection) {
   const packageModel = workbook.office.package;
   const nextPart = (prefix: string, suffix: string) => {
@@ -1811,15 +1826,7 @@ async function createNativeChart(workbook: Workbook, sheet: Worksheet, chart: Xl
     packageModel.addPart(chartPartName, CT_CHART_EX, serializeXml(chartExHistogramDocument(workbook, chart, sheet.name)));
     ensureChartExAssets(workbook, chartPartName);
   } else {
-    const chartDocument = parseXml(`<c:chartSpace xmlns:c="${CHART_NS}" xmlns:a="${A_NS}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`);
-    const chartRoot = chartDocument.root;
-    const { plotArea } = chartPlots(chartRoot);
-    const type = chart.type === "histogram" ? "column" : chart.type;
-    const plots = type === "combo" ? comboChartPlots(workbook, chart, sheet.name) : standardChartPlots(type, newChartSeries(workbook, chart, sheet.name));
-    for (const plot of plots) insertInSchemaOrder(plotArea!, plot);
-    writeChartDetails(workbook, chartRoot, chart, sheet.name);
-    // One series needs no key, as on the page; a pie's key names its slices.
-    if (chart.showLegend !== false && (type === "pie" || chartSeriesNodes(chartRoot).length > 1)) setChartLegend(chartRoot, true);
+    const chartDocument = standardChartDocument(workbook, { ...chart, type: chart.type as StandardChartType }, sheet.name);
     packageModel.addPart(chartPartName, CT_CHART, serializeXml(chartDocument));
   }
 

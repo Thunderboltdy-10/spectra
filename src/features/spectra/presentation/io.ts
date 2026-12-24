@@ -621,11 +621,19 @@ function presentationPaint(value: unknown, fallback: string) {
   return fallback;
 }
 
+/**
+ * A picture's own bytes. The copy the browser kept when the slide showed it was
+ * stored without the leave to read it, so the bytes are asked for again.
+ */
+export async function pictureBytes(url: string) {
+  const response = await fetch(url, { cache: "no-store" }).catch(() => undefined);
+  if (!response?.ok)
+    throw new Error("A picture in this presentation could not be read. Check your connection and try again.");
+  return response.blob();
+}
+
 async function dataUrl(url: string) {
-  const response = await fetch(url);
-  if (!response.ok)
-    throw new Error("A presentation asset could not be loaded.");
-  const blob = await response.blob();
+  const blob = await pictureBytes(url);
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () =>
@@ -1134,7 +1142,9 @@ export function buildPresentationOdp(content: PresentationContent) {
   });
 }
 
-async function loadImage(url: string) {
+async function loadImage(address: string) {
+  const held = /^https?:/i.test(address) ? URL.createObjectURL(await pictureBytes(address)) : undefined;
+  const url = held ?? address;
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.crossOrigin = "anonymous";
@@ -1142,7 +1152,7 @@ async function loadImage(url: string) {
     image.onerror = () =>
       reject(new Error("A presentation image could not be rendered."));
     image.src = url;
-  });
+  }).finally(() => { if (held) URL.revokeObjectURL(held); });
 }
 
 export async function renderPresentationSlide(

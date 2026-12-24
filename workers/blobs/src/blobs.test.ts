@@ -116,6 +116,8 @@ describe("the blob Worker", () => {
     // Another site gets no CORS grant, so its page can't read the answer.
     const foreign = await handle(new Request(await address("GET"), { headers: { Origin: "https://elsewhere.test" } }), page, now);
     expect(foreign.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    // A copy kept from a plain picture must not answer a page that reads it.
+    expect(foreign.headers.get("Vary")).toBe("Origin");
   });
 });
 

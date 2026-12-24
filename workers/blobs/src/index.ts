@@ -35,14 +35,15 @@ const METHODS: Record<string, BlobMethod> = { PUT: "PUT", POST: "PUT", GET: "GET
 function cors(request: Request, env: Env) {
   const origin = request.headers.get("Origin");
   const allowed = (env.ALLOWED_ORIGINS ?? "").split(",").map((item) => item.trim()).filter(Boolean);
-  const headers = new Headers();
+  // Always, or a picture shown on a page (which sends no origin) is kept by the
+  // browser without the leave to read it, and reading it later is refused.
+  const headers = new Headers({ Vary: "Origin" });
   if (origin && (allowed.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
     headers.set("Access-Control-Allow-Origin", origin);
     // Browsers read bytes, and upload desktop backups (a signed PUT/POST address).
     headers.set("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST");
     headers.set("Access-Control-Allow-Headers", "Range, Content-Type");
     headers.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, ETag, X-Blob-Size");
-    headers.set("Vary", "Origin");
   }
   return headers;
 }

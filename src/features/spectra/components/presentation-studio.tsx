@@ -128,6 +128,7 @@ import {
   buildPresentationPngArchive,
   buildPresentationPptx,
   importPresentationFile,
+  pictureBytes,
 } from "../presentation/io";
 import { aiRegionAttr, pathTouches } from "./ai-region-path";
 import { spectraBus } from "../events";
@@ -1866,7 +1867,7 @@ export function PresentationStudio({
         const media = mediaOf(object), asset = theirs.find((candidate) => candidate.assetId === media);
         if (media) {
           if (!asset?.downloadUrl) throw new Error("The picture is no longer in the presentation it was copied from.");
-          const blob = await (await fetch(asset.downloadUrl)).blob();
+          const blob = await pictureBytes(asset.downloadUrl);
           object.content = { ...(object.content as Record<string, unknown>), ...await keepMedia(new File([blob], asset.name ?? "picture", { type: asset.mediaType ?? blob.type })) };
         }
         brought.push(object);

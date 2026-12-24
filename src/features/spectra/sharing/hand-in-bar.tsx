@@ -12,7 +12,7 @@ import { toast } from "@/components/ui/toast";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { useQuery } from "../data/use-kept-query";
+import { useSideQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { assignmentHref } from "./assignment-href";
 import { dueLine, errorWords, scoreWords } from "./sharing-words";
@@ -25,7 +25,7 @@ import { dueLine, errorWords, scoreWords } from "./sharing-words";
  */
 
 export function HandInBar({ artifactId }: { artifactId: string }) {
-  const status = useQuery(api.assignments.forArtifact, useAuthedArgs({ artifactId: artifactId as Id<"spectraArtifacts"> }));
+  const status = useSideQuery(api.assignments.forArtifact, useAuthedArgs({ artifactId: artifactId as Id<"spectraArtifacts"> }));
   const router = useRouter();
   if (!status) return null;
   if (status.as === "leader")

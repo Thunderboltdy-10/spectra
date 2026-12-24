@@ -28,6 +28,31 @@ export function blocksOf(value: ArtifactLiveValue | null | undefined): RoomBlock
   });
 }
 
+/** A table's cells, when the block is one. */
+function rowsOf(record: Record<string, unknown>): string[][] | null {
+  const rows = record.type === "table" ? record.rows : null;
+  return Array.isArray(rows) && rows.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === "string")) ? rows : null;
+}
+
+/** A block's words in the order the page has them, a line for each cell of a table (ai-speculation-decoration.ts reads them the same way). */
+export function wordsOnPage(block: RoomBlock): string {
+  return rowsOf(block.record)?.map((row) => row.join("\n")).join("\n") ?? block.text;
+}
+
+/**
+ * The document before an edit, with each table's own text already as the edit
+ * leaves it. That text only repeats the cells and is nowhere on the page, so
+ * the hand works in the cells alone.
+ */
+export function withTablesRead(base: ArtifactLiveValue, desired: ArtifactLiveValue): ArtifactLiveValue {
+  const after = new Map(blocksOf(desired).map((block) => [block.id, block]));
+  const stale = blocksOf(base).filter((block) => rowsOf(block.record) && after.has(block.id) && rowsOf(after.get(block.id)!.record) && after.get(block.id)!.text !== block.text);
+  if (!stale.length) return base;
+  const texts = new Map(stale.map((block) => [block.id, after.get(block.id)!.text]));
+  const content = base.content as { blocks: Array<Record<string, unknown>> };
+  return { ...base, content: { ...content, blocks: content.blocks.map((block) => (texts.has(block?.id as string) ? { ...block, text: texts.get(block.id as string) } : block)) } } as ArtifactLiveValue;
+}
+
 /** The same value, however it is written out: the order of its fields says nothing, nor does an empty one. */
 export function sameValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;

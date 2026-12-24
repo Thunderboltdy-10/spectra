@@ -10975,6 +10975,11 @@ body {
   background: var(--presence-color);
 }
 
+/* Spectra's words come faster than a slide takes, so a sliding caret would never catch up with them. */
+.spectra-presence-caret[data-writing="true"] {
+  transition: none;
+}
+
 /* Blinks only while characters are actually being entered. */
 .spectra-presence-caret[data-typing="true"] {
   animation: spectra-presence-caret 1.05s steps(2, jump-none) infinite;

@@ -52,7 +52,18 @@ const ARRIVAL_CLASS = {
 /** Above this many places differing, the block is mid-rewrite; show the room's text. */
 const MAX_HUNKS = 12;
 
-type Glyph = { char: string; pos: number | null };
+/** `next`: at a break between two lines, where the line after it starts. */
+type Glyph = { char: string; pos: number | null; next?: number };
+
+/** Where a block's first word goes. */
+function firstWordPos(node: ProseMirrorNode, pos: number): number {
+  let [current, at] = [node, pos + 1];
+  while (!current.isTextblock && current.firstChild) {
+    current = current.firstChild;
+    at += 1;
+  }
+  return at;
+}
 
 /** The block's text as its semantic block reads it, with where each character is. */
 function glyphsOf(node: ProseMirrorNode, start: number): Glyph[] {
@@ -75,7 +86,7 @@ function glyphsOf(node: ProseMirrorNode, start: number): Glyph[] {
       current.isTextblock;
     let childPos = pos + 1;
     current.forEach((child, _offset, index) => {
-      if (index > 0 && !inline) glyphs.push({ char: "\n", pos: null });
+      if (index > 0 && !inline) glyphs.push({ char: "\n", pos: null, next: firstWordPos(child, childPos) });
       walk(child, childPos);
       childPos += child.nodeSize;
     });
@@ -119,6 +130,28 @@ function hideAll(decorations: Decoration[], glyphs: readonly Glyph[]) {
   if (from !== null) decorations.push(Decoration.inline(from, to, { class: "spectra-ai-unwritten", [UNWRITTEN_ATTRIBUTE]: "true" }));
 }
 
+/**
+ * What differs, each line (a list item, a cell) against its own, so words never
+ * run from one into another. A line rewritten through and through is one change.
+ * Null when the lines themselves changed too much to say where.
+ */
+function hunksByLine(held: string, text: string) {
+  const [lines, wanted] = [held.split("\n"), text.split("\n")];
+  if (lines.length !== wanted.length) {
+    const hunks = textHunks(held, text);
+    return hunks.length > MAX_HUNKS ? null : hunks;
+  }
+  let start = 0;
+  return lines.flatMap((line, index) => {
+    const from = start;
+    start += line.length + 1;
+    const hunks = textHunks(line, wanted[index]!);
+    return hunks.length > MAX_HUNKS
+      ? [{ start: from, removed: line, inserted: wanted[index]! }]
+      : hunks.map((hunk) => ({ ...hunk, start: from + hunk.start }));
+  });
+}
+
 function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlockText[]) {
   const decorations: Decoration[] = [];
   for (const target of targets) {
@@ -136,9 +169,11 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
     const glyphs = glyphsOf(block.node, block.pos);
     const held = glyphs.map((glyph) => glyph.char).join("");
     if (held === target.text || (target.over && !target.over.includes(held))) continue;
-    const hunks = textHunks(held, target.text);
+    const hunks = hunksByLine(held, target.text);
+    // A table gaining or losing cells is shown as the room has it: words drawn in would land in the wrong cell.
+    if (!hunks && block.node.type.name === "table") continue;
     const end = block.pos + block.node.nodeSize - 1;
-    if (hunks.length > MAX_HUNKS) {
+    if (!hunks) {
       // Rewritten through and through (a paragraph turned into a list, say):
       // the room's words are hidden and the writer's are drawn in whole.
       hideAll(decorations, glyphs);
@@ -146,6 +181,12 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
       continue;
     }
     const positionAt = (offset: number) => {
+      const [here, before] = [glyphs[offset], glyphs[offset - 1]];
+      if (here && here.pos !== null) return here.pos;
+      // The end of a line (a list item, a cell) is its own: never the start of the next one.
+      if (before && before.pos !== null) return before.pos + 1;
+      if (before?.next !== undefined) return before.next;
+      if (!before) return firstWordPos(block.node, block.pos);
       for (let index = offset; index < glyphs.length; index += 1)
         if (glyphs[index]!.pos !== null) return glyphs[index]!.pos!;
       for (let index = Math.min(offset, glyphs.length) - 1; index >= 0; index -= 1)

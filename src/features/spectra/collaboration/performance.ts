@@ -11,7 +11,7 @@ import {
   buildArtifactLivePreviewBeats,
   type AiStreamBeat,
 } from "./interaction-choreography";
-import { blocksOf, editBlocks, idsInRoom, namesOf, type EditBlocks } from "./room-blocks";
+import { blocksOf, editBlocks, idsInRoom, namesOf, withTablesRead, wordsOnPage, type EditBlocks } from "./room-blocks";
 import type { DocumentStage, DocumentStageBlock } from "./types";
 import type { ActorIdentity, InteractionAct } from "./interaction-model";
 
@@ -143,7 +143,9 @@ export function performanceSides(performance: AiPerformance, live: ArtifactLiveV
 }
 
 export function performanceBeats(performance: AiPerformance, live: ArtifactLiveValue): AiStreamBeat[] {
-  const { base, desired } = performanceSides(performance, live);
+  const sides = performanceSides(performance, live);
+  const { desired } = sides;
+  const base = performance.typeKey === "document" ? withTablesRead(sides.base, desired) : sides.base;
   const pacing = { seed: performance.seed, tempo: performance.tempo };
   // In a document, words already on the page change first: that can be shown at
   // once, while a new paragraph has to be in the room before it can be drawn.
@@ -419,8 +421,8 @@ export function documentStage(
     }
     // A work set into the page has no words of its own to write.
     if (isWork) continue;
-    if (!start || start.text !== end.text)
-      say({ state: "writing", text: current?.text ?? start?.text ?? "", from: start?.text ?? "", to: end.text });
+    const [from, to] = [start ? wordsOnPage(start) : "", wordsOnPage(end)];
+    if (!start || from !== to) say({ state: "writing", text: current ? wordsOnPage(current) : from, from, to });
   }
   if (!blocks.length && !carry) return undefined;
   let flightMs: number | undefined;

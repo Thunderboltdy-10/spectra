@@ -2128,7 +2128,9 @@ export function useSpectraRun({
    * only follows runs that belong to this page's thread or surface, so a run
    * begun here and finished under another thread would otherwise count up with
    * a Stop button for ever. The shared tabs are already being read, so they
-   * answer first, and the run itself is asked only now and then.
+   * answer first, and the run itself is asked only now and then. A run this
+   * page still streams has to say twice that it is over: usually its last words
+   * arrive in between. One that broke on the server never sends any.
    */
   const watchedRunId = liveExchange && liveExchange.status !== "stopped" && liveExchange.status !== "failed"
     ? liveExchange.runId ?? observedContinuationRunId
@@ -2137,8 +2139,14 @@ export function useSpectraRun({
     if (!watchedRunId) return;
     let stopped = false;
     let checks = 0;
+    let over = 0;
     let timer: number | undefined;
     const settle = () => {
+      activeRequests.current.forEach((request, controller) => {
+        if (request.runId !== watchedRunId) return;
+        controller.abort();
+        activeRequests.current.delete(controller);
+      });
       setLiveExchange((current) => (current?.runId === watchedRunId ? null : current));
       setObservedContinuationRunId((current) => (current === watchedRunId ? null : current));
       activeRunIds.current.delete(watchedRunId);
@@ -2150,12 +2158,13 @@ export function useSpectraRun({
     const check = async () => {
       checks += 1;
       const tab = getRunTabs().find((candidate) => candidate.runId === watchedRunId);
-      if (tab && !isActiveRunStatus(tab.run.status)) {
-        if (!activeRunIds.current.has(watchedRunId)) return settle();
-      } else if (!tab || checks % 4 === 0) {
+      const listedOver = tab ? !isActiveRunStatus(tab.run.status) : false;
+      if (listedOver && !activeRunIds.current.has(watchedRunId)) return settle();
+      if (listedOver || !tab || checks % 4 === 0) {
         const detail = await getSpectraRunDetail(watchedRunId).catch(() => null);
         if (stopped) return;
-        if (detail && !isActiveRunStatus(detail.run.status) && !activeRunIds.current.has(watchedRunId)) return settle();
+        over = detail && !isActiveRunStatus(detail.run.status) ? over + 1 : 0;
+        if (over > 1 || (over && !activeRunIds.current.has(watchedRunId))) return settle();
       }
       // A run that never settles (a lost server) is asked about less and less often.
       if (!stopped) timer = window.setTimeout(() => void check(), checks < 60 ? 5_000 : checks < 120 ? 30_000 : 5 * 60_000);

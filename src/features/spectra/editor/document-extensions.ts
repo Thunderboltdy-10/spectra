@@ -64,7 +64,8 @@ function cellFill(this: { parent?: () => Record<string, unknown> }) {
 /**
  * The editor's table view, drawing the Word look a table carries: no lines
  * for a layout table, and Word's own space inside its cells. TipTap's view
- * draws only column widths, so these attributes are applied here too.
+ * draws only column widths, so these attributes are applied here too, and so is
+ * the block's id: comments, "Show" and Spectra's hand find a block by it.
  */
 class WordTableView extends TableView {
   constructor(node: ProseMirrorNode, cellMinWidth: number, view?: unknown, HTMLAttributes?: Record<string, unknown>) {
@@ -79,6 +80,8 @@ class WordTableView extends TableView {
   }
 
   private applyLook(node: ProseMirrorNode) {
+    if (typeof node.attrs.blockId === "string" && node.attrs.blockId) this.dom.setAttribute("data-block-id", node.attrs.blockId);
+    else this.dom.removeAttribute("data-block-id");
     this.table.toggleAttribute("data-borderless", Boolean(node.attrs.borderless) || node.attrs.lines === "none");
     this.table.toggleAttribute("data-fills-set", Boolean(node.attrs.fillsSet));
     if (TABLE_LINES.includes(node.attrs.lines) && node.attrs.lines !== "none") this.table.setAttribute("data-lines", node.attrs.lines);

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
-import { useQuery as useConvexQuery, type ConvexReactClient } from "convex/react";
-import { getFunctionName, type FunctionReference } from "convex/server";
+import { useEffect, useMemo, useState } from "react";
+import { useQueries, useQuery as useConvexQuery, type ConvexReactClient } from "convex/react";
+import { getFunctionName, type FunctionArgs, type FunctionReference, type FunctionReturnType } from "convex/server";
 
 /*
  * Leaving a page drops its subscriptions, and coming back reads everything again.
@@ -73,3 +73,23 @@ export const useQuery = ((query: FunctionReference<"query">, ...rest: unknown[])
   }, [key]);
   return value;
 }) as typeof useConvexQuery;
+
+/**
+ * An answer the work on screen can do without. useQuery throws when the server
+ * fails or is slow, which takes the open page down with it. This keeps the last
+ * answer it had, or stays undefined as while loading, and the page stays.
+ */
+export function useSideQuery<Query extends FunctionReference<"query">>(query: Query, args: FunctionArgs<Query> | "skip"): FunctionReturnType<Query> | undefined {
+  const key = args === "skip" ? null : JSON.stringify([getFunctionName(query), args]);
+  const asked = useMemo((): Parameters<typeof useQueries>[0] => {
+    if (key === null) return {};
+    return { answer: { query, args: args as Record<string, never> } };
+    // The key is the query and its arguments.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const answer = useQueries(asked).answer as FunctionReturnType<Query> | Error | undefined;
+  const [last, setLast] = useState<{ key: string | null; answer: FunctionReturnType<Query> | undefined }>({ key, answer: undefined });
+  if (answer !== undefined && !(answer instanceof Error) && (last.key !== key || last.answer !== answer)) setLast({ key, answer });
+  if (answer instanceof Error) return last.key === key ? last.answer : undefined;
+  return answer;
+}

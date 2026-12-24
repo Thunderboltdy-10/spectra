@@ -330,6 +330,35 @@ describe("Durable run event consumption", () => {
     expect(result.current.liveExchange?.status).toBe("stopped");
   });
 
+  it("lets go of a run that broke on the server without a word, so Stop does not stay for ever", async () => {
+    const working = tab("running");
+    source(working, []);
+    // Nothing is going in the thread yet: this message starts the run.
+    vi.mocked(getSpectraRunTabs).mockResolvedValue({ runTabs: [] });
+    const created = { type: "run_created", runId: "run", card: { id: "card", runId: "run", status: "running", title: "Working", variant: "status", actions: [], updatedAt: 2 } };
+    // The stream opens, names the run, and is never heard from again.
+    transport.mockImplementationOnce(async (_url?: unknown, init?: RequestInit) => new Response(new ReadableStream({
+      start: (stream) => {
+        stream.enqueue(new TextEncoder().encode(`${JSON.stringify(created)}\n`));
+        init?.signal?.addEventListener("abort", () => stream.error(new DOMException("Aborted", "AbortError")));
+      },
+    })));
+    const { result } = renderHook(() => useSpectraRun({ surface: "chat", threadId: "thread" }));
+    await settle();
+    await act(async () => { void result.current.run("Tighten my notes summary"); await vi.advanceTimersByTimeAsync(20); });
+    await settle(12_000);
+    expect(result.current.submitting).toBe(true);
+    vi.mocked(getSpectraRunDetail).mockResolvedValue({ run: { ...working.run, status: "failed" } } as unknown as Awaited<ReturnType<typeof getSpectraRunDetail>>);
+    vi.mocked(getSpectraRunTabs).mockResolvedValue({ runTabs: [{ ...working, run: { ...working.run, status: "failed" } } as unknown as SpectraRunTab] });
+    spectraBus.emit("threads.changed", {});
+    await settle(45_000);
+    expect(result.current.submitting).toBe(false);
+    expect(result.current.liveExchange).toBeNull();
+    vi.mocked(getSpectraRunTabs).mockResolvedValue({ runTabs: [] });
+    spectraBus.emit("threads.changed", {});
+    await settle();
+  });
+
   it("clears the provisional exchange when a continuation is rejected before acknowledgement", async () => {
     source(tab(), [final()]);
     const { result } = renderHook(() => useSpectraRun({ surface: "chat", threadId: "thread" }));

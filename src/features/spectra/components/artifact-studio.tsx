@@ -28,7 +28,7 @@ import { commandTarget } from "@/components/ui/spectra-targets";
 import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
 import { StudioNote, StudioNoteSlot, StudioNoteTray } from "./studio-note";
 import { ConflictStage } from "./conflict-stage";
-import { useQuery } from "@/features/spectra/data/use-kept-query";
+import { useSideQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
 import { toast } from "@/components/ui/toast";
 import { DeviceWorkAway, useDeviceWorkAway } from "../bridge/device-work-away";
@@ -2428,7 +2428,7 @@ function ArtifactStudioEditor({
     }),
   );
   useWorkAvailability(artifact._id, replicaTruth);
-  const effectivePolicy = useQuery(
+  const effectivePolicy = useSideQuery(
     api.syncPolicy.effective,
     useAuthedArgs({
       itemId: artifact._id,
@@ -2436,7 +2436,7 @@ function ArtifactStudioEditor({
   );
   const bridge = useBridgeHealth();
   const router = useRouter();
-  const activeBridgeMounts = useQuery(
+  const activeBridgeMounts = useSideQuery(
     api.bridge.activeMounts,
     useAuthedArgs({}),
   );

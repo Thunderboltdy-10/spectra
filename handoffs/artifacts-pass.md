@@ -45,6 +45,12 @@ in the Library within about three seconds, with no duplicates.
   went back to their old words for a moment. Now both are written word by word at the pace in `docs/design/MOTION.md`,
   the name stays beside the caret, and the "is writing below ↓" chip stands above the island instead of in the top corner.
   Someone typing in the same paragraph is never covered. (`collaboration/room-blocks.ts`, `performance.ts`.)
+- **Tables.** An edit to a cell was played twice, first on a text that is nowhere on the page, and words added at the end of
+  a cell or a list line were drawn at the start of the next one. Now the hand works in the cell. Tables have their id on
+  the page, so comments and "Show" find them too.
+- **One slow answer took the whole document down.** Hand-in state, sync policy and connected computers are asked beside the
+  open work; when the server failed on one, the page said "Something went wrong". They now keep their last answer
+  (`useSideQuery`). A run that breaks on the server no longer leaves the Stop button on for ever.
 - **Smaller ones around it.** The island's field says the step it is on while you are in another page; step headings no
   longer show asterisks; the document's name no longer flips while Spectra works; replies no longer guess that the file
   is open in Office.

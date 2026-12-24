@@ -800,6 +800,7 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
         <span
           className="spectra-presence-caret"
           data-typing={typing ? "true" : undefined}
+          data-writing={writing ? "true" : undefined}
           style={{
             left: writing ? placement.caret.left : point.left,
             top: placement.caret.top,

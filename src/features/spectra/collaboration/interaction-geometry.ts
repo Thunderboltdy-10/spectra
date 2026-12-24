@@ -171,6 +171,8 @@ export function resolveTargetElement(
   root: HTMLElement,
   target: SemanticTarget,
 ): TargetResolution | null {
+  const cell = tableCell(root, pathSegments(canonicalPath(target.path)));
+  if (cell) return { element: cell, precision: "exact" };
   for (const selector of candidateSelectors(target)) {
     const found = queryVisible(root, selector);
     if (found) {
@@ -203,6 +205,14 @@ export function resolveTargetElement(
   }
 
   return null;
+}
+
+/** A cell of a document's table: the page draws its rows and cells in the order the block holds them. */
+function tableCell(root: HTMLElement, segments: readonly string[]): HTMLElement | null {
+  if (segments[0] !== "blocks" || segments[2] !== "rows" || segments.length !== 5) return null;
+  const table = queryVisible(root, `[data-block-id="${cssEscape(blockIdOf(segments[1]!))}"]`);
+  const row = table?.querySelectorAll("tr")[Number(segments[3])];
+  return (row?.children[Number(segments[4])] as HTMLElement | undefined) ?? null;
 }
 
 function queryVisible(root: HTMLElement, selector: string): HTMLElement | null {

@@ -22,7 +22,7 @@ import { applyDocumentStudioProjection } from "../editor/document-studio-project
 import { DocumentTab } from "../editor/document-tab";
 import { LinkOpener } from "../editor/link-opener";
 import { AnswerLock } from "../editor/answer-lock";
-import { useQuery as useKeptQuery } from "../data/use-kept-query";
+import { useSideQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { changeCase, isTextCase } from "../editor/text-case";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -1155,7 +1155,7 @@ export function DocumentStudio({
 
   // A member's copy of an assignment set to "only the answer boxes" takes edits there alone (11-sharing.md).
   // A copy that is no stored work (the fidelity lab's) has no assignment to ask about.
-  const assignment = useKeptQuery(api.assignments.forArtifact, useAuthedArgs(/^[a-z0-9]{20,}$/.test(artifactId) ? { artifactId: artifactId as Id<"spectraArtifacts"> } : "skip"));
+  const assignment = useSideQuery(api.assignments.forArtifact, useAuthedArgs(/^[a-z0-9]{20,}$/.test(artifactId) ? { artifactId: artifactId as Id<"spectraArtifacts"> } : "skip"));
   const answersOnly = assignment?.as === "member" && assignment.answersOnly === true;
   const [answersLocked] = useState(() => ({ current: false }));
   useEffect(() => {

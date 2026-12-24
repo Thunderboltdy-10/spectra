@@ -1,9 +1,9 @@
 /// <reference types="vite/client" />
 import { createHash, createHmac } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -244,5 +244,83 @@ describe("The scheduled claim", () => {
     expect(await check(t, f, second, "lease-2", "read-a")).toMatchObject({ unchanged: true });
     const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
     expect(scheduled.filter((job) => job.name.includes("purgeSyncSeenKeys"))).toEqual([]);
+  });
+});
+
+/** The worker saying ManageBac refused the school's key. */
+function refuse(t: ReturnType<typeof convexTest>, f: Seeded, syncRunId: Id<"externalSyncRuns">, lease: string) {
+  const body = { errorCode: "INTEGRATION_CREDENTIAL_REJECTED", errorSummary: "ManageBac refused the school's API key.", leaseToken: lease };
+  const payloadDigest = createHash("sha256").update(canonicalJson(body)).digest("base64url");
+  const timestamp = Date.now();
+  const value = `refused-${++nonce}`;
+  const signature = createHmac("sha256", bridgeKey)
+    .update(["sync-fail", alice.subject, f.integrationId, syncRunId, timestamp, value, payloadDigest].join("|"))
+    .digest("base64url");
+  return t.withIdentity(alice).mutation(api.managebac.failSync, {
+    integrationId: f.integrationId, syncRunId, ...body, payloadDigest, timestamp, nonce: value, signature,
+  });
+}
+
+describe("A key ManageBac refused", () => {
+  const previousKey = process.env.SPECTRA_CONNECTOR_BRIDGE_KEY;
+  beforeEach(() => {
+    process.env.SPECTRA_CONNECTOR_BRIDGE_KEY = bridgeKey;
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    process.env.SPECTRA_CONNECTOR_BRIDGE_KEY = previousKey;
+    vi.useRealTimers();
+  });
+  const HOUR = 60 * 60_000;
+  const read = (t: ReturnType<typeof convexTest>, f: Seeded) => t.run(async (ctx) => ({
+    integration: (await ctx.db.get(f.integrationId))!,
+    states: await ctx.db.query("schoolSyncStates").collect(),
+  }));
+
+  it("is tried again by itself, later each time, and then every stopped job runs", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seed(t);
+    await refuse(t, f, await claimedJob(t, f, "schedule", "lease-1"), "lease-1");
+    // Another job came due while the connection was stopped.
+    await t.run((ctx) => ctx.db.insert("schoolSyncStates", {
+      accountId: f.accountId, schoolId: f.schoolId, integrationId: f.integrationId, kind: "grades",
+      state: "queued", dueAt: Date.now() - 1_000, dueTrigger: "schedule", updatedAt: Date.now(),
+    }));
+    expect(await claim(t)).toBeNull();
+    let now = await read(t, f);
+    expect(now.integration.status).toBe("blocked");
+    expect(now.integration.keyLook).toEqual({ at: Date.now() + HOUR, refused: 0 });
+    expect(now.states.map((state) => [state.state, state.dueAt])).toEqual([["blocked", undefined], ["blocked", undefined]]);
+
+    const first = now.integration.keyLook!.at;
+    vi.setSystemTime(first);
+    expect(await t.mutation(internal.managebac.lookAtRefusedKey, { integrationId: f.integrationId, at: first })).toEqual({ opened: true });
+    now = await read(t, f);
+    expect(now.integration.status).toBe("connected");
+    expect(now.states.map((state) => [state.state, state.dueAt, state.errorCode])).toEqual([["queued", first, undefined], ["queued", first, undefined]]);
+
+    // Still refused: the next look waits longer, and an old one changes nothing.
+    await refuse(t, f, await claimedJob(t, f, "schedule", "lease-2"), "lease-2");
+    now = await read(t, f);
+    expect(now.integration.keyLook).toEqual({ at: first + 4 * HOUR, refused: 1 });
+    expect(await t.mutation(internal.managebac.lookAtRefusedKey, { integrationId: f.integrationId, at: first })).toEqual({ opened: false });
+
+    // It worked in between: a new refusal starts from an hour again.
+    await t.run((ctx) => ctx.db.patch(f.integrationId, { status: "connected", lastSyncAt: first + 5 * HOUR }));
+    vi.setSystemTime(first + 30 * HOUR);
+    await refuse(t, f, await claimedJob(t, f, "schedule", "lease-3"), "lease-3");
+    expect((await read(t, f)).integration.keyLook).toEqual({ at: first + 31 * HOUR, refused: 0 });
+  });
+
+  it("starts the stopped jobs again when an administrator opens the connection", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seed(t);
+    await refuse(t, f, await claimedJob(t, f, "schedule", "lease-1"), "lease-1");
+    await t.run(async (ctx) => ctx.db.patch((await ctx.db.query("schoolMemberships").first())!._id, { role: "school_admin" }));
+    expect(await t.withIdentity(alice).mutation(api.managebac.reopenBlocked, {})).toEqual({ reopened: true });
+    const now = await read(t, f);
+    expect(now.integration).toMatchObject({ status: "connected" });
+    expect(now.integration.keyLook).toBeUndefined();
+    expect(now.states[0]).toMatchObject({ state: "queued", dueAt: Date.now() });
   });
 });

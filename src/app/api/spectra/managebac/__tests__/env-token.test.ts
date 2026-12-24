@@ -10,9 +10,11 @@ const sharedKey = "shared-managebac-key-0123456789";
 
 async function adminRoute(env: Record<string, string>) {
   vi.stubEnv("MANAGEBAC_API_KEY", sharedKey);
+  vi.stubEnv("SPECTRA_CONNECTOR_BRIDGE_KEY", "env-token-bridge-key-0123456789012345678901");
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   const storeSchoolSecret = vi.fn(async () => ({ fingerprint: "fingerprint-1" }));
-  const convexMutation = vi.fn(async () => ({ integrationId: "integration-1" }));
+  // Once its key is saved, what Spectra reads for the school is written from the context.
+  const convexMutation = vi.fn(async () => ({ integrationId: "integration-1", capabilities: [] }));
   vi.doMock("@/lib/auth-server", () => ({
     requireActor: vi.fn(async () => ({
       clerkId: "admin", accountId: "account-admin", schoolId: "school-1", schoolRole: "school_admin",

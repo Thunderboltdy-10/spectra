@@ -67,7 +67,7 @@ describe("ManageBac sync UX honesty", () => {
     const compact = shell.replace(/\s+/g, " ");
     expect(shell).toContain('autoComplete="off"');
     expect(shell).toContain('name="managebac-school-api-token"');
-    expect(compact).toContain("how the school API key is sent");
+    expect(compact).toContain("Paste the school-wide API key from ManageBac’s API settings.");
     expect(compact).toContain("email already on your Spectra account");
     expect(compact).toContain("You do not need to sign in again.");
     expect(compact).toContain("This is not a separate login.");

@@ -1267,6 +1267,8 @@ export default defineSchema({
     lastSyncAt: v.optional(v.number()),
     nextSyncAt: v.optional(v.number()),
     blockedReason: v.optional(v.string()),
+    /** Looks at a key ManageBac refused (managebac:lookAtRefusedKey): when the next one is, and how many found it still refused. */
+    keyLook: v.optional(v.object({ at: v.number(), refused: v.number() })),
     rotationDueAt: v.optional(v.number()),
     createdByAccountId: v.id("accounts"),
     updatedByAccountId: v.id("accounts"),

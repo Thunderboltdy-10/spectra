@@ -1210,8 +1210,9 @@ export const configure = mutation({
     };
     let integrationId: Id<"schoolIntegrations">;
     if (current) {
-      await ctx.db.patch(current._id, patch);
+      await ctx.db.patch(current._id, { ...patch, ...(nextStatus === "blocked" ? {} : { keyLook: undefined }) });
       integrationId = current._id;
+      if (current.status === "blocked" && nextStatus === "connected") await restartStoppedJobs(ctx, current, now);
       if (connectionContractChanged) {
         const capabilities = await ctx.db
           .query("integrationCapabilities")
@@ -1494,6 +1495,63 @@ export const replaceCapabilityManifest = mutation({
   },
 });
 
+/** What a student's job says when the connection stopped it, and not its own kind. */
+const STOPPED_BY_CONNECTION = new Set(["INTEGRATION_CREDENTIAL_REJECTED", "INTEGRATION_NOT_READY"]);
+
+/** The connection is open again: every student's job it had stopped runs now (the claim still checks each one is wanted). */
+async function restartStoppedJobs(ctx: MutationCtx, integration: Doc<"schoolIntegrations">, now: number) {
+  const states = await ctx.db.query("schoolSyncStates").withIndex("by_school", (q) => q.eq("schoolId", integration.schoolId)).take(4_000);
+  for (const state of states)
+    if (state.integrationId === integration._id && state.state === "blocked" && state.errorCode && STOPPED_BY_CONNECTION.has(state.errorCode))
+      await ctx.db.patch(state._id, { state: "queued", dueAt: now, dueTrigger: "schedule", errorCode: undefined, errorSummary: undefined, updatedAt: now });
+  await scheduleSync(ctx, integration._id, now);
+}
+
+async function hasVerifiedRoute(ctx: MutationCtx, integrationId: Id<"schoolIntegrations">) {
+  const capabilities = await ctx.db
+    .query("integrationCapabilities")
+    .withIndex("by_integration", (q) => q.eq("integrationId", integrationId))
+    .collect();
+  return capabilities.some((item) => item.permissionState === "read_only" && item.verificationStatus === "verified");
+}
+
+/**
+ * ManageBac refused the school's key: nothing is read until it takes one again.
+ * A refusal can pass by itself (a fault on ManageBac's side), so the key is
+ * tried again after 1, 4, 16 … hours, at most two weeks, and no school waits
+ * for its administrator to notice.
+ */
+async function stopForRefusedKey(ctx: MutationCtx, integration: Doc<"schoolIntegrations">, now: number) {
+  // Another student's job, running at the same time, was refused first.
+  if (integration.status === "blocked") return;
+  const before = integration.keyLook;
+  // Something synced since the last look: this refusal is a new one.
+  const refused = before && (integration.lastSyncAt ?? 0) < before.at ? before.refused + 1 : 0;
+  const at = now + Math.min(14 * 24, 4 ** refused) * 60 * 60_000;
+  await ctx.db.patch(integration._id, {
+    status: "blocked",
+    blockedReason: "The stored read-only credential was rejected by ManageBac.",
+    nextSyncAt: undefined,
+    keyLook: { at, refused },
+    updatedAt: now,
+  });
+  await ctx.scheduler.runAt(at, internal.managebac.lookAtRefusedKey, { integrationId: integration._id, at });
+}
+
+/** Tries the saved key again: the first job to run finds out, and stops the connection again if it is still refused. */
+export const lookAtRefusedKey = internalMutation({
+  args: { integrationId: v.id("schoolIntegrations"), at: v.number() },
+  handler: async (ctx, { integrationId, at }) => {
+    const integration = await ctx.db.get(integrationId);
+    // Opened, disconnected or stopped anew since: that has its own look.
+    if (integration?.status !== "blocked" || integration.keyLook?.at !== at || !(await hasVerifiedRoute(ctx, integrationId))) return { opened: false };
+    const now = Date.now();
+    await ctx.db.patch(integrationId, { status: "connected", blockedReason: undefined, nextSyncAt: now, updatedAt: now });
+    await restartStoppedJobs(ctx, integration, now);
+    return { opened: true };
+  },
+});
+
 /**
  * Opens a blocked connection again once the saved key has been seen to work
  * (the route's "recheck"). Its routes keep their verification, so it is
@@ -1505,20 +1563,17 @@ export const reopenBlocked = mutation({
     const actor = await requireSchoolAdmin(ctx);
     const integration = await integrationForSchool(ctx, actor.schoolId);
     if (!integration || integration.status !== "blocked") return { reopened: false };
-    const capabilities = await ctx.db
-      .query("integrationCapabilities")
-      .withIndex("by_integration", (q) => q.eq("integrationId", integration._id))
-      .collect();
-    const verified = capabilities.some((item) => item.permissionState === "read_only" && item.verificationStatus === "verified");
+    const verified = await hasVerifiedRoute(ctx, integration._id);
     const now = Date.now();
     await ctx.db.patch(integration._id, {
       status: verified ? "connected" : "validating",
       blockedReason: undefined,
       nextSyncAt: now,
+      keyLook: undefined,
       updatedByAccountId: actor.accountId,
       updatedAt: now,
     });
-    if (verified) await scheduleSync(ctx, integration._id, now);
+    if (verified) await restartStoppedJobs(ctx, integration, now);
     return { reopened: true };
   },
 });
@@ -5002,8 +5057,9 @@ export const failSync = mutation({
       const preferences = await loadSyncPreferences(ctx, jobScope.accountId, jobScope.integrationId);
       await writeSyncState(ctx, jobScope, {
         state: blocked ? "blocked" : "failed",
+        // A refused key stops every job; the look at it (stopForRefusedKey) starts them again.
         dueAt: blocked
-          ? preferences.hasAuto(jobScope.kind)
+          ? preferences.hasAuto(jobScope.kind) && args.errorCode !== "INTEGRATION_CREDENTIAL_REJECTED"
             ? SCHOOL_REFUSAL_CODES.has(args.errorCode) ? refusalRetryAt(failureStreak ?? 1, now) : now + 24 * 60 * 60_000
             : undefined
           : retryAt,
@@ -5012,34 +5068,16 @@ export const failSync = mutation({
         errorSummary: text(args.errorSummary, 500),
         failureStreak,
       });
-      if (args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED")
-        await ctx.db.patch(integration._id, {
-          status: "blocked",
-          blockedReason: "The stored read-only credential was rejected by ManageBac.",
-          nextSyncAt: undefined,
-          updatedAt: now,
-        });
+      if (args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED") await stopForRefusedKey(ctx, integration, now);
     } else if (jobScope && selectionChanged) {
       // The classes changed under the job: it runs again with the new targets.
       await writeSyncState(ctx, jobScope, { state: "queued", dueAt: now, dueTrigger: triggerOfRun(syncRun) });
     } else if (!selectionChanged && !syncRun.accountId) {
-      await ctx.db.patch(integration._id, {
-        status:
-          args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED"
-            ? "blocked"
-            : "degraded",
-        blockedReason:
-          args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED"
-            ? "The stored read-only credential was rejected by ManageBac."
-            : undefined,
-        nextSyncAt:
-          args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED"
-            ? undefined
-            : retryAt,
-        updatedAt: now,
-      });
-      if (args.errorCode !== "INTEGRATION_CREDENTIAL_REJECTED")
+      if (args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED") await stopForRefusedKey(ctx, integration, now);
+      else {
+        await ctx.db.patch(integration._id, { status: "degraded", blockedReason: undefined, nextSyncAt: retryAt, updatedAt: now });
         await scheduleSync(ctx, integration._id, retryAt);
+      }
     }
     // A failed pass is not continued: the next sync starts a fresh one.
     await closePass(ctx, syncRun._id);

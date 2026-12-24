@@ -730,7 +730,7 @@ export const pptxTransitionSchema = z.object({
 export type PptxTransition = z.infer<typeof pptxTransitionSchema>;
 
 /** Goes up when the reader starts to say something it used to leave out. */
-export const PPTX_READING = 3;
+export const PPTX_READING = 4;
 
 export const pptxSlideProjectionSchema = z
   .object({

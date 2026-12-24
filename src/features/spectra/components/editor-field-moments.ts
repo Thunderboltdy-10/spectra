@@ -48,7 +48,7 @@ const CURSORS = ".spectra-presence-cursor, .spectra-ai-spark";
 /** Spectra's light in the island: where its matter comes from when it has no cursor here. */
 const HOME = "[data-island-home]";
 
-/** Mounting, switching a slide or a tab: the content arrives at once, and is not "made". */
+/** Mounting: the content arrives at once, and is not "made". */
 export const WARM_UP_MS = 900;
 /** An addition this soon after your own press or key is yours. */
 export const LOCAL_WINDOW_MS = 600;
@@ -423,8 +423,13 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
     let removed: Element[] = [];
     let marked: Element[] = [];
     let frame = 0;
+    // Another slide or sheet brings its things with it: nobody made them just now.
+    const pagesNow = () => Array.from(root.querySelectorAll("[data-field-page]"), (page) => page.getAttribute("data-field-page")).join();
+    let pages = pagesNow();
     const flush = () => {
       frame = 0;
+      const before = pages;
+      pages = pagesNow();
       const batch = { added, removed, marked };
       formedThisFrame = new Set();
       added = [];
@@ -437,7 +442,7 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
         glows.clear();
         return;
       }
-      if (performance.now() - mountedAt >= WARM_UP_MS) {
+      if (performance.now() - mountedAt >= WARM_UP_MS && pages === before) {
         const plan = planBatch({
           added: batch.added.filter((element) => element.isConnected && inContent(element)),
           removed: batch.removed,

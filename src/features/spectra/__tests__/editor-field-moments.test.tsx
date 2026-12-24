@@ -185,6 +185,30 @@ describe("the field in an editor", () => {
     expect(field.travel).not.toHaveBeenCalled();
   });
 
+  it("lets another slide's things arrive, and the last one's leave, without a moment", async () => {
+    render(<Studio />);
+    list().setAttribute("data-field-page", "one");
+    addCard();
+    await settle(WARM_UP_MS + 10);
+    addCard();
+    await settle();
+    list().replaceChildren();
+    list().setAttribute("data-field-page", "two");
+    addCard();
+    await settle();
+    list().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 40, clientY: 50 }));
+    for (const mock of [field.form, field.travel, field.unform]) mock.mockClear();
+    list().replaceChildren();
+    list().setAttribute("data-field-page", "one");
+    addCard();
+    addCard();
+    await settle();
+    for (const mock of [field.form, field.travel, field.unform]) expect(mock).not.toHaveBeenCalled();
+    addCard();
+    await settle();
+    expect(field.form).toHaveBeenCalledTimes(1);
+  });
+
   it("forms a new card from where you pressed", async () => {
     render(<Studio />);
     await settle(WARM_UP_MS + 10);

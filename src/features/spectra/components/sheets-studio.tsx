@@ -4461,6 +4461,7 @@ export const SheetsStudio = memo(function SheetsStudio({
           aria-colcount={bounds.columns}
           tabIndex={0}
           className="sheets-grid-viewport"
+          data-field-page={activeSheet.id}
           onScroll={updateViewport}
           onKeyDown={onGridKeyDown}
           onCopy={(event) => onGridClipboard(event, "copy")}

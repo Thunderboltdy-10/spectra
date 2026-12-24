@@ -157,6 +157,11 @@ export function fidelityRegionMap(
       docxDeclaredRegions.add(region);
   }
 
+  // A deck's lens declares every region but macros, and a stored map leaves out
+  // the ones it can write. So where a deck declares any, a part it merely holds
+  // (the graphs it came with) restricts nothing by being there.
+  const declaredDeck = entries.some((entry) => typeof entry.regionId === "string" && entry.regionId.startsWith("pptx:region:"));
+
   for (const entry of entries) {
     const cls = asFidelityClass(entry.class);
     if (!cls || typeof entry.feature !== "string") continue;
@@ -166,6 +171,7 @@ export function fidelityRegionMap(
         entry.regionId.startsWith("docx:feature:") &&
         docxDeclaredRegions.has(region)
       ) continue;
+      if (declaredDeck && region !== "macros" && typeof entry.regionId === "string" && entry.regionId.startsWith("pptx:feature:")) continue;
       const current = result[region];
       if (!current || CLASS_SEVERITY[cls] > CLASS_SEVERITY[current]) result[region] = cls;
     }

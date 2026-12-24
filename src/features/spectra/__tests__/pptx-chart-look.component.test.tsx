@@ -3,6 +3,9 @@ import { render } from "@testing-library/react";
 import { Presentation } from "@ariadng/office/pptx";
 import { parseXml, serializeXml } from "@ariadng/office/xml";
 import { describe, expect, it } from "vitest";
+import { storedFidelityMap } from "../../../../shared/fidelity-map-storage";
+import { fidelityRegionMap } from "../commands/office/fidelity-regions";
+import { regionBlockedBy } from "../commands/registry";
 import { SlideChart } from "../components/slide-chart";
 import type { SlideChartLook } from "../lenses/chart-svg";
 import { pptxArtifactContent, pptxProjectionUpdateFromContent } from "../lenses/office-content";
@@ -74,6 +77,16 @@ const drawn = (shown: Shown) => {
 };
 
 describe("a graph on a slide", () => {
+  it("can be added to a deck that already has one", async () => {
+    const { fidelityMap } = await pptxLens.open(await deck());
+    expect(fidelityMap.entries.some((entry) => entry.regionId === "pptx:feature:chart" && entry.class === "PRESERVED")).toBe(true);
+    for (const map of [fidelityMap, storedFidelityMap(fidelityMap) as typeof fidelityMap]) {
+      expect(fidelityRegionMap(map.entries)).toMatchObject({ masters: "PRESERVED", layouts: "PRESERVED" });
+      expect(regionBlockedBy(fidelityRegionMap(map.entries), ["charts"])).toBeUndefined();
+    }
+    expect(fidelityRegionMap([...fidelityMap.entries, { regionId: "pptx:feature:macro", feature: "macro", class: "PRESERVED" }])).toMatchObject({ macros: "PRESERVED" });
+  });
+
   it("is headed by its only series' name where PowerPoint heads it so, and not where the file says not to", async () => {
     expect(graph((await pptxLens.open(await deck(untitled(0)))).projection).title).toBe("Rate");
     expect(graph((await pptxLens.open(await deck(untitled(1)))).projection).title).toBeUndefined();

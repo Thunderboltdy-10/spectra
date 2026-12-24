@@ -69,8 +69,8 @@ function niceStep(span: number, ticks: number) {
   return (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 2.5 ? 2.5 : unit <= 5 ? 5 : 10) * power;
 }
 
-/** Word's automatic bounds: zero kept when the data sit well above it, ends on whole steps. */
-function scaleFor(values: number[], axis: ChartAxis, ticks: number, includeZero: boolean) {
+/** Office's automatic bounds: zero kept when the data sit well above it, a little room past the last point, ends on whole steps. */
+function scaleFor(values: number[], axis: ChartAxis, ticks: number, room = true) {
   const finite = values.filter(Number.isFinite);
   let low = finite.length ? Math.min(...finite) : 0;
   let high = finite.length ? Math.max(...finite) : 1;
@@ -85,12 +85,15 @@ function scaleFor(values: number[], axis: ChartAxis, ticks: number, includeZero:
     for (let power = Math.round(Math.log(min) / Math.log(base)); base ** power <= max * 1.0001 && steps.length < 40; power += 1) steps.push(base ** power);
     return { min, max, ticks: steps, log: base };
   }
-  if (includeZero && low > 0 && (high - low) / high > 1 / 6) low = 0;
-  if (includeZero && high < 0 && (low - high) / low > 1 / 6) high = 0;
+  if (low > 0 && (high - low) / high > 1 / 6) low = 0;
+  if (high < 0 && (low - high) / low > 1 / 6) high = 0;
   if (low === high) {
     low -= Math.abs(low) * 0.1 || 1;
     high += Math.abs(high) * 0.1 || 1;
   }
+  const past = room ? (high - low) / 20 : 0;
+  if (high > 0) high += past;
+  if (low < 0) low -= past;
   const step = axis.majorUnit && axis.majorUnit > 0 ? axis.majorUnit : niceStep(high - low, ticks);
   const min = axis.min ?? Math.floor(low / step + 1e-9) * step;
   let max = axis.max ?? Math.ceil(high / step - 1e-9) * step;
@@ -177,7 +180,7 @@ export function chartPlaceholderSvg(width: number, height: number) {
 }
 
 /** Draws the chart at its size in the document (CSS pixels). */
-export function chartSvg(chart: DrawnChart, width: number, height: number) {
+export function chartSvg(chart: DrawnChart, width: number, height: number, ground = "#FFFFFF") {
   const out: string[] = [];
   const font = 12;
   const ink = "#595959";
@@ -265,8 +268,8 @@ export function chartSvg(chart: DrawnChart, width: number, height: number) {
   const valueAxis = horizontalBars ? chart.x : chart.y;
   const categoryAxis = horizontalBars ? chart.y : chart.x;
   const valueSpan = horizontalBars ? right - left : bottom - top;
-  const valueScale = scaleFor(yValues, chart.stacked === "percent" ? { ...valueAxis, format: valueAxis.format ?? "0%" } : valueAxis, Math.max(3, Math.round(valueSpan / 50)), categorical);
-  const xScale = categorical ? undefined : scaleFor(xValues, chart.x, Math.max(3, Math.round((right - left) / 80)), false);
+  const valueScale = scaleFor(yValues, chart.stacked === "percent" ? { ...valueAxis, format: valueAxis.format ?? "0%" } : valueAxis, Math.max(3, Math.round(valueSpan / 50)), chart.stacked !== "percent");
+  const xScale = categorical ? undefined : scaleFor(xValues, chart.x, Math.max(3, Math.round((right - left) / 80)));
   const categoryCount = Math.max(1, chart.categories.length, ...chart.series.map((series) => series.y.length));
   const valueLabels = valueScale.ticks.map((tick) => formatChartNumber(tick, chart.stacked === "percent" ? valueAxis.format ?? "0%" : valueAxis.format));
 
@@ -432,7 +435,7 @@ export function chartSvg(chart: DrawnChart, width: number, height: number) {
   if (plotted.length) out.push(`<g clip-path="url(#plot)">${plotted.join("")}</g>`);
 
   const label = chart.title ?? chart.series.map((series) => series.name).join(", ");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${round(width)}" height="${round(height)}" viewBox="0 0 ${round(width)} ${round(height)}" role="img" aria-label="${escapeXml(`Chart: ${label}`)}" font-family="${FONT}"><defs>${clip}</defs><rect width="100%" height="100%" fill="#FFFFFF"/>${out.join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${round(width)}" height="${round(height)}" viewBox="0 0 ${round(width)} ${round(height)}" role="img" aria-label="${escapeXml(`Chart: ${label}`)}" font-family="${FONT}"><defs>${clip}</defs>${ground ? `<rect width="100%" height="100%" fill="${ground}"/>` : ""}${out.join("")}</svg>`;
 }
 
 function trendlineName(trendline: Trendline) {
@@ -496,5 +499,5 @@ export function slideChartSvg(chart: SlideChart, look: SlideChartLook, width: nu
         trendlines,
       };
     }),
-  }, width, height);
+  }, width, height, "");
 }

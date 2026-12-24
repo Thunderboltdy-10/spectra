@@ -269,7 +269,7 @@ function inThemeColors(xml: string, color: (name: string) => string | undefined)
  * stacked, with error bars or a trend line). What it says stays the page's.
  */
 export function slideChartLook(xml: string, color: (name: string) => string | undefined): SlideChartLook | undefined {
-  const accents = [1, 2, 3, 4, 5, 6].map((slot) => color(`accent${slot}`) ?? PALETTE[slot - 1]!);
+  const accents = [1, 2, 3, 4, 5, 6].map((slot) => { const named = color(`accent${slot}`)?.replace("#", ""); return named ? `#${named}` : PALETTE[slot - 1]!; });
   const chart = parseWordChart(inThemeColors(xml, color), accents);
   if (!chart || chart.series.some((series) => series.y.length > 500)) return undefined;
   const axis = ({ title: _title, ...rest }: ChartAxis) => rest;

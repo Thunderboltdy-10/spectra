@@ -163,6 +163,23 @@ function readsAsCaption(node: PmNode, beside: Array<PmNode | undefined>) {
   );
 }
 
+const REFERENCE_LIST = /^(?:\d+[.)]?\s*)?(?:references?(?: list)?|bibliography|works cited|list of references|sources)$/iu;
+
+/** Entries written into a reference list hang back half an inch, as APA, MLA and Chicago ask, or stand as the ones already there. */
+function hangReferences(nodes: PmNode[], kept: ReadonlySet<string>) {
+  for (let at = 0; at < nodes.length; at += 1) {
+    if (nodes[at]!.type !== "heading" || !REFERENCE_LIST.test(headingText(nodes[at]!))) continue;
+    let end = at + 1;
+    while (end < nodes.length && nodes[end]!.type !== "heading") end += 1;
+    const isKept = (node: PmNode) => kept.has(String(node.attrs?.blockId));
+    const entries = nodes.slice(at + 1, end).filter((node) => node.type === "paragraph" && textNodes(node).length);
+    const model = entries.find(isKept);
+    const look = model ? { firstLineIndent: model.attrs?.firstLineIndent ?? null, indentLevel: model.attrs?.indentLevel ?? null } : { firstLineIndent: -36, indentLevel: 1 };
+    for (const entry of entries)
+      if (!isKept(entry) && !entry.attrs?.firstLineIndent && !entry.attrs?.textAlign) entry.attrs = { ...entry.attrs, ...look };
+  }
+}
+
 export function documentFromMarkdown(
   markdown: string,
   previous?: unknown,
@@ -273,6 +290,7 @@ export function documentFromMarkdown(
     used.add(id);
     nodes.push({ ...entry.node, attrs: { ...(entry.node.attrs ?? {}), blockId: id } });
   });
+  hangReferences(nodes, new Set(entries.flatMap((entry) => entry.reused ?? [])));
   if (!nodes.length) nodes.push({ type: "paragraph", attrs: { blockId: ids("block") } });
   const base = record(previous);
   const catalogue = base.styles ?? styles;

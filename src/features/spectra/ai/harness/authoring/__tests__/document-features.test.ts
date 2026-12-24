@@ -131,6 +131,18 @@ describe("document Markdown reaches every feature", () => {
     expect((made.tiptap as PmNode).content!.map((node) => node.attrs?.blockStyle ?? node.type)).toEqual(["caption", "table", "chart", "caption", "paragraph", "paragraph"]);
   });
 
+  it("a reference list hangs its entries back, and a new entry stands as the ones already there", () => {
+    const looks = (content: Record<string, unknown>) => (content.tiptap as PmNode).content!.map((node) => [node.attrs?.firstLineIndent ?? null, node.attrs?.indentLevel ?? null]);
+    const made = documentFromMarkdown("## Conclusion\n\nIt was fastest.\n\n## References\n\nClark, M. (2018). *Biology 2e*.\n\nFox, G. (2020). *Starch*.");
+    expect(looks(made)).toEqual([[null, null], [null, null], [null, null], [-36, 1], [-36, 1]]);
+    const added = documentFromMarkdown(`${documentToMarkdown(made)}\n\nLee, A. (2021). *Heat*.`, made);
+    expect(looks(added).at(-1)).toEqual([-36, 1]);
+    // A list the student set out plainly stays plain.
+    const plain = JSON.parse(JSON.stringify({ tiptap: made.tiptap })) as { tiptap: PmNode };
+    for (const node of plain.tiptap.content!) if (node.attrs) for (const name of ["firstLineIndent", "indentLevel"]) delete node.attrs[name];
+    expect(looks(documentFromMarkdown(`${documentToMarkdown(plain)}\n\nLee, A. (2021). *Heat*.`, plain)).at(-1)).toEqual([null, null]);
+  });
+
   it("captions in the Caption style of a document created with a look", () => {
     const created = authorNew("document", { markdown: "Figure 1: The apparatus {.caption}", look: "essay" }, { timeZone: "UTC", ids: sequentialIdFactory() });
     const [caption] = (created.content.tiptap as PmNode).content!;

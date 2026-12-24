@@ -75,6 +75,10 @@ in the Library within about three seconds, with no duplicates.
   arrows behave as there; undo no longer skips a step; Export to PDF and Ctrl+P give the real slides.
 
 **Spectra's AI**
+- Slides the AI lays out: the big slide has the deck's own background, as its thumbnail, PDF and file do; no patch is
+  painted behind the words (the layout's note of what they sit on is `style.behind`, no longer a fill); boxes are sized
+  for the lines as drawn, so nothing is cut; titles on a colour are white where that reads; cards take the deck's
+  colour, and keep the same room round their words in PowerPoint.
 - Requests no longer die at the start on a busy server (heavy checks are built when used, `src/lib/lazily.ts`).
 - Every graph it added to a Word document used to be refused by a safety check and became a picture; it stays a graph now
   (109 s to 25 s). It changes only what was asked, and hears when a file can't hold part of an edit.
@@ -82,6 +86,8 @@ in the Library within about three seconds, with no duplicates.
   (`packageFolder()`; never `require.resolve` for files opened by path).
 - With the computer that keeps new work switched off, it asks to keep the work online, and a yes saves the finished text.
 - Pages it writes with a table keep their history and undo.
+- An artifact id the model copies a character or two wrong is read as the one it stands for (`withRealIds`), instead of
+  a step that fails with "Server Error". It no longer asks to remove a slide from a deck the same reply made.
 
 **Syncing**
 - A page with a figure lost it when it became a Word file and could be marked as two versions; both fixed.
@@ -91,6 +97,12 @@ in the Library within about three seconds, with no duplicates.
 **ManageBac, with Pablo's real key**: a new school connects in one step, a refused key is tried again by itself, one failed
 sync no longer hides deadlines, and the AI reads tasks as plain words. A second sync makes no duplicates. The key doesn't
 share dropbox files.
+
+School days, holidays and weeks are copied from ManageBac's own calendar, looked at again with the syncs (at most every
+three hours, once per school; `saveSchoolDays`). The admin's School days card, with its terms, days off and corrections,
+is gone. On the real school all 188 days match, and the 72 weekdays without school no longer show lessons. ManageBac shares
+a period's number but not its clock time, so School admin › ManageBac keeps one short list, **Lesson times**. Until the
+first sync after the deploy, every weekday counts, as before.
 
 **Claude and ChatGPT**: signing in, reading, editing, the view and disconnecting tried with a local test host. An edit takes
 4 s instead of 11.
@@ -107,19 +119,16 @@ without the cache it is whole. `next.config.ts` now builds from scratch every ti
 
 ## Checks
 
-The numbers below are from the first part; each later commit ran the tests around it.
-
-Both type checks, lint, prebuild checks and the production build pass. 7,983 tests pass and 27 fail; the same 27 fail on
-`main` in the cloud. 20 need the sample Office files in `fixtures/office/`, which git ignores.
+Both type checks and lint pass. In the last full run 8,226 tests pass and 26 fail: one was fixed after it, and the other 25
+also fail on `main` in the cloud. 20 need the sample Office files in `fixtures/office/`, which git ignores.
 **Run `docx-ai-edit-roundtrip`, `native-tolerant-save`, `pptx-import-fidelity` and `npm run test:office` on Pablo's computer
 before deploying**: they cover the Word saving this changes. In the cloud, set `TZ=Europe/Madrid LANG=en_GB.UTF-8`, or 16
 more tests fail on times written as "7:00 PM".
 
 ## Still to do
 
-1. Google, Microsoft and Notion are connected on spectra.ink but have not been tried for real. The live account can be read
-   through Claude's own Spectra connection; email there still answers "still bringing the user's email in", and the fix for
-   that is on this branch, so it needs the Convex deploy. The local copy can't sign in to them: their app keys are not here.
+1. Email on spectra.ink still answers "still bringing the user's email in"; the likely fix is on this branch and needs the
+   Convex deploy. Pablo said the Google, Microsoft and Notion connections need no more testing.
 2. **A question for Pablo:** a new page kept on the computer (the usual home) and filed in a synced folder gets no Word file
    there unless "New files sync both ways" is on everywhere. `docs/workspace/02-sync.md` says it should be synced.
 3. Syncing: the Connections settings page, and the same file changed on both sides while offline. Two things need a new
@@ -128,7 +137,7 @@ more tests fail on times written as "7:00 PM".
 4. Presentations with two people; the AI in slides, sheets, boards, flashcards and code.
 5. `window.print()` in sheets and flashcards; a document exported to PDF while it isn't open still uses the plain writer.
 6. The work bars, and Spectra beside a chat.
-7. Speed numbers for typing and scrolling, before/after screenshots, a full test run, cleaning up the test files.
+7. Speed numbers for typing and scrolling.
 
 The signed-in app now runs in a cloud session too, with the Bridge: "A machine with no local instance" in
 [`docs/RUNBOOK.md`](../docs/RUNBOOK.md). To try AI there, put an

@@ -103,6 +103,7 @@ import type * as externalRecordHeads from "../externalRecordHeads.js";
 import type * as feedbackInbox from "../feedbackInbox.js";
 import type * as fileCatchUp from "../fileCatchUp.js";
 import type * as firstRun from "../firstRun.js";
+import type * as firstWrite from "../firstWrite.js";
 import type * as flashcardStudy from "../flashcardStudy.js";
 import type * as functions from "../functions.js";
 import type * as heartbeat from "../heartbeat.js";
@@ -343,6 +344,7 @@ declare const fullApi: ApiFromModules<{
   feedbackInbox: typeof feedbackInbox;
   fileCatchUp: typeof fileCatchUp;
   firstRun: typeof firstRun;
+  firstWrite: typeof firstWrite;
   flashcardStudy: typeof flashcardStudy;
   functions: typeof functions;
   heartbeat: typeof heartbeat;

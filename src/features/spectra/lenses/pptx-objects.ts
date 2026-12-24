@@ -198,7 +198,7 @@ export function drawObject(object: PresentationObject, place: ObjectPlace, fonts
   const content = record(object.content);
   const opacity = Math.max(0, Math.min(1, number(style.opacity, 1)));
   const appearance = record(content.nativeAppearance) as PptxNativeAppearance;
-  const frame = `<a:off x="0" y="0"/><a:ext cx="1" cy="1"/>`;
+  const frame = `<a:off x="0" y="0"/><a:ext cx="${Math.max(1, Math.round(place.width))}" cy="${Math.max(1, Math.round(place.height))}"/>`;
   const named = (kind: string) => `<p:cNvPr id="${place.id}" name="${escape(place.name ?? `${kind} ${place.id}`)}"/>`;
   if (object.type === "chart" || object.type === "table") {
     const kind = object.type === "chart" ? "Chart" : "Table";

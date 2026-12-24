@@ -2034,6 +2034,11 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
     { params: bool, delta: "set-object-state", touches: SHAPES },
   ],
   [
+    "arrange.duplicate",
+    "Duplicate the selected objects.",
+    { delta: "copy-object", alsoWrites: ["write-object", "insert-image", "group-objects"], exposed: false, touches: SHAPES },
+  ],
+  [
     "arrange.delete",
     "Remove the selected object.",
     { delta: "remove-object", touches: SHAPES, risk: "confirm" },

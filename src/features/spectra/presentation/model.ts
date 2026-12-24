@@ -733,10 +733,30 @@ function waitingBox(slide: PresentationSlide) {
   });
 }
 
-/** Puts something new on a slide where it belongs: in the box waiting for it, or clear of the words already there. */
+/** What a slide already shows, which something new should not cover. */
+const takenOn = (slide: PresentationSlide) => slide.objects.filter((other) => !other.hidden && other.type !== "group" && (other.type !== "text" || presentationObjectText(other).trim()));
+
+/** Moves a table, graph or picture to the nearest room for it, a little smaller where that is what it takes. On a full slide it stays. */
+function moveToRoom(slide: PresentationSlide, object: PresentationObject, canvasHeight: number) {
+  const taken = takenOn(slide);
+  if (!taken.length) return;
+  const middle = { x: object.x + object.width / 2, y: object.y + object.height / 2 };
+  for (const scale of [1, 0.85, 0.7, 0.55]) {
+    const width = object.width * scale, height = object.type === "table" ? object.height : object.height * scale;
+    let best: { x: number; y: number; far: number } | undefined;
+    for (let y = 20; y + height <= canvasHeight - 20; y += 10)
+      for (let x = 30; x + width <= 970; x += 10) {
+        const far = Math.hypot(x + width / 2 - middle.x, y + height / 2 - middle.y);
+        if ((!best || far < best.far) && taken.every((other) => other.y >= y + height + 10 || other.y + other.height + 10 <= y || other.x >= x + width + 10 || other.x + other.width + 10 <= x)) best = { x, y, far };
+      }
+    if (best) return void Object.assign(object, { x: best.x, y: best.y, width, height });
+  }
+}
+
+/** Puts something new on a slide where it belongs: in the box waiting for it, or clear of what is already there. */
 export function placeOnSlide(slide: PresentationSlide, object: PresentationObject, canvasHeight = 562.5) {
   if (object.type === "text") {
-    const taken = slide.objects.filter((other) => !other.hidden && other.type !== "group" && (other.type !== "text" || presentationObjectText(other).trim()));
+    const taken = takenOn(slide);
     const free = (y: number) => taken.every((other) => other.y >= y + object.height || other.y + other.height <= y || other.x >= object.x + object.width || other.x + other.width <= object.x);
     const rows = Array.from({ length: Math.max(0, Math.floor((canvasHeight - object.height - 20) / 20)) }, (_, index) => object.y + index * 20).filter((y) => y + object.height <= canvasHeight - 20);
     object.y = rows.find(free) ?? object.y;
@@ -744,9 +764,14 @@ export function placeOnSlide(slide: PresentationSlide, object: PresentationObjec
     const box = waitingBox(slide);
     if (box) {
       const rows = record(object.content).rows;
-      Object.assign(object, { x: box.x, y: box.y, width: box.width, height: object.type === "table" && Array.isArray(rows) ? Math.min(box.height, rows.length * 44) : box.height });
+      if (object.type === "image") {
+        // A picture keeps its shape, in the middle of the box.
+        const fit = Math.min(box.width / object.width, box.height / object.height);
+        const width = object.width * fit, height = object.height * fit;
+        Object.assign(object, { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height });
+      } else Object.assign(object, { x: box.x, y: box.y, width: box.width, height: object.type === "table" && Array.isArray(rows) ? Math.min(box.height, rows.length * 44) : box.height });
       slide.objects.splice(slide.objects.indexOf(box), 1);
-    }
+    } else moveToRoom(slide, object, canvasHeight);
   }
   slide.objects.push(object);
 }

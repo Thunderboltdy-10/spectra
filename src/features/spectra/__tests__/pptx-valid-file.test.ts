@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { DRAWINGML_NAMESPACE, PML_NAMESPACE, Presentation } from "@ariadng/office/pptx";
-import { parseXml, serializeNode } from "@ariadng/office/xml";
+import { parseXml, serializeNode, type XmlElement } from "@ariadng/office/xml";
 import { describe, expect, it } from "vitest";
 import { canonicalSemanticValue } from "../../../../shared/canonical-json";
 import { pptxArtifactContent, pptxProjectionUpdateFromContent } from "../lenses/office-content";
@@ -67,7 +67,18 @@ async function written(payload: Uint8Array, opened: Awaited<ReturnType<typeof pp
   const update = pptxProjectionUpdateFromContent(content, base, { objectLists: "complete" });
   const after = await pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry });
   await assertNativePreservationKept({ entries: opened.fidelityMap.entries, parts: (await comparePackageVerdicts(payload, after)).parts, before: payload, after, intent: { format: "pptx", projection: base, operations: update.operations } });
+  await tablesFillTheirFrames(after);
   return after;
+}
+
+/** PowerPoint draws a table by its columns, so they have to add up to the frame the page gave it. */
+async function tablesFillTheirFrames(payload: Uint8Array) {
+  const office = await Presentation.open(payload);
+  const within = (node: XmlElement, name: string): XmlElement[] => node.elements().flatMap((child) => [...(child.localName === name ? [child] : []), ...within(child, name)]);
+  for (const frame of office.slides().flatMap((slide) => within(slide.root(), "graphicFrame"))) {
+    const columns = within(frame, "gridCol").map((column) => Number(column.getAttribute("w")));
+    if (columns.length) expect(columns.reduce((sum, width) => sum + width, 0) / Number(within(within(frame, "xfrm")[0]!, "ext")[0]!.getAttribute("cx"))).toBeCloseTo(1, 1);
+  }
 }
 
 /** Spelling the file settles its own way, or data only the page's drawing needs. */

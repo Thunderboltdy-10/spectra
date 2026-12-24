@@ -5488,6 +5488,28 @@ button[data-spectra-context-trigger="true"]::after {
   flex: 0 0 auto;
 }
 
+/* The row under the slide: its notes at one end, the way to the other slides
+   at the other. The picker has no frame here, so the slide stays the loudest. */
+.presentation-under-stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.presentation-under-stage > .presentation-notes-toggle {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.presentation-under-stage .spectra-workbar-item-selector {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.presentation-under-stage .spectra-workbar-item-trigger {
+  border-color: transparent;
+}
+
 .presentation-notes-field {
   display: block;
 }

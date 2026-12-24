@@ -4551,7 +4551,8 @@ function ArtifactStudioEditor({
       ?? undefined;
     const groups: StudioMenuGroup[] = [];
     // Cut, Copy and Paste share a row, as in Word, and stay in place when they cannot act.
-    if (selection || canWriteHere)
+    // A slide has its own for its objects, unless words are selected.
+    if (selection || (canWriteHere && !target.closest("[data-studio-clipboard]")))
       groups.push([
         ...(canWriteHere ? [{ key: "cut", kind: "tool" as const, label: "Cut", hint: "Ctrl X", disabled: !selection, onSelect: () => void editorVerb("cut") }] : []),
         { key: "copy", kind: "tool" as const, label: "Copy", hint: "Ctrl C", disabled: !selection, onSelect: () => void navigator.clipboard?.writeText(selection) },

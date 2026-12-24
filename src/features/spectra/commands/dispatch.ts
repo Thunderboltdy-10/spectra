@@ -71,7 +71,7 @@ export function commandContextFromContract(
  * its.
  */
 export function eventBelongsToFocusedStudio(
-  event: KeyboardEvent,
+  event: Event,
   artifactId: string,
   scope?: Element | null,
 ): boolean {

@@ -218,7 +218,7 @@ const OFFICE: Partial<Record<WorkType, CommandBinding[]>> = {
 /** Room the bar's other parts take on the command rail: selector, modes, context, primary. */
 const RESERVED: Partial<Record<WorkType, number>> = {
   document: 0,
-  presentation: 200,
+  presentation: 0,
   sheets: 220,
   quiz: 340,
   flashcard_deck: 330,

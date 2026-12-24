@@ -301,8 +301,10 @@ export function presentationSubject(objectType: string | undefined) {
   return objectType === "table" ? "Table" : objectType === "chart" ? "Chart" : objectType === "image" ? "Image" : "Shape";
 }
 
+const OWN_CHART = "own";
+
 /** Tools for any object, kept on the tab of the one that is selected. */
-const SHARED = new Set(["arrange.lock", "arrange.hideObject", "arrange.delete", "accessibility.altText"]);
+const SHARED = new Set(["arrange.lock", "arrange.hideObject", "arrange.duplicate", "arrange.delete", "accessibility.altText"]);
 
 /* --------------------------------------------------------------- the state */
 
@@ -343,8 +345,8 @@ export type PresentationSelectionState = {
   bindable: boolean;
   /** Set for a table; `cellFill` only once one of its cells was chosen. */
   table?: { rows: number; columns: number; merged: boolean; cellFill?: string | null };
-  /** Set for a graph; one of a kind PowerPoint made has no type here. */
-  chart?: { type?: string; legend: boolean };
+  /** Set for a graph; `own` names a kind only PowerPoint makes. */
+  chart?: { type?: string; own?: string; legend: boolean };
   sourceLive: boolean;
 };
 
@@ -446,6 +448,7 @@ export type PresentationHandlers = {
     ungroup: () => void;
     toggleLock: () => void;
     toggleHidden: () => void;
+    duplicate: () => void;
     remove: () => void;
     toggleSnap: () => void;
     toggleGrid: () => void;
@@ -1951,10 +1954,11 @@ export function presentationCommandBindings(
       disabled: !chart || selection.locked,
       hint: chart ? "How the chart draws its numbers" : "Select a chart first",
       touches: ["charts"],
-      control: { kind: "select", options: SLIDE_CHART_TYPES, value: chart?.type, placeholder: "Type", width: "7.5rem" },
+      // A kind only PowerPoint makes is named too, and stays until another is picked.
+      control: { kind: "select", options: chart?.own ? [{ value: OWN_CHART, label: chart.own }, ...SLIDE_CHART_TYPES] : SLIDE_CHART_TYPES, value: chart?.own ? OWN_CHART : chart?.type, placeholder: "Type", width: "7.5rem" },
       onSelect: (value) => {
         const type = stringParam(value);
-        if (type) handlers.chart.setType(type);
+        if (type && type !== OWN_CHART) handlers.chart.setType(type);
       },
     },
     {
@@ -2001,6 +2005,20 @@ export function presentationCommandBindings(
       onSelect: () => handlers.arrange.toggleHidden(),
     },
     {
+      id: "arrange.duplicate",
+      label: "Duplicate",
+      icon: Copy,
+      contextualTab: "Shape",
+      group: "Geometry",
+      priority: "secondary",
+      requires: "edit",
+      disabled: !selection.count,
+      shortcut: "Mod+D",
+      hint: selection.count ? "Another one just like it, a step aside" : "Select an object first",
+      touches: SHAPES,
+      onSelect: () => handlers.arrange.duplicate(),
+    },
+    {
       id: "arrange.delete",
       label: "Delete object",
       icon: Trash2,
@@ -2008,11 +2026,11 @@ export function presentationCommandBindings(
       group: "Geometry",
       priority: "secondary",
       requires: "edit",
-      disabled: !single,
+      disabled: !selection.count,
       shortcut: "Delete",
       risk: "destructive",
-      hint: single
-        ? "Removes the selected object from this slide"
+      hint: selection.count
+        ? "Removes what is selected from this slide"
         : "Select an object first",
       touches: SHAPES,
       onSelect: () => handlers.arrange.remove(),
@@ -2429,6 +2447,7 @@ export function presentationStubHandlers(
       ungroup: noop,
       toggleLock: noop,
       toggleHidden: noop,
+      duplicate: noop,
       remove: noop,
       toggleSnap: noop,
       toggleGrid: noop,

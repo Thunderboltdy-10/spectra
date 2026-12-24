@@ -3,7 +3,12 @@
 import { SuggestInput, type Suggestion } from "@/components/ui/suggest-input";
 import { SheetRangeInput } from "./sheet-range-input";
 import { IslandMark } from "@/components/ui/island-marks";
-import { useStudioContextItems } from "./studio-context-menu";
+import { pasteAtCaret, useStudioContextItems } from "./studio-context-menu";
+import { generateJSON } from "@tiptap/core";
+import { fieldExtensions } from "../editor/field-extensions";
+import { richContentFromProseMirror, richContentToSlideParagraphs } from "../rich-content";
+import { cleanOfficeHtml, pastedFiles } from "../rich-content/clipboard";
+import { apartFromFile, carriedObjects, clipboardOf, copiesFor, fillCells, pastedCells, pickedObjects, type CarriedObjects } from "../presentation/clipboard";
 import { StudioToolPane } from "./studio-pane";
 import {
   AlignCenter,
@@ -59,11 +64,13 @@ import { LocalAutocompleteTextarea } from "../compute/autocomplete";
 import {
   createPresentationObject,
   createPresentationTextBox,
+  nativePresentationParagraphs,
   newSlideFor,
   placeOnSlide,
   normalizePresentationContent,
   presentationObjectParagraphs,
   presentationObjectText,
+  presentationParagraphsAreNative,
   presentationParagraphsText,
   presentationSlideLabel,
   producePresentationContent,
@@ -364,6 +371,22 @@ const PRESENTER_NOTES_KEY = "spectra:presentation:presenter-notes";
  * refuses a duplicate region id, so two objects created inside the same
  * millisecond would break every anchor in the artifact, not just their own.
  */
+type Pasted = { html: string; text: string; files: File[] };
+/** The picture or video an object shows, by the id it is kept under. */
+const mediaOf = (object: PresentationObject) => {
+  const id = ["image", "video"].includes(object.type) ? (object.content as { assetId?: unknown } | null)?.assetId : undefined;
+  return typeof id === "string" ? id : undefined;
+};
+
+/** How big a picture is, where the browser can tell. */
+async function pictureSize(file: Blob) {
+  const bitmap = file.type.startsWith("image/") ? await createImageBitmap(file).catch(() => undefined) : undefined;
+  if (!bitmap) return undefined;
+  const { width, height } = bitmap;
+  bitmap.close();
+  return width && height ? { width, height } : undefined;
+}
+
 let localIdCounter = 0;
 function localId(prefix: string) {
   localIdCounter += 1;
@@ -929,8 +952,14 @@ export function PresentationStudio({
     addObject: (type: PresentationObjectType) => void;
     deleteSelectedObject: () => void;
     moveSelectedLayer: (direction: -1 | 1) => void;
+    duplicateChosen: () => void;
+    moveChosen: (across: number, down: number) => void;
+    chooseAll: () => void;
+    copyChosen: (cut?: boolean) => { text: string; html: string } | undefined;
+    paste: (pasted: Pasted) => void;
+    pasteFromMenu: (field?: Element | null) => void;
   } | null>(null);
-  useStudioContextItems(({ target }) => {
+  useStudioContextItems(({ target, selection }) => {
     if (readOnly || target.closest("[data-reference-id]")) return null;
     const verbs = () => slideVerbs.current;
     const slideId = target.closest("[data-studio-item]")?.getAttribute("data-studio-item");
@@ -947,8 +976,18 @@ export function PresentationStudio({
     const objectId = target.closest("[data-object-id]")?.getAttribute("data-object-id");
     if (objectId) {
       setSelectedObjectId(objectId);
-      setLayerSelection([objectId]);
-      return [[
+      setLayerSelection((chosen) => chosen.includes(objectId) ? chosen : [objectId]);
+      const field = target.closest("[contenteditable='true']");
+      const copy = (cut?: boolean) => {
+        const held = verbs()?.copyChosen(cut);
+        if (held) void navigator.clipboard?.write([new ClipboardItem({ "text/plain": new Blob([held.text], { type: "text/plain" }), "text/html": new Blob([held.html], { type: "text/html" }) })]).catch(() => undefined);
+      };
+      return [...(selection ? [] : [[
+        { key: "cut", kind: "tool" as const, label: "Cut", hint: "Ctrl X", onSelect: () => copy(true) },
+        { key: "copy", kind: "tool" as const, label: "Copy", hint: "Ctrl C", onSelect: () => copy() },
+        { key: "paste", kind: "tool" as const, label: "Paste", hint: "Ctrl V", onSelect: () => verbs()?.pasteFromMenu(field) },
+      ]]), [
+        { key: "object-copy", label: "Duplicate", icon: Copy, hint: "Ctrl D", onSelect: () => verbs()?.duplicateChosen() },
         { key: "object-front", label: "Bring forward", icon: ArrowUp, onSelect: () => verbs()?.moveSelectedLayer(1) },
         { key: "object-back", label: "Send backward", icon: ArrowDown, onSelect: () => verbs()?.moveSelectedLayer(-1) },
         { key: "object-delete", label: "Delete", icon: Trash2, danger: true, onSelect: () => verbs()?.deleteSelectedObject() },
@@ -956,6 +995,8 @@ export function PresentationStudio({
     }
     if (!target.closest(".presentation-stage")) return null;
     return [[
+      { key: "paste", kind: "tool" as const, label: "Paste", hint: "Ctrl V", onSelect: () => verbs()?.pasteFromMenu() },
+    ], [
       { key: "add-text", label: "Add text", onSelect: () => verbs()?.addObject("text") },
       { key: "add-shape", label: "Add shape", onSelect: () => verbs()?.addObject("shape") },
       { key: "slide-new", label: "New slide after", icon: Plus, onSelect: () => verbs()?.addSlide() },
@@ -1065,6 +1106,7 @@ export function PresentationStudio({
   const activeSlide =
     deck.slides.find((slide) => slide.id === activeSlideId) ?? deck.slides[0]!;
   const activeSlideIndex = deck.slides.indexOf(activeSlide);
+  const slideHeight = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
   const deckCitations = useMemo(() => collectDeckCitations(deck), [deck]);
   const deckCitationCount = deckCitations.length;
   const deckHasBibliography = deck.slides.some(
@@ -1361,7 +1403,11 @@ export function PresentationStudio({
         (candidate) => candidate.id === selectedObjectId,
       );
       if (!object || object.locked) return;
-      if (event.key === "ArrowLeft") {
+      const step = { ArrowLeft: [-movement, 0], ArrowRight: [movement, 0], ArrowUp: [0, -movement], ArrowDown: [0, movement] }[event.key];
+      if (step && (layerSelection.length > 1 || object.type === "group")) {
+        event.preventDefault();
+        slideVerbs.current?.moveChosen(step[0]!, step[1]!);
+      } else if (event.key === "ArrowLeft") {
         event.preventDefault();
         runCommandRef.current("arrange.geometry.x", object.x - movement);
       } else if (event.key === "ArrowRight") {
@@ -1381,6 +1427,7 @@ export function PresentationStudio({
     activeSlideIndex,
     artifactId,
     deck.slides,
+    layerSelection.length,
     readOnly,
     selectedObjectId,
     surface,
@@ -1421,13 +1468,19 @@ export function PresentationStudio({
       if (!eventBelongsToFocusedStudio(event, artifactId, studioRef.current)) return;
       if (!event.ctrlKey && !event.metaKey) return;
       const target = event.target as HTMLElement | null;
-      if (
-        target?.matches("input, textarea, select") ||
-        target?.isContentEditable
-      )
-        return;
       const key = event.key.toLowerCase();
-      if (key === "z" && !event.shiftKey) {
+      if (target?.matches("input, textarea, select")) return;
+      if (key === "d" && !event.shiftKey && !event.altKey) {
+        // The browser's own Ctrl+D would bookmark the page.
+        event.preventDefault();
+        runCommandRef.current("arrange.duplicate");
+        return;
+      }
+      if (target?.isContentEditable) return;
+      if (key === "a" && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        slideVerbs.current?.chooseAll();
+      } else if (key === "z" && !event.shiftKey) {
         event.preventDefault();
         runCommandRef.current("history.undo");
       } else if ((key === "z" && event.shiftKey) || key === "y") {
@@ -1437,6 +1490,42 @@ export function PresentationStudio({
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
+  }, [artifactId, readOnly, surface]);
+
+  // Copy, cut and paste belong to the objects of a slide unless words are
+  // selected. Read on the way down, so a graph or a picture pasted while the
+  // caret is in a text box lands on the slide, as in PowerPoint.
+  useEffect(() => {
+    if (surface !== "slides") return;
+    const clipboard = (event: ClipboardEvent) => {
+      const data = event.clipboardData;
+      if (!data || !eventBelongsToFocusedStudio(event, artifactId, studioRef.current)) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const studio = studioRef.current;
+      if (target && target !== document.body && !studio?.contains(target)) return;
+      if (target?.closest("input, textarea, select")) return;
+      const field = target?.closest("[contenteditable='true']");
+      const words = window.getSelection();
+      if (event.type !== "paste") {
+        if ((words && !words.isCollapsed && words.toString()) || (event.type === "cut" && (field || readOnly))) return;
+        const held = slideVerbs.current?.copyChosen(event.type === "cut");
+        if (!held) return;
+        event.preventDefault();
+        data.setData("text/plain", held.text);
+        data.setData("text/html", held.html);
+        return;
+      }
+      if (readOnly) return;
+      const pasted: Pasted = { html: data.getData("text/html"), text: data.getData("text/plain"), files: pastedFiles(data) };
+      const inCell = field?.closest("td[data-writing]") && pastedCells(pasted.text);
+      if (field && !inCell && !pasted.files.length && !carriedObjects(pasted.html)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      slideVerbs.current?.paste(pasted);
+    };
+    const kinds = ["copy", "cut", "paste"] as const;
+    kinds.forEach((kind) => window.addEventListener(kind, clipboard, true));
+    return () => kinds.forEach((kind) => window.removeEventListener(kind, clipboard, true));
   }, [artifactId, readOnly, surface]);
 
   function undo() {
@@ -1462,7 +1551,7 @@ export function PresentationStudio({
     );
   }
   useLayoutEffect(() => {
-    slideVerbs.current = { addSlide, duplicateSlide, deleteSlide, moveSlide, addObject, deleteSelectedObject, moveSelectedLayer };
+    slideVerbs.current = { addSlide, duplicateSlide, deleteSlide, moveSlide, addObject, deleteSelectedObject, moveSelectedLayer, duplicateChosen, moveChosen, chooseAll, copyChosen, paste, pasteFromMenu };
   });
   function addSlide() {
     const slide = newSlideFor(deck);
@@ -1542,7 +1631,7 @@ export function PresentationStudio({
     const ordinal = activeSlide.objects.length + 1;
     const object = type === "text" ? createPresentationTextBox(ordinal) : createPresentationObject(type, ordinal);
     mutate((draft) => {
-      placeOnSlide(draft.slides[activeSlideIndex]!, object, deck.settings?.aspectRatio === "4:3" ? 750 : 562.5);
+      placeOnSlide(draft.slides[activeSlideIndex]!, object, slideHeight);
     });
     setSelectedObjectId(object.id);
     setLayerSelection([object.id]);
@@ -1704,21 +1793,144 @@ export function PresentationStudio({
     onActiveRegionChange?.(activeSlide.id);
   }
   function deleteSelectedObject() {
-    if (!selectedObjectId) return;
-    const deletingGroup = selectedObject?.type === "group";
+    const gone = new Set(chosenObjects().map((object) => object.id));
+    if (!gone.size) return;
     mutate((draft) => {
       const slide = draft.slides[activeSlideIndex]!;
-      slide.objects = slide.objects.filter(
-        (object) => object.id !== selectedObjectId,
-      );
-      if (deletingGroup)
-        slide.objects.forEach((object) => {
-          if (object.parentId === selectedObjectId) delete object.parentId;
-        });
+      slide.objects = slide.objects.filter((object) => !gone.has(object.id));
     });
     setSelectedObjectId(undefined);
     setLayerSelection([]);
     onActiveRegionChange?.(activeSlide.id);
+  }
+  /** What the keys, the menu and a drag act on: all that is chosen, a group with what it holds. */
+  function chosenObjects() {
+    return pickedObjects(activeSlide, layerSelection.length ? layerSelection : selectedObjectId ? [selectedObjectId] : []);
+  }
+  function chooseAll() {
+    const all = activeSlide.objects.filter((object) => !object.parentId && !object.hidden).map((object) => object.id);
+    setSelectedObjectId(all.at(-1));
+    setLayerSelection(all);
+  }
+  function moveChosen(across: number, down: number) {
+    const moving = chosenObjects().filter((object) => !object.locked);
+    if (!moving.length) return;
+    const ids = new Set(moving.map((object) => object.id));
+    // Together they stop at the slide's edge, keeping their places to each other.
+    const x = Math.max(-Math.min(...moving.map((object) => object.x)), Math.min(across, 1_000 - Math.max(...moving.map((object) => object.x + object.width))));
+    const y = Math.max(-Math.min(...moving.map((object) => object.y)), Math.min(down, slideHeight - Math.max(...moving.map((object) => object.y + object.height))));
+    mutate((draft) => draft.slides[activeSlideIndex]!.objects.forEach((object) => {
+      if (ids.has(object.id)) { object.x += x; object.y += y; }
+    }));
+  }
+  /** Puts copies on a slide, and leaves them chosen. */
+  function putCopies(objects: readonly PresentationObject[], slideId = activeSlide.id) {
+    let made: PresentationObject[] = [];
+    mutate((draft) => {
+      const slide = draft.slides.find((candidate) => candidate.id === slideId);
+      if (!slide) return;
+      made = copiesFor(slide, objects, () => localId("object"), slideHeight);
+      slide.objects.push(...made);
+    });
+    const lead = made.filter((object) => !object.parentId).map((object) => object.id);
+    if (!lead.length) return;
+    setSelectedObjectId(lead.at(-1));
+    setLayerSelection(lead);
+    onActiveRegionChange?.(lead.at(-1)!);
+    focusStage();
+  }
+  function duplicateChosen() {
+    putCopies(chosenObjects());
+  }
+  function copyChosen(cut = false) {
+    const objects = chosenObjects();
+    if (!objects.length) return undefined;
+    const held = clipboardOf(artifactId, objects);
+    if (cut && !readOnly) runCommand("arrange.delete");
+    return held;
+  }
+  function focusStage() {
+    studioRef.current?.querySelector<HTMLElement>(".presentation-stage")?.focus({ preventScroll: true });
+  }
+  function paste({ html, text, files }: Pasted) {
+    const carried = carriedObjects(html);
+    if (carried) return void pasteObjects(carried);
+    if (files.length) return void files.reduce((done, file) => done.then(() => addMedia(file)), Promise.resolve());
+    const cells = pastedCells(text);
+    const writing = tableCellRef.current;
+    const table = writing && selectedObject?.id === writing.objectId && document.activeElement?.closest("td[data-writing]") ? selectedObject : undefined;
+    if (cells && table) {
+      updateTable(table.id, (object, rows) => fillCells(object, rows, cells, writing!));
+      return;
+    }
+    const ordinal = activeSlide.objects.length + 1;
+    let object: PresentationObject;
+    if (cells) {
+      object = createPresentationObject("table", ordinal);
+      object.content = { rows: cells.map((row) => row.map((words) => ({ text: words }))) };
+      Object.assign(object, { x: 60, width: 880, height: Math.min(slideHeight - 120, cells.length * 44) });
+    } else {
+      // Words from a document or a page keep their emphasis, lists and links.
+      const rich = /<(b|strong|i|em|u|s|h[1-6]|ul|ol|li|a|span\b[^>]*\bstyle(?=\s*=))[\s=>]/i.test(html)
+        ? richContentToSlideParagraphs(richContentFromProseMirror(generateJSON(cleanOfficeHtml(html), fieldExtensions({ placeholder: "", host: () => null }))))
+        : text.trim().split(/\r?\n/).map((line) => ({ runs: [{ text: line }] }));
+      const paragraphs = deck.nativeBinding && !presentationParagraphsAreNative(rich) ? nativePresentationParagraphs(rich) : rich;
+      if (!presentationParagraphsText(paragraphs).trim()) return;
+      const box = createPresentationTextBox(ordinal);
+      object = withPresentationObjectParagraphs(box, paragraphs);
+      const lines = paragraphs.reduce((count, paragraph) => count + Math.max(1, Math.ceil(paragraph.runs.reduce((length, run) => length + run.text.length, 0) / 62)), 0);
+      object.height = Math.min(slideHeight - 60, Math.max(box.height, lines * 32 + 16));
+    }
+    mutate((draft) => placeOnSlide(draft.slides[activeSlideIndex]!, object, slideHeight));
+    setSelectedObjectId(object.id);
+    setLayerSelection([object.id]);
+    onActiveRegionChange?.(object.id);
+    focusStage();
+  }
+  async function pasteObjects({ from, objects }: CarriedObjects) {
+    if (from === artifactId) return putCopies(objects);
+    const slideId = activeSlide.id;
+    setAssetError(undefined);
+    setAssetBusy(true);
+    try {
+      const pictured = objects.filter((object) => mediaOf(object));
+      const theirs = pictured.length ? (await getArtifactAssets(from, pictured.map((object) => mediaOf(object)!))).assets : [];
+      const brought: PresentationObject[] = [];
+      for (const object of objects.map(apartFromFile)) {
+        const media = mediaOf(object), asset = theirs.find((candidate) => candidate.assetId === media);
+        if (media) {
+          if (!asset?.downloadUrl) throw new Error("The picture is no longer in the presentation it was copied from.");
+          const blob = await (await fetch(asset.downloadUrl)).blob();
+          object.content = { ...(object.content as Record<string, unknown>), ...await keepMedia(new File([blob], asset.name ?? "picture", { type: asset.mediaType ?? blob.type })) };
+        }
+        brought.push(object);
+      }
+      putCopies(brought, slideId);
+    } catch (error) {
+      setAssetError(error instanceof Error ? error.message : "What was copied could not be brought over.");
+    } finally {
+      setAssetBusy(false);
+    }
+  }
+  function pasteFromMenu(field?: Element | null) {
+    void (async () => {
+      const pasted: Pasted = { html: "", text: "", files: [] };
+      try {
+        for (const item of await navigator.clipboard.read())
+          for (const type of item.types) {
+            const blob = await item.getType(type);
+            if (type === "text/html") pasted.html = await blob.text();
+            else if (type === "text/plain") pasted.text = await blob.text();
+            else if (type.startsWith("image/")) pasted.files.push(new File([blob], `Pasted picture.${type.slice(6)}`, { type }));
+          }
+      } catch {
+        pasted.text = await navigator.clipboard.readText().catch(() => "");
+      }
+      // Text that comes with a picture of itself is text.
+      if (pasted.text.trim()) pasted.files = [];
+      if (field && !pasted.files.length && !carriedObjects(pasted.html)) await pasteAtCaret(field);
+      else if (pasted.text.trim() || pasted.html || pasted.files.length) paste(pasted);
+    })();
   }
   function applySlideLayout(layoutId: string) {
     mutate((draft) => {
@@ -1844,10 +2056,9 @@ export function PresentationStudio({
     object.id = `object-${Date.now().toString(36)}-component`;
     object.componentId = component.id;
     object.x = Math.max(0, Math.min(1_000 - object.width, object.x + 20));
-    const canvasHeight = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
     object.y = Math.max(
       0,
-      Math.min(canvasHeight - object.height, object.y + 20),
+      Math.min(slideHeight - object.height, object.y + 20),
     );
     mutate((draft) => draft.slides[activeSlideIndex]!.objects.push(object));
     setSelectedObjectId(object.id);
@@ -1925,17 +2136,16 @@ export function PresentationStudio({
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     const bounds = event.currentTarget.getBoundingClientRect();
-    const canvasHeight = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
     const deltaX = ((event.clientX - drag.startClientX) / bounds.width) * 1_000;
     const deltaY =
-      ((event.clientY - drag.startClientY) / bounds.height) * canvasHeight;
+      ((event.clientY - drag.startClientY) / bounds.height) * slideHeight;
     let x = drag.startX;
     let y = drag.startY;
     let width = drag.startWidth;
     let height = drag.startHeight;
     if (drag.mode === "move") {
       x = Math.max(0, Math.min(1_000 - width, drag.startX + deltaX));
-      y = Math.max(0, Math.min(canvasHeight - height, drag.startY + deltaY));
+      y = Math.max(0, Math.min(slideHeight - height, drag.startY + deltaY));
     } else {
       const minimumWidth = 40;
       const minimumHeight = 32;
@@ -1969,7 +2179,7 @@ export function PresentationStudio({
       } else if (resizeY) {
         height = Math.max(
           minimumHeight,
-          Math.min(canvasHeight - drag.startY, drag.startHeight + deltaY),
+          Math.min(slideHeight - drag.startY, drag.startHeight + deltaY),
         );
       }
     }
@@ -1993,8 +2203,8 @@ export function PresentationStudio({
       ];
       const verticalTargets = [
         0,
-        canvasHeight / 2,
-        canvasHeight,
+        slideHeight / 2,
+        slideHeight,
         ...peers.flatMap((object) => [
           object.y,
           object.y + object.height / 2,
@@ -2002,7 +2212,7 @@ export function PresentationStudio({
         ]),
       ];
       const snappedX = smartGuide(x, width, 1_000, horizontalTargets);
-      const snappedY = smartGuide(y, height, canvasHeight, verticalTargets);
+      const snappedY = smartGuide(y, height, slideHeight, verticalTargets);
       x = snappedX.position;
       y = snappedY.position;
       setGuides({ x: snappedX.guide, y: snappedY.guide });
@@ -2017,8 +2227,15 @@ export function PresentationStudio({
         object.x = x;
         object.y = y;
         object.width = Math.min(width, 1_000 - x);
-        object.height = Math.min(height, canvasHeight - y);
-        if (object.type === "group") {
+        object.height = Math.min(height, slideHeight - y);
+        if (drag.mode === "move" && layerSelection.length > 1 && layerSelection.includes(object.id)) {
+          // All that is chosen goes along, each keeping its place to the one held.
+          const start = drag.snapshot.slides[activeSlideIndex]!;
+          for (const other of pickedObjects(start, layerSelection)) {
+            const along = other.id === object.id || other.locked ? undefined : draft.slides[activeSlideIndex]!.objects.find((candidate) => candidate.id === other.id);
+            if (along) Object.assign(along, { x: other.x + x - drag.startX, y: other.y + y - drag.startY });
+          }
+        } else if (object.type === "group") {
           const originalSlide = drag.snapshot.slides[activeSlideIndex];
           const scaleX = object.width / Math.max(1, drag.startWidth);
           const scaleY = object.height / Math.max(1, drag.startHeight);
@@ -2192,6 +2409,20 @@ export function PresentationStudio({
       fileInputRef.current.click();
     }
   }
+  /** Keeps a picture or video with this deck, and gives what an object says to show it. */
+  async function keepMedia(file: File) {
+    const sha256 = await artifactBlobSha256(file);
+    const { assetId } = await uploadArtifactAsset({
+      artifactId,
+      path: `media/${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}-${file.name.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(-120)}`,
+      name: file.name,
+      mediaType: file.type,
+      sha256,
+      blob: file,
+    });
+    setAssets((await getArtifactAssets(artifactId)).assets);
+    return { assetId, name: file.name, mediaType: file.type, sha256 };
+  }
   async function addMedia(file: File) {
     if (readOnly || !file.size) return;
     setAssetError(undefined);
@@ -2204,29 +2435,19 @@ export function PresentationStudio({
         throw new Error("Choose a PNG or JPEG picture for this PowerPoint file.");
       if (file.size > 100_000_000)
         throw new Error("Presentation media cannot exceed 100 MB per asset.");
-      const sha256 = await artifactBlobSha256(file);
-      const uploaded = await uploadArtifactAsset({
-        artifactId,
-        path: `media/${Date.now().toString(36)}-${crypto
-          .randomUUID()
-          .slice(
-            0,
-            8,
-          )}-${file.name.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(-120)}`,
-        name: file.name,
-        mediaType: file.type,
-        sha256,
-        blob: file,
-      });
-      const result = await getArtifactAssets(artifactId);
-      setAssets(result.assets);
+      const [imageContent, size] = await Promise.all([keepMedia(file), pictureSize(file)]);
       const object = createPresentationObject(
         file.type.startsWith("video/") ? "video" : "image",
         activeSlide.objects.length + 1,
       );
-      const imageContent = { assetId: uploaded.assetId, name: file.name, mediaType: file.type, sha256 };
       object.content = imageContent;
       object.altText = "";
+      if (size) {
+        // Its frame has its own shape, so nothing is cut off or stretched.
+        const fit = Math.min(480 / size.width, 320 / size.height);
+        Object.assign(object, { width: size.width * fit, height: size.height * fit });
+        Object.assign(object, { x: (1_000 - object.width) / 2, y: (slideHeight - object.height) / 2 });
+      }
       mutate((draft) => {
         const slide = draft.slides.find((candidate) => candidate.id === target.slideId);
         if (!slide) throw new Error("The slide was removed while the media uploaded.");
@@ -2237,7 +2458,7 @@ export function PresentationStudio({
           picture.type = object.type;
         } else {
           object.readingOrder = slide.objects.length;
-          placeOnSlide(slide, object);
+          placeOnSlide(slide, object, slideHeight);
         }
       });
       setSelectedObjectId(target.objectId ?? object.id);
@@ -2671,7 +2892,6 @@ export function PresentationStudio({
   /** A style read that answers honestly when nothing is selected. */
   const selectedStyle = (key: string, fallback: string | number | boolean) =>
     selectedObject ? styleValue(selectedObject, key, fallback) : fallback;
-  const canvasHeight = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
   // The rail keeps its previews and the inspector its column only while the
   // pane is at its preferred size; below that each collapses to a toggle so the
   // canvas keeps the room. Both widths come from the shared density, not from a
@@ -2795,7 +3015,7 @@ export function PresentationStudio({
             }
           : undefined,
         chart: chosenChart
-          ? { type: ownKind(selectedObject!) ? undefined : chosenChart.chartType ?? "column", legend: chosenChart.showLegend ?? false }
+          ? { type: chosenChart.chartType ?? "column", own: ownKind(selectedObject!), legend: chosenChart.showLegend ?? false }
           : undefined,
         sourceLive: selectedObject?.sourceBinding?.live === true,
       },
@@ -3043,6 +3263,7 @@ export function PresentationStudio({
           if (object.hidden) delete object.hidden;
           else object.hidden = true;
         }),
+      duplicate: duplicateChosen,
       remove: deleteSelectedObject,
       toggleSnap: () => setSnapToObjects((value) => !value),
       toggleGrid: () => setShowGrid((value) => !value),
@@ -3357,17 +3578,6 @@ export function PresentationStudio({
         // (CANON D2/D3). The registry still decides both exist and who may
         // reach them, which is what `contract.modes` and `requires` below read.
         modes={[]}
-        selector={
-          surface !== "slides" ? undefined : (
-            <WorkbarItemSelector
-              ariaLabel="Slide"
-              itemNoun="slide"
-              items={slideItems}
-              value={activeSlide.id}
-              onChange={selectSlide}
-            />
-          )
-        }
         actions={workbarActions}
       />
       <div className="spectra-editor-body" data-workspace={surface === "slides" ? "" : undefined}>
@@ -3528,6 +3738,7 @@ export function PresentationStudio({
             ) : null}
             <div
               className="presentation-stage"
+              data-studio-clipboard=""
               // Focus rests here when Escape steps out of a text box, so the
               // next key still belongs to this deck.
               tabIndex={-1}
@@ -3588,6 +3799,7 @@ export function PresentationStudio({
                 className="presentation-notes"
                 data-open={notesOpen || undefined}
               >
+                <div className="presentation-under-stage">
                 <button
                   type="button"
                   className="presentation-notes-toggle"
@@ -3608,6 +3820,18 @@ export function PresentationStudio({
                     }`}
                   />
                 </button>
+                {/* Under the slide rather than on one of the bar's tabs, so the
+                    next slide is a press away whatever the bar is showing. */}
+                {slideRailOpen ? null : (
+                  <WorkbarItemSelector
+                    ariaLabel="Slide"
+                    itemNoun="slide"
+                    items={slideItems}
+                    value={activeSlide.id}
+                    onChange={selectSlide}
+                  />
+                )}
+                </div>
                 {notesOpen ? (
                     <LocalAutocompleteTextarea
                       surface="slide_text"
@@ -4001,7 +4225,7 @@ export function PresentationStudio({
                             <PresentationObjectInspector
                               object={selectedObject}
                               readOnly={readOnly}
-                              canvasHeight={canvasHeight}
+                              canvasHeight={slideHeight}
                               artifacts={artifacts}
                               artifactId={artifactId}
                               slideLinks={deck.slides.map((slide, index) => ({ value: `slide:${slide.id}`, label: `Slide ${index + 1}${slide.title ? `: ${slide.title}` : ""}` }))}

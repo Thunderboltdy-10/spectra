@@ -155,7 +155,7 @@ describe("harness tools", () => {
       { text: "Done.", toolCalls: [] },
     ]);
     const outcome = await run(model.caller);
-    expect(lastTool(outcome.state.messages)).toMatch(/^Saved \*Notes\* in Spectra\. The file on their computer has not taken the change yet/);
+    expect(lastTool(outcome.state.messages)).toMatch(/^Saved \*Notes\* in Spectra\. .*on its way to the file: never that the file has it already/);
   });
 
   it("returns authoring errors to the model and saves nothing", async () => {

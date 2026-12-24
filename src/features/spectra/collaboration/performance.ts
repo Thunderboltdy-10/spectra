@@ -11,6 +11,7 @@ import {
   buildArtifactLivePreviewBeats,
   type AiStreamBeat,
 } from "./interaction-choreography";
+import { blocksOf, editBlocks, idsInRoom, namesOf, type EditBlocks } from "./room-blocks";
 import type { DocumentStage, DocumentStageBlock } from "./types";
 import type { ActorIdentity, InteractionAct } from "./interaction-model";
 
@@ -143,10 +144,45 @@ export function performanceSides(performance: AiPerformance, live: ArtifactLiveV
 
 export function performanceBeats(performance: AiPerformance, live: ArtifactLiveValue): AiStreamBeat[] {
   const { base, desired } = performanceSides(performance, live);
-  return buildArtifactLivePreviewBeats(base, desired, performance.choreography, {
-    seed: performance.seed,
-    tempo: performance.tempo,
-  });
+  const pacing = { seed: performance.seed, tempo: performance.tempo };
+  // In a document, words already on the page change first: that can be shown at
+  // once, while a new paragraph has to be in the room before it can be drawn.
+  const rewritten = performance.typeKey === "document" ? rewrittenOnly(base, desired) : null;
+  if (rewritten)
+    return [
+      ...buildArtifactLivePreviewBeats(base, rewritten, performance.choreography, pacing),
+      ...buildArtifactLivePreviewBeats(rewritten, desired, undefined, pacing),
+    ];
+  return buildArtifactLivePreviewBeats(base, desired, performance.choreography, pacing);
+}
+
+/** The document with its rewritten blocks done and its new ones still to come; null when it is not both. */
+function rewrittenOnly(base: ArtifactLiveValue, desired: ArtifactLiveValue): ArtifactLiveValue | null {
+  const edit = editBlocks(base, desired);
+  if (!edit.added.size || !edit.changed.size) return null;
+  const blocks = (base.content as { blocks: Array<{ id?: unknown }> }).blocks.map((block) =>
+    typeof block?.id === "string" ? edit.changed.get(block.id)?.after.record ?? block : block);
+  return { ...base, content: { ...(base.content as Record<string, unknown>), blocks } } as ArtifactLiveValue;
+}
+
+/**
+ * What a viewer needs to place a performance in its own copy of the document:
+ * the blocks the edit adds and changes, and the names they have there now.
+ */
+export type PerformancePlace = { edit: EditBlocks; names: ReadonlyMap<string, string>; live: ArtifactLiveValue };
+
+export function performancePlace(performance: AiPerformance, live: ArtifactLiveValue, edit?: EditBlocks): PerformancePlace | null {
+  if (performance.typeKey !== "document") return null;
+  const { base, desired } = performanceSides(performance, live);
+  const blocks = edit ?? editBlocks(base, desired);
+  return { edit: blocks, names: idsInRoom(blocks, live), live };
+}
+
+/** The block a beat works in, when the edit adds it and the room does not have it yet. */
+export function awaitedBlock(beat: AiStreamBeat, place: PerformancePlace | null): string | null {
+  if (!place || !beat.focusPath) return null;
+  const { blockId } = stableBlockPath(beat.focusPath, beat.value);
+  return blockId && place.edit.added.has(blockId) && !place.names.has(blockId) ? blockId : null;
 }
 
 export function beatsDuration(beats: readonly AiStreamBeat[]) {
@@ -205,6 +241,40 @@ function stableBlockPath(path: string, value: ArtifactLiveValue) {
 }
 
 /**
+ * Where the hand is, in this viewer's document. A block the edit adds goes by
+ * the name the room has for it. One that is not there yet is reached the way a
+ * person makes it: from the end of the block before it.
+ */
+function inRoom(
+  at: { blockId: string | undefined; framePath: string },
+  beats: readonly AiStreamBeat[],
+  index: number,
+  place: PerformancePlace | null,
+): { blockId: string | undefined; framePath: string; offset?: number } {
+  if (!place?.edit.added.size) return at;
+  let blockId = at.blockId;
+  // The hand goes to the list of blocks to add one: that is the new block's place.
+  if (!blockId && at.framePath === "/blocks")
+    for (let next = index + 1; next < beats.length && !blockId; next += 1)
+      blockId = beats[next]!.focusPath ? stableBlockPath(beats[next]!.focusPath!, beats[next]!.value).blockId : undefined;
+  if (!blockId || !place.edit.added.has(blockId)) return at;
+  const there = place.names.get(blockId);
+  const pathTo = (id: string) => `/blocks/id:${encodeURIComponent(id)}`;
+  if (there && at.blockId) {
+    const framePath = at.framePath.replace(/^\/blocks\/[^/]+/, pathTo(there));
+    // Just made, nothing in it yet: the caret is at its start.
+    return beats[index]!.interaction?.kind === "typing" ? { blockId: there, framePath } : { blockId: there, framePath, offset: 0 };
+  }
+  const position = place.edit.order.findIndex((block) => block.id === blockId);
+  const before = place.edit.order[position - 1];
+  if (!before) return at;
+  const id = place.names.get(before.id) ?? before.id;
+  const now = blocksOf(place.live).find((block) => block.id === id);
+  if (!now) return at;
+  return { blockId: id, framePath: `${pathTo(id)}/text`, offset: now.text.length };
+}
+
+/**
  * The presence record a viewer shows for one beat: exactly the shape a live
  * collaborator publishes, so every presence surface renders it unchanged.
  */
@@ -213,6 +283,7 @@ export function beatPresence(
   beats: readonly AiStreamBeat[],
   index: number,
   base: ArtifactLiveValue,
+  place: PerformancePlace | null = null,
 ): Record<string, unknown> {
   const beat = beats[index]!;
   const previous = index > 0 ? beats[index - 1]!.value : base;
@@ -225,22 +296,24 @@ export function beatPresence(
   const deltaPatches = artifactLivePreviewPatches(previous, beat.value);
   const focusPath =
     beat.focusPath ?? deltaPatches[0]?.path ?? previewPatches[0]?.path ?? "/";
-  const { blockId, framePath } = stableBlockPath(focusPath, beat.value);
+  const { blockId, framePath, offset: seam } = inRoom(stableBlockPath(focusPath, beat.value), beats, index, place);
   const regionId =
     performance.regionIds.find((region) => blockId && (region === blockId || region.endsWith(`:${blockId}`) || region.includes(blockId))) ??
     performance.regionIds.find((region) => focusPath.includes(region.replace(/^.*:/, ""))) ??
     performance.regionIds[0];
   const focusValue = valueAtPath(beat.value, focusPath);
   const caretOffset =
-    typeof beat.caretOffset === "number" ? beat.caretOffset : typeof focusValue === "string" ? focusValue.length : 0;
-  const lineIndex = typeof beat.lineIndex === "number" ? beat.lineIndex : 0;
-  const selecting = typeof beat.selectionEnd === "number" && beat.selectionEnd > 0;
+    seam ?? (typeof beat.caretOffset === "number" ? beat.caretOffset : typeof focusValue === "string" ? focusValue.length : 0);
+  const lineIndex = seam === undefined && typeof beat.lineIndex === "number" ? beat.lineIndex : 0;
+  const selecting = seam === undefined && typeof beat.selectionEnd === "number" && beat.selectionEnd > 0;
   const selectionStart = selecting ? (beat.selectionStart ?? 0) : caretOffset;
   const selectionEnd = selecting ? beat.selectionEnd! : caretOffset;
   const linePoint = (offset: number) => (lineIndex > 0 ? { offset, line: lineIndex } : { offset });
   // Reaching for a word: the hand travels to the glyph it is about to click.
   const reaching = beat.interaction?.kind === "pointer" && typeof focusValue === "string";
-  const act: InteractionAct | undefined = selecting
+  const act: InteractionAct | undefined = seam !== undefined
+    ? { kind: "caret", point: { offset: seam } }
+    : selecting
     ? { kind: "select", span: { anchor: linePoint(selectionStart), head: linePoint(selectionEnd) } }
     : reaching
       ? { kind: "caret", point: linePoint(caretOffset) }
@@ -271,7 +344,7 @@ export function beatPresence(
     ...(regionId ? { heldRegionIds: [regionId] } : {}),
   });
   const gesture = beat.previewGesture ?? (beat.menu?.open ? "selecting" : "typing");
-  const stage = documentStage(performance, beats, index, base);
+  const stage = documentStage(performance, beats, index, base, place);
   return {
     ...identityRecord(performance),
     ...(stage ? { documentStage: stage } : {}),
@@ -304,30 +377,14 @@ export function beatPresence(
   };
 }
 
-type StageBlock = { id: string; text: string; placed: boolean };
-
-function stageBlocks(value: ArtifactLiveValue | undefined): StageBlock[] {
-  const blocks = (value?.content as { blocks?: unknown } | undefined)?.blocks;
-  if (!Array.isArray(blocks)) return [];
-  return blocks.flatMap((block) => {
-    if (!block || typeof block !== "object") return [];
-    const record = block as Record<string, unknown>;
-    if (typeof record.id !== "string" || !record.id) return [];
-    const reference = record.reference;
-    return [{
-      id: record.id,
-      text: typeof record.text === "string" ? record.text : "",
-      placed: Boolean(reference && typeof reference === "object" && Object.values(reference).some((entry) => typeof entry === "string" && entry)),
-    }];
-  });
-}
-
 /**
  * A shared document stays bound to its room while the AI performs in it, so a
  * viewer who is not following still has the committed words on screen. This
  * says, for every block the edit adds or rewrites, how far the hand has got:
  * a block it has not reached is not there yet, a work it is carrying in is
  * opening its place, and a block it is writing reads as written so far.
+ * A block it has finished stays said until the last beat, because the room may
+ * not have the edit yet: the old words must not come back in between.
  * Blocks the edit does not touch are left alone, so a person writing in the
  * same document at the same time is never hidden.
  */
@@ -336,29 +393,34 @@ export function documentStage(
   beats: readonly AiStreamBeat[],
   index: number,
   base: ArtifactLiveValue,
+  place: PerformancePlace | null = null,
 ): DocumentStage | undefined {
   if (performance.typeKey !== "document") return undefined;
   const beat = beats[index]!;
-  const before = new Map(stageBlocks(base).map((block) => [block.id, block]));
-  const now = new Map(stageBlocks(beat.value).map((block) => [block.id, block]));
+  const before = new Map(blocksOf(base).map((block) => [block.id, block]));
+  const now = new Map(blocksOf(beat.value).map((block) => [block.id, block]));
   const carry = beat.carry;
   const blocks: DocumentStageBlock[] = [];
-  for (const end of stageBlocks(beats.at(-1)?.value)) {
+  for (const end of blocksOf(beats.at(-1)?.value)) {
     const start = before.get(end.id);
     const current = now.get(end.id);
-    const added = !start;
+    const ids = start ? [end.id] : namesOf(end, place?.names);
+    const say = (block: DistributiveOmit<DocumentStageBlock, "id">) => {
+      for (const id of ids) blocks.push({ ...block, id });
+    };
     if (carry?.blockId === end.id) {
-      blocks.push({ id: end.id, state: carry.phase === "drop" ? "placed" : "arriving" });
+      say({ state: carry.phase === "drop" ? "placed" : "arriving" });
       continue;
     }
-    if (added && (!current || (end.placed && !current.placed))) {
-      blocks.push({ id: end.id, state: "pending" });
+    const isWork = holdsWork(end.record);
+    if (!start && (!current || (isWork && !holdsWork(current.record)))) {
+      say({ state: "pending" });
       continue;
     }
     // A work set into the page has no words of its own to write.
-    if (end.placed) continue;
-    const text = current?.text ?? start?.text ?? "";
-    if ((added || start!.text !== end.text) && text !== end.text) blocks.push({ id: end.id, state: "writing", text });
+    if (isWork) continue;
+    if (!start || start.text !== end.text)
+      say({ state: "writing", text: current?.text ?? start?.text ?? "", from: start?.text ?? "", to: end.text });
   }
   if (!blocks.length && !carry) return undefined;
   let flightMs: number | undefined;
@@ -376,12 +438,23 @@ export function documentStage(
   };
 }
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+function holdsWork(record: Record<string, unknown>) {
+  const reference = record.reference;
+  return Boolean(reference && typeof reference === "object" && Object.values(reference).some((entry) => typeof entry === "string" && entry));
+}
+
 /** The record held on the finished control for a moment after the last beat. */
-export function settlePresence(performance: AiPerformance, beats: readonly AiStreamBeat[]): Record<string, unknown> {
+export function settlePresence(
+  performance: AiPerformance,
+  beats: readonly AiStreamBeat[],
+  place: PerformancePlace | null = null,
+): Record<string, unknown> {
   const last = beats.at(-1);
   // The hand rests where it last worked, never on the whole artifact.
   const path = beats.findLast((beat) => beat.focusPath)?.focusPath ?? performance.after[0]?.path ?? "/";
-  const { framePath } = last ? stableBlockPath(path, last.value) : { framePath: path };
+  const { framePath } = last ? inRoom(stableBlockPath(path, last.value), beats, beats.length - 1, place) : { framePath: path };
   return {
     ...identityRecord(performance),
     interactionState: aiSettleFrame({

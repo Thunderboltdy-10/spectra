@@ -4291,7 +4291,12 @@ function ArtifactStudioEditor({
       staged.add(block.id);
       texts.push(
         block.state === "writing"
-          ? { blockId: block.id, text: block.text }
+          ? {
+              blockId: block.id,
+              text: block.text,
+              paced: true,
+              ...(block.from !== undefined && block.to !== undefined ? { over: [block.from, block.to] } : {}),
+            }
           : { blockId: block.id, text: "", arrival: block.state },
       );
     }
@@ -4309,7 +4314,9 @@ function ArtifactStudioEditor({
 
   /*
    * Spectra's words are saved as they arrive; this only paces how fast they
-   * appear (40 to 80 words a second, ai-reveal.ts). A block whose writing has
+   * appear (40 to 80 words a second, ai-reveal.ts). What a performance writes
+   * already comes at that pace, with the hand (work-speed.ts), and is drawn as
+   * it is; this is for words that arrive on their own. A block whose writing has
    * finished keeps being revealed over the saved text until it is all shown,
    * so the switch from preview to saved text changes nothing on screen. The
    * person's own typing shows the rest at once.
@@ -4326,15 +4333,15 @@ function ArtifactStudioEditor({
       const block = key.startsWith("id:") ? blocks.find((entry) => entry.id === key.slice(3)) : blocks[Number(key.slice(3))];
       return typeof block?.text === "string" ? block.text : "";
     };
-    const writing = speculativeBlockTexts.filter((text) => !text.arrival);
+    const writing = speculativeBlockTexts.filter((text) => !text.arrival && !text.paced);
     const byKey = new Map(writing.map((text) => [keyOf(text), text] as const));
     const shown = reveal.frame(
       writing.map((text) => ({ key: keyOf(text), text: text.text })),
       blockText,
       getSpectraMotionSnapshot().reduced,
     );
-    if (!shown.length && writing.length === speculativeBlockTexts.length) return speculativeBlockTexts;
-    const paced: SpeculativeBlockText[] = speculativeBlockTexts.filter((text) => text.arrival);
+    if (!shown.length && !writing.length) return speculativeBlockTexts;
+    const paced: SpeculativeBlockText[] = speculativeBlockTexts.filter((text) => text.arrival || text.paced);
     for (const entry of shown) {
       const source = byKey.get(entry.key);
       paced.push(
@@ -5960,7 +5967,8 @@ function ArtifactStudioEditor({
     <div className="spectra-artifact-identity">
       <textarea
         ref={markCutTitle}
-        value={presencePreview?.title ?? (fileTitle.writing ? title : openTitle)}
+        // Spectra writing in the document leaves its name as it stands.
+        value={presencePreview && presencePreview.title !== title ? presencePreview.title : fileTitle.writing ? title : openTitle}
         readOnly={readOnly}
         onChange={(event) => {
           fileTitle.write();

@@ -54,10 +54,10 @@ async function main(name, port) {
     args: [`--remote-debugging-port=${port}`], viewport: { width: 1440, height: 900 }, timezoneId: "Europe/Madrid", locale: "en-GB",
   });
   const page = context.pages()[0] ?? await context.newPage();
-  await page.goto(`${APP}/sign-in`, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  // Someone still signed in from last time lands on Home; anyone else is sent to sign in.
+  await page.goto(`${APP}/home`, { waitUntil: "domcontentloaded", timeout: 90_000 });
   await page.waitForFunction(() => window.Clerk?.loaded, null, { timeout: 60_000 });
-  await page.evaluate(async (ticket) => {
-    if (window.Clerk.user) return;
+  if (!(await page.evaluate(() => Boolean(window.Clerk.user)))) await page.evaluate(async (ticket) => {
     const signIn = await window.Clerk.client.signIn.create({ strategy: "ticket", ticket });
     await window.Clerk.setActive({ session: signIn.createdSessionId });
   }, token);

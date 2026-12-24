@@ -40,6 +40,15 @@ there rather than committing those a second time.
 Tried in the synced folder and right: copying, renaming and moving a file, and a save made the way Word does it. Each shows
 in the Library within about three seconds, with no duplicates.
 
+- **Spectra writing in a Word file was a jump, not writing.** New paragraphs get the file's own names once saved, so the
+  screen lost track of them: no caret, no pacing, and the hand stood over the text for four seconds. Reworded paragraphs
+  went back to their old words for a moment. Now both are written word by word at the pace in `docs/design/MOTION.md`,
+  the name stays beside the caret, and the "is writing below ↓" chip stands above the island instead of in the top corner.
+  Someone typing in the same paragraph is never covered. (`collaboration/room-blocks.ts`, `performance.ts`.)
+- **Smaller ones around it.** The island's field says the step it is on while you are in another page; step headings no
+  longer show asterisks; the document's name no longer flips while Spectra works; replies no longer guess that the file
+  is open in Office.
+
 ## Checks
 
 Both type checks, lint, prebuild checks and the production build pass. 7,983 tests pass and 27 fail; the same 27 fail on
@@ -58,4 +67,5 @@ more tests fail on times written as "7:00 PM".
 4. Speed numbers for typing and scrolling, before/after screenshots, cleaning up the test files.
 
 The signed-in app now runs in a cloud session too, with the Bridge: "A machine with no local instance" in
-[`docs/RUNBOOK.md`](../docs/RUNBOOK.md). AI can't be tried there until it has an `OPENROUTER_API_KEY`.
+[`docs/RUNBOOK.md`](../docs/RUNBOOK.md). To try AI there, put an
+`OPENROUTER_API_KEY` in the instance's `env.local` (ignored by git).

@@ -18,6 +18,7 @@ import { followAiActor, useFollowAi } from "../collaboration/follow-ai";
 import { stableAiActorId } from "../collaboration/ai-actor-id";
 import {
   actorLabel,
+  describeAiWork,
   describeState,
   presenceColor as actorPresenceColor,
   stateIsVisible,
@@ -741,7 +742,7 @@ export function CollaborationPresenceIndicator({
   // A semantic frame names the control and the act; the line/region fallback is
   // only for peers still on the coarse protocol.
   const activeAiPlace = activeAi?.interactionState
-    ? describeState(activeAi.interactionState)
+    ? describeAiWork(activeAi.interactionState)
     : activeAiLine != null
       ? activeAiRegion
         ? `${activeAiRegion}, line ${activeAiLine}`
@@ -926,7 +927,7 @@ export function CollaborationPresenceIndicator({
                       </span>
                       <span className="block truncate text-micro text-[var(--text-tertiary)]">
                         {person.interactionState
-                          ? describeState(person.interactionState)
+                          ? (person.interactionState.actor.kind === "ai" ? describeAiWork : describeState)(person.interactionState)
                           : place
                             ? `At ${place}`
                             : selectionIsActive(person.selection)

@@ -28,6 +28,13 @@ export type SpeculativeBlockText = {
    * (`arriving`, its place held open), or just set down (`placed`, it settles).
    */
   arrival?: "pending" | "arriving" | "placed";
+  /** Already comes at the pace it is to be read at: drawn exactly as it is. */
+  paced?: boolean;
+  /**
+   * What the room's block reads before and after the edit. Anything else means
+   * someone is writing in it: their words are shown, never covered.
+   */
+  over?: readonly string[];
 };
 
 export const aiSpeculationKey = new PluginKey<DecorationSet>("spectraAiSpeculation");
@@ -128,7 +135,7 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
     }
     const glyphs = glyphsOf(block.node, block.pos);
     const held = glyphs.map((glyph) => glyph.char).join("");
-    if (held === target.text) continue;
+    if (held === target.text || (target.over && !target.over.includes(held))) continue;
     const hunks = textHunks(held, target.text);
     const end = block.pos + block.node.nodeSize - 1;
     if (hunks.length > MAX_HUNKS) {

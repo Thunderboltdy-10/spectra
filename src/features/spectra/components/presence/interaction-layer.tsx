@@ -40,6 +40,7 @@ import {
   type InteractionPlacement,
   type OffSurfaceEdge,
   type SurfaceBox,
+  type SurfaceFrame,
 } from "../../collaboration/interaction-geometry";
 import {
   CursorTravel,
@@ -50,6 +51,8 @@ import {
   type FrameTravel,
 } from "../../collaboration/presentation-lane";
 import { coveredAt } from "../../collaboration/visible-page";
+import { islandTop } from "../composer-safe-area";
+import { currentWorkSpeed } from "../../collaboration/work-speed";
 import { useSpectraMotion } from "../../motion";
 
 /** Presence for an actor whose last frame is older than this is dropped. */
@@ -81,7 +84,12 @@ type ActorVisual = {
   departing: boolean;
   /** Fires one completion ring on the finished target (completion grammar). */
   justCompleted: boolean;
-  /** Scrolls the surface to where the actor is, for the off-screen chip. */
+  /** Spectra writing: the caret stands at the words, its name keeps beside them. */
+  writing: boolean;
+  /** How far left the name moves so that it stays on the page. */
+  nameShift: number;
+  /** Where the off-screen chip sits, and what pressing it does: scrolls the page there. */
+  edgeAt?: { left: number; top: number };
   reveal?: () => void;
 };
 
@@ -344,14 +352,31 @@ export const InteractionLayer = memo(function InteractionLayer({
         let point = { left: placement.point.left, top: placement.point.top };
         let opacity = 1 - departing;
         let moving = false;
+        const settled =
+          state.lifecycle === "settled" || state.lifecycle === "completed";
+        // Words being written past the fold are out of view even when their
+        // paragraph is not, and so are words behind the island.
+        if (aiWritesText(state) && placement.caret) {
+          const hidden = caretOutOfView(surfaceFrame, placement.caret);
+          if (hidden) placement.offSurface = hidden;
+          else delete placement.offSurface;
+        }
+        // Followed at a hand's pace, the hand reaches, drags and types. At any
+        // other pace the words come too fast for that: it keeps beside them.
+        const writesText = aiWritesText(state) && Boolean(placement.caret) && currentWorkSpeed() !== "slow";
 
         if (state.act.kind !== runtime.currentActKind) {
           runtime.previousActKind = runtime.currentActKind;
           runtime.currentActKind = state.act.kind;
         }
-        if (!placement.offSurface) {
-          const settled =
-            state.lifecycle === "settled" || state.lifecycle === "completed";
+        if (!placement.offSurface && writesText) {
+          if (quietRef.current || reducedRef.current || effectsMutedRef.current)
+            runtime.travel.snapTo(point.left, point.top);
+          else if (runtime.travel.glideTo(point.left, point.top, now)) keepAnimating = true;
+          const sample: TravelSample = runtime.travel.sample(now);
+          point = { left: sample.x, top: sample.y };
+          if (occluded(surface, anchor, { left: placement.point.left, top: placement.point.top })) opacity = 0;
+        } else if (!placement.offSurface) {
           const act = state.act.kind;
           // A person's caret tracks the glyph. A hand reaches for the word it
           // will click (caret), drags a selection out across a phrase, and
@@ -415,7 +440,7 @@ export const InteractionLayer = memo(function InteractionLayer({
         next.push({
           key,
           state,
-          label: actorLabel(state.actor),
+          label: writesText ? nameByTheWords(state) : actorLabel(state.actor),
           color: presenceColor(state.actor),
           mode: cursorModeForAct(state.act),
           placement,
@@ -426,12 +451,16 @@ export const InteractionLayer = memo(function InteractionLayer({
           moving,
           departing: runtime.departingAt !== null,
           justCompleted,
+          writing: writesText,
+          nameShift: writesText
+            ? Math.min(0, surfaceFrame.rect.width / surfaceFrame.scale - 8 - (point.left + NAME_GAP_PX + nameWidth(nameByTheWords(state))))
+            : 0,
           ...(placement.offSurface
             ? {
+                edgeAt: edgeChipPlace(surfaceFrame, placement.offSurface),
                 reveal: () => {
-                  const box = placement.box;
                   surface.scrollBy({
-                    top: box.top - surface.clientHeight / 3,
+                    top: (placement.caret ?? placement.box).top - surface.clientHeight / 3,
                     behavior: reducedRef.current ? "auto" : "smooth",
                   });
                 },
@@ -604,6 +633,8 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
     travel,
     departing,
     justCompleted,
+    writing,
+    nameShift,
   } = visual;
 
   if (!placement) {
@@ -614,17 +645,15 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
   }
 
   if (placement.offSurface) {
-    const writing =
-      state.actor.kind === "ai" &&
-      (state.act.kind === "type" || state.act.kind === "insert" || state.act.kind === "replace");
     // Someone out of view is in the people list at the top; a tag pinned to the
     // page's edge would sit over its header. Only Spectra writing gets a way there.
-    if (!writing) return null;
+    if (!aiWritesText(state)) return null;
     return (
       <EdgeMarker
         edge={placement.offSurface}
+        at={visual.edgeAt}
         color={color}
-        label={label}
+        label={nameByTheWords(state)}
         opacity={opacity}
         onReveal={visual.reveal}
       />
@@ -772,7 +801,7 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
           className="spectra-presence-caret"
           data-typing={typing ? "true" : undefined}
           style={{
-            left: point.left,
+            left: writing ? placement.caret.left : point.left,
             top: placement.caret.top,
             height: Math.max(placement.caret.height, 12),
           }}
@@ -812,10 +841,12 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
         className="spectra-presence-cursor"
         data-mode={reachingText ? "text" : mode}
         data-travelling={travel === "journey" ? "true" : undefined}
+        data-writing={writing ? "true" : undefined}
         // Positioned by transform: the body moves every frame of a journey,
         // and a transform never re-lays out the layer.
         style={{
-          transform: `translate3d(${point.left}px, ${point.top}px, 0)`,
+          transform: `translate3d(${point.left + nameShift}px, ${point.top}px, 0)`,
+          ...(writing ? { height: Math.max(placement.caret?.height ?? 0, 12) } : {}),
         }}
       >
         {reachingText ? (
@@ -826,11 +857,11 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
           mode !== "hidden" && <CursorGlyph mode={mode} pressed={pressing} />
         )}
         <span
-          key={Math.floor(state.at / PRESENCE_LABEL_BUCKET_MS)}
+          key={writing ? "writing" : Math.floor(state.at / PRESENCE_LABEL_BUCKET_MS)}
           className="spectra-presence-flag"
         >
           <span className="spectra-presence-flag-name">{label}</span>
-          {description && description !== "Present" && (
+          {!writing && description && description !== "Present" && (
             <>
               <span className="spectra-presence-flag-rule" />
               <span className="spectra-presence-flag-action">
@@ -843,6 +874,21 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
     </div>
   );
 }
+
+/** Spectra with its hand in some words: placing the caret, selecting, clearing or writing. */
+function aiWritesText(state: InteractionState) {
+  return state.actor.kind === "ai" && !describeLifecycle(state.lifecycle) && TEXT_VERBS[state.act.kind] !== undefined;
+}
+
+/** Beside the words there is room for a first name: "Ada's AI". */
+function nameByTheWords(state: InteractionState) {
+  const owner = state.actor.ownerName?.trim().split(/\s+/)[0];
+  return actorLabel(owner ? { ...state.actor, ownerName: owner } : state.actor);
+}
+
+const NAME_GAP_PX = 6;
+/** About how wide the name is drawn, to keep it on the page near the end of a line. */
+const nameWidth = (name: string) => 16 + name.length * 6;
 
 /** At the text itself the place is plain to see: the flag says only what is happening. */
 const TEXT_VERBS: Partial<Record<InteractionState["act"]["kind"], string>> = {
@@ -910,28 +956,52 @@ function DropTargetOutline({
   );
 }
 
+const EDGE_CHIP_PX = 24;
+/** The line of counts and views along a page's foot. */
+const STATUS_LINE_PX = 26;
+
+function caretOutOfView({ rect, origin, scale }: SurfaceFrame, caret: SurfaceBox): OffSurfaceEdge | null {
+  const top = origin.top + caret.top * scale;
+  if (top + caret.height * scale < rect.top) return "top";
+  return top > Math.min(rect.bottom, islandTop()) ? "bottom" : null;
+}
+
+/**
+ * The chip's place in the layer, which has no height of its own: the middle of
+ * the page's edge, and above the island where that stands over the page.
+ */
+function edgeChipPlace(frame: SurfaceFrame, edge: OffSurfaceEdge) {
+  const { rect, origin, scale } = frame;
+  const left = Math.round((rect.left - origin.left + rect.width / 2) / scale);
+  const floor = Math.min(rect.bottom - STATUS_LINE_PX, islandTop());
+  const top = edge === "top" ? rect.top + 8 : floor - EDGE_CHIP_PX - 8;
+  return { left, top: Math.round((top - origin.top) / scale) };
+}
+
 /** Spectra writing past the page's edge: says so, and scrolls there. */
 function EdgeMarker({
   edge,
+  at,
   color,
   label,
   opacity,
   onReveal,
 }: {
   edge: OffSurfaceEdge;
+  at?: { left: number; top: number };
   color: string;
   label: string;
   opacity: number;
   onReveal?: () => void;
 }) {
-  if ((edge !== "top" && edge !== "bottom") || !onReveal) return null;
+  if ((edge !== "top" && edge !== "bottom") || !onReveal || !at) return null;
   return (
     <button
       type="button"
       tabIndex={-1}
       className="spectra-presence-edge spectra-presence-edge--writing"
       data-edge={edge}
-      style={{ "--presence-color": color, opacity, left: "50%" } as unknown as React.CSSProperties}
+      style={{ "--presence-color": color, opacity, left: at.left, top: at.top } as unknown as React.CSSProperties}
       onClick={onReveal}
     >
       <span className="spectra-presence-edge-name">

@@ -283,7 +283,7 @@ export function ProgressTrace({
   const runningStep = [...steps].reverse().find((step) => step.status === "running");
   const headline = continuation
     ? active && current && runningStep
-      ? runningStep.title
+      ? pastTenseProgressTitle(runningStep.title, false)
       : visibleSteps.every((step) => step.kind === "thinking")
         ? "Thought"
         : visibleSteps.length === 1
@@ -295,7 +295,7 @@ export function ProgressTrace({
       : "Working for"
     : finished
       ? steps.length ? pastTenseProgressTitle(steps.at(-1)!.title, true) : "Done"
-      : runningStep?.title || steps.at(-1)?.title || "Thinking";
+      : pastTenseProgressTitle(runningStep?.title || steps.at(-1)?.title || "Thinking", false);
   const elapsed = timed
     ? workedDuration(!active && workedMs !== undefined ? workedMs : (active ? Math.max(now, startedAt!) : settledAt!) - startedAt!)
     : null;

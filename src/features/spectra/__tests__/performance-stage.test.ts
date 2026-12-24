@@ -8,6 +8,10 @@ import {
   type AiPerformance,
 } from "../collaboration/performance";
 import { PerformanceStage, isRunPerforming } from "../collaboration/performance-stage";
+import { editBlocks } from "../collaboration/room-blocks";
+import type { DocumentStage } from "../collaboration/types";
+import { beatsAtSpeed } from "../collaboration/work-speed";
+import { writtenParagraphId } from "../lenses/written-block-ids";
 
 const base: ArtifactLiveValue = {
   title: "Notes",
@@ -183,8 +187,10 @@ describe("the document stage a viewer draws while the AI writes", () => {
     expect(lifting.carry).toMatchObject({ workId: "work-diagram", phase: "lift" });
     expect(lifting.carry?.flightMs).toBe(beats.slice(lift + 1, drop + 1).reduce((sum, beat) => sum + beat.delayMs, 0));
     expect(documentStage(perf, beats, drop, start)!.blocks).toContainEqual({ id: "e1", state: "placed" });
-    // Once every block reads as it will, nothing is staged.
-    expect(documentStage(perf, beats, beats.length - 1, start)).toBeUndefined();
+    // What it has written stays said to the end: the room may not have it yet.
+    const last = documentStage(perf, beats, beats.length - 1, start)!;
+    expect(last.blocks).toContainEqual({ id: "b1", state: "writing", text: "Transport across membranes.", from: "Transport.", to: "Transport across membranes." });
+    expect(last.blocks.some((block) => block.id === "h1" || block.id === "e1")).toBe(false);
   });
 
   it("draws a block mid-write as written so far", () => {
@@ -198,5 +204,128 @@ describe("the document stage a viewer draws while the AI writes", () => {
     const block = stage.blocks.find((entry) => entry.id === "b3");
     expect(block?.state).toBe("writing");
     expect(block && "text" in block && "Osmosis moves water.".startsWith(block.text)).toBe(true);
+  });
+});
+
+describe("an edit in a Word file, whose new paragraphs get the file's own ids", () => {
+  const blocks = (...list: Array<[string, string]>): ArtifactLiveValue => ({
+    title: "Biology IA",
+    tags: [],
+    content: { blocks: list.map(([id, text]) => ({ id, type: "paragraph", text })) },
+  });
+  const start = blocks(["docx:paragraph:00000001", "The rate goes up."], ["docx:paragraph:00000002", "The baths lost heat."]);
+  const written = "I would use a colorimeter instead of judging the colour by eye.";
+  const end = blocks(
+    ["docx:paragraph:00000001", "The rate rises to 40 degrees and then falls."],
+    ["docx:paragraph:00000002", "The baths lost heat."],
+    ["block-new", written],
+  );
+  const inFile = writtenParagraphId("block-new");
+  const saved = blocks(
+    ["docx:paragraph:00000001", "The rate rises to 40 degrees and then falls."],
+    ["docx:paragraph:00000002", "The baths lost heat."],
+    [inFile, written],
+  );
+  const edit = (): AiPerformance => ({ ...performance(10_000), ...performancePatches(start, end) });
+  type Shown = { stage?: DocumentStage; path?: string; act?: { kind: string; point?: { offset: number } }; lifecycle?: string };
+  const play = (room: () => ArtifactLiveValue, ms: number, during?: (shown: Shown[]) => void) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const shown: Shown[] = [];
+    const stage = new PerformanceStage(room, () => {
+      const record = stage.presence().get("ai-1");
+      const state = record?.interactionState as { act?: Shown["act"]; lifecycle?: string; target?: { path?: string } } | undefined;
+      shown.push({ stage: record?.documentStage as DocumentStage | undefined, path: state?.target?.path, act: state?.act, lifecycle: state?.lifecycle });
+    }, undefined, () => "fast");
+    stage.ingest([edit()]);
+    during?.(shown);
+    vi.advanceTimersByTime(ms);
+    return { shown, stage };
+  };
+  const textOf = (shown: Shown | undefined, id: string) => {
+    const block = shown?.stage?.blocks.find((entry) => entry.id === id);
+    return block?.state === "writing" ? block.text : block?.state;
+  };
+
+  it("changes the words already there first, and keeps them until the room has them", () => {
+    const { shown } = play(() => start, 3_000);
+    const finished = shown.findIndex((entry) => textOf(entry, "docx:paragraph:00000001") === "The rate rises to 40 degrees and then falls.");
+    expect(finished).toBeGreaterThan(0);
+    for (const entry of shown.slice(finished))
+      expect(textOf(entry, "docx:paragraph:00000001")).toBe("The rate rises to 40 degrees and then falls.");
+    // The new paragraph waits, under either name, with the hand at the end of the one before it.
+    expect(textOf(shown.at(-1), "block-new")).toBe("pending");
+    expect(textOf(shown.at(-1), inFile)).toBe("pending");
+    expect(shown.at(-1)!.path).toContain(encodeURIComponent("docx:paragraph:00000002"));
+    expect(shown.at(-1)!.act).toEqual({ kind: "caret", point: { offset: "The baths lost heat.".length } });
+  });
+
+  it("writes the new paragraph where the file put it, then lets go without waiting", () => {
+    let room = start;
+    const { shown, stage } = play(() => room, 0, () => {
+      vi.advanceTimersByTime(2_000);
+      room = saved;
+    });
+    vi.advanceTimersByTime(1_200);
+    const steps = shown.map((entry) => textOf(entry, inFile)).filter((text): text is string => Boolean(text) && text !== "pending");
+    expect(steps.length).toBeGreaterThan(3);
+    // Whole words only, always a little further.
+    for (const [index, text] of steps.entries()) {
+      expect(written.startsWith(text)).toBe(true);
+      expect(text === "" || text === written || /\s$|[.,]$/.test(text)).toBe(true);
+      if (index) expect(text.length).toBeGreaterThanOrEqual(steps[index - 1]!.length);
+    }
+    expect(steps.at(-1)).toBe(written);
+    expect(shown.some((entry) => entry.path?.includes(encodeURIComponent(inFile)) && entry.act?.kind !== "caret")).toBe(true);
+    expect(shown.some((entry) => entry.lifecycle === "settled")).toBe(true);
+    expect(stage.presence().size).toBe(0);
+  });
+
+  it("has landed whatever anyone else writes in the document meanwhile", () => {
+    const busy = (value: ArtifactLiveValue): ArtifactLiveValue => ({
+      ...value,
+      content: { blocks: [...(value.content as { blocks: unknown[] }).blocks, { id: "docx:paragraph:00000009", type: "paragraph", text: "Ben is typing" }] },
+    });
+    const { shown, stage } = play(() => busy(saved), 2_500);
+    expect(shown.some((entry) => entry.lifecycle === "settled")).toBe(true);
+    expect(stage.presence().size).toBe(0);
+  });
+});
+
+describe("what an edit changes in a document", () => {
+  const table = { id: "t1", type: "table", text: "Temperature", rows: 2, style: undefined };
+  const value = (...blocks: unknown[]): ArtifactLiveValue => ({ title: "IA", tags: [], content: { blocks } });
+
+  it("is judged by what the blocks hold, not by how they are written out", () => {
+    const edit = editBlocks(
+      value(table, { id: "b1", type: "paragraph", text: "Old" }),
+      value({ rows: 2, text: "Temperature", type: "table", id: "t1" }, { id: "b1", type: "paragraph", text: "New" }, { id: "b2", type: "paragraph", text: "Added" }),
+    );
+    expect([...edit.changed.keys()]).toEqual(["b1"]);
+    expect([...edit.added.keys()]).toEqual(["b2"]);
+    expect(edit.removed.size).toBe(0);
+  });
+});
+
+describe("the pace of writing in a document", () => {
+  const long = (words: number) => Array.from({ length: words }, (_, index) => (index % 9 === 8 ? "enzyme." : "heat")).join(" ");
+  const paceOf = (words: number) => {
+    const from: ArtifactLiveValue = { title: "Notes", tags: [], content: { blocks: [{ id: "b1", type: "paragraph", text: "" }] } };
+    const to: ArtifactLiveValue = { ...from, content: { blocks: [{ id: "b1", type: "paragraph", text: long(words) }] } };
+    const beats = beatsAtSpeed(performanceBeats({ ...performance(0), ...performancePatches(from, to) }, to), "fast", "document");
+    return { ms: beatsDuration(beats), beats };
+  };
+
+  it("is quick for a line, steady for a paragraph and never over six seconds", () => {
+    expect(paceOf(10).ms).toBeLessThan(450);
+    expect(paceOf(100).ms).toBeGreaterThan(1_000);
+    expect(paceOf(100).ms).toBeLessThan(2_300);
+    expect(paceOf(2_000).ms).toBeLessThanOrEqual(6_100);
+    expect(paceOf(2_000).ms).toBeGreaterThan(5_000);
+  });
+
+  it("draws at most twenty times a second", () => {
+    const { beats, ms } = paceOf(100);
+    expect(beats.length).toBeLessThanOrEqual(ms / 50 + 6);
   });
 });

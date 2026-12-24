@@ -11144,6 +11144,20 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
     var(--control-radius) 2px;
 }
 
+/* Spectra writing: its name keeps just ahead of the words, on the line they are
+   going to fill, so it never covers what has been written. */
+.spectra-presence-cursor[data-writing="true"] {
+  display: flex;
+  align-items: center;
+}
+.spectra-presence-cursor[data-writing="true"] .spectra-presence-flag {
+  position: static;
+  margin-left: 6px;
+  height: 17px;
+  border-radius: var(--radius-chip);
+  animation: spectra-presence-fade var(--motion-fast) var(--ease-standard) both;
+}
+
 .spectra-presence-flag-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -11168,6 +11182,8 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
    marker rather than a cursor clamped to the border. */
 
 .spectra-presence-edge {
+  position: absolute;
+  transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -11184,22 +11200,6 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   animation: spectra-presence-fade var(--motion-base) var(--ease-standard) both;
 }
 
-.spectra-presence-edge[data-edge="top"] {
-  top: 8px;
-  transform: translateX(-50%);
-}
-.spectra-presence-edge[data-edge="bottom"] {
-  bottom: 8px;
-  transform: translateX(-50%);
-}
-.spectra-presence-edge[data-edge="left"] {
-  left: 8px;
-  transform: translateY(-50%);
-}
-.spectra-presence-edge[data-edge="right"] {
-  right: 8px;
-  transform: translateY(-50%);
-}
 
 .spectra-presence-edge-name {
   overflow: hidden;
@@ -11417,6 +11417,11 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
     background var(--motion-fast) var(--ease-standard),
     border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
+}
+
+/* Standing over a thread, whose words pass behind it. */
+.absolute > .spectra-follow-toggle:not([data-following="true"]) {
+  background: var(--bg-elevated);
 }
 
 .spectra-follow-toggle:hover {

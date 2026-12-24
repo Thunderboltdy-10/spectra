@@ -3,13 +3,17 @@ import { valueAtPath } from "./artifact-live-preview";
 import type { AiStreamBeat } from "./interaction-choreography";
 import { beatsAtSpeed, type WorkSpeed } from "./work-speed";
 import {
+  awaitedBlock,
   beatPresence,
   performanceBeats,
   performanceIsStale,
+  performancePlace,
   performanceSides,
   settlePresence,
   type AiPerformance,
+  type PerformancePlace,
 } from "./performance";
+import { blocksOf, sameValue } from "./room-blocks";
 
 /*
  * Plays AI performances on this screen.
@@ -25,6 +29,8 @@ const SETTLE_MS = 300;
 const FAST_SETTLE_MS = 60;
 /** How long the last frame may wait for the commit to reach this document. */
 const COMMIT_WAIT_MS = 4_000;
+/** How often the hand looks whether the edit has reached this document. */
+const COMMIT_POLL_MS = 60;
 /** Later than this, the hand skips to where it should be. */
 const CATCH_UP_MS = 500;
 const SEEN_LIMIT = 400;
@@ -39,6 +45,8 @@ type Playing = {
   performance: AiPerformance;
   beats: AiStreamBeat[];
   base: ArtifactLiveValue;
+  /** Where its blocks are in this document; none for anything but a document. */
+  place: PerformancePlace | null;
   index: number;
   timer?: ReturnType<typeof setTimeout>;
 };
@@ -151,9 +159,9 @@ export class PerformanceStage {
       const live = this.readLive(performance);
       if (!live) return this.next(key);
       const { base } = performanceSides(performance, live);
-      const beats = beatsAtSpeed(performanceBeats(performance, live), speed);
+      const beats = beatsAtSpeed(performanceBeats(performance, live), speed, performance.typeKey);
       if (!beats.length) return this.next(key);
-      const playing: Playing = { performance, beats, base, index: 0 };
+      const playing: Playing = { performance, beats, base, place: performancePlace(performance, live), index: 0 };
       this.playing.set(key, playing);
       // Joining late: skip the beats whose time has passed.
       let elapsed = this.now() - startAt;
@@ -164,7 +172,7 @@ export class PerformanceStage {
       this.show(key, playing);
     };
     // Reserve the slot now so a second performance queues behind this one.
-    this.playing.set(key, { performance, beats: [], base: {} as ArtifactLiveValue, index: 0 });
+    this.playing.set(key, { performance, beats: [], base: {} as ArtifactLiveValue, place: null, index: 0 });
     if (wait > 8) {
       const holder = this.playing.get(key)!;
       holder.timer = setTimeout(begin, wait);
@@ -173,17 +181,19 @@ export class PerformanceStage {
 
   private show(key: string, playing: Playing) {
     const { performance, beats } = playing;
-    this.records.set(performance.actor.clientId, beatPresence(performance, beats, playing.index, playing.base));
+    this.locate(playing);
+    this.records.set(performance.actor.clientId, beatPresence(performance, beats, playing.index, playing.base, playing.place));
     this.onChange();
     const following = beats[playing.index + 1];
     if (following) {
+      if (awaitedBlock(following, playing.place)) return this.awaitBlock(key, playing, following, this.now());
       const due = this.now() + Math.max(0, following.delayMs);
       playing.timer = setTimeout(() => {
         if (this.destroyed) return;
         playing.index += 1;
         // Timers slow down in a tab nobody is looking at: what is already past is not played out.
         let late = this.now() - due;
-        while (late > CATCH_UP_MS && playing.index < beats.length - 1) {
+        while (late > CATCH_UP_MS && playing.index < beats.length - 1 && !awaitedBlock(beats[playing.index + 1]!, playing.place)) {
           playing.index += 1;
           late -= Math.max(0, beats[playing.index]!.delayMs);
         }
@@ -194,19 +204,40 @@ export class PerformanceStage {
     this.finish(key, playing, this.now());
   }
 
+  /** Names of new blocks are looked up until the room has every one of them. */
+  private locate(playing: Playing) {
+    const { place, performance } = playing;
+    if (!place || place.names.size >= place.edit.added.size) return;
+    const live = this.readLive(performance);
+    if (live) playing.place = performancePlace(performance, live, place.edit);
+  }
+
+  /** A new paragraph is written once it is in the document: the hand waits at its place. */
+  private awaitBlock(key: string, playing: Playing, following: AiStreamBeat, since: number) {
+    playing.timer = setTimeout(() => {
+      if (this.destroyed) return;
+      this.locate(playing);
+      if (awaitedBlock(following, playing.place)) {
+        if (this.now() - since < COMMIT_WAIT_MS) return this.awaitBlock(key, playing, following, since);
+        return this.release(key, playing.performance);
+      }
+      playing.index += 1;
+      this.show(key, playing);
+    }, COMMIT_POLL_MS);
+  }
+
   /** Hold the last frame until the commit is here, then settle on the control. */
   private finish(key: string, playing: Playing, since: number) {
     const { performance, beats } = playing;
     const live = this.readLive(performance);
-    const landed =
-      live !== null && performance.after.every((patch) => holds(valueAtPath(live, patch.path), patch.value));
+    const landed = live !== null && hasLanded(performance, playing.place, live);
     if (!landed && this.now() - since < COMMIT_WAIT_MS) {
-      playing.timer = setTimeout(() => this.finish(key, playing, since), 120);
+      playing.timer = setTimeout(() => this.finish(key, playing, since), COMMIT_POLL_MS);
       return;
     }
     // The commit never came: nothing was done, so the hand does not say "Done".
     if (!landed) return this.release(key, performance);
-    this.records.set(performance.actor.clientId, settlePresence(performance, beats));
+    this.records.set(performance.actor.clientId, settlePresence(performance, beats, playing.place));
     this.onChange();
     const settle = this.speed() === "fast" ? FAST_SETTLE_MS : SETTLE_MS;
     this.ends.set(key, this.now() + settle);
@@ -221,6 +252,31 @@ export class PerformanceStage {
       this.next(key);
     }, settle);
   }
+}
+
+const BLOCKS_PATH = /^\/content\/blocks(?:\/|$)/;
+
+/**
+ * Whether the room has the edit. A document is asked block by block: other
+ * people may be writing in it too, and a Word file names a new paragraph itself.
+ */
+function hasLanded(performance: AiPerformance, place: PerformancePlace | null, live: ArtifactLiveValue): boolean {
+  const patches = place ? performance.after.filter((patch) => !BLOCKS_PATH.test(patch.path)) : performance.after;
+  if (!patches.every((patch) => holds(valueAtPath(live, patch.path), patch.value))) return false;
+  if (!place) return true;
+  const { edit } = place;
+  const { names } = performancePlace(performance, live, edit)!;
+  const room = new Map(blocksOf(live).map((block) => [block.id, block]));
+  if ([...edit.removed].some((id) => room.has(id))) return false;
+  if ([...edit.added.keys()].some((id) => !names.has(id))) return false;
+  return [...edit.changed].every(([id, { before, after }]) => {
+    const now = room.get(id);
+    // Gone since, by someone else's hand: there is nothing left to wait for.
+    if (!now) return true;
+    if (before.text !== after.text) return now.text === after.text;
+    return [...new Set([...Object.keys(before.record), ...Object.keys(after.record)])]
+      .some((field) => !sameValue(before.record[field], after.record[field]) && !sameValue(now.record[field], before.record[field]));
+  });
 }
 
 /**

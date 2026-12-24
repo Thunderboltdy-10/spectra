@@ -54,6 +54,14 @@ describe("a collaborator's words while they are still writing", () => {
     expect(visible(block(1))).toBe("Third plain line, edited again.");
   });
 
+  it("never covers words someone else is typing in the same block", () => {
+    const over = ["First line.", "First line, rewritten."];
+    show([{ index: 0, text: "First line, re", over }]);
+    expect(visible(block(0))).toBe("First line, re");
+    editor.view.dispatch(editor.state.tr.insertText("My ", 1));
+    expect(visible(block(0))).toBe("My First line.");
+  });
+
   it("follows list lines and clears when the writer is done", () => {
     show([{ index: 2, text: "One\nTw" }]);
     expect(visible(block(2))).toBe("OneTw");

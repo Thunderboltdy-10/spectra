@@ -49,6 +49,9 @@ const HOP_DISTANCE_PX = 96;
  */
 const JOURNEY_DWELL_MS = 360;
 
+/** A glide has closed two thirds of the distance after this long. */
+const GLIDE_MS = 55;
+
 /** Travel time by Fitts's law, as a hand moves a mouse: quick for a short hop,
  * growing ever more slowly with distance, so a full-pane sweep still lands in
  * about half a second and nothing jumps. */
@@ -107,6 +110,7 @@ export class CursorTravel {
   private lastY = 0;
   private speed = 0;
   private lastJourneyAt = Number.NEGATIVE_INFINITY;
+  private lastGlideAt = 0;
   private heldMove: { x: number; y: number; crossesScope: boolean } | null = null;
 
   private readonly random?: Random;
@@ -190,6 +194,31 @@ export class CursorTravel {
             : travelDuration(distance),
       kind,
     };
+  }
+
+  /**
+   * Keep beside a place that itself moves, as the end of a line being written
+   * does: always closing in on it, so a step along the line is not felt and the
+   * jump to the next line is one quick, soft move. True while still closing in.
+   */
+  glideTo(x: number, y: number, now: number): boolean {
+    if (this.reducedMotion() || !this.placed) {
+      this.snapTo(x, y);
+      this.lastGlideAt = now;
+      return false;
+    }
+    if (this.journey) this.sample(now);
+    this.journey = null;
+    this.heldMove = null;
+    const elapsed = Math.min(64, Math.max(0, now - this.lastGlideAt));
+    this.lastGlideAt = now;
+    const share = 1 - Math.exp(-elapsed / GLIDE_MS);
+    this.x += (x - this.x) * share;
+    this.y += (y - this.y) * share;
+    if (Math.hypot(x - this.x, y - this.y) > 0.5) return true;
+    this.x = x;
+    this.y = y;
+    return false;
   }
 
   /** Interrupt any journey and settle exactly where told. */

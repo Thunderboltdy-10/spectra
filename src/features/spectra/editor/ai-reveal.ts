@@ -25,6 +25,21 @@ export function wordsRevealedAt(ms: number): number {
   return atRamp + REVEAL_TOP_WPS * (t - ramp);
 }
 
+/** However much is written, it is all on the page within this long. */
+export const REVEAL_MAX_MS = 6_000;
+
+/** The other way round: how long after a write started `words` words are shown. */
+export function msToReveal(words: number): number {
+  if (words <= 0) return 0;
+  const ramp = REVEAL_RAMP_MS / 1000;
+  const acceleration = (REVEAL_TOP_WPS - REVEAL_START_WPS) / ramp;
+  const atRamp = REVEAL_START_WPS * ramp + (acceleration * ramp * ramp) / 2;
+  const seconds = words <= atRamp
+    ? (Math.sqrt(REVEAL_START_WPS ** 2 + 2 * acceleration * words) - REVEAL_START_WPS) / acceleration
+    : ramp + (words - atRamp) / REVEAL_TOP_WPS;
+  return seconds * 1000;
+}
+
 function commonPrefix(left: string, right: string): number {
   const length = Math.min(left.length, right.length);
   let index = 0;

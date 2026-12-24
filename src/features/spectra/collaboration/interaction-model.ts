@@ -542,6 +542,20 @@ export function describeState(state: InteractionState): string {
   return describeAct(state.act, state.target);
 }
 
+const WRITING_ACTS: ReadonlySet<InteractionAct["kind"]> = new Set(["hover", "focus", "create", "caret", "select", "type", "insert", "delete", "replace"]);
+
+/**
+ * What an AI is doing, for a line that stands still while it works. Reaching
+ * for a word, selecting it, clearing it and typing over it are a fraction of a
+ * second each: together they are writing. The moment before it starts says nothing.
+ */
+export function describeAiWork(state: InteractionState): string {
+  if (state.lifecycle === "queued" && !state.note?.trim()) return "";
+  return !state.note?.trim() && !describeLifecycle(state.lifecycle) && WRITING_ACTS.has(state.act.kind)
+    ? "Writing"
+    : describeState(state);
+}
+
 /** Display name for an actor: humans by name, AI as "{owner}'s AI", an outside assistant as "{owner} · ChatGPT". */
 export function actorLabel(actor: ActorIdentity): string {
   if (actor.kind !== "ai") return actor.name.trim() || "Collaborator";

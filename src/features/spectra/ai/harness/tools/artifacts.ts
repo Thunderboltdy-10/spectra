@@ -280,7 +280,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
 
 /** F12: what the reply may claim about a file on the computer that Bridge has not written yet. */
 export const DESKTOP_FILE_PENDING =
-  "The file on their computer has not taken the change yet: Bridge writes it next, and waits while the file is open in Office. Say it is saved in Spectra and will reach the file on their computer; do not say the file itself is saved.";
+  "It goes on to the file on their computer by itself, usually within seconds, so leave the file out of the reply unless they asked about it. If they did, say it is saved in Spectra and on its way to the file: never that the file has it already, and never a guess at what it waits for.";
 
 const noArtifact = (id: string) =>
   `Nothing the user can open has id "${id}": it may have been deleted, or the id may be of something else. Find it by name with list_library or search, then read that id.`;

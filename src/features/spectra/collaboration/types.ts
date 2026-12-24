@@ -68,7 +68,11 @@ export type DocumentStageBlock =
   | { id: string; state: "pending" }
   | { id: string; state: "arriving" }
   | { id: string; state: "placed" }
-  | { id: string; state: "writing"; text: string };
+  /**
+   * As written so far. `from` and `to` are what the block reads before and after
+   * the edit: words of anyone else's in it mean the room's text is shown instead.
+   */
+  | { id: string; state: "writing"; text: string; from?: string; to?: string };
 
 /** The document blocks an AI performance is writing, for viewers bound to the room. */
 export type DocumentStage = {

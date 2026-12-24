@@ -1188,21 +1188,27 @@ export function Island() {
     focusOnShow.current = false;
     composerRef.current?.focus();
   }, [composerVisible]);
+  const onScreen = (threadId: string) =>
+    slot?.focus?.threadId === threadId || spectraBus.getQuery("side.thread")?.threadId === threadId;
   // One line whatever the thread is called: a long name is shortened, never wrapped or cut mid-word.
   // A message sent from here goes on working out of sight, so the empty field says what it is doing now,
   // the same caption its thread shows; given the keyboard, it asks for the next thing.
-  const workingElsewhere = allTabs.find((tab) => tab.status === "working" && tab.threadId !== focus?.threadId);
-  const liveCaption = workingElsewhere && live?.runId === workingElsewhere.runId ? live.steps.at(-1)?.title : undefined;
+  // The thread the field writes into works out of sight too, unless it is open beside the page.
+  const focusedTab = focus ? allTabs.find((tab) => tab.threadId === focus.threadId) : undefined;
+  const workingUnseen = focus
+    ? focusedTab?.status === "working" && !onScreen(focus.threadId) ? focusedTab : undefined
+    : allTabs.find((tab) => tab.status === "working");
+  const liveCaption = workingUnseen && live?.runId === workingUnseen.runId ? live.steps.at(-1)?.title : undefined;
   // The tab's title as it is now: a reply's first words stand in until the thread is named.
-  const focusTitle = focus ? allTabs.find((tab) => tab.threadId === focus.threadId)?.title ?? focus.title : "";
+  const focusTitle = focus ? focusedTab?.title ?? focus.title : "";
   const placeholder = guide && !guide.sending && !guide.runId
     ? `Type: ${guide.text}`
+    : workingUnseen
+    ? workingLine(liveCaption ?? workingUnseen.caption)
     : focus
-    ? `Continue in ${shortTitle(focusTitle)}`
-    : workingElsewhere
-      ? workingLine(liveCaption ?? workingElsewhere.caption)
+      ? `Continue in ${shortTitle(focusTitle)}`
       : "Ask Spectra anything";
-  const focusedPlaceholder = !focus && workingElsewhere ? "Ask something else" : undefined;
+  const focusedPlaceholder = !focus && workingUnseen ? "Ask something else" : undefined;
 
   /* ------------------------------------------------------------ rail */
 
@@ -1226,10 +1232,9 @@ export function Island() {
   }, [composerVisible, sealed]);
   useEffect(() => refreshComposerBands(), [lowered, railHas, restShape, seat]);
   // The tab in hand: the thread whose card is open, else the thread the field writes into.
-  const focusTab = focus ? allTabs.find((tab) => tab.threadId === focus.threadId) : undefined;
   // A message just sent holds the place of its thread until the server lists it.
   const startingTab = starting && !focus ? allTabs.find((tab) => isPendingTab(tab.runId) || tab.runId === live?.runId) : undefined;
-  const current = view?.runId ?? (composerVisible ? (focusTab ?? startingTab)?.runId ?? null : null);
+  const current = view?.runId ?? (composerVisible ? (focusedTab ?? startingTab)?.runId ?? null : null);
   const inHand = shownDone.slice(RAIL_DONE).find((tab) => tab.runId === current);
   // The tab in hand always stands on the rail, in the last place there is room for.
   const railDone = inHand ? [...shownDone.slice(0, RAIL_DONE - 1), inHand] : shownDone.slice(0, RAIL_DONE);
@@ -1265,8 +1270,6 @@ export function Island() {
     replyIn(tab);
   };
 
-  const onScreen = (threadId: string) =>
-    slot?.focus?.threadId === threadId || spectraBus.getQuery("side.thread")?.threadId === threadId;
 
   const replyIn = (tab: IslandTab) => {
     setReplyTo({ runId: tab.runId, threadId: tab.threadId, title: tab.title });
@@ -1556,7 +1559,7 @@ export function Island() {
             raised={raised}
             settled={settled}
             current={current}
-            focusTitle={composerVisible && focus && !focusTab ? focus.title : null}
+            focusTitle={composerVisible && focus && !focusedTab ? focus.title : null}
             dragging={tabDrag.dragging}
             tabRefs={tabRefs}
             dividerRef={dividerRef}
@@ -1625,7 +1628,7 @@ export function Island() {
             visible={composerVisible}
             busy={Boolean(focus && engine?.submitting)}
             threadAgentId={threadAgentId}
-            working={Boolean(workingElsewhere)}
+            working={Boolean(workingUnseen)}
             unread={unread}
             onStop={engine ? () => void engine.stop() : undefined}
             onSend={send}

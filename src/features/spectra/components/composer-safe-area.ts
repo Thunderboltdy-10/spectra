@@ -68,6 +68,17 @@ function sharedObserver(): ResizeObserver {
   return observer;
 }
 
+/** Where the window stops being free, for something floating over a page: the top of what the island shows now. */
+export function islandTop(): number {
+  let top = window.innerHeight;
+  for (const band of bands) {
+    if (band.hasAttribute("data-lowered")) continue;
+    const rect = band.getBoundingClientRect();
+    if (rect.height > 0 && rect.top < window.innerHeight) top = Math.min(top, overhangTop(band, rect.top));
+  }
+  return top;
+}
+
 /** Measures the bands again, when something above one came or went. */
 export function refreshComposerBands() {
   schedule();

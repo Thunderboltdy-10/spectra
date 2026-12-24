@@ -28,6 +28,9 @@ const FROM_WORD = /^docx:/;
 const idInFile = (block: { id: string; type: string }, salt: number) =>
   `docx:${block.type === "table" ? "table" : "paragraph"}:${writtenBlockHex(block.id, salt).toLowerCase()}`;
 
+/** The id a Word file gives this block, unless another paragraph has it already. */
+export const firstIdInFile = (block: { id: string; type: string }) => (FROM_WORD.test(block.id) ? block.id : idInFile(block, 0));
+
 /** The one of `ids` that is this block: its own, or the one the file has for it. */
 export function idAmong(block: { id: string; type: string }, ids: ReadonlySet<string>): string | undefined {
   if (ids.has(block.id)) return block.id;

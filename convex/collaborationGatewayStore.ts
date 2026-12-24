@@ -1413,6 +1413,7 @@ export async function appendRoomUpdate(
       if (changeSource === "ai" && !options.deferAiHistory)
         await commitChangeGroup(ctx, changeGroup._id, {
           source: "ai",
+          ...(openedChangeGroup && projection ? { snapshots: { before: beforeSnapshot, after: finalSnapshot } } : {}),
           summary: `Spectra updated ${regionIds.length} ${regionIds.length === 1 ? "region" : "regions"}`,
         });
       // One check follows this editing session until it becomes idle. Queuing

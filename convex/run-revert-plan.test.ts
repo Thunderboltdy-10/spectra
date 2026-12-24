@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { retainSnapshotObject } from "./artifactSnapshots";
+import { hydrateVersion, retainSnapshotObject } from "./artifactSnapshots";
+import { commitChangeGroup } from "./changeGroups";
 import { slimChangeGroupSnapshot } from "../shared/collaboration-change-group-capacity";
 import { bridgeKey, calendarFixture } from "../scripts/test-fixtures/managebac-calendar";
 
@@ -50,6 +51,21 @@ it("says so when that copy is gone, and never offers the emptied one", async () 
   await f.t.run(async (ctx) => {
     for (const object of await ctx.db.query("artifactSnapshotObjects").collect()) await ctx.db.delete(object._id);
   });
+  expect(await f.plan()).toMatchObject({ restored: [], blocked: [{ artifactId: f.artifactId }] });
+});
+
+it("gives work that never had a version its first one, and never undoes to a blank page", async () => {
+  const f = await edited([["Before", "After"]], true);
+  const history = await f.t.run(async (ctx) => {
+    for (const version of await ctx.db.query("spectraArtifactVersions").collect()) await ctx.db.delete(version._id);
+    const group = (await ctx.db.query("changeGroups").first())!;
+    await ctx.db.patch(group._id, { status: "open", versionId: undefined });
+    const committed = await commitChangeGroup(ctx, group._id);
+    const version = (await ctx.db.get((committed as { versionId: Id<"spectraArtifactVersions"> }).versionId))!;
+    return { committed, current: (await ctx.db.get(f.artifactId))!.currentVersionId, version: await hydrateVersion(ctx, version) };
+  });
+  expect(history.committed).toMatchObject({ status: "committed", versionId: history.current });
+  expect(history.version).toMatchObject({ before: { content: null }, after: { title: "Essay", content: "After" } });
   expect(await f.plan()).toMatchObject({ restored: [], blocked: [{ artifactId: f.artifactId }] });
 });
 

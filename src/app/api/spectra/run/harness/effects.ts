@@ -882,23 +882,17 @@ export async function executeApplicationCommand(
  */
 /**
  * New work goes to the person's computer whenever Bridge answers, unless they
- * chose the cloud. With the computer away nothing is made: nothing of theirs
- * goes online because an app happened to be closed.
+ * chose the cloud. With the computer away nothing goes online by itself: the
+ * person is asked, as the page asks them (work-home-question.tsx).
  */
-async function deviceHomeForNewWork(blueprintKey: string): Promise<{ storeId?: string }> {
+export async function newWorkHome(blueprintKey: string): Promise<NewWorkHome> {
   if (!DEVICE_WORK_TYPES.has(blueprintKey)) return {};
   const settings = await query<Record<string, never>, { accountId: string; storage: string | null; hasDevice: boolean }>(
     "deviceWorks:settings", {},
   ).catch(() => null);
   if (!settings || settings.storage === "cloud") return {};
   const storeId = await reachableDeviceStore(settings.accountId);
-  if (storeId) return { storeId };
-  // Never put online by itself because the computer didn't answer.
-  throw new Error(
-    settings.hasDevice
-      ? "The user keeps artifacts on their computer and Spectra for desktop isn't reachable there, so nothing was made. Tell them to open Spectra for desktop on that computer and ask again, or to choose to keep artifacts online in Devices."
-      : "The user keeps artifacts on their computer but Spectra for desktop isn't set up yet, so nothing was made. Tell them to install Spectra for desktop from Devices and ask again, or to choose to keep artifacts online there.",
-  );
+  return storeId ? { storeId } : { away: settings.hasDevice ? "closed" : "missing" };
 }
 
 async function restoreVersion(input: {
@@ -1192,6 +1186,9 @@ const ARTIFACT_COMMANDS = new Set(["add_comment", "restore_version", "manage_emb
 
 type UiEventSink = (event: { key: string; payload?: Record<string, unknown> }) => void;
 
+/** The store on the person's computer, nothing for online, or why their computer can't take it now. */
+export type NewWorkHome = { storeId?: string; away?: "closed" | "missing" };
+
 export type EffectContext = {
   executionId: string;
   threadId?: string;
@@ -1203,6 +1200,8 @@ export type EffectContext = {
   label?: string;
   /** The outside assistant acting for the owner ("ChatGPT"); its edits carry its name. */
   assistantName?: string;
+  /** Where a new work goes, settled before its operation is recorded (newWorkHome). */
+  home?: NewWorkHome;
   onUiEvent?: UiEventSink;
 };
 
@@ -1272,7 +1271,8 @@ export async function executeOperation(
     // Never write or finalize a default/empty shell as a completed create.
     assertCreateContentNotHollow(input.blueprintKey, input.content, "create");
     const summary = (input.summary ?? "").trim() || input.title;
-    const { storeId: storageStoreId } = await deviceHomeForNewWork(input.blueprintKey);
+    const { storeId: storageStoreId, away } = context.home ?? (await newWorkHome(input.blueprintKey));
+    if (away) throw new Error("Their artifacts are kept on their computer, and it can't be reached. Nothing was made.");
     const pending = await mutate<unknown & object, { artifactId: string; nodeId?: string; keptOnDevice?: boolean }>(
       "spectraArtifacts:createPending",
       {

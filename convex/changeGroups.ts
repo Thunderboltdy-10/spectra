@@ -329,7 +329,11 @@ function commitSnapshotPlan(typeKey: string, before: unknown, after: unknown) {
 export async function commitChangeGroup(
   ctx: MutationCtx,
   groupId: Id<"changeGroups">,
-  options: { source?: VersionSource; summary?: string; name?: string; provenance?: Record<string, unknown> } = {},
+  options: {
+    source?: VersionSource; summary?: string; name?: string; provenance?: Record<string, unknown>;
+    /** The exact copies, when the change was made in this same transaction and its own row may have left them out. */
+    snapshots?: { before: unknown; after: unknown };
+  } = {},
 ) {
   const group = await ctx.db.get(groupId);
   if (!group || group.status !== "open")
@@ -347,8 +351,8 @@ export async function commitChangeGroup(
     });
     return { status: "abandoned" as const };
   }
-  let before = group.baseSnapshot;
-  let after = group.finalSnapshot;
+  let before = options.snapshots?.before ?? group.baseSnapshot;
+  let after = options.snapshots?.after ?? group.finalSnapshot;
   const now = Date.now();
   // Open groups for oversized formal-paper / sheets omit inline content so the
   // changeGroups row stays under Convex's 1 MiB ceiling. Rebuild from the live
@@ -367,7 +371,12 @@ export async function commitChangeGroup(
     const parent = artifact.currentVersionId
       ? await ctx.db.get(artifact.currentVersionId)
       : null;
-    before = parent ? await loadVersionAfter(ctx, parent) : liveAfter;
+    // No earlier version means this is the first one: it is told as a start from
+    // nothing, the way a new artifact's is. Taking the live copy for both sides
+    // made the change look empty, and the artifact never got a history.
+    before = parent
+      ? await loadVersionAfter(ctx, parent)
+      : { title: artifact.title, summary: undefined, content: null, tags: [] };
     after = liveAfter;
   }
   if (
@@ -995,7 +1004,8 @@ export const revertPlanForRun = query({
         // A long artifact's copy is too big for the group's own row. Its version points at it.
         const version = group.versionId ? await ctx.db.get(group.versionId) : null;
         snapshot = version ? await loadVersionBefore(ctx, version).catch(() => undefined) : undefined;
-        if (!snapshot) {
+        // A first version told as a start from nothing holds no copy to go back to.
+        if (!snapshot || (snapshot as { content?: unknown }).content === null) {
           block("The copy from before this change is gone, so it can't be put back.");
           continue;
         }

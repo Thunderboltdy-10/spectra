@@ -5,6 +5,9 @@ import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
+import type { Id } from "./_generated/dataModel";
+import { loadVersionAfter, loadVersionBefore } from "./artifactSnapshots";
+import { fitsConvexNesting } from "../shared/convex-nesting.mjs";
 import type { NativeAiCommitArgs } from "./nativeAiCommitContract";
 import { artifactCreationIdentity, artifactOperationDigest, artifactScopeDigest, artifactSourceIdentity } from "./spectraArtifactWriteScope";
 import { canonicalArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
@@ -40,7 +43,14 @@ const hash = (value: string | Uint8Array) => createHash("sha256").update(value).
 const wire = (value: string | Uint8Array) => createHash("sha256").update(value).digest("base64url");
 const body = (text: string) => ({ blocks: [{ id: "body", type: "paragraph", text }] });
 
-async function fixture(kind: "update" | "create" = "update", options: { native?: boolean } = {}) {
+/** A page with a table and one bold word in it, which sits as deep as an artifact's own row allows. */
+const tablePage = (text: string) => {
+  const cell = { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text, marks: [{ type: "bold", attrs: {} }] }] }] };
+  return { blocks: [{ id: "table", type: "table", text, rows: [[text]], richRows: [[[{ kind: "text", text, format: { bold: true } }]]] }],
+    tiptap: { type: "doc", content: [{ type: "table", attrs: { blockId: "table" }, content: [{ type: "tableRow", content: [cell] }] }] } };
+};
+
+async function fixture(kind: "update" | "create" = "update", options: { native?: boolean; before?: unknown; after?: unknown } = {}) {
   const native = options.native !== false;
   const t = convexTest(schema, modules);
   const seeded = await t.run(async ctx => {
@@ -53,7 +63,7 @@ async function fixture(kind: "update" | "create" = "update", options: { native?:
       joinedAt: now, createdAt: now, updatedAt: now });
     const document = new Y.Doc();
     const actor = { kind: "ai" as const, accountId, clientId: "native-ai-test" };
-    document.transact(planNativeArtifactYjsMutation(document, "document", { title: "Native AI", tags: [], content: body(kind === "create" ? "" : "Before") }, actor).apply);
+    document.transact(planNativeArtifactYjsMutation(document, "document", { title: "Native AI", tags: [], content: options.before ?? body(kind === "create" ? "" : "Before") }, actor).apply);
     const before = readNativeArtifactYjsDocument(document, "document")!;
     const baseUpdate = Y.encodeStateAsUpdate(document);
     const baseVector = Y.encodeStateVector(document);
@@ -68,7 +78,7 @@ async function fixture(kind: "update" | "create" = "update", options: { native?:
     await ctx.db.insert("collaborationUpdates", { roomId, schoolId, sequence: 1, update: baseUpdate.buffer as ArrayBuffer,
       byteLength: baseUpdate.byteLength, stateVectorHash: baseHash, actorAccountId: accountId, clientId: "seed",
       idempotencyKey: "seed", regionIds: ["artifact:structure"], createdAt: now });
-    document.transact(planNativeArtifactYjsMutation(document, "document", { ...before, content: body("After") }, actor).apply);
+    document.transact(planNativeArtifactYjsMutation(document, "document", { ...before, content: options.after ?? body("After") }, actor).apply);
     const after = readNativeArtifactYjsDocument(document, "document")!;
     const update = Y.encodeStateAsUpdate(document, baseVector);
     const finalHash = wire(Y.encodeStateVector(document));
@@ -494,6 +504,24 @@ describe("atomic AI admission without a native binding", () => {
     expect(replay).toMatchObject({ duplicate: true, receipt: original.receipt, admitted: original.admitted });
     expect((await f.t.run(ctx => ctx.db.get(f.ids.roomId)))?.nextSequence).toBe(3);
     expect((await f.t.run(ctx => ctx.db.get(f.ids.artifactId)))?.content).toEqual(body("Later human work"));
+  });
+
+  it.each([
+    ["gains", body("Before")],
+    ["already has", tablePage("Before")],
+  ])("keeps a version and both copies of a page that %s a table", async (_, before) => {
+    // Too deep to sit twice in one change row, so the row leaves both copies out.
+    const f = await fixture("update", { native: false, before, after: tablePage("Rate rises") });
+    expect(fitsConvexNesting({ finalSnapshot: { content: f.after.content } })).toBe(false);
+    const saved = await f.commit();
+    const { artifact, version, was, now } = await f.t.run(async ctx => {
+      const row = (await ctx.db.get(saved.receipt.versionId as Id<"spectraArtifactVersions">))!;
+      return { artifact: (await ctx.db.get(f.ids.artifactId))!, version: row, was: await loadVersionBefore(ctx, row), now: await loadVersionAfter(ctx, row) };
+    });
+    expect(artifact.currentVersionId).toBe(version._id);
+    expect(version).toMatchObject({ source: "ai", runId: f.ids.runId });
+    expect(was).toMatchObject({ content: f.before.content });
+    expect(now).toMatchObject({ content: f.after.content });
   });
 
   it("enforces the approval scope at the sink before any effect", async () => {

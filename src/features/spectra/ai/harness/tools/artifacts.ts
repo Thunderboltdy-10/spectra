@@ -79,6 +79,13 @@ function failuresNote(authored: AuthoredContent) {
 
 type CreateArgs = { type: ArtifactTypeKey; title: string; content: Record<string, unknown>; summary?: string; placeId?: string };
 
+/** What a yes to "Keep it online instead?" covers. */
+const KEEP_ONLINE = "keep-online";
+const AWAY = {
+  closed: "Spectra for desktop isn't open there",
+  missing: "Spectra for desktop isn't set up there yet",
+} as const;
+
 export function createArtifactTool(session: HarnessSession): HarnessTool<CreateArgs> {
   return {
     name: "create_artifact",
@@ -143,9 +150,24 @@ export function createArtifactTool(session: HarnessSession): HarnessTool<CreateA
           summary: args.summary ?? `${typeName(args.type).replace(/^\w/, (letter) => letter.toUpperCase())}: ${args.title}`,
           workspaceId: workspace ?? session.workspaceId,
           toolCallId: ctx.toolCallId,
+          online: ctx.approvalScope === KEEP_ONLINE,
         },
         ctx.signal,
       );
+      if ("away" in created) {
+        // A yes to making it is not a yes to putting it online, and a call asks only once.
+        if (ctx.approved)
+          return { ok: false, content: `Not made: they keep their artifacts on their computer, and ${AWAY[created.away]}. Tell them to open it and ask again.` };
+        return {
+          ok: false,
+          content: "",
+          pause: {
+            kind: "approval",
+            question: `Your artifacts are kept on your computer, and ${AWAY[created.away]}. Keep *${args.title}* online instead?`,
+            approvalScope: KEEP_ONLINE,
+          },
+        };
+      }
       rememberTitle(session, created.id, created.title, args.type);
       session.created.set(createdKey, created.id);
       // A folder, or a workspace made a moment ago: it is made first and moved there, and a move that fails is said.

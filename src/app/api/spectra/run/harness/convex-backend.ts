@@ -43,7 +43,7 @@ import { classMarkerWorkspace } from "../../../../../../shared/agents/builtin";
 import { prepareStoredAttachments, type StoredAttachment } from "./attachments";
 import { attachmentParts, readPlaces } from "./environment";
 import { localFileCountForApplicationCommand } from "./authority";
-import { executeApplicationCommand, executeOperation, rows, type EffectContext } from "./effects";
+import { executeApplicationCommand, executeOperation, newWorkHome, rows, type EffectContext } from "./effects";
 import { act, mutate, query, safeJson } from "./io";
 import { keptMail, mailTrouble, type MailStatus } from "./kept-mail";
 import { openSyncedFile, readFromBackup, readStoredFile, workBehindRow } from "./stored-files";
@@ -430,9 +430,13 @@ export class ConvexHarnessBackend implements HarnessBackend {
       summary: string;
       workspaceId?: string;
       toolCallId: string;
+      online?: boolean;
     },
     signal: AbortSignal,
   ) {
+    const home = await newWorkHome(input.type);
+    // Nothing is recorded yet, so the same call runs again once they answer.
+    if (home.away && !input.online) return { away: home.away };
     const workspaceId = input.workspaceId ?? this.input.workspaceId ?? null;
     const operation = parseModelOperation({
       type: "artifact.create",
@@ -452,6 +456,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     try {
       const { affected } = await executeOperation(this.actorClerkId, this.input.runId, operationId!, operation, {
         ...this.effectContext(signal, `Creating *${input.title}*`),
+        home: home.away ? {} : home,
       });
       this.executedAny = true;
       this.affected.push(...affected);

@@ -186,9 +186,11 @@ export interface HarnessBackend {
       summary: string;
       workspaceId?: string;
       toolCallId: string;
+      /** The person said this one may be kept online while their computer can't be reached. */
+      online?: boolean;
     },
     signal: AbortSignal,
-  ): Promise<{ id: string; title: string }>;
+  ): Promise<{ id: string; title: string } | { away: "closed" | "missing" }>;
   updateArtifact(
     input: {
       id: string;

@@ -28,7 +28,7 @@ const fitted = (word: string, width: number) => {
 };
 
 /** A graph on a slide, drawn as PowerPoint draws the one in the file. Its colours are the file's own where it has them. */
-export function SlideChart({ chart, colors, hole, look, width, height }: { chart: SlideChartData; colors?: readonly string[]; /** A pie with its middle left out. */ hole?: boolean; /** What PowerPoint draws beyond the page's own graphs. */ look?: SlideChartLook; width: number; height: number }) {
+export function SlideChart({ chart, colors, hole, beside, look, width, height }: { chart: SlideChartData; colors?: readonly string[]; /** A pie with its middle left out. */ hole?: boolean; /** Its legend stands on the right, not underneath. */ beside?: boolean; /** What PowerPoint draws beyond the page's own graphs. */ look?: SlideChartLook; width: number; height: number }) {
   // As a picture: nothing written in a file reaches the page itself.
   const picture = useMemo(() => look && `data:image/svg+xml;charset=utf-8,${encodeURIComponent(slideChartSvg(chart, look, width * (12 / LABEL), height * (12 / LABEL)))}`, [chart, look, width, height]);
   // eslint-disable-next-line @next/next/no-img-element -- a drawing made here, not a file
@@ -41,15 +41,26 @@ export function SlideChart({ chart, colors, hole, look, width, height }: { chart
   const color = (index: number) => colors?.[index] ?? CHART_COLORS[index % CHART_COLORS.length]!;
   const top = chart.title ? TITLE * 1.9 : 8;
   const keys = type === "pie" ? names : series.map((entry) => entry.name);
-  const legend = chart.showLegend ? legendRows(keys, width - 24) : [];
+  const side = beside && chart.showLegend ? sideKeys(keys, width * 0.35, height - top - 16) : undefined;
+  const legend = chart.showLegend && !side ? legendRows(keys, width - 24) : [];
   const legendHeight = legend.length * LABEL * 1.45 + (legend.length ? 8 : 0);
-  const frame = { left: 12, right: width - 12, top, bottom: height - 8 - legendHeight };
+  const frame = { left: 12, right: width - 12 - (side ? side.width + 10 : 0), top, bottom: height - 8 - legendHeight };
   return (
     <svg className="presentation-chart" viewBox={`0 0 ${width} ${height}`} role="presentation" fontSize={LABEL}>
       {chart.title ? <text x={width / 2} y={TITLE * 1.25} fontSize={TITLE} textAnchor="middle">{fitted(chart.title, (width - 16) * (LABEL / TITLE))}</text> : null}
       {type === "pie"
         ? <Slices values={series[0]?.values ?? []} names={names} color={color} frame={frame} hole={hole} />
         : <Plot chart={{ ...chart, chartType: type }} series={series} names={names} color={color} frame={frame} />}
+      {side ? (
+        <g transform={`translate(${width - 8 - side.width} ${(top + height - side.names.length * LABEL * 1.6) / 2 + LABEL})`}>
+          {side.names.map((name, index) => (
+            <g key={index} transform={`translate(0 ${index * LABEL * 1.6})`}>
+              <rect y={-LABEL * 0.62} width={LABEL * 0.62} height={LABEL * 0.62} fill={color(index)} />
+              <text x={LABEL}>{name}</text>
+            </g>
+          ))}
+        </g>
+      ) : null}
       {legend.map((row, line) => (
         <g key={line} transform={`translate(${(width - row.width) / 2} ${height - legendHeight + LABEL * (1 + line * 1.45)})`}>
           {row.keys.map((key) => (
@@ -62,6 +73,12 @@ export function SlideChart({ chart, colors, hole, look, width, height }: { chart
       ))}
     </svg>
   );
+}
+
+/** A legend down the side, as wide as its longest name and as long as there is room. */
+function sideKeys(all: readonly string[], room: number, height: number) {
+  const names = all.slice(0, Math.max(1, Math.floor(height / (LABEL * 1.6)))).map((name) => fitted(name, room - LABEL));
+  return { names, width: LABEL + Math.max(...names.map((name) => name.length), 1) * LABEL * LETTER };
 }
 
 function legendRows(names: readonly string[], room: number) {

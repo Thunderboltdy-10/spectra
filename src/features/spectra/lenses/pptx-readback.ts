@@ -88,7 +88,7 @@ function followedTitle(slide: PptxSlideProjection, objects: readonly Presentatio
   return pptxTitleFromObjects(kept ? [kept] : objects) || slide.title;
 }
 
-const LOOKS = ["nativeLook", "nativeColors", "nativeChart", "nativeHole", "nativeTextSize", "nativePlaceholder"];
+const LOOKS = ["nativeLook", "nativeColors", "nativeChart", "nativeHole", "nativeLegend", "nativeTextSize", "nativePlaceholder"];
 
 /** Drawn from the file for the page to show, and no part of what the page says. */
 function withoutLook(object: PresentationObject): PresentationObject {

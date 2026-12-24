@@ -1,3 +1,4 @@
+import { tableArrangement } from "../presentation/table";
 import { storedFidelityMap } from "../../../../shared/fidelity-map-storage";
 import { nativePresentationParagraph, presentationObjectText, presentationParagraphsAreNative, type PresentationContent, type PresentationObject, type PresentationParagraph } from "../presentation/model";
 import {
@@ -1959,6 +1960,7 @@ export function pptxOperationsBetween(
     // A box of blank lines is an empty box.
     return (paragraphs as PresentationParagraph[]).some((paragraph) => paragraph.runs.some((run) => run.text)) ? paragraphs as PresentationParagraph[] : [];
   };
+  const nativeParagraph = (paragraph: PresentationParagraph) => ({ ...nativePresentationParagraph(paragraph, "bullet"), ...(paragraph.checked !== undefined ? { checked: paragraph.checked } : {}) });
   const nativeId = (object: PptxObject) => {
     const value = objectData(object).nativeShapeId;
     return typeof value === "string" ? value : undefined;
@@ -2061,7 +2063,10 @@ export function pptxOperationsBetween(
     const moved = (["x", "y", "width", "height"] as const).some(
       (key) => Math.round(object[key] * emuPerUnit) !== Math.round(previousObject[key] * emuPerUnit),
     ) || Math.round(object.rotation * 60000) !== Math.round(previousObject.rotation * 60000);
-    if (moved)
+    const oldRows = (Array.isArray(objectData(previousObject).rows) ? objectData(previousObject).rows : []) as unknown[];
+    const arranged = object.type === "table" && !isAuthored(previousObject) && Array.isArray(value.rows) ? tableArrangement(oldRows, value.rows) : undefined;
+    if (arranged) operations.push({ kind: "arrange-table", slideId: slide.id, shapeId, ...arranged });
+    if (moved || arranged)
       operations.push({ kind: "set-geometry", slideId: slide.id, shapeId, x: object.x, y: object.y, width: object.width, height: object.height, rotation: object.rotation });
     if (isAuthored(previousObject)) return;
     const style = object.style ?? {};
@@ -2077,7 +2082,7 @@ export function pptxOperationsBetween(
     if (object.type === "text") {
       const nextParagraphs = paragraphsOf(object);
       if (nextParagraphs && !equal(nextParagraphs, paragraphsOf(previousObject)))
-        operations.push({ kind: "format-rich-text", slideId: slide.id, shapeId, paragraphs: nextParagraphs.map((paragraph) => ({ ...nativePresentationParagraph(paragraph, "bullet"), ...(paragraph.checked !== undefined ? { checked: paragraph.checked } : {}) })) });
+        operations.push({ kind: "format-rich-text", slideId: slide.id, shapeId, paragraphs: nextParagraphs.map(nativeParagraph) });
       else if (textOf(object) !== textOf(previousObject))
         operations.push({ kind: "set-text", slideId: slide.id, paragraphIndex: 0, shapeId, text: textOf(object) });
       if (restyled(["fontFamily", "fontSize", "fontWeight", "italic", "underline", "textDecoration", "color", "align"])) {
@@ -2121,17 +2126,21 @@ export function pptxOperationsBetween(
       }
     } else if (object.type === "table") {
       const rows = (Array.isArray(value.rows) ? value.rows : []) as unknown[];
-      const oldRows = (Array.isArray(objectData(previousObject).rows) ? objectData(previousObject).rows : []) as unknown[];
       const widths = (table: unknown[]) => table.map((row) => Array.isArray(row) ? row.map((cell) => [record(cell).rowSpan ?? 1, record(cell).colSpan ?? 1]) : []);
-      if (!equal(widths(rows), widths(oldRows))) {
+      if (!arranged && !equal(widths(rows), widths(oldRows))) {
         operations.push({ kind: "write-object", slideId: slide.id, object, shapeId });
         return;
       }
       rows.forEach((row, rowIndex) => (Array.isArray(row) ? row : []).forEach((cell, columnIndex) => {
-        const nextCell = record(cell);
-        const priorCell = record((oldRows[rowIndex] as unknown[])[columnIndex]);
+        const nextCell = record(typeof cell === "string" ? { text: cell } : cell);
+        const was = { row: arranged?.rows[rowIndex] ?? { from: rowIndex }, column: arranged?.columns[columnIndex] ?? { from: columnIndex } };
+        const source = (oldRows[was.row.from] as unknown[])[was.column.from];
+        const priorCell = was.row.fresh || was.column.fresh ? { text: "", style: record(source).style } : record(typeof source === "string" ? { text: source } : source);
         const cellText = (candidate: Record<string, unknown>) => typeof candidate.text === "string" ? candidate.text : String(candidate.value ?? "");
-        if (cellText(nextCell) !== cellText(priorCell)) operations.push({ kind: "set-table-cell-text", slideId: slide.id, shapeId, row: rowIndex, column: columnIndex, text: cellText(nextCell) });
+        const said = (candidate: Record<string, unknown>) => paragraphsOf({ content: candidate } as unknown as PptxObject)?.map(nativeParagraph);
+        const paragraphs = said(nextCell), prior = said(priorCell) ?? [];
+        if (paragraphs ? !equal(paragraphs, prior) : cellText(nextCell) !== cellText(priorCell))
+          operations.push({ kind: "set-table-cell-text", slideId: slide.id, shapeId, row: rowIndex, column: columnIndex, text: cellText(nextCell), ...(paragraphs ? { paragraphs } : {}) });
         const look = record(nextCell.style), oldLook = record(priorCell.style);
         if (!equal(look, oldLook)) operations.push({ kind: "set-table-cell-format", slideId: slide.id, shapeId, row: rowIndex, column: columnIndex, format: { ...(oldLook.fill !== undefined && look.fill === undefined ? { fill: null } : {}), ...look } });
       }));

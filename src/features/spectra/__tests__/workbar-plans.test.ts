@@ -246,7 +246,15 @@ const FRAME = 40;
 /** The least room the commands ever get: undo, redo, one dropdown and More, with their gaps. */
 const FLOOR = 220;
 
-function bindingsOf(type: WorkType) {
+/** What a slide's own tabs hold depends on what is selected, so each is asked for with its object selected. */
+const SLIDE_SUBJECTS: Partial<Record<string, string>> = { Table: "table", Chart: "chart", Image: "image" };
+
+function bindingsOf(type: WorkType, tab?: string) {
+  const objectType = type === "presentation" && tab ? SLIDE_SUBJECTS[tab] : undefined;
+  if (objectType) {
+    const { selection } = presentationStubHandlers().state;
+    return presentationCommandBindings(presentationStubHandlers({ selection: { ...selection, objectType } }));
+  }
   return OFFICE[type] ?? SMALL_EDITORS[type] ?? [];
 }
 
@@ -290,8 +298,8 @@ describe("workbar plans", () => {
 
   it("names only groups that exist on the tab", () => {
     for (const type of PLANNED) {
-      const actions = placedActions(type, bindingsOf(type));
       for (const tab of allTabsFor(type)) {
+        const actions = placedActions(type, bindingsOf(type, tab));
         const arranged = arrangeWorkbar({ type, tab, actions });
         const groups = new Set(arranged.groups.map((group) => group.name));
         const named = (WORKBAR_PLANS[type].tabs[tab] ?? []).flatMap((step) =>
@@ -311,8 +319,8 @@ describe("workbar plans", () => {
   it("fits every tab at every editor width by its own steps", () => {
     const failures: string[] = [];
     for (const type of PLANNED) {
-      const actions = placedActions(type, bindingsOf(type));
       for (const tab of allTabsFor(type)) {
+        const actions = placedActions(type, bindingsOf(type, tab));
         const arranged = arrangeWorkbar({ type, tab, actions });
         const items = groupedItemsOf(arranged);
         if (!items.length) continue;

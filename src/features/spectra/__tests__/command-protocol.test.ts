@@ -116,7 +116,7 @@ describe("artifact command protocol", () => {
       "General", "Insert", "Format", "Data", "Formula", "Review", "Chart",
     ]);
     expect(tabsFor("sheets")).not.toContain("Chart");
-    expect(contextualTabsFor("presentation")).toEqual(["Shape", "Transition"]);
+    expect(contextualTabsFor("presentation")).toEqual(["Shape", "Image", "Table", "Chart", "Transition"]);
   });
 
   it("builds the same history, find, format and export families for every type", () => {

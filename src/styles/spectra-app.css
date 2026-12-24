@@ -5299,6 +5299,111 @@ button[data-spectra-context-trigger="true"]::after {
   padding: 0.375cqw 0.75cqw;
   vertical-align: top;
 }
+/* The cell being written in: its own frame, inside its lines. */
+.presentation-table td[data-writing] {
+  cursor: text;
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--text-primary) 62%, transparent);
+}
+.presentation-cell-text {
+  min-height: 1.25em;
+  outline: none;
+}
+
+/* A graph's numbers, beside the graph. */
+.slide-chart-data {
+  display: grid;
+  gap: 8px;
+  width: min(340px, calc(100vw - 24px));
+  padding: 10px;
+}
+.slide-chart-data-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 32px;
+}
+.slide-chart-data-head label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.slide-chart-data-words {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.slide-chart-data-words input {
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+.slide-chart-data-words input:first-child {
+  grid-column: 1 / -1;
+}
+.slide-chart-data-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.slide-chart-data-grid {
+  max-height: 264px;
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+}
+.slide-chart-data-grid table {
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 100%;
+}
+.slide-chart-data-grid :is(td, th) {
+  padding: 0;
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  font-weight: inherit;
+  background: var(--bg-elevated);
+}
+.slide-chart-data-grid tr:last-child > * {
+  border-bottom: 0;
+}
+.slide-chart-data-grid tr > :last-child {
+  border-right: 0;
+}
+.slide-chart-data-grid tr:first-child > * {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.slide-chart-data-grid th {
+  background: var(--bg-secondary);
+}
+.slide-chart-data-grid input {
+  display: block;
+  width: 100%;
+  min-width: 76px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-primary);
+  outline: none;
+}
+.slide-chart-data-grid td input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.slide-chart-data-grid input:focus {
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--text-primary) 55%, transparent);
+}
+.slide-chart-data-grid td[data-wrong] input {
+  color: var(--danger);
+}
 
 .presentation-object-handle {
   position: absolute;

@@ -3,6 +3,7 @@ import { compareXml } from "@ariadng/office/preservation";
 import { parseXml, XmlElement } from "@ariadng/office/xml";
 import { ZipReader } from "@ariadng/office/zip";
 import { assertPreservationKept, type PreservationInput, type PreservationProof } from "../commands/office/preservation-guard";
+import { shapeIn } from "./pptx-lens";
 import type { DocxOperation, DocxProjection, PptxOperation, PptxProjection, XlsxOperation, XlsxProjection } from "./projection-contracts";
 
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -10,6 +11,7 @@ const PACKAGE_REL = "http://schemas.openxmlformats.org/package/2006/relationship
 const SML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const WML = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const PML = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const CHART = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 const P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main";
 const name = (value: string) => value.startsWith("/") ? value : `/${value}`;
 const zipName = (value: string) => value.replace(/^\//, "");
@@ -123,6 +125,8 @@ function images(block: DocxProjection["blocks"][number]) {
   return result;
 }
 
+const slidePartOf = (slide: PptxProjection["slides"][number]) => slide.partName ?? slide.id.replace(/^pptx:slide:/, "");
+
 /** Resolve deletion intent against the original native projection, never absence in output. */
 function removalRoots(intent: PreservationIntent): RemovalRoot[] {
   const roots: RemovalRoot[] = [];
@@ -130,7 +134,7 @@ function removalRoots(intent: PreservationIntent): RemovalRoot[] {
     for (const operation of intent.operations) {
       if (operation.kind !== "remove-slide") continue;
       const slide = intent.projection.slides.find((candidate) => candidate.id === operation.slideId);
-      if (slide) roots.push({ part: slide.partName ?? slide.id.replace(/^pptx:slide:/, ""), owner: "/ppt/presentation.xml", relation: ["slide"], references: 1, slide: true });
+      if (slide) roots.push({ part: slidePartOf(slide), owner: "/ppt/presentation.xml", relation: ["slide"], references: 1, slide: true });
     }
   } else if (intent.format === "xlsx") {
     for (const operation of intent.operations) {
@@ -359,6 +363,39 @@ async function editedChromeParts(before: ZipReader, intent: PreservationIntent) 
 }
 
 /**
+ * The graphs a slide edit was asked to change, each with the sheet of numbers
+ * it keeps for PowerPoint. A part something else reads too is not theirs to change.
+ */
+async function editedGraphParts(before: ZipReader, intent: PreservationIntent) {
+  if (intent.format !== "pptx") return [];
+  const edits = intent.operations.flatMap((operation) =>
+    operation.kind === "set-chart" || (operation.kind === "write-object" && operation.object.type === "chart" && operation.shapeId)
+      ? [{ slideId: operation.slideId, shapeId: operation.shapeId! }] : []);
+  if (!edits.length) return [];
+  const edges: Edge[] = [];
+  for (const entry of before.entries()) {
+    const owner = relationshipOwner(name(entry.name));
+    if (!owner) continue;
+    for (const relation of parseXml(await before.read(entry.name)).root.elements()) {
+      const target = relation.getAttribute("Target"), id = relation.getAttribute("Id"), type = relation.getAttribute("Type");
+      if (target && id && type && relation.getAttribute("TargetMode") !== "External") edges.push({ owner, id, type, target: resolveRelationshipTarget(owner, target) });
+    }
+  }
+  const own = (edge: Edge | undefined) => edge && edges.filter((other) => other.target === edge.target).length === 1 ? [edge.target] : [];
+  const parts: string[] = [];
+  for (const { slideId, shapeId } of edits) {
+    const slide = intent.projection.slides.find((candidate) => candidate.id === slideId);
+    const part = slide && slidePartOf(slide);
+    if (!part || !before.has(zipName(part))) continue;
+    const shape = shapeIn(parseXml(await before.read(zipName(part))).root, shapeId);
+    const id = shape && elements(shape).find((node) => node.namespaceUri() === CHART && node.localName === "chart")?.getAttributeNs(REL, "id");
+    for (const graph of own(edges.find((edge) => edge.owner === part && edge.id === id && relationKind(edge.type) === "chart")))
+      parts.push(graph, ...edges.filter((edge) => edge.owner === graph && relationKind(edge.type) === "package").flatMap(own));
+  }
+  return parts;
+}
+
+/**
  * Called only after both payloads passed bounded lens intake. Read only changed
  * scoped XML and, for deletions, relationship/owner XML; never inflate binary
  * media again. SDK compareXml compares attached subtrees with resolved namespaces
@@ -383,8 +420,9 @@ export async function nativePreservationProof(input: PreservationInput & {
   const changedScopes = input.parts.filter(part => part.verdict === "different" &&
     part.note !== "only in expected package" && part.note !== "only in actual package" && claimsByPart.has(name(part.name)));
   const hasRemoval = input.parts.some(part => !part.name.endsWith("/") && part.verdict === "different" && part.note === "only in expected package");
+  const editsGraph = input.intent?.format === "pptx" && input.intent.operations.some((operation) => operation.kind === "set-chart" || operation.kind === "write-object");
   const editsChrome = input.intent?.format === "docx" && input.intent.operations.some((operation) => operation.kind === "update-header-footer");
-  if (!changedScopes.length && !hasRemoval && !editsChrome) return { scopes: [], removedParts: [] };
+  if (!changedScopes.length && !hasRemoval && !editsChrome && !editsGraph) return { scopes: [], removedParts: [] };
   const before = await ZipReader.open(input.before);
   const after = await ZipReader.open(input.after);
   const scopes: PreservationProof["scopes"][number][] = [];
@@ -413,6 +451,7 @@ export async function nativePreservationProof(input: PreservationInput & {
     scopes,
     removedParts: hasRemoval ? await proveRemovals(before, after, input.intent) : [],
     ...(editsChrome ? { editedParts: await editedChromeParts(before, input.intent!) } : {}),
+    ...(editsGraph ? { editedParts: await editedGraphParts(before, input.intent!) } : {}),
   };
 }
 

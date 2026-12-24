@@ -24,6 +24,7 @@ import { pixelSize } from "./onenote/board";
 import { readPptxTransition, writePptxTransition } from "./pptx-transition";
 import { pptxImageObjectId, readPptxImageAsset, renamePptxImage, writePptxImage, type PptxMediaWriteOptions, type PptxMediaReadCache } from "./pptx-media";
 import { authoredObject, nativeColor, slideChart, type SlideChart } from "./pptx-authored";
+import type { TableArrangement, TableLine } from "../presentation/table";
 import type { SlideChartLook } from "./chart-svg";
 import { slideChartLook } from "./docx-chart-svg";
 import { chartHeading, createSlideChart, updateSlideChart } from "./pptx-charts";
@@ -723,7 +724,7 @@ async function chartFor(
   slidePartName: string,
   shape: XmlElement,
   { palette }: Pick<SlideContext, "palette">,
-): Promise<PresentationChartContent & { nativeChartPart?: string; nativeColors?: string[]; nativeChart?: SlideChartLook; nativeHole?: true; nativeTextSize?: number }> {
+): Promise<PresentationChartContent & { nativeChartPart?: string; nativeColors?: string[]; nativeChart?: SlideChartLook; nativeHole?: true; nativeLegend?: "r"; nativeTextSize?: number }> {
   const chartReference = firstDescendant(shape, "http://schemas.openxmlformats.org/drawingml/2006/chart", "chart");
   const relationshipId = chartReference?.getAttributeNs(OFFICE_RELATIONSHIPS_NAMESPACE, "id");
   const slidePart = deck.office.package.getPart(slidePartName);
@@ -757,6 +758,7 @@ async function chartFor(
   const axisTitles = [axisTitle(along), axisTitle(axes.find((node) => node !== along))];
   // PowerPoint heads a graph of one series with its name, unless the file says not to.
   const heading = chartHeading(chart);
+  const legend = chartRoot && child(chartRoot, CHART_NAMESPACE, "legend");
   const plots = descendants(chart).filter((node) => node.namespaceUri() === CHART_NAMESPACE && node.localName.endsWith("Chart"));
   const textSize = Number(chart.elements().find((node) => node.localName === "txPr") && firstDescendant(child(chart, CHART_NAMESPACE, "txPr")!, DRAWINGML_NAMESPACE, "defRPr")?.getAttribute("sz")) / 100 || 18;
   const beyond = plots.length > 1 || plots.some((node) => !["barChart", "lineChart", "areaChart", "pieChart", "doughnutChart"].includes(node.localName)) ||
@@ -768,7 +770,7 @@ async function chartFor(
     ...(heading ? { title: heading } : {}),
     categories,
     series,
-    showLegend: descendants(chart).some((node) => node.localName === "legend"),
+    showLegend: Boolean(legend),
     ...(axisTitles[0] ? { axisTitle: axisTitles[0] } : {}),
     ...(axisTitles[1] ? { valueAxisTitle: axisTitles[1] } : {}),
     ...(source?.getAttribute("artifactId") ? { sourceArtifactId: source.getAttribute("artifactId")! } : {}),
@@ -781,6 +783,8 @@ async function chartFor(
     nativeColors: chartColors(chart, chartType === "pie", palette),
     ...(drawn ? { nativeChart: drawn } : {}),
     ...(plots.some((node) => node.localName === "doughnutChart") ? { nativeHole: true as const } : {}),
+    // Beside the graph, where PowerPoint puts it unless told otherwise.
+    ...(legend && (child(legend, CHART_NAMESPACE, "legendPos")?.getAttribute("val") ?? "r") === "r" ? { nativeLegend: "r" as const } : {}),
     ...(textSize !== 14 ? { nativeTextSize: textSize } : {}),
   };
 }
@@ -1507,7 +1511,7 @@ async function ensureNotesPage(deck: Presentation, slidePartName: string) {
 }
 
 /** A shape by PowerPoint's number for it, or by the page's id for one the page made. */
-function shapeIn(root: XmlElement, id: string) {
+export function shapeIn(root: XmlElement, id: string) {
   const shapes = descendants(root).filter((node) => node.namespaceUri() === PML_NAMESPACE && SCENE_ELEMENTS.includes(node.localName));
   return shapes.find((node) => shapeId(node) === id) ?? shapes.find((node) => (readObjectMark(node)?.id ?? pptxImageObjectId(node)) === id);
 }
@@ -1555,8 +1559,16 @@ function setShapeGeometry(shape: XmlElement, geometry: { x: number; y: number; w
   const y = (geometry.y / canvasHeight) * canvas.height;
   off.setAttribute("x", String(Math.round((x - affine.tx) / affine.sx)));
   off.setAttribute("y", String(Math.round((y - affine.ty) / affine.sy)));
-  ext.setAttribute("cx", String(Math.max(1, Math.round(((geometry.width / 1000) * canvas.width) / affine.sx))));
-  ext.setAttribute("cy", String(Math.max(1, Math.round(((geometry.height / canvasHeight) * canvas.height) / affine.sy))));
+  const wide = Math.max(1, Math.round(((geometry.width / 1000) * canvas.width) / affine.sx));
+  const high = Math.max(1, Math.round(((geometry.height / canvasHeight) * canvas.height) / affine.sy));
+  // PowerPoint draws a table by its rows and columns, whatever its frame says.
+  const table = shape.localName === "graphicFrame" ? firstDescendant(shape, DRAWINGML_NAMESPACE, "tbl") : undefined;
+  if (table) {
+    stretch(drawingParts(child(table, DRAWINGML_NAMESPACE, "tblGrid"), "gridCol"), "w", wide / emu(ext.getAttribute("cx")));
+    stretch(drawingParts(table, "tr"), "h", high / emu(ext.getAttribute("cy")));
+  }
+  ext.setAttribute("cx", String(wide));
+  ext.setAttribute("cy", String(high));
   const rotation = Math.round(geometry.rotation * 60000);
   if (rotation) xfrm.setAttribute("rot", String(rotation));
   else xfrm.removeAttribute("rot");
@@ -1727,11 +1739,11 @@ function replaceShapeText(shape: XmlElement, value: string) {
         redundantRuns.forEach((run) => run.parent?.removeChild(run));
       } else {
         const run = new XmlElement("r", "a");
-        run.appendChild(new XmlElement("rPr", "a"));
+        run.appendChild(wordsLikeEnd(paragraph));
         const textNode = new XmlElement("t", "a");
         textNode.appendChild(new XmlText(lines[index] ?? ""));
         run.appendChild(textNode);
-        paragraph.insertBefore(run, paragraph.elements()[0] ?? null);
+        paragraph.insertBefore(run, paragraph.elements().find((node) => node.localName !== "pPr") ?? null);
       }
     });
     return;
@@ -2472,11 +2484,79 @@ function setTableCellFormat(shape: XmlElement, rowIndex: number, columnIndex: nu
   });
 }
 
+const drawingParts = (owner: XmlElement | undefined, name: string) => owner?.elements().filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === name) ?? [];
+
+/** Makes every row or column longer or shorter together. */
+function stretch(lines: readonly XmlElement[], size: "w" | "h", by: number) {
+  if (!Number.isFinite(by) || by <= 0 || Math.abs(by - 1) < 0.0005) return;
+  for (const line of lines) line.setAttribute(size, String(Math.max(1, Math.round(emu(line.getAttribute(size)) * by))));
+}
+
+/** Leaves a copied row, column or cell its look and none of its words. It must already stand in the slide. */
+function blankLine(copy: XmlElement) {
+  for (const extension of drawingParts(copy, "extLst")) copy.removeChild(extension);
+  for (const cell of copy.localName === "tc" ? [copy] : drawingParts(copy, "tc")) {
+    const body = child(cell, DRAWINGML_NAMESPACE, "txBody");
+    const [first, ...rest] = drawingParts(body, "p");
+    if (!body || !first) continue;
+    for (const paragraph of rest) body.removeChild(paragraph);
+    const words = drawingParts(first, "r").map((run) => child(run, DRAWINGML_NAMESPACE, "rPr")).find(Boolean) ?? child(first, DRAWINGML_NAMESPACE, "endParaRPr");
+    const end = new XmlElement("endParaRPr", first.prefix);
+    for (const attribute of words?.attributes ?? []) if (!attribute.prefix && attribute.localName !== "err") end.setAttribute(attribute.localName, attribute.value);
+    for (const look of words?.elements() ?? []) if (!["hlinkClick", "hlinkMouseOver", "extLst"].includes(look.localName)) end.appendChild(look.clone());
+    for (const element of first.elements()) if (element.localName !== "pPr") first.removeChild(element);
+    first.appendChild(end);
+  }
+}
+
+/**
+ * Gives a table the rows and columns asked for. Each is one it has, or a new
+ * one like the one it stands by, so heights, fills and lines stay as
+ * PowerPoint drew them. Columns share the width there was; rows add to it.
+ */
+function arrangeTable(shape: XmlElement, { rows, columns }: TableArrangement) {
+  const table = firstDescendant(shape, DRAWINGML_NAMESPACE, "tbl");
+  const grid = table && child(table, DRAWINGML_NAMESPACE, "tblGrid");
+  if (!table || !grid) throw new PptxLensError("PPTX_TABLE_MISSING", "The table being changed no longer exists on this slide.");
+  const total = (lines: readonly XmlElement[], size: string) => lines.reduce((sum, line) => sum + emu(line.getAttribute(size)), 0);
+  const place = (owner: XmlElement, name: string, lines: readonly TableLine[]) => {
+    const old = drawingParts(owner, name);
+    if (lines.some((line) => !old[line.from])) throw new PptxLensError("PPTX_TABLE_CELL_MISSING", "The target PowerPoint table no longer has that row or column.");
+    const next = lines.map((line) => line.fresh ? old[line.from]!.clone() : old[line.from]!);
+    for (const node of old) owner.removeChild(node);
+    for (const node of next) insertInSchemaOrder(owner, node);
+    lines.forEach((line, index) => { if (line.fresh) blankLine(next[index]!); });
+    return next;
+  };
+  const wide = total(drawingParts(grid, "gridCol"), "w"), high = total(drawingParts(table, "tr"), "h");
+  if (columns.some((line, index) => line.fresh || line.from !== index) || columns.length !== drawingParts(grid, "gridCol").length) {
+    stretch(place(grid, "gridCol", columns), "w", wide / Math.max(1, total(drawingParts(grid, "gridCol"), "w")));
+    for (const row of drawingParts(table, "tr")) place(row, "tc", columns);
+  }
+  const taller = total(place(table, "tr", rows), "h") - high;
+  const frame = child(ownXfrm(shape) ?? shape, DRAWINGML_NAMESPACE, "ext");
+  frame?.setAttribute("cy", String(Math.max(1, Math.round(emu(frame.getAttribute("cy")) + taller))));
+}
+
+/** Words with the look the empty line was waiting with. */
+function wordsLikeEnd(paragraph: XmlElement) {
+  const look = new XmlElement("rPr", "a"), end = child(paragraph, DRAWINGML_NAMESPACE, "endParaRPr");
+  for (const attribute of end?.attributes ?? []) if (!attribute.prefix) look.setAttribute(attribute.localName, attribute.value);
+  for (const node of end?.elements() ?? []) if (node.localName !== "extLst") look.appendChild(node.clone());
+  return look;
+}
+
 function setTableCellText(shape: XmlElement, rowIndex: number, columnIndex: number, value: string) {
   const row = descendants(shape).filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "tr")[rowIndex];
   const cell = row ? descendants(row).filter((node) => node.namespaceUri() === DRAWINGML_NAMESPACE && node.localName === "tc")[columnIndex] : undefined;
   if (!cell) throw new PptxLensError("PPTX_TABLE_CELL_MISSING", "The target PowerPoint table cell no longer exists.");
   replaceShapeText(cell, value);
+}
+
+function tableCellAt(shape: XmlElement, rowIndex: number, columnIndex: number) {
+  const cell = drawingParts(drawingParts(firstDescendant(shape, DRAWINGML_NAMESPACE, "tbl"), "tr")[rowIndex], "tc")[columnIndex];
+  if (!cell) throw new PptxLensError("PPTX_TABLE_CELL_MISSING", "The target PowerPoint table cell no longer exists.");
+  return cell;
 }
 
 async function setChartContent(deck: Presentation, slidePartName: string, shape: XmlElement, input: SlideChart & {
@@ -2778,10 +2858,15 @@ async function applyDelta(carry: LensPreservedCarry<PptxProjection>, delta: Pptx
       setTableCellFormat(shape, operation.row, operation.column, operation.format);
       deck.office.markDirty(slide.partName);
     }
+    else if (operation.kind === "arrange-table") {
+      arrangeTable(requireShape(slide, operation.shapeId, "PPTX_TABLE_MISSING", "The table being changed no longer exists on this slide."), operation);
+      deck.office.markDirty(slide.partName);
+    }
     else if (operation.kind === "set-table-cell-text") {
       const shape = shapeIn(slide.root(), operation.shapeId);
       if (!shape) throw new PptxLensError("PPTX_TABLE_MISSING", "The table being edited no longer exists on this slide.");
-      setTableCellText(shape, operation.row, operation.column, operation.text);
+      if (operation.paragraphs) setRichText(await writing(slide, shape), tableCellAt(shape, operation.row, operation.column), operation.paragraphs as PresentationParagraph[]);
+      else setTableCellText(shape, operation.row, operation.column, operation.text);
       deck.office.markDirty(slide.partName);
     }
     else if (operation.kind === "set-chart") {

@@ -18,6 +18,7 @@ import {
   type PresentationSlide,
   type PresentationTableCell,
 } from "../presentation/model";
+import { cellParagraphs, emptyCellLook, type CellLook, type TableCellAt } from "../presentation/table";
 import { presentationFontFamily } from "../presentation/io";
 import { linkedChartValues } from "../presentation/linked-chart";
 import { pptxNativeMediaUrl } from "../lenses/office-content";
@@ -182,7 +183,21 @@ function coveredCells(rows: PresentationTableCell[][]) {
   return covered;
 }
 
-function SlideTable({ object, scale }: { object: PresentationObject; scale: number }) {
+/** Writing in a table where it stands. */
+export type TableWriting = {
+  /** The cell with the caret, and where the caret goes in it. */
+  cell?: TableCellAt & { caret: "all" | { x: number; y: number } };
+  /** The table's file holds only what PowerPoint can. */
+  native: boolean;
+  onOpen: (cell: TableCellAt & { caret: "all" | { x: number; y: number } }) => void;
+  onChange: (cell: TableCellAt, paragraphs: PresentationParagraph[]) => void;
+  /** Tab past the last cell. */
+  onAddRow: () => void;
+  onFocus: () => void;
+  onBlur: (cell: TableCellAt) => void;
+};
+
+function SlideTable({ object, scale, writing, onPress }: { object: PresentationObject; scale: number; writing?: TableWriting; /** A cell was pressed: a click there writes in it, a drag moves the table. */ onPress?: (cell: TableCellAt) => void }) {
   const rows = tableRows(object);
   const covered = coveredCells(rows);
   const look = nativeLook(object);
@@ -208,12 +223,29 @@ function SlideTable({ object, scale }: { object: PresentationObject; scale: numb
             <tr key={rowIndex} style={heights ? { height: `${heights[rowIndex]! * 100}%` } : undefined}>
               {row.map((cell, cellIndex) => {
                 if (covered.has(`${rowIndex}:${cellIndex}`)) return null;
+                const at = { row: rowIndex, column: cellIndex };
+                const open = writing?.cell?.row === rowIndex && writing.cell.column === cellIndex ? writing.cell : undefined;
+                const waiting = open && !cell.text.trim() ? emptyCellLook(rows, at) : undefined;
+                const next = (step: 1 | -1) => {
+                  const cells = rows.flatMap((line, down) => line.map((_, across) => ({ row: down, column: across }))).filter((one) => !covered.has(`${one.row}:${one.column}`));
+                  const to = cells[cells.findIndex((one) => one.row === rowIndex && one.column === cellIndex) + step];
+                  if (to) writing?.onOpen({ ...to, caret: "all" });
+                  else if (step > 0) writing?.onAddRow();
+                };
                 const { fill, color, bold, italic, underline, align, fontSize, fontFamily } = (cell.style ?? {}) as Record<string, unknown>;
                 return (
                   <td
                     key={cellIndex}
                     rowSpan={cell.rowSpan}
                     colSpan={cell.colSpan}
+                    data-writing={open ? "" : undefined}
+                    onPointerDown={onPress ? () => onPress(at) : undefined}
+                    onKeyDownCapture={open ? (event) => {
+                      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      next(event.shiftKey ? -1 : 1);
+                    } : undefined}
                     style={{
                       backgroundColor: typeof fill === "string" ? fill : ground || undefined,
                       color: typeof color === "string" ? color : header ? look.headerColor : undefined,
@@ -225,7 +257,9 @@ function SlideTable({ object, scale }: { object: PresentationObject; scale: numb
                       fontFamily: typeof fontFamily === "string" ? slideFontStack(fontFamily) : undefined,
                     }}
                   >
-                    {cell.paragraphs?.length ? (
+                    {open && writing ? (
+                      <CellField cell={cell} look={waiting} caret={open.caret} native={writing.native} label={`Row ${rowIndex + 1}, column ${cellIndex + 1}`} scale={scale} onChange={(paragraphs) => writing.onChange(at, paragraphs)} onFocus={writing.onFocus} onBlur={() => writing.onBlur(at)} />
+                    ) : cell.paragraphs?.length ? (
                       <SpectraRichContent ast={richContentFromSlideParagraphs(cell.paragraphs)} className="spectra-prose-inherit presentation-object-copy" />
                     ) : cell.text}
                   </td>
@@ -236,6 +270,33 @@ function SlideTable({ object, scale }: { object: PresentationObject; scale: numb
         })}
       </tbody>
     </table>
+  );
+}
+
+function CellField({ cell, look: found, caret, native, label, scale, onChange, onFocus, onBlur }: { cell: PresentationTableCell; look?: CellLook; caret: "all" | { x: number; y: number }; native: boolean; label: string; scale: number; onChange: (paragraphs: PresentationParagraph[]) => void; onFocus: () => void; onBlur: () => void }) {
+  // An empty cell goes on looking as it did when its first words were written.
+  const [look] = useState(found);
+  const paragraphs = useMemo(() => cellParagraphs(cell), [cell]);
+  return (
+    <SlideTextField
+      className="presentation-cell-text"
+      aria-label={label}
+      paragraphs={paragraphs}
+      editable
+      native={native}
+      autoFocus={caret}
+      look={look}
+      style={{
+        fontSize: look?.fontSizePt ? `${(look.fontSizePt * scale) / 10}cqw` : undefined,
+        color: look?.color,
+        fontWeight: look?.bold ? 700 : undefined,
+        fontFamily: look?.fontFamily ? slideFontStack(look.fontFamily) : undefined,
+        textAlign: look?.alignment,
+      }}
+      onChange={onChange}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    />
   );
 }
 
@@ -445,6 +506,8 @@ function PresentationObjectView({
   onTextFocus,
   onTextBlur,
   focusText = false,
+  tableWriting,
+  onOpen,
   path,
 }: {
   object: PresentationObject;
@@ -472,10 +535,15 @@ function PresentationObjectView({
   onTextBlur: () => void;
   /** Put the caret in this object's text as soon as it is drawn. */
   focusText?: boolean;
+  /** Set where a table's cells can be written in. */
+  tableWriting?: TableWriting;
+  /** Double-clicked. */
+  onOpen?: () => void;
   /** Canonical pointer for this object, e.g. `/slides/2/objects/1`. */
   path?: string;
 }) {
   const textRef = useRef<HTMLDivElement>(null);
+  const pressedRef = useRef<(TableCellAt & { x: number; y: number }) | undefined>(undefined);
   const [textOverflow, setTextOverflow] = useState(false);
   const appearance = nativeAppearance(object);
   const objectContent =
@@ -620,9 +688,19 @@ function PresentationObjectView({
         // thumbnail works even when its artwork fills the whole preview.
         if (compact) return;
         event.stopPropagation();
-        onSelect(event.shiftKey || event.metaKey || event.ctrlKey);
+        const more = event.shiftKey || event.metaKey || event.ctrlKey;
+        const pressed = pressedRef.current;
+        pressedRef.current = undefined;
+        if (tableWriting?.cell && !pressed) return;
+        onSelect(more);
+        if (pressed && !more && tableWriting && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < 4)
+          tableWriting.onOpen({ row: pressed.row, column: pressed.column, caret: { x: event.clientX, y: event.clientY } });
       }}
-      onPointerDown={onPointerDown}
+      onDoubleClick={compact || !onOpen ? undefined : (event) => { event.stopPropagation(); onOpen(); }}
+      onPointerDown={(event) => {
+        if (pressedRef.current) Object.assign(pressedRef.current, { x: event.clientX, y: event.clientY });
+        onPointerDown(event);
+      }}
     >
       {object.type === "text" && (compact || readOnly) ? (
         // A slide that is shown, not written (a thumbnail, presenting, a
@@ -756,6 +834,7 @@ function PresentationObjectView({
             chart={linkedChart(object, linkedValues)}
             colors={objectContent.nativeColors as string[] | undefined}
             hole={objectContent.nativeHole === true}
+            beside={objectContent.nativeLegend === "r"}
             look={objectContent.nativeChart as SlideChartLook | undefined}
             width={(object.width / pointScale) * chartScale}
             height={(object.height / pointScale) * chartScale}
@@ -765,7 +844,7 @@ function PresentationObjectView({
           ) : null}
         </div>
       ) : object.type === "table" ? (
-        <SlideTable object={object} scale={pointScale} />
+        <SlideTable object={object} scale={pointScale} writing={tableWriting} onPress={tableWriting ? (cell) => { pressedRef.current = { ...cell, x: 0, y: 0 }; } : undefined} />
       ) : object.type === "embed" && typeof (objectContent.diagram as { code?: unknown } | undefined)?.code === "string" ? (
         <SlideDiagram code={(objectContent.diagram as { code: string }).code} alt={object.altText} compact={compact} />
       ) : object.type === "embed" && objectContent.nativeObject ? (
@@ -856,6 +935,8 @@ export function SlideCanvas({
   onTextFocus,
   onTextBlur,
   focusTextId,
+  tableWriting,
+  onOpenObject,
 }: {
   slide: PresentationSlide;
   deck: PresentationContent;
@@ -889,6 +970,9 @@ export function SlideCanvas({
   onTextBlur?: () => void;
   /** A text object that takes the caret once drawn, such as a box just inserted. */
   focusTextId?: string;
+  /** How a table's cells are written in. Left out where the slide is only shown. */
+  tableWriting?: (object: PresentationObject) => TableWriting | undefined;
+  onOpenObject?: (object: PresentationObject) => void;
 }) {
   const canvasHeight = deck.settings?.aspectRatio === "4:3" ? 750 : 562.5;
   const tokens = deck.theme.tokens ?? {};
@@ -1064,6 +1148,8 @@ export function SlideCanvas({
               onTextFocus={() => onTextFocus?.(object.id)}
               onTextBlur={() => onTextBlur?.()}
               focusText={focusTextId === object.id}
+              tableWriting={!readOnly && !compact && object.type === "table" && !object.locked ? tableWriting?.(object) : undefined}
+              onOpen={onOpenObject && !readOnly && object.type === "chart" ? () => onOpenObject(object) : undefined}
               path={`/slides/${slideIndex}/objects/${objectIndex}`}
             />
           </div>

@@ -15,6 +15,7 @@ import {
   type PresentationObject,
   type PresentationParagraph,
 } from "../presentation/model";
+import type { CellLook } from "../presentation/table";
 import {
   richContentFromProseMirror,
   richContentFromSlideParagraphs,
@@ -120,14 +121,16 @@ function useSelectionBar(editor: Editor | null, host: { current: HTMLElement | n
   return place;
 }
 
-export type SlideTextFieldProps = Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onFocus" | "onBlur"> & {
+export type SlideTextFieldProps = Omit<HTMLAttributes<HTMLDivElement>, "onChange" | "onFocus" | "onBlur" | "autoFocus"> & {
   paragraphs: PresentationParagraph[];
   /** Locked objects and readers see the text without a caret. */
   editable: boolean;
   /** The deck is linked to a PowerPoint file: only what DrawingML holds is written. */
   native: boolean;
-  /** Take the caret once the field is ready. */
-  autoFocus?: boolean;
+  /** Take the caret once the field is ready: at the end, where the pointer was, or over every word. */
+  autoFocus?: boolean | "all" | { x: number; y: number };
+  /** The look words take that say none of their own, such as the first ones in an empty table cell. */
+  look?: CellLook;
   /** Shown faintly while the field is empty. */
   placeholder?: string;
   style?: CSSProperties;
@@ -142,6 +145,7 @@ export function SlideTextField({
   editable,
   native,
   autoFocus = false,
+  look,
   placeholder = "",
   style,
   hostRef,
@@ -157,6 +161,7 @@ export function SlideTextField({
   const paragraphsRef = useRef(paragraphs);
   const onChangeRef = useRef(onChange);
   const nativeRef = useRef(native);
+  const lookRef = useRef(look);
   // What the field last showed or wrote, as the deck holds it.
   const keyRef = useRef(paragraphsKey(paragraphs));
   const focusedRef = useRef(false);
@@ -166,12 +171,17 @@ export function SlideTextField({
     paragraphsRef.current = paragraphs;
     onChangeRef.current = onChange;
     nativeRef.current = native;
+    lookRef.current = look;
   });
 
   const emit = (editor: Editor) => {
     const edited = richContentToSlideParagraphs(richContentFromProseMirror(editor.getJSON()));
     let next = slideParagraphsAfterEdit(paragraphsRef.current, edited);
     if (nativeRef.current && !presentationParagraphsAreNative(next)) next = nativePresentationParagraphs(next);
+    if (lookRef.current) {
+      const { alignment, ...run } = lookRef.current;
+      next = next.map((paragraph) => ({ ...(alignment ? { alignment } : {}), ...paragraph, runs: paragraph.runs.map((said) => ({ ...run, ...said })) }));
+    }
     const key = paragraphsKey(next);
     if (key === keyRef.current) return;
     keyRef.current = key;
@@ -195,7 +205,7 @@ export function SlideTextField({
       attributes: {
         role: "textbox",
         "aria-multiline": "true",
-        "aria-label": "Slide text",
+        "aria-label": host["aria-label"] ?? "Slide text",
         class: "spectra-prose spectra-prose-inherit presentation-object-copy outline-none",
       },
     },
@@ -211,7 +221,9 @@ export function SlideTextField({
   }, [editable, editor]);
 
   useEffect(() => {
-    if (autoFocus && editable) editor?.commands.focus("end");
+    if (!autoFocus || !editable || !editor) return;
+    const at = typeof autoFocus === "object" ? editor.view.posAtCoords({ left: autoFocus.x, top: autoFocus.y })?.pos : undefined;
+    editor.commands.focus(autoFocus === "all" ? "all" : at ?? "end");
   }, [autoFocus, editable, editor]);
 
   // Someone else's text (a peer, Spectra, find and replace, undo in the

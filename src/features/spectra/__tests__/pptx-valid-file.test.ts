@@ -10,6 +10,8 @@ import { pptxLens } from "../lenses/pptx-lens";
 import { officeReadbackLoss } from "../lenses/office-save";
 import { buildPresentationPptx } from "../presentation/io";
 import { newSlideFor, placeOnSlide, presentationObjectText, type PresentationContent, type PresentationObject } from "../presentation/model";
+import { comparePackageVerdicts } from "../lenses/package-verdicts";
+import { assertNativePreservationKept } from "../lenses/preservation-proof";
 import { officeFileProblems } from "./support/office-validity";
 
 const object = (id: string, type: PresentationObject["type"], y: number, content: unknown, more: Partial<PresentationObject> = {}): PresentationObject =>
@@ -56,8 +58,16 @@ async function edited(payload: Uint8Array, change: (content: PresentationContent
   const opened = await pptxLens.open(payload);
   const content = pptxArtifactContent(opened.projection as PptxProjection) as PresentationContent;
   change(content);
-  const update = pptxProjectionUpdateFromContent(content, opened.projection as PptxProjection, { objectLists: "complete" });
-  return pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry });
+  return written(payload, opened, content);
+}
+
+/** Writes the page's changes the way a save does, and makes sure the save would not be turned away. */
+async function written(payload: Uint8Array, opened: Awaited<ReturnType<typeof pptxLens.open>>, content: PresentationContent) {
+  const base = opened.projection as PptxProjection;
+  const update = pptxProjectionUpdateFromContent(content, base, { objectLists: "complete" });
+  const after = await pptxLens.materialize({ projection: update.projection, carry: opened.preservedCarry });
+  await assertNativePreservationKept({ entries: opened.fidelityMap.entries, parts: (await comparePackageVerdicts(payload, after)).parts, before: payload, after, intent: { format: "pptx", projection: base, operations: update.operations } });
+  return after;
 }
 
 /** Spelling the file settles its own way, or data only the page's drawing needs. */
@@ -119,6 +129,12 @@ const edits: Record<string, (content: PresentationContent) => void> = {
   layers: (content) => { const [back, front] = content.slides[0]!.objects; const order = back!.readingOrder; back!.readingOrder = front!.readingOrder; front!.readingOrder = order; },
   behind: (content) => { content.slides[0]!.objects.forEach((item) => { item.readingOrder = (item.readingOrder ?? 0) + 1; }); content.slides[0]!.objects.push(object("backdrop", "shape", 0, { text: "", shape: "rectangle" }, { width: 900, height: 500, readingOrder: 0 })); },
   bigger: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: Array<Array<{ text: string }>> }; rows.push([{ text: "20" }, { text: "3" }]); rows.forEach((row, index) => row.push({ text: index ? "ok" : "Note" })); },
+  row: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: unknown[][] }; rows.splice(1, 0, [{ text: "5" }, { text: "0.4", paragraphs: [{ runs: [{ text: "0.4", bold: true, color: "#CC0000" }] }] }]); table.height *= 1.5; },
+  column: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: unknown[][] }; rows.forEach((row, index) => row.splice(1, 0, { text: index ? "" : "Trial" })); },
+  less: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: unknown[][] }; rows.splice(1, 1); rows.forEach((row) => row.splice(1, 1)); table.height /= 2; },
+  cellLook: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: Array<Array<{ text: string; paragraphs?: unknown }>> }; rows[1]![0] = { ...rows[1]![0]!, text: "10 °C\nto start", paragraphs: [{ runs: [{ text: "10 " }, { text: "°C", italic: true }] }, { runs: [{ text: "to start", bold: true }], alignment: "center" }] }; },
+  clearCell: (content) => { const table = of(content, "table", 1)[0]; if (!table) return; const { rows } = table.content as { rows: Array<Array<{ text: string; paragraphs?: unknown }>> }; rows[1]![0] = { ...rows[1]![0]!, text: "", paragraphs: [{ runs: [{ text: "" }] }] }; },
+  tableSize: (content) => { const table = of(content, "table", 1)[0]; if (table) Object.assign(table, { width: 700, height: 200 }); },
   waiting: (content) => { content.slides[0]!.objects.push(object("not-yet", "text", 300, { text: "" })); content.slides[0]!.objects.push(object("beside", "text", 400, { text: "Beside it" })); },
   todo: (content) => { content.slides[0]!.objects.push(object("todo", "text", 380, { text: "Plan\nWrite\nFirst line\nsecond line\nx = 1", paragraphs: [{ runs: [{ text: "Plan" }], checked: true }, { runs: [{ text: "Write" }], checked: false }, { runs: [{ text: "First line\nsecond line" }] }, { runs: [{ text: "x = 1", code: true }] }] }, { style: { fontSize: 20, fontWeight: 400 } })); },
   shapes: (content) => { ["rounded-rectangle", "rectangle", "ellipse", "pill", "triangle", "diamond", "chevron", "arrow-right", "callout", "line"].forEach((shape, index) => content.slides[1]!.objects.push(object(`shape-${shape}`, "shape", 40 + 45 * index, { text: shape === "line" ? "" : shape, shape }, { height: shape === "line" ? 10 : 40, style: { fill: "#E9EEF8", stroke: "#2B59C3", radius: 12, opacity: index % 2 ? 0.5 : 1, shadow: index === 2 } }))); },

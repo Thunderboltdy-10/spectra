@@ -62,7 +62,7 @@ export type PreservationViolation = {
 /** Evidence computed from both packages, never from caller-supplied JSON. */
 export type PreservationProof = {
   removedParts: readonly string[];
-  /** The header or footer parts whose words this save was asked to change: a promise about them is not broken by it. */
+  /** The parts this save was asked to change, a header or a graph on a slide: a promise about them is not broken by it. */
   editedParts?: readonly string[];
   scopes: readonly {
     partName: string;

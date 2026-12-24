@@ -3,8 +3,6 @@
 import { SuggestInput, type Suggestion } from "@/components/ui/suggest-input";
 import { SheetRangeInput } from "./sheet-range-input";
 import { IslandMark } from "@/components/ui/island-marks";
-import { ColorField } from "@/components/ui/color-picker";
-import { PRESENTATION_SHAPE_FILLS } from "../commands/office/presentation-commands";
 import { useStudioContextItems } from "./studio-context-menu";
 import { StudioToolPane } from "./studio-pane";
 import {
@@ -89,6 +87,7 @@ import {
 } from "../presentation/bibliography";
 import {
   presentationCommandBindings,
+  presentationSubject,
   type PresentationHandlers,
 } from "../commands/office/presentation-commands";
 import { PRESENTATION_EXPORT_COPIES } from "../capabilities";
@@ -145,7 +144,11 @@ import {
   styleValue,
   tableRows,
   type ResizeHandle,
+  type TableWriting,
 } from "./presentation-slide-canvas";
+import { SlideChartData } from "./slide-chart-data";
+import { changeTable, hasMergedCells, withCellParagraphs, type TableCellAt } from "../presentation/table";
+import { slideChart, type SlideChart as SlideChartContent } from "../lenses/pptx-authored";
 import { SelectField } from "@/components/ui/select";
 import {
   applyLinkedChartResolution,
@@ -814,74 +817,6 @@ function PresentationObjectInspector({
           ) : null}
         </div>
       ) : null}
-      {object.type === "table" ? (
-        <div className="presentation-source-binding">
-          <strong>Table cells</strong>
-          <div className="grid gap-2">
-            {tableRows(object).map((row, rowIndex) =>
-              row.map((cell, columnIndex) => (
-                <div
-                  key={`${rowIndex}-${columnIndex}`}
-                  className="grid grid-cols-[1fr_auto] gap-2"
-                >
-                  <label>
-                    {rowIndex + 1},{columnIndex + 1}
-                    <input
-                      value={cell.text}
-                      disabled={readOnly}
-                      aria-label={`Table cell ${rowIndex + 1},${columnIndex + 1}`}
-                      onChange={(event) =>
-                        onUpdate((candidate) => {
-                          const rows = tableRows(candidate);
-                          const next = rows[rowIndex]?.[columnIndex];
-                          if (!next) return;
-                          next.text = event.target.value;
-                          candidate.content = {
-                            ...(candidate.content &&
-                            typeof candidate.content === "object" &&
-                            !Array.isArray(candidate.content)
-                              ? candidate.content
-                              : {}),
-                            rows,
-                          };
-                        })
-                      }
-                    />
-                  </label>
-                  <div>
-                    Fill
-                    <ColorField
-                      value={typeof cell.style?.fill === "string" ? cell.style.fill : null}
-                      swatches={PRESENTATION_SHAPE_FILLS}
-                      disabled={readOnly}
-                      label={`Table cell fill ${rowIndex + 1},${columnIndex + 1}`}
-                      onPick={(color) =>
-                        onUpdate((candidate) => {
-                          const rows = tableRows(candidate);
-                          const next = rows[rowIndex]?.[columnIndex];
-                          if (!next) return;
-                          next.style = {
-                            ...next.style,
-                            fill: color,
-                          };
-                          candidate.content = {
-                            ...(candidate.content &&
-                            typeof candidate.content === "object" &&
-                            !Array.isArray(candidate.content)
-                              ? candidate.content
-                              : {}),
-                            rows,
-                          };
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              )),
-            )}
-          </div>
-        </div>
-      ) : null}
       <div className="presentation-object-flags">
         <label className="presentation-check">
           <input
@@ -912,6 +847,12 @@ function PresentationObjectInspector({
       </div>
     </div>
   );
+}
+
+/** What PowerPoint calls a graph of a kind the page doesn't make itself. */
+function ownKind(object: PresentationObject) {
+  const { nativeChart, nativeHole } = object.content as { nativeChart?: { kind?: string; stacked?: unknown }; nativeHole?: boolean };
+  return nativeHole ? "Ring" : nativeChart?.kind === "scatter" ? "Scatter" : nativeChart?.stacked && nativeChart.stacked !== "none" ? "Stacked" : undefined;
 }
 
 /** The words a slide goes by: its title box's in a PowerPoint deck, else its first text's. */
@@ -1023,6 +964,10 @@ export function PresentationStudio({
   });
   /** A text box just drawn, which takes the caret once it is on the slide. */
   const [freshTextId, setFreshTextId] = useState<string>();
+  /** The table cell last written in; it has the caret while there is a place for one. */
+  const [tableCell, setTableCell] = useState<{ objectId: string; row: number; column: number; caret?: "all" | { x: number; y: number } }>();
+  const tableCellRef = useRef(tableCell);
+  const [chartOpenId, setChartOpenId] = useState<string>();
   const [layerSelection, setLayerSelection] = useState<string[]>([]);
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
   const [draggingSlideId, setDraggingSlideId] = useState<string>();
@@ -1333,10 +1278,9 @@ export function PresentationStudio({
       if (record && session) {
         session.after = commitStudioGesture(deckRef.current, next, session.after);
       } else if (record) {
-        setUndoStack((stack) => [
-          ...stack.slice(-79),
-          { before: cloneDeck(deckRef.current), after: next },
-        ]);
+        // Taken now: React may run the update below once the deck has moved on.
+        const before = cloneDeck(deckRef.current);
+        setUndoStack((stack) => [...stack.slice(-79), { before, after: next }]);
         setRedoStack([]);
       }
       setGestureDeck(null);
@@ -1603,8 +1547,10 @@ export function PresentationStudio({
     setSelectedObjectId(object.id);
     setLayerSelection([object.id]);
     onActiveRegionChange?.(object.id);
-    // A new text box takes the caret, so writing starts where it was drawn.
+    // A new text box takes the caret, so writing starts where it was drawn; so does a new table, and a new graph asks for its numbers.
     if (type === "text") setFreshTextId(object.id);
+    if (type === "table") openTableCell({ objectId: object.id, row: 0, column: 0, caret: "all" });
+    if (type === "chart") setChartOpenId(object.id);
   }
   function applyTextPreset(preset: "title" | "subtitle" | "body" | "caption") {
     // Presets take the deck's own inks; a deck without a theme writes in black.
@@ -2176,6 +2122,63 @@ export function PresentationStudio({
     setUndoStack((stack) => [...stack.slice(-79), session]);
     setRedoStack([]);
   }
+  function openTableCell(cell: NonNullable<typeof tableCell>) {
+    // Each cell is its own step to undo.
+    finishTyping();
+    tableCellRef.current = cell;
+    setTableCell(cell);
+  }
+  function updateTable(objectId: string, recipe: (object: PresentationObject, rows: ReturnType<typeof tableRows>) => void) {
+    mutate((draft) => {
+      const object = draft.slides[activeSlideIndex]!.objects.find((candidate) => candidate.id === objectId);
+      if (object) recipe(object, tableRows(object));
+    });
+  }
+  function changeTableLine(objectId: string, change: Omit<Parameters<typeof changeTable>[2], "at">, at?: TableCellAt) {
+    const known = tableCell?.objectId === objectId ? tableCell : undefined;
+    let next: TableCellAt | undefined;
+    updateTable(objectId, (object, rows) => {
+      const last = { row: rows.length - 1, column: Math.max(0, (rows[0]?.length ?? 1) - 1) };
+      const from = at ?? known ?? last;
+      next = changeTable(object, rows, { ...change, at: { row: Math.min(from.row, last.row), column: Math.min(from.column, last.column) } });
+    });
+    if (next) openTableCell({ objectId, ...next, ...(change.add ? { caret: "all" as const } : {}) });
+  }
+  const tableWriting = (object: PresentationObject): TableWriting => ({
+    cell: tableCell?.objectId === object.id && tableCell.caret ? { row: tableCell.row, column: tableCell.column, caret: tableCell.caret } : undefined,
+    native: Boolean(deck.nativeBinding),
+    onOpen: (cell) => openTableCell({ objectId: object.id, ...cell }),
+    onChange: ({ row, column }, paragraphs) => updateTable(object.id, (candidate, rows) => {
+      const cell = rows[row]?.[column];
+      if (!cell) return;
+      rows[row]![column] = withCellParagraphs(cell, paragraphs);
+      candidate.content = { ...(candidate.content as Record<string, unknown>), rows };
+    }),
+    onAddRow: () => changeTableLine(object.id, { line: "row", add: "after" }, { row: Infinity, column: 0 }),
+    onFocus: () => beginText(object.id),
+    onBlur: ({ row, column }) => {
+      const held = tableCellRef.current;
+      if (held?.objectId !== object.id || held.row !== row || held.column !== column) return;
+      openTableCell({ objectId: object.id, row, column });
+    },
+  });
+  function updateChart(objectId: string, chart: SlideChartContent) {
+    mutate((draft) => {
+      const object = draft.slides[activeSlideIndex]!.objects.find((candidate) => candidate.id === objectId);
+      if (!object) return;
+      const { labels: _labels, values: _values, title: _title, axisTitle: _across, valueAxisTitle: _up, ...kept } = object.content as Record<string, unknown>;
+      object.content = { ...kept, ...JSON.parse(JSON.stringify(chart)) };
+    });
+  }
+  function setChartType(objectId: string, type: string) {
+    mutate((draft) => {
+      const object = draft.slides[activeSlideIndex]!.objects.find((candidate) => candidate.id === objectId);
+      if (!object) return;
+      // What PowerPoint drew beyond the page's own kinds goes with the old kind.
+      const { nativeChart: _look, nativeHole: _hole, ...kept } = object.content as Record<string, unknown>;
+      object.content = { ...kept, chartType: type };
+    });
+  }
   function beginText(objectId: string) {
     beginTyping();
     setFreshTextId(undefined);
@@ -2362,10 +2365,8 @@ export function PresentationStudio({
           : []),
       ];
       const importedDeck = normalizePresentationContent(next);
-      setUndoStack((stack) => [
-        ...stack.slice(-79),
-        { before: cloneDeck(deckRef.current), after: importedDeck },
-      ]);
+      const before = cloneDeck(deckRef.current);
+      setUndoStack((stack) => [...stack.slice(-79), { before, after: importedDeck }]);
       setRedoStack([]);
       onChange(importedDeck);
       await completeArtifactImport({
@@ -2695,6 +2696,12 @@ export function PresentationStudio({
    * write, what the AI calls it — live in `presentation-commands.ts`, beside the
    * ids, so this file stays about behaviour.
    */
+  const chosenTable = selectedObject?.type === "table" ? tableRows(selectedObject) : undefined;
+  const chosenCell = chosenTable && tableCell?.objectId === selectedObject!.id ? chosenTable[tableCell.row]?.[tableCell.column] : undefined;
+  const chosenChart = selectedObject?.type === "chart" ? slideChart(selectedObject.content) : undefined;
+  const chartOpen = readOnly ? undefined : activeSlide.objects.find((object) => object.id === chartOpenId && object.type === "chart");
+  const chartOpenKey = chartOpen?.id;
+  const chartAnchor = useCallback(() => studioRef.current?.querySelector(`.presentation-stage [data-object-id="${chartOpenKey}"]`) ?? null, [chartOpenKey]);
   const presentationHandlers: PresentationHandlers = {
     state: {
       slideCount: deck.slides.length,
@@ -2779,6 +2786,17 @@ export function PresentationStudio({
         textPreset: selectedTextPreset,
         bindable:
           selectedObject?.type === "chart" || selectedObject?.type === "embed",
+        table: chosenTable
+          ? {
+              rows: chosenTable.length,
+              columns: Math.max(0, ...chosenTable.map((row) => row.length)),
+              merged: hasMergedCells(chosenTable),
+              ...(chosenCell ? { cellFill: typeof chosenCell.style?.fill === "string" ? chosenCell.style.fill : null } : {}),
+            }
+          : undefined,
+        chart: chosenChart
+          ? { type: ownKind(selectedObject!) ? undefined : chosenChart.chartType ?? "column", legend: chosenChart.showLegend ?? false }
+          : undefined,
         sourceLive: selectedObject?.sourceBinding?.live === true,
       },
     },
@@ -3039,6 +3057,27 @@ export function PresentationStudio({
           else object[key] = value;
         }),
     },
+    table: {
+      addRow: (add) => { if (selectedObject) changeTableLine(selectedObject.id, { line: "row", add }); },
+      addColumn: (add) => { if (selectedObject) changeTableLine(selectedObject.id, { line: "column", add }); },
+      removeRow: () => { if (selectedObject) changeTableLine(selectedObject.id, { line: "row" }); },
+      removeColumn: () => { if (selectedObject) changeTableLine(selectedObject.id, { line: "column" }); },
+      setCellFill: (color) => {
+        if (!selectedObject || !tableCell) return;
+        updateTable(selectedObject.id, (object, rows) => {
+          const cell = rows[tableCell.row]?.[tableCell.column];
+          if (!cell) return;
+          const { fill: _fill, ...style } = cell.style ?? {};
+          cell.style = color ? { ...style, fill: color } : style;
+          object.content = { ...(object.content as Record<string, unknown>), rows };
+        });
+      },
+    },
+    chart: {
+      edit: () => setChartOpenId(selectedObject?.id),
+      setType: (type) => { if (selectedObject) setChartType(selectedObject.id, type); },
+      toggleLegend: () => { if (selectedObject && chosenChart) updateChart(selectedObject.id, { ...chosenChart, showLegend: !chosenChart.showLegend }); },
+    },
     object: {
       setText: (text) => {
         if (selectedObjectId) updateText(selectedObjectId, text);
@@ -3260,7 +3299,7 @@ export function PresentationStudio({
   // Raising it only for slides that *already* have a transition would be a trap:
   // the control that sets the first one would live on a tab that appears only
   // after the first one is set.
-  const selectionContext = selectedObject ? "Shape" : "Transition";
+  const selectionContext = selectedObject ? presentationSubject(selectedObject.type) : "Transition";
   /**
    * The one execute path (C1). Every surface reaches a verb by its command id —
    * the bar, the inspector, the rail, the canvas, the presenter — so the
@@ -3525,7 +3564,26 @@ export function PresentationStudio({
                 onTextFocus={beginText}
                 onTextBlur={finishTyping}
                 focusTextId={freshTextId}
+                tableWriting={tableWriting}
+                onOpenObject={(object) => setChartOpenId(object.id)}
               />
+              {chartOpen ? (
+                <SlideChartData
+                  key={chartOpen.id}
+                  chart={slideChart(chartOpen.content)}
+                  kind={ownKind(chartOpen)}
+                  followed={chartOpen.sourceBinding?.artifactId ? artifacts.find((artifact) => artifact._id === chartOpen.sourceBinding?.artifactId)?.title ?? "another file" : undefined}
+                  anchor={chartAnchor}
+                  canChangeType={!commandBlocked("chart.type")}
+                  onChange={(chart) => updateChart(chartOpen.id, chart)}
+                  onType={(type) => runCommand("chart.type", type)}
+                  onUnlink={() => runCommand("data.bindSource", null)}
+                  onClose={() => setChartOpenId(undefined)}
+                  onClosed={() => studioRef.current?.querySelector<HTMLElement>(".presentation-stage")?.focus({ preventScroll: true })}
+                  onFocus={beginTyping}
+                  onBlur={finishTyping}
+                />
+              ) : null}
               <section
                 className="presentation-notes"
                 data-open={notesOpen || undefined}

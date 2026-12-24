@@ -18,6 +18,7 @@ import {
   Boxes,
   BringToFront,
   Captions,
+  ChartPie,
   ChevronRight,
   Circle,
   Clock3,
@@ -39,6 +40,7 @@ import {
   LayoutGrid,
   LayoutTemplate,
   Link2,
+  List,
   ListTree,
   Lock,
   Magnet,
@@ -85,6 +87,7 @@ import {
   Type,
   Ungroup,
 } from "lucide-react";
+import { SLIDE_CHART_TYPES } from "../../presentation/chart-grid";
 import {
   PRESENTATION_EXPORT_COPIES,
   PRESENTATION_STRICT_REASONS,
@@ -293,6 +296,14 @@ export const PRESENTATION_CAPABILITY_DEFERRALS = [
 
 const SHAPES: readonly FidelityRegionKey[] = ["shapes"];
 
+/** The tab that belongs to a selected object: the tools for what it is. */
+export function presentationSubject(objectType: string | undefined) {
+  return objectType === "table" ? "Table" : objectType === "chart" ? "Chart" : objectType === "image" ? "Image" : "Shape";
+}
+
+/** Tools for any object, kept on the tab of the one that is selected. */
+const SHARED = new Set(["arrange.lock", "arrange.hideObject", "arrange.delete", "accessibility.altText"]);
+
 /* --------------------------------------------------------------- the state */
 
 export type PresentationSelectionState = {
@@ -330,6 +341,10 @@ export type PresentationSelectionState = {
   textPreset?: string;
   /** Charts and embeds carry a source; plain shapes do not. */
   bindable: boolean;
+  /** Set for a table; `cellFill` only once one of its cells was chosen. */
+  table?: { rows: number; columns: number; merged: boolean; cellFill?: string | null };
+  /** Set for a graph; one of a kind PowerPoint made has no type here. */
+  chart?: { type?: string; legend: boolean };
   sourceLive: boolean;
 };
 
@@ -437,6 +452,18 @@ export type PresentationHandlers = {
     toggleGuides: () => void;
     openReadingOrder: () => void;
     setGeometry: (key: PresentationGeometryKey, value: number) => void;
+  };
+  table: {
+    addRow: (side: "before" | "after") => void;
+    addColumn: (side: "before" | "after") => void;
+    removeRow: () => void;
+    removeColumn: () => void;
+    setCellFill: (color: string | null) => void;
+  };
+  chart: {
+    edit: () => void;
+    setType: (type: string) => void;
+    toggleLegend: () => void;
   };
   object: {
     setText: (text: string) => void;
@@ -612,8 +639,18 @@ export function presentationCommandBindings(
   const isText = selection.objectType === "text";
   const isImage = selection.objectType === "image" || selection.objectType === "video";
   const shaped = selection.objectType === "shape" || selection.objectType === "text";
+  const { table, chart } = selection;
+  // As in a document's tables, with the same words in the same order.
+  const tableLines = [
+    { id: "table.row.after", label: "Row below", hint: "Adds a row under the one you are in", icon: Plus, run: () => handlers.table.addRow("after"), priority: "essential" },
+    { id: "table.column.after", label: "Column right", hint: "Adds a column to the right of yours", icon: Plus, run: () => handlers.table.addColumn("after"), priority: "essential" },
+    { id: "table.row.before", label: "Row above", hint: "Adds a row over the one you are in", icon: Plus, run: () => handlers.table.addRow("before"), priority: "secondary" },
+    { id: "table.column.before", label: "Column left", hint: "Adds a column to the left of yours", icon: Plus, run: () => handlers.table.addColumn("before"), priority: "secondary" },
+    { id: "table.row.delete", label: "Delete row", hint: "Removes the row you are in", icon: Minus, run: () => handlers.table.removeRow(), gone: (table?.rows ?? 0) < 2, priority: "secondary" },
+    { id: "table.column.delete", label: "Delete column", hint: "Removes the column you are in", icon: Minus, run: () => handlers.table.removeColumn(), gone: (table?.columns ?? 0) < 2, priority: "secondary" },
+  ] as Array<{ id: string; label: string; hint: string; icon: CommandBinding["icon"]; run: () => void; gone?: boolean; priority: CommandBinding["priority"] }>;
 
-  return projectBindingsFromIr("presentation", [
+  const bindings: CommandBinding[] = [
     /* ------------------------------------------------- General · History */
     ...historyBindings(handlers.history),
 
@@ -1860,6 +1897,81 @@ export function presentationCommandBindings(
       onSelect: () => handlers.object.toggleShadow(),
     },
 
+    /* ----------------------------------------------------------- Table */
+    ...tableLines.map(({ id, label, hint, icon, run, gone, priority }): CommandBinding => ({
+      id,
+      label,
+      icon,
+      contextualTab: "Table",
+      group: "Structure",
+      priority,
+      requires: "edit",
+      disabled: !table || selection.locked || table.merged || gone,
+      hint: !table ? "Select a table first" : table.merged ? "A table with merged cells keeps its rows and columns" : hint,
+      touches: ["tables"],
+      onSelect: run,
+    })),
+    {
+      id: "table.cellFill",
+      label: "Cell fill",
+      icon: PaintBucket,
+      contextualTab: "Table",
+      group: "Look",
+      priority: "essential",
+      requires: "edit",
+      disabled: table?.cellFill === undefined || selection.locked,
+      hint: !table ? "Select a table first" : table.cellFill === undefined ? "Click in a cell first" : "Background of the cell you are in",
+      touches: ["tables"],
+      control: { kind: "color", value: table?.cellFill ?? undefined, swatches: PRESENTATION_SHAPE_FILLS, clearLabel: "No fill" },
+      onSelect: (value) => handlers.table.setCellFill(stringParam(value) ?? null),
+    },
+
+    /* ----------------------------------------------------------- Chart */
+    {
+      id: "chart.data",
+      label: "Edit data",
+      icon: Table2,
+      contextualTab: "Chart",
+      group: "Graph",
+      priority: "essential",
+      requires: "edit",
+      disabled: !chart || selection.locked,
+      hint: chart ? "Its numbers, title and axis names. A double-click on the chart opens them too" : "Select a chart first",
+      touches: ["charts"],
+      onSelect: () => handlers.chart.edit(),
+    },
+    {
+      id: "chart.type",
+      label: "Chart type",
+      icon: ChartPie,
+      contextualTab: "Chart",
+      group: "Graph",
+      priority: "essential",
+      requires: "edit",
+      disabled: !chart || selection.locked,
+      hint: chart ? "How the chart draws its numbers" : "Select a chart first",
+      touches: ["charts"],
+      control: { kind: "select", options: SLIDE_CHART_TYPES, value: chart?.type, placeholder: "Type", width: "7.5rem" },
+      onSelect: (value) => {
+        const type = stringParam(value);
+        if (type) handlers.chart.setType(type);
+      },
+    },
+    {
+      id: "chart.legend",
+      label: "Legend",
+      icon: List,
+      contextualTab: "Chart",
+      group: "Graph",
+      priority: "secondary",
+      requires: "edit",
+      disabled: !chart || selection.locked,
+      active: chart?.legend ?? false,
+      hint: chart ? "Says which colour is which" : "Select a chart first",
+      touches: ["charts"],
+      onSelect: () => handlers.chart.toggleLegend(),
+    },
+
     /* -------------------------------------------------- Shape · Geometry */
     ...geometryBindings(handlers, single),
     {
@@ -1906,12 +2018,12 @@ export function presentationCommandBindings(
       onSelect: () => handlers.arrange.remove(),
     },
 
-    /* ----------------------------------------------------- Shape · Image */
+    /* ----------------------------------------------------- ------ Image */
     {
       id: "image.fit",
       label: "Image fit",
       icon: Crop,
-      contextualTab: "Shape",
+      contextualTab: "Image",
       group: "Image",
       priority: "essential",
       requires: "edit",
@@ -1932,7 +2044,7 @@ export function presentationCommandBindings(
       id: "image.mask",
       label: "Image shape",
       icon: Frame,
-      contextualTab: "Shape",
+      contextualTab: "Image",
       group: "Image",
       priority: "secondary",
       requires: "edit",
@@ -1953,7 +2065,7 @@ export function presentationCommandBindings(
       id: "image.cropX",
       label: "Crop across",
       icon: MoveHorizontal,
-      contextualTab: "Shape",
+      contextualTab: "Image",
       group: "Image",
       priority: "secondary",
       requires: "edit",
@@ -1980,7 +2092,7 @@ export function presentationCommandBindings(
       id: "image.cropY",
       label: "Crop down",
       icon: MoveVertical,
-      contextualTab: "Shape",
+      contextualTab: "Image",
       group: "Image",
       priority: "secondary",
       requires: "edit",
@@ -2005,7 +2117,7 @@ export function presentationCommandBindings(
       id: "image.replace",
       label: "Replace picture",
       icon: ImagePlus,
-      contextualTab: "Shape",
+      contextualTab: "Image",
       group: "Image",
       priority: "secondary",
       requires: "edit",
@@ -2045,12 +2157,12 @@ export function presentationCommandBindings(
       },
     },
 
-    /* ------------------------------------------------------ Shape · Data */
+    /* ------------------------------------------------------ - Chart · Data */
     {
       id: "data.bindSource",
       label: "Linked source",
       icon: Link2,
-      contextualTab: "Shape",
+      contextualTab: selection.objectType === "embed" ? "Shape" : "Chart",
       group: "Data",
       priority: "secondary",
       requires: "edit",
@@ -2065,7 +2177,7 @@ export function presentationCommandBindings(
       id: "data.live",
       label: selection.sourceLive ? "Pin the current values" : "Follow the source live",
       icon: RefreshCw,
-      contextualTab: "Shape",
+      contextualTab: selection.objectType === "embed" ? "Shape" : "Chart",
       group: "Data",
       priority: "secondary",
       requires: "edit",
@@ -2079,7 +2191,7 @@ export function presentationCommandBindings(
       id: "data.refreshChart",
       label: "Refresh chart data",
       icon: RefreshCw,
-      contextualTab: "Shape",
+      contextualTab: selection.objectType === "embed" ? "Shape" : "Chart",
       group: "Data",
       priority: "advanced",
       requires: "edit",
@@ -2163,7 +2275,8 @@ export function presentationCommandBindings(
     ...exportBindings(handlers.exporter),
     printBinding(handlers.print, "deck"),
     importBinding(handlers.importer),
-  ]);
+  ];
+  return projectBindingsFromIr("presentation", bindings.map((binding) => SHARED.has(binding.id) || binding.id.startsWith("arrange.geometry.") ? { ...binding, contextualTab: presentationSubject(selection.objectType) } : binding));
 }
 
 /* -------------------------------------------------------------- the stub */
@@ -2323,6 +2436,8 @@ export function presentationStubHandlers(
       openReadingOrder: noop,
       setGeometry: noop,
     },
+    table: { addRow: noop, addColumn: noop, removeRow: noop, removeColumn: noop, setCellFill: noop },
+    chart: { edit: noop, setType: noop, toggleLegend: noop },
     object: {
       setText: noop,
       setLink: noop,

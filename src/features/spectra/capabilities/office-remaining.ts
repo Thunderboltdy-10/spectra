@@ -2090,6 +2090,31 @@ const PRESENTATION_SPECS: Spec<"presentation">[] = [
     { delta: "set-chart", touches: ["charts"] },
   ],
   [
+    "chart.data",
+    "Edit the numbers, title and axis names of the selected graph.",
+    { delta: "set-chart", touches: ["charts"], exposed: false },
+  ],
+  [
+    "chart.type",
+    "Set the type of the selected graph.",
+    { params: text, delta: "set-chart", touches: ["charts"], exposed: false, field: true },
+  ],
+  [
+    "chart.legend",
+    "Show or hide the key of the selected graph.",
+    { params: bool, delta: "set-chart", touches: ["charts"], exposed: false },
+  ],
+  ...(["row.after", "column.after", "row.before", "column.before", "row.delete", "column.delete"] as const).map((line): Spec<"presentation"> => [
+    `table.${line}`,
+    `${line.endsWith("delete") ? "Remove" : "Add"} a ${line.split(".")[0]} of the selected table.`,
+    { delta: "arrange-table", touches: ["tables"], exposed: false },
+  ]),
+  [
+    "table.cellFill",
+    "Set the background of the chosen table cell.",
+    { params: maybeText, delta: "set-table-cell-format", touches: ["tables"], exposed: false, field: true },
+  ],
+  [
     "transition.native",
     "Show the native PowerPoint transition on this slide.",
     { requires: false, exposed: false },

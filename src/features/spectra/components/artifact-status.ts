@@ -260,6 +260,8 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
       const saved = ago ? `Saved ${ago}` : "Saved";
       if (local && input.fileAway && (input.fileAway.behind || local.state !== "current"))
         return `${saved} in Spectra. ${fileName ?? "The file"} on ${computer} catches up when Spectra for desktop is open there.`;
+      if (local && input.unwritten)
+        return `${saved} in Spectra. ${input.unwritten === 1 ? "One change" : `${input.unwritten} changes`} can't be in ${fileName ?? `the ${app} file`}.`;
       return where && local?.state === "current" ? `${saved}, and ${where}.` : `${saved}.`;
     }
     if (state === "fileBehind") {

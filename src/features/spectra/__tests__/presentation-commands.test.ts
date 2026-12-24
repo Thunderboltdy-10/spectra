@@ -75,7 +75,7 @@ describe("presentation command set", () => {
     }
   });
 
-  it("populates all six deck tabs and both contextual tabs with real work", () => {
+  it("populates all six deck tabs and every contextual tab with real work", () => {
     const byTab = new Map<string, number>();
     for (const command of commands()) {
       const tab = command.defaultPlacement.tab;
@@ -84,7 +84,7 @@ describe("presentation command set", () => {
     for (const tab of ["General", ...COMMAND_TABS.presentation]) {
       expect(byTab.get(tab) ?? 0).toBeGreaterThan(2);
     }
-    for (const tab of ["Shape", "Transition"]) {
+    for (const tab of ["Shape", "Image", "Table", "Chart", "Transition"]) {
       expect(byTab.get(tab) ?? 0).toBeGreaterThan(1);
     }
   });

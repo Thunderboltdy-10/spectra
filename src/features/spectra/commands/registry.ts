@@ -26,7 +26,7 @@ export const COMMAND_TABS: Record<WorkType, readonly string[]> = {
 const contextualByType: Partial<Record<WorkType, readonly string[]>> = {
   document: ["Equation", "Table", "Image"],
   sheets: ["Chart", "Formula"],
-  presentation: ["Shape", "Transition"],
+  presentation: ["Shape", "Image", "Table", "Chart", "Transition"],
   whiteboard: ["Object"],
 };
 

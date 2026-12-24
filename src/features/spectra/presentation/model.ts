@@ -684,7 +684,7 @@ export function createPresentationObject(
     return {
       ...base,
       content: {
-        chartType: "bar",
+        chartType: "column",
         categories: ["A", "B", "C"],
         series: [
           {
@@ -694,7 +694,7 @@ export function createPresentationObject(
           },
         ],
       },
-      altText: "Bar chart with three values",
+      altText: "Graph with three values",
     };
   if (type === "table")
     return {

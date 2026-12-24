@@ -69,6 +69,13 @@ describe("the status control's states", () => {
     expect(saved.actions.map((action) => action.kind)).toEqual(["open-in-office", "show-in-folder", "history"]);
   });
 
+  it("doesn't say a change is in the file when the file can't hold it", () => {
+    const kept = (unwritten: number) => status({ replicas: [LOCAL] }, { officeApplication: "Word", unwritten });
+    expect(kept(1).state).toBe("saved");
+    expect(kept(1).sentence).toBe("Saved 2 min ago in Spectra. One change can't be in Essay.docx.");
+    expect(kept(3).sentence).toBe("Saved 2 min ago in Spectra. 3 changes can't be in Essay.docx.");
+  });
+
   it("says Last saved from Spectra's own latest save, not the file's older check", () => {
     const saved = status({ replicas: [LOCAL] }, { savedAt: NOW - 5_000, officeApplication: "Word" });
     expect(saved.facts[0]).toEqual({ label: "Last saved", value: expect.not.stringContaining("min") });

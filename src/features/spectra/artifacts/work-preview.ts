@@ -212,15 +212,55 @@ function cellNumber(value: number, format: unknown) {
   return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
+/** The sheet a card shows: the one in front, or the first that isn't hidden. */
+function frontSheet(content: Json) {
+  const sheets = list(content.sheets).map(record);
+  return sheets.find((candidate) => candidate.id === content.activeSheetId && candidate.hidden !== true) ?? sheets.find((candidate) => candidate.hidden !== true);
+}
+
+/** Column and row, for a cell inside the corner a card shows. */
+function inCorner(address: string) {
+  const match = /^([A-Z])(\d+)$/.exec(address.toUpperCase());
+  if (!match) return null;
+  const column = match[1]!.charCodeAt(0) - 65;
+  const row = Number(match[2]) - 1;
+  return column < GRID.columns && row < GRID.rows ? { column, row } : null;
+}
+
+/**
+ * A sheet's face with its formulas worked out, as the open sheet shows them: a
+ * saved file keeps no results after an edit, only the formulas. The calculator
+ * loads only for a corner that has one, and works out only the cells shown.
+ */
+export async function sheetFace(body: unknown): Promise<WorkPreview | null> {
+  const content = record(body);
+  const sheet = frontSheet(content);
+  const cells = Object.fromEntries(sheetCellEntries(sheet?.cells, GRID_READ));
+  if (!Object.entries(cells).some(([address, cell]) => record(cell).formula && inCorner(address))) return gridPreview(content);
+  const { normalizeSheetsContent, sheetsCalculation, formatCalculatedCell } = await import("../sheets/model");
+  const workbook = normalizeSheetsContent(content);
+  const shown = workbook.sheets.find((candidate) => candidate.id === sheet?.id);
+  if (!shown) return gridPreview(content);
+  const results = sheetsCalculation(workbook);
+  return cornerPreview(Object.fromEntries(Object.keys(shown.cells).filter(inCorner).map((address) => [address, address])), (address) => {
+    const cell = shown.cells[address as string];
+    return cell?.formula
+      ? formatCalculatedCell(cell, results.get(`${shown.id}:${address as string}`), workbook.workbook.locale, workbook.workbook.date1904).slice(0, 40)
+      : cellWords(cell);
+  });
+}
+
+/** What a cell holds, as a glance reads it. */
+function cellWords(cell: unknown) {
+  const { value, format } = record(cell);
+  return typeof value === "number" ? cellNumber(value, record(format).numberFormat) : typeof value === "boolean" ? String(value).toUpperCase() : text(value, 40);
+}
+
 /** A sheet's top-left corner as it reads on screen, from the first sheet with anything in it. */
 function gridPreview(content: Json): WorkPreview | null {
-  const sheets = list(content.sheets).map(record);
-  const sheet = sheets.find((candidate) => candidate.id === content.activeSheetId && candidate.hidden !== true) ?? sheets.find((candidate) => candidate.hidden !== true);
+  const sheet = frontSheet(content);
   // Saved cells come packed in chunks; ones still open in the editor don't.
-  return cornerPreview(Object.fromEntries(sheetCellEntries(sheet?.cells, GRID_READ)), (cell) => {
-    const { value, format } = record(cell);
-    return typeof value === "number" ? cellNumber(value, record(format).numberFormat) : typeof value === "boolean" ? String(value).toUpperCase() : text(value, 40);
-  });
+  return cornerPreview(Object.fromEntries(sheetCellEntries(sheet?.cells, GRID_READ)), cellWords);
 }
 
 /** A sheet's top-left corner from cells keyed by address, each read to the words it shows. */
@@ -228,14 +268,11 @@ export function cornerPreview(cells: Record<string, unknown>, shownOf: (cell: un
   const rows = Array.from({ length: GRID.rows }, () => Array.from({ length: GRID.columns }, () => ""));
   let filled = false;
   for (const [address, cell] of Object.entries(cells)) {
-    const match = /^([A-Z]+)(\d+)$/.exec(address.toUpperCase());
-    if (!match || match[1]!.length > 1) continue;
-    const column = match[1]!.charCodeAt(0) - 65;
-    const row = Number(match[2]) - 1;
-    if (column >= GRID.columns || row >= GRID.rows) continue;
+    const at = inCorner(address);
+    if (!at) continue;
     const shown = shownOf(cell);
     if (shown) {
-      rows[row]![column] = shown;
+      rows[at.row]![at.column] = shown;
       filled = true;
     }
   }

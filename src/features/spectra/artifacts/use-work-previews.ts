@@ -4,7 +4,7 @@ import { loadPdfjs } from "@/lib/pdfjs";
 import { useEffect, useState, type RefObject } from "react";
 import { getSpectraArtifact, getSpectraThreadMessages } from "../data/api";
 import type { PresentedWorkType } from "./presentation";
-import { cornerPreview, threadPreview, workPreview, type WorkPreview } from "./work-preview";
+import { cornerPreview, sheetFace, threadPreview, workPreview, type WorkPreview } from "./work-preview";
 import { fileViewKind } from "../files/file-kind";
 import { richContentAst, type RichBlock } from "../rich-content/ast";
 import { richContentToPlainText } from "../rich-content/serialize";
@@ -47,8 +47,9 @@ const FACE_CACHE = "spectra-work-faces-v1";
 const FACE_CACHE_ENTRIES = 500;
 // Word faces used to cache serialized AST identity instead of their words.
 // Deck faces used to keep only their titles; they now keep the first slide.
+// Sheet faces used to keep a formula's saved result, which an edit clears.
 const faceUrl = (work: PreviewSource) =>
-  `/__work-face/${encodeURIComponent(work._id)}${fileFace(work) === "document" ? "?format=2" : work.blueprintKey === "presentation" ? "?slides=2" : ""}`;
+  `/__work-face/${encodeURIComponent(work._id)}${fileFace(work) === "document" ? "?format=2" : work.blueprintKey === "presentation" ? "?slides=2" : work.blueprintKey === "sheets" ? "?results=2" : ""}`;
 
 /** `null` is a file known to be too big for a face; `undefined` is one not read yet. */
 async function keptFace(work: PreviewSource): Promise<WorkPreview | null | undefined> {
@@ -88,6 +89,7 @@ async function previewFor(work: PreviewSource, signal: AbortSignal) {
   const face = fileFace(work);
   if (face) return filePreview(work._id, face, signal);
   const { artifact } = await getSpectraArtifact(work._id, { signal });
+  if (work.blueprintKey === "sheets") return sheetFace(artifact.content);
   return workPreview(work.blueprintKey, artifact.content, work._id);
 }
 

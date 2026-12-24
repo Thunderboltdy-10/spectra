@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ProblemState } from "@/components/ui/page-state";
 import type { SchoolSyncKind } from "../../../../shared/school-sync";
 import { resolveSpectraManageBacIdentity } from "../data/api";
+import { useSchoolOnboardingStatus } from "../data/shared-queries";
 import { ClassTile, useDueByClass } from "./school-classes";
 import { hasSchoolTaskSnapshot, sentenceOf, type SchoolPreferences, type SchoolSyncStatus } from "./school-model";
 import { TicketsSkeleton, WeekStripSkeleton } from "./school-skeletons";
@@ -52,6 +53,8 @@ export function Overview({
   const book = useClassBook();
   const { tasks, counts } = useDueByClass();
   const [matching, setMatching] = useState(false);
+  // Nothing comes in until the student has said which classes are theirs this year.
+  const classesToChoose = useSchoolOnboardingStatus()?.phase === "choose_classes";
   const subjects = book.classes.filter((cls) => !cls.archived && book.of(cls.providerClassId, cls.title)?.subject);
 
   if (status === undefined)
@@ -105,17 +108,26 @@ export function Overview({
         ) : null}
         <WeekStrip tasks={tasks ?? []} book={book} now={now} known={hasSchoolTaskSnapshot(status)} />
         <div className="mt-5">
-          <TasksSection
-            now={now}
-            status={status}
-            view={view}
-            onViewChange={onViewChange}
-            selectedId={chosen?.kind === "task" ? chosen.id : null}
-            onSelect={(id) => onChoose({ kind: "task", id })}
-            preferences={preferences}
-            onSync={onSync}
-            syncing={syncing}
-          />
+          {classesToChoose ? (
+            <EmptyState
+              icon="school"
+              title="Choose this year's classes"
+              detail="Their tasks, deadlines and lessons then come in from ManageBac."
+              action={<Button size="sm" variant="primary" onClick={onOpenClasses}>Choose classes</Button>}
+            />
+          ) : (
+            <TasksSection
+              now={now}
+              status={status}
+              view={view}
+              onViewChange={onViewChange}
+              selectedId={chosen?.kind === "task" ? chosen.id : null}
+              onSelect={(id) => onChoose({ kind: "task", id })}
+              preferences={preferences}
+              onSync={onSync}
+              syncing={syncing}
+            />
+          )}
         </div>
       </div>
 

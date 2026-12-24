@@ -627,10 +627,7 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
   const [manifestOpen, setManifestOpen] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
   const [manifestText, setManifestText] = useState("");
-  const [config, setConfig] = useState({
-    baseUrl: "",
-    token: "",
-  });
+  const [schoolKey, setSchoolKey] = useState("");
 
   const [classCollection, setClassCollection] = useState<
     Awaited<ReturnType<typeof fetchMyClassCandidates>> | null
@@ -655,21 +652,6 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
       }
       setOverview(value);
       setError("");
-      if (value.data.integration) {
-        const integration = value.data.integration;
-        setConfig((current) => ({
-          ...current,
-          baseUrl: integration.baseUrl,
-        }));
-      } else if (
-        typeof value.data.envBaseUrlHint === "string" &&
-        value.data.envBaseUrlHint
-      ) {
-        setConfig((current) => ({
-          ...current,
-          baseUrl: current.baseUrl || value.data.envBaseUrlHint || "",
-        }));
-      }
     } catch (nextError) {
       setError(
         readConvexError(nextError).message || "ManageBac could not be loaded.",
@@ -754,12 +736,9 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
 
   const saveConfiguration = () =>
     runAction("configure", async () => {
-      await configureSpectraManageBac({
-        baseUrl: config.baseUrl,
-        token: config.token,
-      });
+      await configureSpectraManageBac({ token: schoolKey.trim() });
       setSettingsOpen(false);
-      setConfig((current) => ({ ...current, token: "" }));
+      setSchoolKey("");
     });
 
   const importManifest = () =>
@@ -1166,8 +1145,8 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
 
       {settingsOpen ? (
         <SettingsDialog
-          config={config}
-          setConfig={setConfig}
+          schoolKey={schoolKey}
+          setSchoolKey={setSchoolKey}
           busy={busy === "configure"}
           connected={Boolean(integration)}
           envTokenAvailable={Boolean(data?.envTokenAvailable)}
@@ -1611,8 +1590,8 @@ function QuickAction({
 }
 
 export function SettingsDialog({
-  config,
-  setConfig,
+  schoolKey,
+  setSchoolKey,
   busy,
   connected,
   envTokenAvailable,
@@ -1621,11 +1600,8 @@ export function SettingsDialog({
   onManifest,
   error,
 }: {
-  config: {
-    baseUrl: string;
-    token: string;
-  };
-  setConfig: React.Dispatch<React.SetStateAction<typeof config>>;
+  schoolKey: string;
+  setSchoolKey: (value: string) => void;
   busy: boolean;
   connected: boolean;
   envTokenAvailable: boolean;
@@ -1635,10 +1611,8 @@ export function SettingsDialog({
   /** Why the last save did not go through, shown beside the key it is about. */
   error?: string;
 }) {
-  const input =
-    "h-9 w-full rounded-control border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 text-micro outline-none focus:border-[#7aa999] focus:ring-2 focus:ring-[#dceee7]";
-  const canConnectWithoutTypedToken =
-    !connected && envTokenAvailable && config.token.length === 0;
+  const length = schoolKey.trim().length;
+  const ready = !busy && (length >= 16 || (length === 0 && !connected && envTokenAvailable));
   return (
     <Dialog
       open
@@ -1648,107 +1622,70 @@ export function SettingsDialog({
     >
       <DialogContent
         hideCloseButton
-        className="block max-h-[92vh] max-w-[520px] gap-0 overflow-y-auto bg-[var(--bg-primary)] p-0"
+        className="block max-h-[92vh] max-w-[460px] gap-0 overflow-y-auto bg-[var(--bg-primary)] p-0"
       >
-        <header className="sticky top-0 z-chrome flex items-start justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-primary)]/95 px-5 py-4 backdrop-blur">
-          <div>
-            <DialogTitle className="font-display text-xl font-semibold">
-              ManageBac connection
-            </DialogTitle>
-            <DialogDescription className="mt-1 text-micro text-[var(--text-tertiary)]">
-              School administrators connect with the tenant API base URL and a
-              school-wide read-only API key. Spectra syncs about every three
-              hours and can refresh on demand when AI needs fresher data.
-            </DialogDescription>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid size-8 place-items-center rounded-md hover:bg-[var(--bg-secondary)]"
-            aria-label="Close settings"
-          >
-            <X size={15} />
-          </button>
-        </header>
-        <div className="space-y-4 p-5">
-          <label className="block">
-            <span className="mb-1.5 block text-micro font-medium">
-              Canonical API endpoint
-            </span>
-            <input
-              value={config.baseUrl}
-              readOnly
-              aria-readonly="true"
-              className={input}
-              placeholder="https://api.managebac.com"
-            />
-            <span className="mt-1 block text-micro leading-4 text-[var(--text-tertiary)]">
-              Spectra owns this provider endpoint. Tenant route manifests are
-              reviewed separately and cannot redirect credentials.
-            </span>
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-micro font-medium">
-              School-wide API key
-            </span>
-            <input
-              type="password"
-              autoComplete="off"
-              name="managebac-school-api-token"
-              value={config.token}
-              onChange={(event) =>
-                setConfig((current) => ({
-                  ...current,
-                  token: event.target.value,
-                }))
-              }
-              className={input}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "managebac-key-error" : undefined}
-              placeholder={
-                connected
-                  ? "Enter a replacement key to rotate the credential"
-                  : envTokenAvailable
-                    ? "Optional — a temporary server test key is available"
-                    : "Stored encrypted; never returned to this browser"
-              }
-            />
-            {error ? (
-              <span id="managebac-key-error" role="alert" className="mt-1.5 block text-micro leading-4 text-[var(--danger)]">
-                {error}
-              </span>
-            ) : null}
-          </label>
-          <div className="rounded-control border border-[color-mix(in_oklab,var(--accent-mint)_18%,var(--bg-elevated))] bg-[color-mix(in_oklab,var(--accent-mint)_6%,var(--bg-primary))] p-3 text-micro leading-4 text-[var(--ink-green)]">
-            How often it syncs, how the school API key is sent, and how clashes are settled
-            are fixed by Spectra. Individual users cannot supply their own
-            ManageBac keys.
-          </div>
-          <section className="rounded-lg border border-[color-mix(in_oklab,var(--accent-mint)_18%,var(--bg-elevated))] bg-[color-mix(in_oklab,var(--accent-mint)_6%,var(--bg-primary))] p-3">
-            <div className="flex gap-2">
-              <ShieldCheck
-                size={15}
-                className="mt-0.5 shrink-0 text-[var(--ink-green)]"
-              />
-              <p className="text-micro leading-4 text-[var(--ink-green)]">
-                Spectra rejects write routes, private-network hosts, redirects,
-                unverified schemas, broad identity enumeration, and any
-                client-supplied ManageBac user ID.
-              </p>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (ready) onSave();
+          }}
+        >
+          <header className="flex items-start justify-between px-5 pt-4">
+            <div>
+              <DialogTitle className="font-display text-xl font-semibold">
+                {connected ? "ManageBac key" : "Connect ManageBac"}
+              </DialogTitle>
+              <DialogDescription className="mt-1 text-caption text-[var(--text-secondary)]">
+                {connected
+                  ? "Paste a new key to use in place of the one saved."
+                  : "Paste the school-wide API key from ManageBac’s API settings. Classes, tasks and deadlines then arrive by themselves."}
+              </DialogDescription>
             </div>
-          </section>
-        </div>
-        <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-primary)]/95 px-5 py-3 backdrop-blur">
-          <button
-            type="button"
-            onClick={onManifest}
-            disabled={!connected}
-            className="inline-flex h-8 items-center gap-2 rounded-control border border-[var(--border-subtle)] px-3 text-micro hover:bg-[var(--bg-secondary)] disabled:opacity-45"
-          >
-            <Code2 size={12} />
-            Capability manifest
-          </button>
-          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="grid size-8 place-items-center rounded-md hover:bg-[var(--bg-secondary)]"
+              aria-label="Close settings"
+            >
+              <X size={15} />
+            </button>
+          </header>
+          <div className="px-5 py-4">
+            <label className="block">
+              <span className="mb-1.5 block text-micro font-medium">School API key</span>
+              <input
+                type="password"
+                autoComplete="off"
+                autoFocus
+                name="managebac-school-api-token"
+                value={schoolKey}
+                onChange={(event) => setSchoolKey(event.target.value)}
+                className="h-9 w-full rounded-control border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-3 text-caption outline-none focus:border-[var(--border-strong)]"
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? "managebac-key-error" : "managebac-key-note"}
+                placeholder={!connected && envTokenAvailable ? "Optional here: this computer has a test key" : undefined}
+              />
+            </label>
+            {error ? (
+              <p id="managebac-key-error" role="alert" className="mt-1.5 text-micro text-[var(--danger)]">
+                {error}
+              </p>
+            ) : (
+              <p id="managebac-key-note" className="mt-1.5 text-micro text-[var(--text-tertiary)]">
+                Spectra only reads from ManageBac. The key is kept encrypted and never shown again.
+              </p>
+            )}
+          </div>
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
+            {connected ? (
+              <button
+                type="button"
+                onClick={onManifest}
+                className="mr-auto h-8 rounded-control px-2 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]"
+              >
+                What Spectra reads
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onClose}
@@ -1757,31 +1694,15 @@ export function SettingsDialog({
               Cancel
             </button>
             <button
-              type="button"
-              disabled={
-                busy ||
-                !config.baseUrl ||
-                (!connected &&
-                  !canConnectWithoutTypedToken &&
-                  config.token.length < 16) ||
-                (config.token.length > 0 && config.token.length < 16)
-              }
-              onClick={onSave}
+              type="submit"
+              disabled={!ready}
               className="inline-flex h-8 items-center gap-2 rounded-control bg-[var(--text-primary)] px-3.5 text-micro font-medium text-white disabled:opacity-45"
             >
-              {busy ? (
-                <LoaderCircle className="animate-spin" size={12} />
-              ) : (
-                <Save size={12} />
-              )}
-              {connected
-                ? config.token
-                  ? "Rotate and save"
-                  : "Save settings"
-                : "Connect"}
+              {busy ? <LoaderCircle className="animate-spin" size={12} /> : null}
+              {connected ? "Replace key" : "Connect"}
             </button>
-          </div>
-        </footer>
+          </footer>
+        </form>
       </DialogContent>
     </Dialog>
   );

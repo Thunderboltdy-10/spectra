@@ -18,6 +18,7 @@ vi.mock("convex/react", () => ({
     args === "skip" ? undefined : mocks.data[getFunctionName(reference)],
   useMutation: (reference: Parameters<typeof getFunctionName>[0]) => (args: unknown) =>
     mocks.mutate(getFunctionName(reference), args),
+  useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useConvex: () => ({ query: async (reference: Parameters<typeof getFunctionName>[0]) => mocks.data[getFunctionName(reference)] }),
 }));
 vi.mock("../data/use-authed-args", () => ({ useAuthedArgs: <T,>(args: T) => args }));

@@ -111,8 +111,8 @@ export function TasksSection({
       <EmptyState
         compact
         icon="task"
-        title={view === "past" ? "No past tasks yet" : view === "current" ? "Nothing due" : "No tasks yet"}
-        detail={view === "past" ? "Your finished tasks from ManageBac show up here." : "New tasks from ManageBac show up here."}
+        title={view === "past" ? "No recent past tasks" : view === "current" ? "Nothing due" : "No tasks yet"}
+        detail={view === "past" ? "A task stays here for three weeks after it was due. Ask Spectra to bring back older ones." : "New tasks from ManageBac show up here."}
         action={
           <Button size="sm" disabled={syncing} onClick={() => onSync(view === "past" ? "past_tasks" : view === "current" ? "current_tasks" : undefined)}>
             {syncing ? "Syncing" : "Sync now"}

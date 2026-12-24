@@ -2401,11 +2401,6 @@ export async function GET(request: NextRequest) {
                 ...(Array.isArray(personalData.records) ? personalData.records : []),
               ],
               mapping: personalData.mapping,
-              envBaseUrlHint:
-                normalizeManageBacBaseUrl(
-                  process.env.MANAGEBAC_BASE_URL?.trim() ||
-                    "https://api.managebac.com",
-                ) || undefined,
               envTokenAvailable: Boolean(localDevelopmentManageBacKey()),
             }
           : {}),
@@ -2517,6 +2512,10 @@ export async function POST(request: NextRequest) {
         autoApplySafeUpdates: true,
         conflictMode: "review",
       });
+      // What Spectra reads is known already, so a school is connected as soon as
+      // its key is: the first sync has nothing left to wait for.
+      const configured = string(object(result).integrationId, 200);
+      if (configured) await ensureOfficialPersonalCapabilityManifest(actor, configured, await connectorContext(actor, configured));
       return ok(result);
     }
 

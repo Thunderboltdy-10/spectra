@@ -225,7 +225,6 @@ export type SpectraManageBacOverview = {
   data: {
     integration: SpectraManageBacIntegration | null;
     /** Non-secret admin hint from MANAGEBAC_BASE_URL when no integration exists. */
-    envBaseUrlHint?: string;
     /** True only on a local stack whose server has MANAGEBAC_API_KEY; deployments never use it. */
     envTokenAvailable?: boolean;
     school?: { _id: string; name: string } | null;
@@ -1476,10 +1475,7 @@ export async function getSpectraManageBacOverview(scope?: "school" | "personal")
   );
 }
 
-export async function configureSpectraManageBac(input: {
-  baseUrl: string;
-  token: string;
-}) {
+export async function configureSpectraManageBac(input: { token: string }) {
   return postManageBac<{ integrationId: string }>({
     action: "configure",
     ...input,

@@ -15,8 +15,8 @@ afterEach(cleanup);
 function settings(busy = false, onClose = vi.fn()) {
   render(
     <SettingsDialog
-      config={{ baseUrl: "https://api.managebac.com", token: "" }}
-      setConfig={vi.fn()}
+      schoolKey=""
+      setSchoolKey={vi.fn()}
       busy={busy}
       connected
       envTokenAvailable={false}
@@ -59,7 +59,7 @@ describe("ManageBac dialogs on the shared Dialog", () => {
   it("names the settings and manifest dialogs by the titles they show", () => {
     settings();
     expect(
-      screen.getByRole("dialog", { name: "ManageBac connection" }),
+      screen.getByRole("dialog", { name: "ManageBac key" }),
     ).toBeTruthy();
     cleanup();
     render(
@@ -74,6 +74,20 @@ describe("ManageBac dialogs on the shared Dialog", () => {
     expect(
       screen.getByRole("dialog", { name: "Verified capability manifest" }),
     ).toBeTruthy();
+  });
+
+  it("lets a school that was never connected connect with its key alone", () => {
+    const onSave = vi.fn();
+    const dialog = (schoolKey: string) => (
+      <SettingsDialog schoolKey={schoolKey} setSchoolKey={vi.fn()} busy={false} connected={false} envTokenAvailable={false} onClose={vi.fn()} onSave={onSave} onManifest={vi.fn()} />
+    );
+    const { rerender } = render(dialog("short"));
+    const connect = () => screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
+    expect(connect().disabled).toBe(true);
+    rerender(dialog("a-school-wide-key-1234"));
+    expect(connect().disabled).toBe(false);
+    fireEvent.click(connect());
+    expect(onSave).toHaveBeenCalledTimes(1);
   });
 
   it("closes settings on Escape, but not while saving", () => {

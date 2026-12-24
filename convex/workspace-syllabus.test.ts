@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { contentOf } from "./syllabusContent";
 
@@ -113,6 +113,22 @@ describe("workspace syllabus", () => {
     expect(words).not.toContain("Torque");
     expect(nodes).toHaveLength(1);
     expect(nodes[0]).toMatchObject({ parentId: folder!._id, workspaceContextId: workspaceId });
+  });
+
+  it("stays out of the way of what the student did lately", async () => {
+    const t = setupTest();
+    const { accountId, workspaceId } = await seed(t, "Physics SL");
+    const joined = Date.now() - 1000;
+    const clerkId = await t.run(async (ctx) => {
+      const { schoolId } = (await ctx.db.get(workspaceId))!;
+      await ctx.db.insert("schoolMemberships", { schoolId: schoolId!, accountId, role: "student", status: "active", createdAt: joined, updatedAt: joined });
+      return (await ctx.db.get(accountId))!.clerkId;
+    });
+    await t.mutation(internal.workspaceSyllabus.ensure, { workspaceId, className: "Physics SL" });
+    const [syllabus] = (await state(t, workspaceId)).nodes;
+    await t.run((ctx) => ctx.db.patch(syllabus!._id, { activityAt: joined }));
+    const works = await t.withIdentity({ subject: clerkId, email: "syllabus@example.test", emailVerified: true }).query(api.orgTree.recentWorks, {});
+    expect(works).toEqual([expect.objectContaining({ title: "Physics SL syllabus", activityAt: joined })]);
   });
 
   it("adds the assessment and IA and the command terms when the official guide is stored", async () => {

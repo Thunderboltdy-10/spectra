@@ -95,6 +95,8 @@ export type OrgNodeView = {
     nativeFormat?: string;
     /** Put away: still opens, but is no longer work to pick up. */
     archived?: true;
+    /** Put there by Spectra (a course's syllabus), so its dates say nothing about anyone's work. */
+    filedBySpectra?: true;
   };
   /**
    * The connection this row syncs with, as a connections key
@@ -333,6 +335,7 @@ export async function hydrateNodes(
               storageHome?: "device";
               storageStoreId?: string;
               nativeFormat?: string;
+              syllabus?: unknown;
             }
           | undefined;
         const sharedOut = await sharedOutPromise;
@@ -355,6 +358,7 @@ export async function hydrateNodes(
             sharedOut?.has(node.sourceId) === true,
           aiState: artifactProjection?.aiState,
           ...(artifactProjection?.nativeFormat ? { nativeFormat: artifactProjection.nativeFormat } : {}),
+          ...(artifactProjection?.syllabus ? { filedBySpectra: true as const } : {}),
           ...(artifactProjection?.storageHome
             ? { storageHome: artifactProjection.storageHome, storageStoreId: artifactProjection.storageStoreId }
             : {}),

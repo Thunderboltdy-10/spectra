@@ -698,7 +698,8 @@ export const recentWorks = query({
         title: view.source.title ?? row.name,
         typeKey: view.source.blueprintKey ?? row.typeKey ?? null,
         ...(view.source.nativeFormat ? { nativeFormat: view.source.nativeFormat } : {}),
-        activityAt: Math.max(row.activityAt ?? row.updatedAt, view.source.updatedAt ?? 0),
+        // A syllabus Spectra filed keeps its quiet date: nobody has worked on it.
+        activityAt: Math.max(row.activityAt ?? row.updatedAt, view.source.filedBySpectra ? 0 : (view.source.updatedAt ?? 0)),
         ...(row.parentId ? { parentId: row.parentId } : {}),
       } as (typeof works)[number]);
     }

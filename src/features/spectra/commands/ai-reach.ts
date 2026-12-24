@@ -319,7 +319,7 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     description: "Create a folder, rename, move or add a shortcut to items in the library.",
     keywords: ["folder", "rename", "move", "tidy", "sort", "shortcut"],
     ui: ["app.library.organize"],
-    server: ["orgTree:createFolder", "orgTree:rename", "orgTree:move", "orgTree:folderOf", "orgTree:undoFolderOf", "orgTree:createReference", "orgTree:placeWork", "orgTree:removeFromWorkspace"],
+    server: ["orgTree:createFolder", "orgTree:rename", "orgTree:renameWork", "orgTree:move", "orgTree:folderOf", "orgTree:undoFolderOf", "orgTree:createReference", "orgTree:placeWork", "orgTree:removeFromWorkspace"],
     reach: tool("organize_library", { appCommand: "organize_library", example: { action: "create_folder", name: "Biology" } }),
   },
   {

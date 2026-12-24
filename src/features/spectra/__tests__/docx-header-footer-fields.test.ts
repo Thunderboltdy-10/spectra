@@ -95,7 +95,7 @@ describe("Word headers and footers keep their structure through edits", () => {
 
   /** A cover header as schools' templates have it: the subject at the left of a table, the candidate at the right. */
   async function tableHeader() {
-    const cell = (paragraph: docx.Paragraph) => new docx.TableCell({ children: [paragraph] });
+    const cell = (paragraph: unknown) => new docx.TableCell({ children: [paragraph] });
     return new Uint8Array(await docx.Packer.toBuffer(new docx.Document({ sections: [{
       headers: { default: new docx.Header({ children: [new docx.Table({ rows: [new docx.TableRow({ children: [
         cell(new docx.Paragraph("Physics EE")),
@@ -127,7 +127,6 @@ describe("Word headers and footers keep their structure through edits", () => {
   });
 
   it("writes a table header back even when its lines were run together", async () => {
-    const opened = await docxLens.open(await tableHeader());
     for (const [joined, candidate] of [["Physics EECandidate number 0012", "Candidate number 0012"], ["Physics EECandidate number 0099", "Candidate number 0099"]]) {
       const { output, next } = await save(joined!);
       expect((await part(output, "header")).map((paragraph) => paragraph.text)).toEqual(["Physics EE", candidate]);

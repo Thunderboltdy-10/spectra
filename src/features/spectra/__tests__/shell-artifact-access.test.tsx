@@ -49,10 +49,18 @@ describe("shell authoritative access reads", () => {
     expect(sent?.aborted).toBe(true);
     fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "AUTH_RESOURCE_FORBIDDEN" } }), { status: 403 }));
     expect(await getSpectraArtifactForDeepLink("work")).toEqual({ artifact: null });
-    for (const status of [401, 403, 500]) {
-      fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "OTHER", message: "retry later" } }), { status }));
+    const refusal = (status: number) => new Response(JSON.stringify({ error: { code: "OTHER", message: "retry later" } }), { status });
+    for (const status of [401, 403]) {
+      fetcher.mockClear().mockResolvedValueOnce(refusal(status));
       await expect(getSpectraArtifactForDeepLink("work")).rejects.toThrow("retry later");
+      expect(fetcher).toHaveBeenCalledTimes(1);
     }
+    // A failure of the server's own is asked about once more, and no further.
+    fetcher.mockClear().mockResolvedValueOnce(refusal(500)).mockResolvedValueOnce(refusal(500));
+    await expect(getSpectraArtifactForDeepLink("work")).rejects.toThrow("retry later");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    fetcher.mockClear().mockResolvedValueOnce(refusal(500)).mockResolvedValueOnce(new Response("", { status: 404 }));
+    expect(await getSpectraArtifactForDeepLink("work")).toEqual({ artifact: null });
   });
 
   it("evicts an allowed open body on explicit fresh metadata denial, even at the same updatedAt", () => {

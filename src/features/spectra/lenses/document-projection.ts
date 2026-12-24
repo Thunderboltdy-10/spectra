@@ -16,6 +16,7 @@ import {
   CELL_PARAGRAPH_BREAK,
 } from "../../../../shared/document-projection.mjs";
 import { withItsLines } from "./chrome-text";
+import { crossReferenceAnchor } from "./word-bookmarks";
 import { equationNodeToLatex, latexToEquation } from "./equation-interchange";
 import { directFormatBlocks } from "./direct-run-format";
 import { settlePageSetup } from "./page-geometry";
@@ -1067,7 +1068,10 @@ function untouchedAfterEditorTrip(base: DocxProjection) {
       ) as Array<{ id: string; type: string; attrs?: Record<string, unknown> }>,
       base.styles,
     );
-    return new Map(trip.map((block) => [block.id, { attrs: block.attrs ?? {}, runs: Boolean((block as { inlineContent?: unknown }).inlineContent),
+    // A link within the document is no look: content written before those were read lacks it (comparableBlock).
+    const hasLook = (block: unknown) => ((block as { inlineContent?: Array<{ kind?: string; format?: unknown; href?: string }> }).inlineContent ?? [])
+      .some((item) => item.kind !== "text" || (!item.href?.startsWith("#") && Boolean(item.format || item.href)));
+    return new Map(trip.map((block) => [block.id, { attrs: block.attrs ?? {}, runs: hasLook(block),
       compared: comparableBlock(block) }]));
   } catch {
     return new Map<string, { attrs: Record<string, unknown>; runs: boolean; compared: string }>();
@@ -1164,12 +1168,27 @@ export function wordIdsOf(value: unknown, base: DocxProjection): Map<string, str
     named.map((block) => block.id));
 }
 
+const linksIn = (value: unknown, visit: (href: string) => string): unknown => {
+  if (Array.isArray(value)) return value.map((item) => linksIn(item, visit));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+    [key, key === "href" && typeof item === "string" ? visit(item) : linksIn(item, visit)]));
+};
+
+/** A link to a heading is named after the heading's id, so it takes the new one with it. One the file already has keeps its bookmark. */
+function linksAsInFile(value: unknown, ids: ReadonlyMap<string, string>, base: DocxProjection) {
+  const inFile = new Set<string>();
+  linksIn(base.blocks, (href) => (inFile.add(href), href));
+  const renamed = new Map([...ids].map(([from, to]) => [`#${crossReferenceAnchor(from)}`, `#${crossReferenceAnchor(to)}`]));
+  return linksIn(value, (href) => (inFile.has(href) ? href : renamed.get(href) ?? href));
+}
+
 /** `value` with its blocks named as the file names them, in whatever refers to one. */
 function namedAsInFile(value: unknown, base: DocxProjection): unknown {
   const ids = wordIdsOf(value, base);
   if (!ids.size) return value;
   const named = (id: unknown) => (typeof id === "string" ? ids.get(id) ?? id : id);
-  const source = value as { blocks: Array<Record<string, unknown> | null>; nativeIntent?: { operations?: unknown } };
+  const source = linksAsInFile(value, ids, base) as { blocks: Array<Record<string, unknown> | null>; nativeIntent?: { operations?: unknown } };
   const operation = (entry: unknown) => {
     const { order, ...rest } = (entry ?? {}) as Record<string, unknown>;
     for (const key of ["regionId", "afterRegionId", "likeRegionId"]) if (key in rest) rest[key] = named(rest[key]);

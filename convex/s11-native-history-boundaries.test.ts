@@ -297,13 +297,15 @@ describe("S11 independent native/canonical/history boundaries", () => {
     expect(head.receipt).toEqual(result.receipt);
   });
 
-  it("resolves all Keep Office conflicts for the committed revision while preserving unrelated revisions", async () => {
+  it("resolves Keep Office for the committed revision, closes an older clash both now agree on, and keeps one with another computer's file", async () => {
     const { t, ids, prepare, commit } = await fixture();
     const conflictIds = await t.run(async ctx => {
+      const { _id: _local, _creationTime: _made, ...local } = (await ctx.db.get(ids.localId))!;
+      const elsewhere = await ctx.db.insert("workReplicas", { ...local, localResourceId: "lr_elsewhere", revision: "third-native-revision", state: "diverged" });
       const conflicts = [];
-      for (const localRevision of [ids.localRevision, "other-native-revision"]) {
+      for (const [localId, localRevision] of [[ids.localId, ids.localRevision], [ids.localId, "other-native-revision"], [elsewhere, "third-native-revision"]] as const) {
         conflicts.push(await ctx.db.insert("syncConflicts", { accountId: ids.accountId, workId: ids.workId,
-          replicaIds: [ids.localId, ids.cloudId], localRevision, spectraRevision: ids.baseRevision,
+          replicaIds: [localId, ids.cloudId], localRevision, spectraRevision: ids.baseRevision,
           regionIds: ["native", "another-conflicting-region"], partNames: [],
           localPayloadRef: ids.localPayloadRef, spectraPayloadRef: ids.basePayloadRef,
           state: "open", createdAt: ids.now, updatedAt: ids.now }));
@@ -315,7 +317,8 @@ describe("S11 independent native/canonical/history boundaries", () => {
     const result = await commit({ ...prepared, external });
     expect(result.state).toBe("applied");
     expect((await t.run(ctx => ctx.db.get(conflictIds[0])))?.state).toBe("resolved-local");
-    expect((await t.run(ctx => ctx.db.get(conflictIds[1])))?.state).toBe("open");
+    expect((await t.run(ctx => ctx.db.get(conflictIds[1])))?.state).toBe("resolved-merged");
+    expect((await t.run(ctx => ctx.db.get(conflictIds[2])))?.state).toBe("open");
     expect((await t.run(ctx => ctx.db.get(ids.operationId)))?.reconciliationReceipt).toBeDefined();
   });
 

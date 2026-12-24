@@ -639,7 +639,7 @@ export function takeWordProjection(document: Y.Doc, content: unknown, actor: Wor
   if (!current) throw new Error("NATIVE_WORK_METADATA_INVALID");
   const plan = planNativeArtifactYjsMutation(document, "document", { ...current, content }, actor);
   document.transact(() => {
-    takeBlockIds(document.getXmlFragment(DOCUMENT_YJS_FRAGMENT), documentContentToProseMirrorJson(content));
+    takeBlockIds(document.getXmlFragment(DOCUMENT_YJS_FRAGMENT), documentContentToProseMirrorJson(content as Record<string, unknown>));
     plan.apply();
   }, workYjsOrigins(actor).migration);
   return plan.regions;

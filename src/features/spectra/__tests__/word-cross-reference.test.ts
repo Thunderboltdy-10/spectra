@@ -38,7 +38,10 @@ describe("a cross-reference to a heading, in Word", () => {
     const update = docxProjectionFromContent({ ...opened.projection, blocks: documentBlocksFromJson(json as never) }, opened.projection);
     const output = new Uint8Array(await docxLens.mutate(opened.preservedCarry, { kind: "ai-edit", operations: update.operations }));
     const xml = await documentXml(output);
-    for (const id of [resultsId, "block-new-discussion"]) {
+    // The heading takes the id the file gives it, and the link to it goes along.
+    const discussionId = update.projection.blocks.find((block) => block.text === "Discussion")!.id;
+    expect(discussionId).toMatch(/^docx:/u);
+    for (const id of [resultsId, discussionId]) {
       const name = crossReferenceAnchor(id);
       expect(xml).toContain(`w:anchor="${name}"`);
       expect(xml).toContain(`w:name="${name}"`);
@@ -47,6 +50,13 @@ describe("a cross-reference to a heading, in Word", () => {
     const requested = await docxProjectionSemanticDigest(update.projection);
     const readback = await docxProjectionReadbackDigest(reopened.projection, update.projection);
     expect(requested === readback ? null : await docxReadbackDifference(reopened.projection, update.projection)).toBeNull();
+
+    // Linked to again before the editor has the file's id for it: the same bookmark.
+    json.content.push({ type: "paragraph", content: [reference("Discussion", "block-new-discussion")] });
+    const again = docxProjectionFromContent({ ...opened.projection, blocks: documentBlocksFromJson(json as never) }, reopened.projection);
+    const linkedTwice = await documentXml(new Uint8Array(await docxLens.mutate(reopened.preservedCarry, { kind: "ai-edit", operations: again.operations })));
+    expect(linkedTwice.match(new RegExp(`w:anchor="${crossReferenceAnchor(discussionId)}"`, "gu"))).toHaveLength(2);
+    expect(linkedTwice.match(/<w:bookmarkStart/gu)).toHaveLength(2);
 
     // Saving again leaves the bookmarks as they are.
     const json2 = documentContentToProseMirrorJson(reopened.projection) as { type: string; content: JsonNode[] };

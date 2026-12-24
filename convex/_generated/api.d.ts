@@ -13,6 +13,7 @@ import type * as accountPreferences from "../accountPreferences.js";
 import type * as activity from "../activity.js";
 import type * as administration from "../administration.js";
 import type * as agents from "../agents.js";
+import type * as agreedConflicts from "../agreedConflicts.js";
 import type * as aiCost from "../aiCost.js";
 import type * as aiCostSchema from "../aiCostSchema.js";
 import type * as analytics from "../analytics.js";
@@ -252,6 +253,7 @@ declare const fullApi: ApiFromModules<{
   activity: typeof activity;
   administration: typeof administration;
   agents: typeof agents;
+  agreedConflicts: typeof agreedConflicts;
   aiCost: typeof aiCost;
   aiCostSchema: typeof aiCostSchema;
   analytics: typeof analytics;

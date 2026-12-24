@@ -63,9 +63,11 @@ describe("a table's look in Word", () => {
 
   it("a table made here is one of Word's own grids, and its rows sit as close as Word sets them", async () => {
     const { bytes } = await exportDocxCopy({ type: "doc", content: [table()] });
-    expect(await documentXml(bytes)).toContain('<w:tblStyle w:val="TableGrid"/>');
+    // Its headings are bold through a style of their own, based on Word's grid.
+    expect(await documentXml(bytes)).toContain('<w:tblStyle w:val="SpectraTableGrid"/>');
     const styles = await (await JSZip.loadAsync(bytes)).file("word/styles.xml")!.async("string");
     expect(styles.match(/w:styleId="TableGrid"/gu)?.length).toBe(1);
+    expect(styles).toContain('<w:name w:val="Table Grid with headings"/><w:basedOn w:val="TableGrid"/>');
     const opened = await docxLens.open(bytes, "strict-native");
     expect(opened.projection.blocks[0]!.attrs?.cellSpacing).toEqual({ after: 0, line: 1 });
     const json = documentContentToProseMirrorJson(opened.projection) as { type: string; content: JsonNode[] };

@@ -953,8 +953,8 @@ export function DocumentStudio({
     [wordCatalogue],
   );
   const wordStyles = useMemo(
-    () => wordStyleSheet(wordCatalogue, `.document-page[data-word-styles="${wordStyleScope}"] .ProseMirror`),
-    [wordCatalogue, wordStyleScope],
+    () => wordStyleSheet(wordCatalogue, `.document-page[data-word-styles="${wordStyleScope}"] .ProseMirror`, { ownQuotes: nativeBinding.format !== "docx" }),
+    [nativeBinding, wordCatalogue, wordStyleScope],
   );
   const nativePlaceholders = useMemo(() => {
     return Array.isArray(nativeBinding.nativePlaceholders)

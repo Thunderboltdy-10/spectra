@@ -57,9 +57,10 @@ const resolveAsset = async ({ assetId }: { assetId?: string }) => {
   return new Uint8Array(await response.arrayBuffer());
 };
 
-async function wordBytes(json: Json) {
-  const { exportDocxCopy } = await import("../lenses/docx-adapter");
-  const copy = await exportDocxCopy(json as DocumentJsonNode, { resolveAsset });
+/** `look`: the document whose paper, styles, header and footer the file has. */
+async function wordBytes(json: Json, look: Loaded) {
+  const { documentCopyLook, exportDocxCopy } = await import("../lenses/docx-adapter");
+  const copy = await exportDocxCopy(json as DocumentJsonNode, { ...documentCopyLook(look.artifact.content), resolveAsset });
   return new Uint8Array(copy.bytes);
 }
 
@@ -96,7 +97,7 @@ async function officeBytes(loaded: Loaded): Promise<Uint8Array> {
   const kind = loaded.work.kind as ExportKind;
   const kept = await keptFile(loaded);
   if (kept) return kept;
-  if (kind === "document") return wordBytes(await documentJson(loaded));
+  if (kind === "document") return wordBytes(await documentJson(loaded), loaded);
   if (kind === "presentation") {
     const [{ deck, assets }, { buildPresentationPptx }] = await Promise.all([loadedDeck(loaded), import("../presentation/io")]);
     return bytesOf(await buildPresentationPptx(deck, assets));
@@ -448,16 +449,19 @@ export async function exportWorks(
       const [name] = exportFileNames([loaded.artifact.title || loaded.work.title], OFFICE_EXTENSION[kind]);
       return { name: name!, blob: new Blob([bytes as BlobPart], { type: OFFICE_TYPES[kind] }), count: 1 };
     }
-    // Documents only (the plan says so): one Word file, each starting on a new page.
+    // Documents only (the plan says so): one Word file in the first one's look, each starting on a new page.
     const content: Json[] = [];
+    let first: Loaded | undefined;
     for (const work of plan.ready) {
-      const json = await documentJson(await load(work));
+      const loaded = await load(work);
+      first ??= loaded;
+      const json = await documentJson(loaded);
       if (content.length) content.push({ type: "pageBreak" });
       content.push(...(json.content ?? []));
       step();
     }
     const [name] = exportFileNames([options.name], "docx");
-    return { name: name!, blob: new Blob([(await wordBytes({ type: "doc", content })) as BlobPart], { type: OFFICE_TYPES.document }), count: total };
+    return { name: name!, blob: new Blob([(await wordBytes({ type: "doc", content }, first!)) as BlobPart], { type: OFFICE_TYPES.document }), count: total };
   }
 
   const { zipSync } = await import("fflate");

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
-import { exportDocxCopy } from "../lenses/docx-adapter";
+import { documentCopyLook, exportDocxCopy } from "../lenses/docx-adapter";
 import { docxLens } from "../lenses/docx-lens";
 import { SPECTRA_DOCUMENT_LOOKS, spectraLookCatalogue } from "../lenses/spectra-word-styles";
 import { wordStyleOptions } from "../editor/word-style-options";
+import { wordStyleSheet } from "../editor/word-style-sheet";
 
 const essay = {
   type: "doc",
@@ -41,6 +42,40 @@ describe("a document made in Spectra, in Word", () => {
     const reopened = await docxLens.open(bytes);
     expect(reopened.projection.blocks[0]!.attrs?.styleId ?? null).toBe(null);
     expect(reopened.projection.blocks[2]!.attrs?.styleId).toBe("Heading1");
+  });
+
+  it("reads the same in Word as on its page: spaced paragraphs, bold table headings, close cells, whole rows", async () => {
+    const cell = (type: string, text: string, textAlign?: string) => ({ type, content: [{ type: "paragraph", ...(textAlign ? { attrs: { textAlign } } : {}), content: [{ type: "text", text }] }] });
+    const page = { type: "doc", content: [...essay.content, { type: "table", content: [
+      { type: "tableRow", content: [cell("tableHeader", "Distance"), cell("tableHeader", "Bubbles", "right")] },
+      { type: "tableRow", content: [cell("tableCell", "10"), cell("tableCell", "49", "right")] },
+    ] }] };
+    const zip = await JSZip.loadAsync((await exportDocxCopy(page, { styles: spectraLookCatalogue("essay") })).bytes);
+    const [styles, body, settings] = await Promise.all(["styles", "document", "settings"].map((name) => zip.file(`word/${name}.xml`)!.async("string")));
+    // The body's spacing stands in the defaults, where a table's style can close it up.
+    expect(styles).toMatch(/<w:pPrDefault[^>]*><w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"\/>/u);
+    expect(/w:styleId="Normal">.*?<\/w:style>/u.exec(styles!)![0]).not.toContain("w:spacing");
+    expect(body).toContain('<w:tblStyle w:val="SpectraTableGrid"/>');
+    expect(/w:styleId="SpectraTableGrid">.*?<\/w:style>/u.exec(styles!)![0]).toContain('<w:tblStylePr w:type="firstRow"><w:rPr><w:b/>');
+    expect(body!.match(/<w:cantSplit\/>/gu)).toHaveLength(2);
+    expect(body!.match(/<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"\/>(?:<w:jc w:val="right"\/>)?<\/w:pPr>/gu)).toHaveLength(4);
+    // Not "Compatibility Mode".
+    expect(settings).toContain('w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"');
+    // A page nobody chose a look for has its paragraphs apart too.
+    const plain = await JSZip.loadAsync((await exportDocxCopy(essay)).bytes);
+    expect(await plain.file("word/styles.xml")!.async("string")).toMatch(/<w:pPrDefault[^>]*><w:pPr><w:spacing w:after="160"/u);
+  });
+
+  it("draws a quote on the page as its file has it, unless the file is Word's own", () => {
+    const look = spectraLookCatalogue("essay");
+    expect(wordStyleSheet(look, ".page", { ownQuotes: true })).toMatch(/:where\(blockquote\) > :where\(p\) \{ font-style: italic;[^}]*margin-left: 36pt/u);
+    expect(wordStyleSheet(look, ".page")).not.toContain("blockquote");
+  });
+
+  it("is told the page's paper and styles wherever a copy is made", () => {
+    expect(documentCopyLook({ styles: spectraLookCatalogue("notes"), pageSetup: { size: "a4", orientation: "landscape", header: "Biology", columns: 9, extra: 1 } }))
+      .toMatchObject({ pageSetup: { size: "a4", orientation: "landscape", header: "Biology", columns: 3 }, styles: { defaultStyleId: "Normal" } });
+    expect(documentCopyLook(undefined)).toEqual({ pageSetup: {} });
   });
 
   it("knows only its own looks", () => {

@@ -2,7 +2,7 @@ import { WML_NAMESPACE, type Document } from "@ariadng/office/docx";
 import { parseXml, type XmlElement } from "@ariadng/office/xml";
 import type { DocxStyleCatalogue, DocxStyleEntry } from "./projection-contracts";
 
-export { SPECTRA_DOCUMENT_LOOKS, spectraLookCatalogue, type SpectraDocumentLook } from "./spectra-document-looks";
+export { PLAIN_DOCUMENT_STYLES, SPECTRA_DOCUMENT_LOOKS, spectraLookCatalogue, type SpectraDocumentLook } from "./spectra-document-looks";
 
 /* Writes a style catalogue into a Word package as real paragraph styles. */
 
@@ -26,7 +26,7 @@ function runProperties(style: DocxStyleEntry) {
   ].join("");
 }
 
-function paragraphProperties(style: DocxStyleEntry, level: number | undefined) {
+function spacingXml(style: DocxStyleEntry) {
   const spacing = [
     style.spacingBeforePoints !== undefined ? `w:before="${twips(style.spacingBeforePoints)}"` : "",
     style.spacingAfterPoints !== undefined ? `w:after="${twips(style.spacingAfterPoints)}"` : "",
@@ -36,6 +36,10 @@ function paragraphProperties(style: DocxStyleEntry, level: number | undefined) {
         ? `w:line="${Math.round(style.lineSpacing * 240)}" w:lineRule="auto"`
         : "",
   ].filter(Boolean).join(" ");
+  return spacing ? `<w:spacing ${spacing}/>` : "";
+}
+
+function paragraphProperties(style: DocxStyleEntry, level: number | undefined, spacing: string) {
   const first = style.firstLineIndentPoints;
   const indent = [
     style.indentLeftPoints ? `w:left="${twips(style.indentLeftPoints)}"` : "",
@@ -44,7 +48,7 @@ function paragraphProperties(style: DocxStyleEntry, level: number | undefined) {
   const alignment = style.alignment === "justify" ? "both" : style.alignment;
   return [
     level ? "<w:keepNext/><w:keepLines/>" : "",
-    spacing ? `<w:spacing ${spacing}/>` : "",
+    spacing,
     indent ? `<w:ind ${indent}/>` : "",
     alignment && alignment !== "left" ? `<w:jc w:val="${alignment}"/>` : "",
     level ? `<w:outlineLvl w:val="${level - 1}"/>` : "",
@@ -53,7 +57,7 @@ function paragraphProperties(style: DocxStyleEntry, level: number | undefined) {
 
 function styleXml(id: string, style: DocxStyleEntry, isDefault: boolean) {
   const level = Number(style.role?.match(/^heading([1-6])$/u)?.[1] ?? 0) || undefined;
-  const pPr = paragraphProperties(style, level);
+  const pPr = paragraphProperties(style, level, isDefault ? "" : spacingXml(style));
   const rPr = runProperties(style);
   return (
     `<w:style xmlns:w="${WML_NAMESPACE}" w:type="paragraph"${isDefault ? ' w:default="1"' : ""} w:styleId="${escape(id)}">` +
@@ -89,6 +93,12 @@ export async function writeStyleCatalogue(document: Document, catalogue: DocxSty
         parseXml(`<w:rPrDefault xmlns:w="${WML_NAMESPACE}"><w:rPr>${rPr}</w:rPr></w:rPrDefault>`).root,
         defaults.children[0] ?? null,
       );
+    }
+    // As in Word's own new documents: a table's style can then close up its cells, which Normal's own spacing would not let it.
+    const spacing = spacingXml(body);
+    if (defaults && spacing) {
+      for (const child of [...defaults.elements()]) if (child.localName === "pPrDefault") defaults.removeChild(child);
+      defaults.appendChild(parseXml(`<w:pPrDefault xmlns:w="${WML_NAMESPACE}"><w:pPr>${spacing}</w:pPr></w:pPrDefault>`).root);
     }
   }
   const written = new Set<string>();

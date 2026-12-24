@@ -9,10 +9,9 @@ import { createSpectraPackage, SPECTRA_PACKAGE_TYPES } from "@/features/spectra/
 import { resolveRequestedMount } from "@/features/spectra/bridge/mount-selection";
 import { checkpointArtifactDurableContent } from "@/lib/convex-server";
 import { liveRoomOf, tieLiveDocumentToWord } from "@/lib/word-original-server";
-import { exportDocxCopy, type DocxPageSetup } from "@/features/spectra/lenses/docx-adapter";
+import { documentCopyLook, exportDocxCopy } from "@/features/spectra/lenses/docx-adapter";
 import { docxLens } from "@/features/spectra/lenses/docx-lens";
 import { bindDocxProjectionSource, compactDocxProjectionForStorage, documentContentToProseMirrorJson } from "@/features/spectra/lenses/document-projection";
-import { docxStyleCatalogueSchema } from "@/features/spectra/lenses/projection-contracts";
 import { resolveArtifactAssetBytes } from "@/features/spectra/lenses/asset-resolver-server";
 import { storedFidelityMap } from "../../../../../shared/fidelity-map-storage";
 import { isSyncableNativeFormat, NATIVE_MEDIA_TYPES } from "../../../../../shared/native-formats";
@@ -59,19 +58,8 @@ const record = (value: unknown): Record<string, unknown> =>
 async function writeWordFile(workId: Id<"spectraArtifacts">) {
   const artifact = await convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>("spectraArtifacts:get", { artifactId: workId });
   const content = record(artifact.content);
-  const styles = docxStyleCatalogueSchema.safeParse(content.styles);
-  const stored = record(content.pageSetup);
-  const pageSetup: DocxPageSetup = {
-    ...(typeof stored.size === "string" ? { size: stored.size } : {}),
-    ...(stored.orientation === "landscape" ? { orientation: "landscape" as const } : {}),
-    ...(typeof stored.margins === "string" ? { margins: stored.margins } : {}),
-    ...(Number(stored.columns) > 0 ? { columns: Math.min(3, Number(stored.columns)) } : {}),
-    ...(typeof stored.header === "string" ? { header: stored.header } : {}),
-    ...(typeof stored.footer === "string" ? { footer: stored.footer } : {}),
-  };
   const copy = await exportDocxCopy(documentContentToProseMirrorJson(content), {
-    pageSetup,
-    ...(styles.success ? { styles: styles.data } : {}),
+    ...documentCopyLook(content),
     drawFigure: async (html) => (await import("@/features/spectra/widgets/figure-picture-server")).drawFigure(html),
     resolveAsset: async ({ assetId }) => (assetId ? (await resolveArtifactAssetBytes(assetId as Id<"artifactAssets">)).bytes : undefined),
   });

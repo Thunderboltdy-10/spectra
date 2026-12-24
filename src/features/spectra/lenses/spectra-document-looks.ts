@@ -63,6 +63,18 @@ const WORKSHEET: DocxStyleCatalogue = {
   },
 };
 
+/** What a page nobody chose a look for is written as in Word: its text plain and black, with the space it has on the page. */
+export const PLAIN_DOCUMENT_STYLES: DocxStyleCatalogue = {
+  defaultStyleId: "Normal",
+  paragraph: {
+    Normal: NOTES.paragraph.Normal!,
+    Heading1: heading(1, { fontFamily: "Calibri", fontSizePoints: 18, lineSpacing: 1.1, spacingBeforePoints: 24, spacingAfterPoints: 10 }),
+    Heading2: heading(2, { fontFamily: "Calibri", fontSizePoints: 14, lineSpacing: 1.1, spacingBeforePoints: 18, spacingAfterPoints: 8 }),
+    Heading3: heading(3, { fontFamily: "Calibri", fontSizePoints: 12, lineSpacing: 1.1, spacingBeforePoints: 14, spacingAfterPoints: 6 }),
+    Caption: { name: "caption", role: "caption", next: "Normal", fontFamily: "Calibri", fontSizePoints: 10, color: "595959", lineSpacing: 1, spacingAfterPoints: 8 },
+  },
+};
+
 export const SPECTRA_DOCUMENT_LOOKS: Record<SpectraDocumentLook, DocxStyleCatalogue> = {
   essay: ESSAY,
   notes: NOTES,

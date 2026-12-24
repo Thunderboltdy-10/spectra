@@ -1483,8 +1483,66 @@ function cellSpacingOf(document: Document, table: { element: XmlElement }) {
   return { cellSpacing: { ...(before === undefined ? {} : { before }), ...(after === undefined ? {} : { after }), ...(line ? { line } : {}) } };
 }
 
-/** Gives a new table Word's own "Table Grid", as Word does, adding the style to a file that has none. */
+/** A row's own properties, made when it has none. */
+function rowProperties(row: XmlElement) {
+  const found = row.find(WML_NAMESPACE, "trPr");
+  if (found) return found;
+  const properties = new XmlElement("trPr", row.prefix);
+  row.insertBefore(properties, row.children.find((child) => isElement(child) && child.localName === "tc") ?? null);
+  return properties;
+}
+
+const HEADED_TABLE = "SpectraTableGrid";
+
+/**
+ * Whether a table's first row is its headings: repeated on each page it runs
+ * on to, and in bold. The bold is the table's style's, as Word's "Header Row"
+ * box has it, so the words themselves stay as they were written.
+ */
+export function giveTableHeadings(document: Document, table: XmlElement, on: boolean) {
+  const row = shallowWmlChildren(table, "tr")[0];
+  const properties = table.find(WML_NAMESPACE, "tblPr");
+  if (!row || !properties) return;
+  const repeated = rowProperties(row);
+  let header = repeated.find(WML_NAMESPACE, "tblHeader");
+  if (!header) repeated.appendChild((header = new XmlElement("tblHeader", row.prefix)));
+  header.setAttributeNs(WML_NAMESPACE, "val", on ? "1" : "0");
+  let look = properties.find(WML_NAMESPACE, "tblLook");
+  if (!look) {
+    look = new XmlElement("tblLook", properties.prefix);
+    const later = properties.elements().find((child) => ["tblCaption", "tblDescription", "tblPrChange"].includes(child.localName));
+    properties.insertBefore(look, later ?? null);
+  }
+  // Both ways Word has written it: the named flag, and its bit in the older number.
+  const bits = Number.parseInt(look.getAttributeNs(WML_NAMESPACE, "val") ?? "0", 16) || 0;
+  look.setAttributeNs(WML_NAMESPACE, "val", (on ? bits | 0x20 : bits & ~0x20).toString(16).toUpperCase().padStart(4, "0"));
+  look.setAttributeNs(WML_NAMESPACE, "firstRow", on ? "1" : "0");
+  const styles = document._internal().styles();
+  const style = properties.find(WML_NAMESPACE, "tblStyle");
+  const id = style?.getAttributeNs(WML_NAMESPACE, "val");
+  const find = (wanted: string) => styles?.doc.root.elements().find((element) => element.localName === "style" && element.getAttributeNs(WML_NAMESPACE, "styleId") === wanted);
+  // "Table Grid" says nothing of a first row: the same grid with one that is bold. Any other style has its own.
+  if (!on || !styles || !style || !id || find(id)?.find(WML_NAMESPACE, "name")?.getAttributeNs(WML_NAMESPACE, "val")?.toLowerCase() !== "table grid") return;
+  if (!find(HEADED_TABLE)) {
+    const headed = parseXml(
+      `<w:style xmlns:w="${WML_NAMESPACE}" w:type="table" w:customStyle="1" w:styleId="${HEADED_TABLE}"><w:name w:val="Table Grid with headings"/><w:basedOn w:val="${id}"/><w:uiPriority w:val="39"/>` +
+      `<w:tblPr/><w:tblStylePr w:type="firstRow"><w:rPr><w:b/><w:bCs/></w:rPr></w:tblStylePr></w:style>`,
+    ).root;
+    // Said again here: not every program follows a table style to the one it is based on.
+    const spacing = find(id)?.find(WML_NAMESPACE, "pPr");
+    if (spacing) headed.insertBefore(spacing.clone(), headed.find(WML_NAMESPACE, "tblPr") ?? null);
+    styles.doc.root.appendChild(headed);
+    document._internal().markDirty(styles);
+  }
+  style.setAttributeNs(WML_NAMESPACE, "val", HEADED_TABLE);
+}
+
+/** Gives a new table Word's own "Table Grid", as Word does, adding the style to a file that has none. Its rows stay whole across pages, as on Spectra's. */
 export function giveTableGrid(document: Document, table: XmlElement) {
+  for (const row of shallowWmlChildren(table, "tr")) {
+    const properties = rowProperties(row);
+    if (!properties.find(WML_NAMESPACE, "cantSplit")) properties.insertBefore(new XmlElement("cantSplit", row.prefix), properties.children[0] ?? null);
+  }
   const styles = document._internal().styles();
   const properties = table.find(WML_NAMESPACE, "tblPr");
   if (!styles || !properties || properties.find(WML_NAMESPACE, "tblStyle")) return;
@@ -1570,19 +1628,7 @@ function setTableLook(document: Document, table: NativeTable, look: Extract<Docx
     for (const cell of descendants(table.element).filter((element) => element.localName === "tcBorders" && element.namespaceUri() === WML_NAMESPACE))
       cell.parent?.removeChild(cell);
   }
-  if (look.headerRow !== undefined) {
-    const row = tableRows(table)[0];
-    if (row) {
-      let properties = row.find(WML_NAMESPACE, "trPr");
-      if (!properties) {
-        properties = new XmlElement("trPr", "w");
-        row.insertBefore(properties, row.children.find((child) => isElement(child) && child.localName === "tc") ?? null);
-      }
-      const header = properties.find(WML_NAMESPACE, "tblHeader");
-      if (header) properties.removeChild(header);
-      if (look.headerRow) properties.appendChild(new XmlElement("tblHeader", "w"));
-    }
-  }
+  if (look.headerRow !== undefined) giveTableHeadings(document, table.element, look.headerRow);
   if (look.cellShading) {
     tableRows(table).forEach((row, rowIndex) =>
       tableCells(row).forEach((cell, columnIndex) => {
@@ -2055,14 +2101,7 @@ async function insertTable(
       else await replaceTableCellText(document, cell, operation.rows[rowIndex]![columnIndex]!);
     }
   }
-  if (operation.headerRow !== undefined) {
-    const row = tableRows(table)[0]!;
-    const properties = new XmlElement("trPr", row.prefix);
-    row.insertBefore(properties, row.children[0] ?? null);
-    const header = new XmlElement("tblHeader", row.prefix);
-    properties.appendChild(header);
-    header.setAttributeNs(WML_NAMESPACE, "val", operation.headerRow ? "1" : "0");
-  }
+  if (operation.headerRow !== undefined) giveTableHeadings(document, table.element, operation.headerRow);
   if (operation.columnWidths) applyTableColumnWidths(document, table.element, operation.columnWidths);
   tableAnchor(table)!.setAttributeNs(W14_NAMESPACE, "paraId", paraId);
   placeInsertedRegion(document, table.element, operation.afterRegionId);

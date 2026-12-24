@@ -37,7 +37,8 @@ export function ExportDialog({ works, name, onClose }: { works: readonly ExportW
       // One work reads best from the browser's own printer: its words stay words, sharp at any size.
       if (format === "pdf" && plan.ready.length === 1 && (await printWork(plan.ready[0]!))) return onClose();
       const result = await exportWorks(works, { format, packing: packed, name, onProgress: (done, total) => setProgress({ done, total }) });
-      downloadDocumentBlob(result.name, result.blob);
+      // Closing the browser's "Save as" leaves the choice open; nothing was exported.
+      if (!(await downloadDocumentBlob(result.name, result.blob))) return setProgress(null);
       setFinished(true);
       const said = result.count === 1 ? `Exported ${result.name}` : `Exported ${result.count} items`;
       // What the file leaves out is said, not left for the person to find.

@@ -4,10 +4,10 @@ import { placedChartSchema } from "./document-chart";
 import { appendDocxChart } from "./docx-charts";
 import { latexToEquation } from "./equation-interchange";
 import { internalAnchor } from "./word-bookmarks";
-import { writeStyleCatalogue } from "./spectra-word-styles";
-import type { DocxStyleCatalogue } from "./projection-contracts";
+import { PLAIN_DOCUMENT_STYLES, writeStyleCatalogue } from "./spectra-word-styles";
+import { docxStyleCatalogueSchema, type DocxStyleCatalogue } from "./projection-contracts";
 import type { FigurePicture } from "../widgets/figure-picture";
-import { appendNativeField, applyParagraphFormat, declareWordml2010, markCrossReferenceTargets, applyTableColumnWidths, docxLens, giveTableGrid, resolveParagraphStyleId, type DocxProjection } from "./docx-lens";
+import { appendNativeField, applyParagraphFormat, declareWordml2010, markCrossReferenceTargets, applyTableColumnWidths, docxLens, giveTableGrid, giveTableHeadings, resolveParagraphStyleId, type DocxProjection } from "./docx-lens";
 import { TEXT_COLUMN_EMU, embedOmmlInJson, paragraphFormatForNode } from "../../../../shared/document-projection.mjs";
 import { compactDocxProjectionForStorage, documentContentToProseMirrorJson, type DocumentJsonNode } from "./document-projection";
 import { docxRichInlineSchema, type DocxParagraphFormat } from "./projection-contracts";
@@ -672,16 +672,7 @@ function writeCopyTableShape(document: Document, table: XmlElement, node: Docume
     properties.insertBefore(borders, later ?? null);
   }
   const firstRow = node.content?.[0];
-  if (firstRow?.content?.length && firstRow.content.every((cell) => cell.type === "tableHeader")) {
-    const row = table.find(WML_NAMESPACE, "tr");
-    if (row) {
-      const rowProperties = new XmlElement("trPr", row.prefix);
-      row.insertBefore(rowProperties, row.children[0] ?? null);
-      const header = new XmlElement("tblHeader", row.prefix);
-      rowProperties.appendChild(header);
-      header.setAttributeNs(WML_NAMESPACE, "val", "1");
-    }
-  }
+  if (firstRow?.content?.length && firstRow.content.every((cell) => cell.type === "tableHeader")) giveTableHeadings(document, table, true);
   // `colwidth` holds one width per column a cell spans.
   const widths = (firstRow?.content ?? []).flatMap((cell) => {
     const span = Math.max(1, Math.round(Number(cell.attrs?.colspan) || 1));
@@ -692,6 +683,23 @@ function writeCopyTableShape(document: Document, table: XmlElement, node: Docume
     });
   });
   if (widths.some((width) => width !== null)) applyTableColumnWidths(document, table, widths);
+  closeUpCells(table);
+}
+
+const AFTER_SPACING = ["ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"];
+
+/** Single lines and no space after, said on each cell as its table's style says it: LibreOffice forgets the style's once its first row is bold. */
+function closeUpCells(table: XmlElement) {
+  for (const row of table.findAll(WML_NAMESPACE, "tr"))
+    for (const cell of row.findAll(WML_NAMESPACE, "tc"))
+      for (const paragraph of cell.findAll(WML_NAMESPACE, "p")) {
+        let properties = paragraph.find(WML_NAMESPACE, "pPr");
+        if (!properties) paragraph.insertBefore((properties = new XmlElement("pPr", paragraph.prefix)), paragraph.children[0] ?? null);
+        if (properties.find(WML_NAMESPACE, "spacing")) continue;
+        const spacing = new XmlElement("spacing", paragraph.prefix);
+        properties.insertBefore(spacing, properties.elements().find((child) => AFTER_SPACING.includes(child.localName)) ?? null);
+        for (const [name, value] of [["after", "0"], ["line", "240"], ["lineRule", "auto"]] as const) spacing.setAttributeNs(WML_NAMESPACE, name, value);
+      }
 }
 
 /** Alignment, spacing and indents the editor shows, written as Word's `w:pPr`. */
@@ -851,6 +859,37 @@ function shapeListLevels(document: Document, first: XmlElement | undefined, sour
  * operations through `docxLens`; this function is the new-artifact branch of
  * the adapter and never receives permission to replace a retained payload.
  */
+/** Says the file is for the Word people have now. One that says nothing opens in "Compatibility Mode", laid out as in 2007. */
+function writeForCurrentWord(document: Document) {
+  const settings = document._internal().ensureSettings();
+  if (settings.doc.root.find(WML_NAMESPACE, "compat")) return;
+  // Only what comes after it in Word's order may follow it.
+  const later = settings.doc.root.elements().find((child) =>
+    ["docVars", "rsids", "mathPr", "attachedSchema", "themeFontLang", "clrSchemeMapping", "shapeDefaults", "decimalSymbol", "listSeparator"].includes(child.localName));
+  settings.doc.root.insertBefore(parseXml(
+    `<w:compat xmlns:w="${WML_NAMESPACE}"><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>`,
+  ).root, later ?? null);
+  document._internal().markDirty(settings);
+}
+
+/** What a document says of its own look: its paper, margins, header and footer, and its styles. Every Word copy of it is given this. */
+export function documentCopyLook(value: unknown): { pageSetup: DocxPageSetup; styles?: DocxStyleCatalogue } {
+  const content = record(value);
+  const styles = docxStyleCatalogueSchema.safeParse(content.styles);
+  const stored = record(content.pageSetup);
+  return {
+    pageSetup: {
+      ...(typeof stored.size === "string" ? { size: stored.size } : {}),
+      ...(stored.orientation === "landscape" ? { orientation: "landscape" as const } : {}),
+      ...(typeof stored.margins === "string" ? { margins: stored.margins } : {}),
+      ...(Number(stored.columns) > 0 ? { columns: Math.min(3, Number(stored.columns)) } : {}),
+      ...(typeof stored.header === "string" ? { header: stored.header } : {}),
+      ...(typeof stored.footer === "string" ? { footer: stored.footer } : {}),
+    },
+    ...(styles.success ? { styles: styles.data } : {}),
+  };
+}
+
 export async function exportDocxCopy(
   json: DocumentJsonNode,
   options: {
@@ -867,7 +906,7 @@ export async function exportDocxCopy(
   // The document's own look becomes real Word styles, so Word lists Title,
   // Heading 1 and Caption in its gallery and the text keeps its typeface.
   const catalogue = options.styles;
-  const writtenStyles = catalogue ? (await writeStyleCatalogue(document, catalogue)) ?? new Set<string>() : new Set<string>();
+  const writtenStyles = (await writeStyleCatalogue(document, catalogue ?? PLAIN_DOCUMENT_STYLES)) ?? new Set<string>();
   const styleIdFor = (id: unknown) =>
     typeof id !== "string" || !id ? undefined : id === catalogue?.defaultStyleId ? undefined : writtenStyles.has(id) ? id : undefined;
   const quoteStyle = catalogue
@@ -1103,6 +1142,7 @@ export async function exportDocxCopy(
     return blockId ? [blockId] : [];
   });
   declareWordml2010(document);
+  writeForCurrentWord(document);
   const bytes = await document.save();
   notes.unshift({
     scope: "Word structure, rich runs, links, lists, tables, and supported media",

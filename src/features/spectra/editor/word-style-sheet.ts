@@ -106,8 +106,12 @@ const HEADING_TAGS: Record<string, string> = {
   heading6: "h6",
 };
 
-/** The style sheet for one Word document's page. `scope` selects the page's editor. */
-export function wordStyleSheet(catalogue: DocxStyleCatalogue | undefined, scope: string) {
+/**
+ * The style sheet for one Word document's page. `scope` selects the page's
+ * editor. A document made here writes its quotes in its Quote style, so its
+ * page draws them so (`ownQuotes`); one opened from Word writes them with a line.
+ */
+export function wordStyleSheet(catalogue: DocxStyleCatalogue | undefined, scope: string, { ownQuotes = false } = {}) {
   const base = catalogue?.paragraph[catalogue.defaultStyleId];
   if (!catalogue || !base) return "";
   const rules: string[] = [];
@@ -136,7 +140,8 @@ export function wordStyleSheet(catalogue: DocxStyleCatalogue | undefined, scope:
   rules.push(`${root} :where(td, th) > :where(p) { margin-top: var(--cell-before, 0pt); margin-bottom: var(--cell-after, 0pt); line-height: var(--cell-line, var(--single-line)); }`);
   // Word's table lines are the text's colour, not a soft rule, and a header
   // row carries no fill Word didn't give it.
-  rules.push(`${root} :where(td, th) { border-color: color-mix(in oklab, var(--text-primary) 72%, transparent); padding: var(--cell-padding, 0 5.4pt); }`);
+  rules.push(`${root} { --word-line: color-mix(in oklab, var(--text-primary) 72%, transparent); }`);
+  rules.push(`${root} :where(td, th) { border-color: var(--word-line); padding: var(--cell-padding, 0 5.4pt); }`);
   rules.push(`${root} :where(th) { background: transparent; }`);
   rules.push(...colorRules(`${root} :where(p)`, base.color));
   const seen = new Set<string>();
@@ -152,6 +157,12 @@ export function wordStyleSheet(catalogue: DocxStyleCatalogue | undefined, scope:
     const selector = `${root} :where(p[data-style="${id}"])`;
     const own = declarations(style, base);
     if (own.length) rules.push(`${selector} { ${own.join("; ")}; }`);
+    if (ownQuotes && style.role === "quote" && !seen.has("blockquote")) {
+      seen.add("blockquote");
+      rules.push(`${root} :where(blockquote) { margin: 0; padding: 0; border: 0; color: inherit; }`);
+      if (own.length) rules.push(`${root} :where(blockquote) > :where(p) { ${own.join("; ")}; }`);
+      rules.push(...colorRules(`${root} :where(blockquote) > :where(p)`, style.color));
+    }
     rules.push(...colorRules(selector, style.color));
   }
   return rules.join("\n");

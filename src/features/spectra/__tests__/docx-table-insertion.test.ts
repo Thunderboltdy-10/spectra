@@ -7,7 +7,7 @@ import { TableRow } from "@tiptap/extension-table-row";
 import { TableCell } from "@tiptap/extension-table-cell";
 import { TableHeader } from "@tiptap/extension-table-header";
 import { Document, WML_NAMESPACE } from "@ariadng/office/docx";
-import { parseXml } from "@ariadng/office/xml";
+import { parseXml, serializeNode } from "@ariadng/office/xml";
 import { unzipSync } from "fflate";
 import { docxLens, docxProjectionReadbackDigest, docxProjectionSemanticDigest } from "../lenses/docx-lens";
 import { documentBlocksFromJson, documentContentToProseMirrorJson, docxOperationsBetween, docxProjectionFromContent } from "../lenses/document-projection";
@@ -35,11 +35,11 @@ function expectRetainedParts(before: Uint8Array, after: Uint8Array) {
   const original = unzipSync(before); const result = unzipSync(after);
   expect(Object.keys(result).sort()).toEqual(Object.keys(original).sort());
   for (const name of Object.keys(original)) if (name !== "word/document.xml" && name !== "word/styles.xml") expect(result[name], name).toEqual(original[name]);
-  // The file's own styles stand word for word; a new table may only add Word's "Table Grid" after them.
+  // The file's own styles stand word for word; a new table may only add Word's "Table Grid" after them, and the same grid with bold headings.
   const [styles, now] = [original, result].map((parts) => new TextDecoder().decode(parts["word/styles.xml"]));
   const kept = styles!.slice(0, styles!.lastIndexOf("</"));
   expect(now!.startsWith(kept)).toBe(true);
-  expect(now!.slice(kept.length).replace(/<w:style [^>]*w:styleId="TableGrid"[\s\S]*?<\/w:style>/u, "")).toBe(styles!.slice(kept.length));
+  expect(now!.slice(kept.length).replace(/<w:style [^>]*w:styleId="(?:Spectra)?TableGrid"[\s\S]*?<\/w:style>/gu, "")).toBe(styles!.slice(kept.length));
 }
 
 describe("Native DOCX table insertion", () => {
@@ -91,6 +91,9 @@ describe("Native DOCX table insertion", () => {
     const native = await Document.open(output);
     const header = native.tables()[0]!.element.find(WML_NAMESPACE, "tr")!.find(WML_NAMESPACE, "trPr")?.find(WML_NAMESPACE, "tblHeader");
     expect(header?.getAttributeNs(WML_NAMESPACE, "val")).toBe(headerRow === undefined ? undefined : headerRow ? "1" : "0");
+    // Bold through the table's style, as Word's "Header Row" box has it: the words themselves are as written.
+    expect(native.tables()[0]!.element.find(WML_NAMESPACE, "tblPr")!.find(WML_NAMESPACE, "tblStyle")!.getAttributeNs(WML_NAMESPACE, "val")).toBe(headerRow ? "SpectraTableGrid" : "TableGrid");
+    expect(serializeNode(native.tables()[0]!.element)).not.toMatch(/<w:b(?:Cs)?\/>/u);
     const editor = documentContentToProseMirrorJson({ blocks: [actual] });
     expect(editor.content?.[0]?.content?.[0]?.content?.every((cell) => cell.type === (headerRow ? "tableHeader" : "tableCell"))).toBe(true);
     expect(documentBlocksFromJson(editor)[0]?.attrs?.headerRow).toBe(headerRow ?? false);

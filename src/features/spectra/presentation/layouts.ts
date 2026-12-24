@@ -5,6 +5,7 @@ import {
   normalizePresentationContent,
   presentationObjectText,
   withPresentationObjectText,
+  SHAPE_EDGE,
   type PresentationContent,
   type PresentationObject,
   type PresentationObjectType,
@@ -120,17 +121,22 @@ function applyGeneratedTextStyle(
   const color =
     (role === "title" ? tokens.heading : tokens.body) ??
     (role === "title" ? GENERATED_THEME.heading : GENERATED_THEME.body);
+  // Contrast is ink against the slide, not an authored fill that can match
+  // the text. Generated decks own this pairing.
+  const { fill: _fill, ...style } = object.style ?? {};
+  const paper = tokens.background ?? GENERATED_THEME.background;
   object.style = {
-    ...object.style,
+    ...style,
     color,
-    // Contrast is ink against the slide, not an authored fill that can match
-    // the text. Generated decks own this pairing.
-    fill: tokens.background ?? GENERATED_THEME.background,
+    // A card is a shape of its own on the slide, edged in the deck's colour; a text box only notes what it sits on.
+    ...(object.type === "shape"
+      ? { fill: paper, ...(style.stroke === SHAPE_EDGE && tokens.accent ? { stroke: tokens.accent } : {}) }
+      : { behind: paper }),
     fontWeight:
       role === "title"
         ? Math.max(650, numericStyle(object, "fontWeight", 700))
         : numericStyle(object, "fontWeight", 420),
-    lineHeight: role === "title" ? 1.08 : 1.22,
+    lineHeight: role === "title" ? 0.9 : 1.02,
     align: align ?? object.style?.align ?? "left",
   };
   object.style.fontSize =

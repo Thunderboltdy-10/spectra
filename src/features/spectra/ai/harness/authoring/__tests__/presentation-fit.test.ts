@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { estimateTextHeight } from "../../../../presentation/audit";
-import { presentationObjectText } from "../../../../presentation/model";
+import { normalizePresentationContent, presentationObjectText } from "../../../../presentation/model";
 import { presentationFromSpec, presentationProblems } from "../presentation";
 import { sequentialIdFactory } from "../shared";
 
@@ -42,7 +42,41 @@ describe("how written copy sits on a slide", () => {
   it("wraps whole words when it decides what fits", () => {
     const narrow = slideOf({ slides: [{ title: "Short", layout: "title-content", body: "One" }] }).objects[0]!;
     const words = { ...narrow, width: 320, content: { text: "Standing waves: still pattern, moving energy?" }, style: { fontSize: 48, lineHeight: 1 } };
-    expect(estimateTextHeight(words)).toBe(5 * 48);
+    // Five lines, each 1.2 letter heights at single spacing, as the slide and PowerPoint draw them.
+    expect(estimateTextHeight(words)).toBeCloseTo(5 * 48 * 1.2);
+  });
+
+  it("never paints a patch behind the words it lays out", () => {
+    const [paper, ink] = ["#FBFAF7", "#18212B"];
+    const deck = presentationFromSpec(
+      { theme: { background: paper, heading: ink }, slides: [{ title: "How does temperature affect amylase?", body: "Time for iodine to stop turning black" }, { title: "Method", layout: "title-content", body: "Five temperatures" }] },
+      sequentialIdFactory(),
+    );
+    const boxes = (content: typeof deck) => content.slides.flatMap((slide) => slide.objects.filter((object) => object.type === "text"));
+    expect(boxes(deck).length).toBeGreaterThan(3);
+    expect(boxes(deck).filter((box) => box.style?.fill !== undefined)).toEqual([]);
+    // Decks made before kept that note as a fill, with lines counted in letter heights.
+    const old = structuredClone(deck);
+    for (const box of boxes(old)) box.style = { fontSize: 38, fontWeight: 680, lineHeight: 1.08, color: ink, fill: paper };
+    expect(boxes(normalizePresentationContent(old)).every((box) => box.style?.fill === undefined && box.style?.behind === paper && box.style?.lineHeight === 0.9)).toBe(true);
+    // A colour chosen for the box since then is a choice, and stays.
+    const chosen = normalizePresentationContent(old);
+    boxes(chosen)[0]!.style!.fill = "#FFE08A";
+    expect(boxes(normalizePresentationContent(chosen))[0]!.style?.fill).toBe("#FFE08A");
+  });
+
+  it("gives a deck's own colour to its cards and white words to a title on it", () => {
+    const [paper, accent] = ["#F7FAF4", "#33845A"];
+    const theme = { background: paper, accent };
+    const deck = presentationFromSpec(
+      { theme, design: "band", slides: [{ title: "Plants make food", body: "Light, water and air" }, { title: "Glucose fuels growth", layout: "three-ideas", body: ["Respiration", "Growth", "Storage"] }] },
+      sequentialIdFactory(),
+    );
+    const onBand = deck.slides.flatMap((slide) => slide.objects).filter((object) => object.type === "text" && object.style?.behind === accent);
+    expect(onBand.length).toBeGreaterThan(0);
+    expect(onBand.every((title) => title.style?.color === "#ffffff")).toBe(true);
+    const cards = deck.slides[1]!.objects.filter((object) => object.type === "shape" && presentationObjectText(object));
+    expect(cards.map((card) => [card.style?.fill, card.style?.stroke])).toEqual(Array(3).fill([paper, accent]));
   });
 
   it("tells the author a diagram typed in characters doesn't read", () => {

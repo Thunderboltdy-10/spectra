@@ -110,7 +110,8 @@ export function designerPalette(deck: PresentationContent): Palette {
     body: hex(tokens.body, PLAIN.body),
     accent,
     soft: hex(tokens.soft, PLAIN.soft),
-    onAccent: readable(accent, "#ffffff", "#000000"),
+    // A title on the accent is large: white reads on it from 3 to 1, and only a pale accent needs black.
+    onAccent: (contrastRatio("#ffffff", accent) ?? 0) >= 3 ? "#ffffff" : "#000000",
   };
 }
 
@@ -219,17 +220,19 @@ class Sheet {
   ) {
     if (!object) return;
     const on = options.on ?? this.ground;
-    const wanted = options.ink ?? (role === "body" || role === "point" || role === "subtitle" ? this.palette.body : this.palette.ink);
-    const ink = (contrastRatio(wanted, on) ?? 21) >= 4.5 ? wanted : readable(on, "#ffffff", "#000000");
+    const small = role === "body" || role === "point" || role === "subtitle";
+    const wanted = options.ink ?? (small ? this.palette.body : this.palette.ink);
+    const ink = (contrastRatio(wanted, on) ?? 21) >= (small ? 4.5 : 3) ? wanted : readable(on, "#ffffff", "#000000");
     Object.assign(object, frame);
+    const { fill: _fill, ...style } = object.style ?? {};
     object.style = {
-      ...object.style,
+      ...style,
       color: ink,
       // Read by the contrast check as what sits behind the words.
-      fill: on,
+      behind: on,
       align: options.align ?? "left",
       fontWeight: WEIGHTS[role],
-      lineHeight: role === "body" || role === "point" || role === "subtitle" ? 1.3 : 1.08,
+      lineHeight: small ? 1.08 : 0.9,
     };
     const [smallest, largest] = SIZES[role];
     let size = largest;

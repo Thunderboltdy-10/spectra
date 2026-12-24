@@ -80,7 +80,8 @@ export function estimateTextHeight(object: PresentationObject) {
     Math.floor(object.width / (fontSize * AVERAGE_GLYPH_RATIO)),
   );
   const lines = text.split(/\r?\n/).reduce((total, paragraph) => total + wrappedLines(paragraph, charsPerLine), 0);
-  return lines * fontSize * styleNumber(object, "lineHeight", LINE_HEIGHT_RATIO);
+  // A line is 1.2 letter heights at single spacing, as PowerPoint and the slide draw it.
+  return lines * fontSize * (typeof object.style?.lineHeight === "number" ? object.style.lineHeight * 1.2 : LINE_HEIGHT_RATIO);
 }
 
 export function estimateTextOverflow(object: PresentationObject) {
@@ -181,7 +182,8 @@ export function auditDeck(deck: PresentationContent): DeckAuditReport {
       if (object.type === "text") {
         const ink =
           styleString(object, "color") ?? deck.theme.tokens?.body ?? "#000000";
-        const behind = styleString(object, "fill") ?? background;
+        const fill = styleString(object, "fill");
+        const behind = (fill !== "none" ? fill : undefined) ?? styleString(object, "behind") ?? background;
         const ratio = contrastRatio(ink, behind);
         const large = styleNumber(object, "fontSize", 21) >= 24;
         const floor = large ? 3 : 4.5;

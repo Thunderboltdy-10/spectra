@@ -244,16 +244,16 @@ const INSPECTOR_SECTIONS = [
  * Object formatting, declared once. Each tool states what it toggles and how it
  * reads its own state, so the pane cannot show a pressed control that is not.
  */
-/** The inspector's own few buttons, each the bar's command. */
-const OBJECT_FORMAT_TOOLS: ReadonlyArray<{ command: string; value?: string; icon: LucideIcon; label: string }> = [
-  { command: "format.bold", icon: Bold, label: "Bold" },
-  { command: "format.italic", icon: Italic, label: "Italic" },
-  { command: "format.underline", icon: Underline, label: "Underline" },
-  { command: "format.align", value: "left", icon: AlignLeft, label: "Align left" },
-  { command: "format.align", value: "center", icon: AlignCenter, label: "Align center" },
-  { command: "format.align", value: "right", icon: AlignRight, label: "Align right" },
-  { command: "format.list.bullet", icon: List, label: "Bulleted list" },
-  { command: "arrange.lock", icon: Lock, label: "Lock object" },
+/** The inspector's own few buttons, each run by the bar's own id for it. */
+const OBJECT_FORMAT_TOOLS: ReadonlyArray<{ run: string; value?: string; icon: LucideIcon; label: string }> = [
+  { run: "format.bold", icon: Bold, label: "Bold" },
+  { run: "format.italic", icon: Italic, label: "Italic" },
+  { run: "format.underline", icon: Underline, label: "Underline" },
+  { run: "format.align", value: "left", icon: AlignLeft, label: "Align left" },
+  { run: "format.align", value: "center", icon: AlignCenter, label: "Align center" },
+  { run: "format.align", value: "right", icon: AlignRight, label: "Align right" },
+  { run: "format.list.bullet", icon: List, label: "Bulleted list" },
+  { run: "arrange.lock", icon: Lock, label: "Lock object" },
 ];
 /**
  * A select that carries the registry's own refusal. When a command is not
@@ -3865,20 +3865,20 @@ export function PresentationStudio({
                             >
                               {OBJECT_FORMAT_TOOLS.map((tool) => {
                                 const pressed = tool.value ? textFormat.alignment.value === tool.value
-                                  : tool.command === "format.list.bullet" ? textFormat.bulletList.active
-                                    : tool.command === "arrange.lock" ? selectedObject.locked === true
-                                      : textFormat[tool.command.slice(7) as "bold" | "italic" | "underline"].active;
-                                const label = tool.command === "arrange.lock" && pressed ? "Unlock object" : tool.label;
+                                  : tool.run === "format.list.bullet" ? textFormat.bulletList.active
+                                    : tool.run === "arrange.lock" ? selectedObject.locked === true
+                                      : textFormat[tool.run.slice(7) as "bold" | "italic" | "underline"].active;
+                                const label = tool.run === "arrange.lock" && pressed ? "Unlock object" : tool.label;
                                 return (
                                 <button
                                   key={tool.label}
                                   type="button"
                                   className={INSPECTOR_ICON_BUTTON}
-                                  disabled={readOnly || Boolean(commandBlocked(tool.command))}
+                                  disabled={readOnly || Boolean(commandBlocked(tool.run))}
                                   aria-pressed={pressed}
                                   aria-label={label}
                                   title={label}
-                                  onClick={() => runCommand(tool.command, tool.value)}
+                                  onClick={() => runCommand(tool.run, tool.value)}
                                 >
                                   <tool.icon
                                     className="h-3.5 w-3.5"

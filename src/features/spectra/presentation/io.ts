@@ -937,7 +937,8 @@ export async function buildPresentationPptx(
             align: alignOf(object, "center"),
             lineSpacingMultiple: Number(object.style?.lineHeight ?? 0.9),
             valign: "mid",
-            margin: 0.05,
+            // The room the page keeps round a shape's words, in points.
+            margin: widthInches * 0.016 * 72,
           });
         }
       } else if (diagramPictures.has(object.id)) {

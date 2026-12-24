@@ -556,7 +556,7 @@ export function retextPresentationParagraphs(
 /** Slide colours are the deck's own data, not the app's theme: black ink, and a pale blue shape with a blue edge. */
 const INK = "#000000";
 const SHAPE_FILL = "#e9eef8";
-const SHAPE_EDGE = "#2b59c3";
+export const SHAPE_EDGE = "#2b59c3";
 
 export const NATIVE_CODE_FACE = "Consolas";
 export const NATIVE_MATH_FACE = "Cambria Math";
@@ -802,6 +802,22 @@ export function createPresentationSlide(ordinal: number): PresentationSlide {
   };
 }
 
+/** The line spacing Spectra's layouts gave when it was still counted in letter heights, and the same in PowerPoint's lines. */
+const LAYOUT_LINES: Record<number, number> = { 1.08: 0.9, 1.22: 1.02, 1.3: 1.08 };
+
+/**
+ * A layout notes what its words sit on, for the contrast check. That note was
+ * once kept as the box's own fill, which nobody chose and which would now be
+ * painted as a patch behind the words. It is read as the note it is.
+ */
+function layoutNote(style: Record<string, unknown>, paper: unknown) {
+  const { fill, ...rest } = style;
+  if (typeof fill !== "string" || fill === "none" || style.behind !== undefined || typeof style.fontWeight !== "number") return style;
+  const lines = LAYOUT_LINES[Number(style.lineHeight)];
+  if (!lines && fill !== paper) return style;
+  return { ...rest, behind: fill, ...(lines ? { lineHeight: lines } : {}) };
+}
+
 export function normalizePresentationContent(
   value: unknown,
   options: {
@@ -817,6 +833,7 @@ export function normalizePresentationContent(
   const canvasHeight = settings.aspectRatio === "4:3" ? 750 : 562.5;
   const incomingSlides = Array.isArray(input.slides) ? input.slides : [];
   const nativeDeck = record(input.nativeBinding).version === 1;
+  const paper = record(theme.tokens).background;
   const occupiedSlideIds = new Set<string>();
   const occupiedObjectIds = new Set<string>();
   const occupiedComponentIds = new Set<string>();
@@ -893,7 +910,7 @@ export function normalizePresentationContent(
         rotation: bounded(object.rotation, 0, -360, 360),
         content: object.content ?? {},
         ...(object.style && typeof object.style === "object"
-          ? { style: record(object.style) }
+          ? { style: type === "text" && !nativeDeck ? layoutNote(record(object.style), paper) : record(object.style) }
           : {}),
         ...(typeof object.altText === "string"
           ? { altText: object.altText.slice(0, 2_000) }

@@ -5006,11 +5006,7 @@ button[data-spectra-context-trigger="true"]::after {
 }
 
 /* A PowerPoint box: its own room round the words, its spacing between
-   paragraphs and bullets alike, smaller words on deeper levels, and words
-   that run on past the frame as they do there. */
-.presentation-object-text[data-native-look] {
-  overflow: visible;
-}
+   paragraphs and bullets alike, and smaller words on deeper levels. */
 .presentation-object-text[data-native-look] .presentation-object-copy :is(li, li > ul, li > ol) {
   margin: 0;
 }
@@ -5028,7 +5024,8 @@ button[data-spectra-context-trigger="true"]::after {
   width: 100%;
   height: 100%;
   resize: none;
-  overflow: hidden;
+  /* Words that run on past their frame are seen there, as in PowerPoint and the PDF. */
+  overflow: visible;
   border: 0;
   background: transparent;
   font-family:

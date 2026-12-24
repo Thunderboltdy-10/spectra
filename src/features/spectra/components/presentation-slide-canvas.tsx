@@ -1020,11 +1020,9 @@ export function SlideCanvas({
         {
           aspectRatio:
             deck.settings?.aspectRatio === "4:3" ? "4 / 3" : "16 / 9",
-          // Behind the slide's own layers a slide is card paper, like every
-          // other page on the desk, unless the slide was given its own fill.
-          background: compact
-            ? slide.background || tokens.background || "var(--card-paper)"
-            : slide.background || "var(--card-paper)",
+          // Behind its own layers a slide has its own fill, else its deck's, as
+          // in the file. Without either it is card paper, like every other page.
+          background: slide.background || tokens.background || "var(--card-paper)",
           color: tokens.body || "#000000",
           animationDuration:
             animateObjects && slide.transition?.durationMs

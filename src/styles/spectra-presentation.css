@@ -88,7 +88,6 @@
 
 .presentation-shape[data-has-text] {
   overflow: hidden;
-  padding: 1.6cqw;
   line-height: 1.22;
   white-space: pre-line;
 }

@@ -122,6 +122,15 @@ describe("document Markdown reaches every feature", () => {
     expect(first.attrs?.textAlign ?? null).toBeNull();
   });
 
+  it("a caption beside what it names is one without being marked, and other lines are not", () => {
+    const made = documentFromMarkdown([
+      "Table 1: Mean times", "| T | s |\n| --- | --- |\n| 20 | 310 |",
+      '```chart\n{"type":"line","title":"t","xTitle":"T","yTitle":"s","categories":["20","30"],"series":[{"name":"m","values":[1,2]}]}\n```', "Figure 1: Mean time at each temperature.",
+      "Figure 1 shows that the time fell.", "Figure 2: with nothing beside it",
+    ].join("\n\n"));
+    expect((made.tiptap as PmNode).content!.map((node) => node.attrs?.blockStyle ?? node.type)).toEqual(["caption", "table", "chart", "caption", "paragraph", "paragraph"]);
+  });
+
   it("captions in the Caption style of a document created with a look", () => {
     const created = authorNew("document", { markdown: "Figure 1: The apparatus {.caption}", look: "essay" }, { timeZone: "UTC", ids: sequentialIdFactory() });
     const [caption] = (created.content.tiptap as PmNode).content!;

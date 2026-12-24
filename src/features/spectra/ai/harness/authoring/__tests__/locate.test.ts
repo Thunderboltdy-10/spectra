@@ -4,6 +4,8 @@ import { authorEdit } from "..";
 import { healLatexEscapes } from "../locate";
 import { documentFromMarkdown } from "../document";
 
+const documentToEdit = (markdown: string) => ({ content: documentFromMarkdown(markdown) });
+
 describe("finding where a document edit lands", () => {
   const base = "# Title\n\nThe **quick** brown fox\njumps over.\n\nA second paragraph that goes on for a while and then ends here.\n\n- one\n- two";
 
@@ -11,6 +13,35 @@ describe("finding where a document edit lands", () => {
     const text = applyDocumentEdits(base, [{ op: "replace", from: "A second", to: "ends here.", replace: "Shorter." }]);
     expect(text).toContain("Shorter.");
     expect(text).not.toContain("goes on");
+  });
+
+  it("replaces as far as a heading it is told to stop at, and never takes the heading of the next section with it", () => {
+    const report = "# Report\n\n## Results\n\nThe mean was 410 s.\n\n## Conclusion\n\nFastest at 40 °C.";
+    const text = applyDocumentEdits(report, [{ op: "replace", from: "The mean was", to: "Conclusion", replace: "It fell to 122 s." }]);
+    expect(text).toBe("# Report\n\n## Results\n\nIt fell to 122 s.\n\n## Conclusion\n\nFastest at 40 °C.");
+    // Written again in the new text, it is the new one that stays.
+    expect(applyDocumentEdits(report, [{ op: "replace", from: "The mean was", to: "## Conclusion", replace: "It fell.\n\n## Conclusion" }]))
+      .toBe("# Report\n\n## Results\n\nIt fell.\n\n## Conclusion\n\nFastest at 40 °C.");
+    // A heading named on its own is what goes.
+    expect(applyDocumentEdits(report, [{ op: "replace", from: "Conclusion", to: "Conclusion", replace: "What it shows" }])).toContain("What it shows\n\nFastest");
+  });
+
+  it("asks again when the end of a passage only stands in a later section", () => {
+    const report = "## Results\n\nThe mean was 540 s at 60 °C.\n\n## Conclusion\n\nIt took 540 s. More tests would help.";
+    const edit = (replace: string, from = "The mean was") => applyDocumentEdits(report, [{ op: "replace", from, to: "540 s.", replace }]);
+    expect(() => edit("It was 402 s.")).toThrow(/first found under "Conclusion".*take out the heading "Conclusion".*This edit was left out/u);
+    expect(() => edit("## Results\n\nIt was 402 s.", "## Results")).toThrow(/take out the heading "Conclusion"/u);
+    // Both sections written anew, or a stretch taken out on purpose, is as asked.
+    expect(edit("It was 402 s.\n\n## What it shows\n\nIt took 402 s.")).toContain("## What it shows\n\nIt took 402 s. More tests");
+    expect(edit("")).not.toContain("Conclusion");
+  });
+
+  it("says which headings an edit took out", () => {
+    const { content } = documentToEdit("# Report\n\n## Results\n\nThe mean was 410 s.\n\n## Conclusion\n\nFastest at 40 °C.");
+    const renamed = authorEdit("document", content, [{ op: "replace", find: "Conclusion", replace: "Conclusions" }], { timeZone: "Europe/Madrid" });
+    expect(renamed.readback).not.toContain("Headings taken out");
+    const gone = authorEdit("document", content, [{ op: "delete_section", heading: "Conclusion" }], { timeZone: "Europe/Madrid" });
+    expect(gone.readback).toContain('Headings taken out: "Conclusion".');
   });
 
   it("deletes when no replacement is given", () => {

@@ -150,6 +150,19 @@ export function withCatalogueCaptions(nodes: PmNode[], styles: unknown): PmNode[
 }
 
 /** Builds document content from Markdown, reusing unchanged nodes of `previous`. */
+/** "Figure 1: …" beside a graph or picture, or "Table 1: …" beside a table, is its caption, said or not. */
+function readsAsCaption(node: PmNode, beside: Array<PmNode | undefined>) {
+  if (node.type !== "paragraph" || node.attrs?.blockStyle || node.attrs?.styleId) return false;
+  const text = textNodes(node).map((part) => part.text ?? "").join("");
+  const label = text.length <= 400 ? /^(Figure|Table)\s+\d+\s*[:.–—-]\s*\S/iu.exec(text)?.[1]?.toLowerCase() : undefined;
+  if (!label) return false;
+  return beside.some((near) =>
+    label === "table"
+      ? near?.type === "table"
+      : near && (["chart", "visual", "image"].includes(near.type) || (near.content?.length === 1 && ["image", "nativeDocxImage"].includes(near.content[0]!.type))),
+  );
+}
+
 export function documentFromMarkdown(
   markdown: string,
   previous?: unknown,
@@ -223,6 +236,10 @@ export function documentFromMarkdown(
     }
     entries.push({ node: { ...parsed, attrs: { ...parsed.attrs, html } } });
   }
+  entries.forEach((entry, index) => {
+    if (!entry.reused && readsAsCaption(entry.node, [entries[index - 1]?.node, entries[index + 1]?.node]))
+      entry.node = { ...entry.node, attrs: { ...entry.node.attrs, blockStyle: "caption" } };
+  });
   // A rewritten block is still the block it replaced: the old block of the
   // same kind in the same place between unchanged neighbours keeps its id and
   // what Markdown cannot say, so comments, history and anyone's caret on it
@@ -381,6 +398,32 @@ function spliceBlock(markdown: string, at: number, block: string) {
   return [head, block.trim(), tail].filter(Boolean).join("\n\n");
 }
 
+/**
+ * A passage never ends on a heading: `to: "Conclusion"` means as far as it. The
+ * heading, and so what stands under it, stays unless the new text brings it again.
+ */
+function upToHeading(markdown: string, range: { start: number; end: number }, replacement: string) {
+  const line = markdown.lastIndexOf("\n", range.end - 1) + 1;
+  const heading = line > range.start ? sections(markdown).find((section) => section.start === line) : undefined;
+  if (!heading || sections(replacement).some((section) => normaliseTitle(section.title) === normaliseTitle(heading.title))) return range;
+  return { start: range.start, end: markdown.slice(0, line).trimEnd().length };
+}
+
+/**
+ * An ending that only stands further down takes the next headings with it. New
+ * text without a heading of its own was never meant for that, so it is asked again.
+ */
+function withinItsSection(markdown: string, range: { start: number; end: number }, op: { to?: string; replace?: string }, label: string) {
+  if (!op.replace?.trim()) return range;
+  const lost = sections(markdown).filter((section) => section.start > range.start && section.start < range.end);
+  const written = sections(op.replace).length - (sections(markdown).some((section) => section.start === range.start) ? 1 : 0);
+  if (lost.length && written <= 0)
+    throw new AuthoringError(
+      `${label}: \`to\` ("${op.to}") was first found under "${lost.at(-1)!.title}", so this would also take out the heading${lost.length > 1 ? "s" : ""} ${lost.map((section) => `"${section.title}"`).join(", ")}. Quote the last words of the passage as they stand, or write the headings again in \`replace\`. This edit was left out.`,
+    );
+  return range;
+}
+
 /** Applies edits to the document's Markdown. Throws naming the failing op. */
 export function applyDocumentEdits(markdown: string, ops: DocumentEditOp[]) {
   let text = markdown;
@@ -388,7 +431,9 @@ export function applyDocumentEdits(markdown: string, ops: DocumentEditOp[]) {
     const label = `Edit ${index + 1} (${op.op})`;
     switch (op.op) {
       case "replace": {
-        text = spliceRanges(text, resolveRanges(text, op, label, "prose", "the document"), op.replace ?? "");
+        const ranges = resolveRanges(text, op, label, "prose", "the document");
+        const passage = op.to === undefined ? ranges : ranges.map((range) => withinItsSection(text, upToHeading(text, range, op.replace ?? ""), op, label));
+        text = spliceRanges(text, passage, op.replace ?? "");
         break;
       }
       case "insert": {
@@ -454,6 +499,9 @@ export function documentReadback(content: unknown, previous?: unknown) {
   });
   if (problems.length) lines.push(`Empty: ${problems.join("; ")}.`);
   if (previous) {
+    const now = new Set(outline.flatMap((entry) => [entry.id, normaliseTitle(entry.title)]));
+    const gone = documentOutline(documentContentToProseMirrorJson(previous) as PmNode).filter((entry) => entry.title && !now.has(entry.id) && !now.has(normaliseTitle(entry.title)));
+    if (gone.length) lines.push(`Headings taken out: ${gone.map((entry) => `"${entry.title}"`).join(", ")}. Put back any the user did not ask to lose.`);
     const changed = chunks.filter((chunk) => beforeById.get(chunk.id) !== chunk.markdown);
     lines.push(
       changed.length

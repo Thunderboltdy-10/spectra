@@ -116,6 +116,17 @@ describe("account-private conflict writes", () => {
     expect((await t.run(ctx => ctx.db.get(fixture.localId)))?.state).toBe(kind === "preview" ? "diverged" : "current");
   });
 
+  it("never makes a document's first Word file a second version of the one it already has", async () => {
+    const t = setupTest(), fixture = await seedWork(t), user = t.withIdentity(identity);
+    await t.run(ctx => ctx.db.patch(fixture.workId, { nativeFormat: "docx" }));
+    const before = await t.run(ctx => ctx.db.get(fixture.cloudId));
+    expect(await user.mutation(api.replicas.attachPortablePayload, {
+      workId: fixture.workId, payloadRef: String(fixture.nextPayloadId), contentHash: nextHash, nativeFormat: "docx", firstWordFile: true,
+    })).toEqual({ state: "already-made", replicaId: null });
+    expect(await t.run(ctx => ctx.db.query("syncConflicts").collect())).toEqual([]);
+    expect(await t.run(ctx => ctx.db.get(fixture.cloudId))).toEqual(before);
+  });
+
   it.each(["local", "spectra"] as const)("keeps %s resolution within this account under foreign conflict density", async resolution => {
     const t = setupTest(), fixture = await seedWork(t), user = t.withIdentity(identity);
     const foreign = await foreignConflicts(t, fixture, 100);

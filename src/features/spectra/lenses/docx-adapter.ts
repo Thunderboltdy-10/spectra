@@ -6,6 +6,7 @@ import { latexToEquation } from "./equation-interchange";
 import { internalAnchor } from "./word-bookmarks";
 import { writeStyleCatalogue } from "./spectra-word-styles";
 import type { DocxStyleCatalogue } from "./projection-contracts";
+import type { FigurePicture } from "../widgets/figure-picture";
 import { appendNativeField, applyParagraphFormat, declareWordml2010, markCrossReferenceTargets, applyTableColumnWidths, docxLens, giveTableGrid, resolveParagraphStyleId, type DocxProjection } from "./docx-lens";
 import { TEXT_COLUMN_EMU, embedOmmlInJson, paragraphFormatForNode } from "../../../../shared/document-projection.mjs";
 import { compactDocxProjectionForStorage, documentContentToProseMirrorJson, type DocumentJsonNode } from "./document-projection";
@@ -704,6 +705,9 @@ function applyNodeParagraphFormat(
 }
 
 let copyColumnEmu = TEXT_COLUMN_EMU;
+const EMU_PER_PIXEL = 9_525;
+/** A tall figure stops short of a page, so its name still fits under it. */
+const MOST_FIGURE_HEIGHT_EMU = 6_400_000;
 
 async function appendImage(document: Document, node: DocumentJsonNode, resolver: DocxAssetResolver | undefined) {
   const attrs = record(node.attrs);
@@ -849,8 +853,15 @@ function shapeListLevels(document: Document, first: XmlElement | undefined, sour
  */
 export async function exportDocxCopy(
   json: DocumentJsonNode,
-  options: { resolveAsset?: DocxAssetResolver; pageSetup?: DocxPageSetup; styles?: DocxStyleCatalogue } = {},
+  options: {
+    resolveAsset?: DocxAssetResolver;
+    /** Draws a figure as a picture. A browser has its own; a server gives one. */
+    drawFigure?: (html: string) => Promise<FigurePicture>;
+    pageSetup?: DocxPageSetup;
+    styles?: DocxStyleCatalogue;
+  } = {},
 ) {
+  const drawFigure = options.drawFigure ?? (typeof window === "undefined" ? undefined : (await import("../widgets/figure-picture")).drawFigure);
   const document = Document.create();
   setPageSetup(document, options.pageSetup);
   // The document's own look becomes real Word styles, so Word lists Title,
@@ -864,7 +875,7 @@ export async function exportDocxCopy(
     : undefined;
   copyColumnEmu = textColumnEmu(options.pageSetup);
   const notes: DocxFidelityNote[] = [];
-  for (const node of json.content ?? []) {
+  for (const [index, node] of (json.content ?? []).entries()) {
     try {
       if (node.type === "table") {
         const rows = node.content ?? [];
@@ -920,8 +931,25 @@ export async function exportDocxCopy(
         continue;
       }
       if (node.type === "visual") {
+        const title = String(record(node.attrs).title || "");
+        const picture = await drawFigure?.(String(record(node.attrs).html ?? "")).catch(() => undefined);
+        if (picture) {
+          const [width, height] = [picture.shownWidth * EMU_PER_PIXEL, picture.shownHeight * EMU_PER_PIXEL];
+          const scale = Math.min(1, copyColumnEmu / width, MOST_FIGURE_HEIGHT_EMU / height);
+          await appendParagraph(document, {
+            type: "paragraph",
+            attrs: { textAlign: "center" },
+            content: [{ type: "image", attrs: { alt: title, widthEmu: Math.round(width * scale), heightEmu: Math.round(height * scale) } }],
+          }, undefined, async () => picture.bytes);
+          // Its name stands under it, as on the page, unless the writer's own caption does.
+          const nextStyle = String(record(json.content?.[index + 1]?.attrs).styleId ?? "");
+          const captioned = nextStyle === "Caption" || catalogue?.paragraph[nextStyle]?.role === "caption";
+          if (title && !captioned)
+            await appendParagraph(document, { type: "paragraph", attrs: { textAlign: "center" }, content: [{ type: "text", text: title }] }, styleIdFor("Caption"), options.resolveAsset);
+          continue;
+        }
         // Word has nothing that runs: the copy names it where it stood.
-        const label = `${String(record(node.attrs).title || "Visual")} (an interactive visual, in Spectra)`;
+        const label = `${title || "Visual"} (an interactive visual, in Spectra)`;
         await appendParagraph(document, { type: "paragraph", content: [{ type: "text", text: label, marks: [{ type: "italic" }] }] }, undefined, options.resolveAsset);
         notes.push({ scope: "visual", level: "adapted", message: "The copy names the visual where it stood; it runs in Spectra." });
         continue;

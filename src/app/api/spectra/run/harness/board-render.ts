@@ -1,7 +1,6 @@
 /* eslint-disable spectra/no-raw-hex-in-styles -- A server-side canvas picture for the model: no CSS, so the board's own colours are written out. */
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import { createCanvas, GlobalFonts, loadImage, Path2D, type SKRSContext2D } from "@napi-rs/canvas";
+import { packageFolder } from "@/lib/package-folder";
 import { inkContent, inkScale, pressureOutline, strokePath, strokePoints } from "@/features/spectra/whiteboard/ink";
 import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardContent, type WhiteboardNode } from "@/features/spectra/whiteboard/model";
 import { shapeKind, shapePath, shapeTextInset } from "@/features/spectra/whiteboard/shapes";
@@ -34,9 +33,8 @@ function registerFonts() {
   if (fontsReady) return;
   fontsReady = true;
   try {
-    const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
-    GlobalFonts.registerFromPath(join(root, "standard_fonts", "LiberationSans-Regular.ttf"), FONT);
-    GlobalFonts.registerFromPath(join(root, "standard_fonts", "LiberationSans-Bold.ttf"), FONT);
+    GlobalFonts.registerFromPath(packageFolder("pdfjs-dist", "standard_fonts", "LiberationSans-Regular.ttf"), FONT);
+    GlobalFonts.registerFromPath(packageFolder("pdfjs-dist", "standard_fonts", "LiberationSans-Bold.ttf"), FONT);
   } catch {
     // The system's own sans serif is used instead.
   }

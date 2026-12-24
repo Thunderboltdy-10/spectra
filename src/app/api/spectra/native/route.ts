@@ -72,18 +72,38 @@ async function writeWordFile(workId: Id<"spectraArtifacts">) {
   const copy = await exportDocxCopy(documentContentToProseMirrorJson(content), {
     pageSetup,
     ...(styles.success ? { styles: styles.data } : {}),
+    drawFigure: async (html) => (await import("@/features/spectra/widgets/figure-picture-server")).drawFigure(html),
     resolveAsset: async ({ assetId }) => (assetId ? (await resolveArtifactAssetBytes(assetId as Id<"artifactAssets">)).bytes : undefined),
   });
   return copy.bytes;
 }
 
 /**
+ * The Word file another request just made for this document. The page took it
+ * the moment its live text did; the rest of that request follows in a second,
+ * and one that broke off there leaves the document to be written again.
+ */
+async function madeByAnother(workId: Id<"spectraArtifacts">) {
+  for (let wait = 0; wait < 24; wait += 1) {
+    const artifact = await convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>("spectraArtifacts:get", { artifactId: workId });
+    if (isSyncableNativeFormat(artifact.nativeFormat)) return verifiedPayload(workId);
+    if (!record(record(artifact.content).nativeBinding).format) return null;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return null;
+}
+
+/**
  * A document made in Spectra gets a Word file: its export becomes the retained
  * original, and the document takes that file's projection as its own, so from
- * here on it is Word-backed like any document opened from Word.
+ * here on it is Word-backed like any document opened from Word. Two requests
+ * can ask at once (a folder syncing, a card drawing its page): the live
+ * document takes one file, and the other request answers with that same one.
  */
 async function adoptSpectraDocument(workId: Id<"spectraArtifacts">) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
+    const made = await madeByAnother(workId);
+    if (made) return made;
     // Read before the words, so any written after it are noticed below.
     const room = await liveRoomOf(workId);
     // The latest words from the live log, not the last checkpoint.
@@ -97,7 +117,8 @@ async function adoptSpectraDocument(workId: Id<"spectraArtifacts">) {
     const tied = room ? await tieLiveDocumentToWord(room, content, hash) : undefined;
     // More was written meanwhile: the file is written again with it.
     if (tied?.state === "moved") continue;
-    await convexMutation("replicas:attachPortablePayload", { workId, payloadRef: uploaded.payloadRef, contentHash: hash, nativeFormat: "docx" });
+    const attached = await convexMutation<object, { state: string }>("replicas:attachPortablePayload", { workId, payloadRef: uploaded.payloadRef, contentHash: hash, nativeFormat: "docx", firstWordFile: true });
+    if (attached.state === "already-made") continue;
     await convexMutation("replicas:activateLens", {
       workId,
       payloadHash: hash,

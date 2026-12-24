@@ -1,13 +1,10 @@
 import "server-only";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { packageFolder } from "@/lib/package-folder";
 import { FigureError, plainFigure } from "./figure";
-
-/** Pixels for each unit of the drawing: sharp in print at the width of a page. */
-const SHARPNESS = 3;
-const MOST_PIXELS = 3_600;
+import { FIGURE_SHARPNESS as SHARPNESS, MOST_FIGURE_PIXELS as MOST_PIXELS } from "./figure-picture";
 
 let fonts: Promise<void> | undefined;
 
@@ -19,8 +16,7 @@ let fonts: Promise<void> | undefined;
 function withFonts() {
   return (fonts ??= (async () => {
     if (process.env.FONTCONFIG_FILE || process.env.FONTCONFIG_PATH) return;
-    const require = createRequire(import.meta.url);
-    const folders = [join(dirname(require.resolve("pdfjs-dist/package.json")), "standard_fonts"), join(dirname(require.resolve("katex/package.json")), "dist", "fonts")];
+    const folders = [packageFolder("pdfjs-dist", "standard_fonts"), packageFolder("katex", "dist", "fonts")];
     const home = join(tmpdir(), "spectra-figure-fonts");
     await mkdir(home, { recursive: true });
     const same = ["sans-serif", "Figtree", "system-ui", "Arial", "Helvetica", "serif", "Newsreader", "Georgia", "monospace"]

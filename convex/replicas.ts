@@ -1278,6 +1278,8 @@ export const attachPortablePayload = mutation({
     contentHash: v.string(),
     nativeFormat: v.string(),
     projectionBaseContent: v.optional(v.any()),
+    /** Written from a document made in Spectra, to be its first. Never a second version of one it already has. */
+    firstWordFile: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
@@ -1289,6 +1291,8 @@ export const attachPortablePayload = mutation({
     }).parse(args);
     const work = await ctx.db.get(args.workId);
     if (!work || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
+    if (args.firstWordFile && work.nativeFormat && isSyncableNativeFormat(work.nativeFormat))
+      return { state: "already-made" as const, replicaId: null };
     const payloadId = ctx.db.normalizeId("payloadObjects", input.payloadRef);
     const payload = payloadId ? await ctx.db.get(payloadId) : null;
     if (!payload || payload.accountId !== actor.accountId || payload.state !== "active" || payload.hash !== input.contentHash) throw new Error("PORTABLE_PAYLOAD_INVALID");

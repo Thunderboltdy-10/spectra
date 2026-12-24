@@ -196,41 +196,18 @@ describe("XLSX and PPTX fidelity lenses", () => {
     );
   });
 
-  it("reports the stable refusal code when editor content drops a formula for a value", async () => {
+  it("puts the value in when editor content has one where the formula was", async () => {
     const opened = await xlsxLens.open(await workbookFixture());
     const content = xlsxArtifactContent(opened.projection);
-    const sheet = content.sheets[0]!;
-    sheet.cells.C2 = { value: 999 };
+    content.sheets[0]!.cells.C2 = { value: 999 };
 
-    expect(() => xlsxProjectionFromContent(content, opened.projection)).toThrow(
-      /cannot be replaced by a literal/,
-    );
-    try {
-      xlsxProjectionFromContent(content, opened.projection);
-    } catch (error) {
-      expect(error).toMatchObject({
-        code: "XLSX_FORMULA_LITERALIZATION_BLOCKED",
-      });
-    }
-  });
-
-  it("reports the stable refusal code when a formula would become a literal", async () => {
-    const opened = await xlsxLens.open(await workbookFixture());
-    const projection = {
-      ...opened.projection,
-      sheets: opened.projection.sheets.map((sheet) => ({
-        ...sheet,
-        cells: sheet.cells.map((cell) =>
-          cell.ref === "C2"
-            ? { ...cell, formula: undefined, formulaSupport: undefined }
-            : cell,
-        ),
-      })),
-    };
-
-    await expect(
-      xlsxLens.materialize({ projection, carry: opened.preservedCarry }),
-    ).rejects.toMatchObject({ code: "XLSX_FORMULA_LITERALIZATION_BLOCKED" });
+    const edited = await xlsxLens.materialize({
+      projection: xlsxProjectionFromContent(content, opened.projection),
+      carry: opened.preservedCarry,
+    });
+    const cell = (await xlsxLens.open(edited)).projection.sheets[0]!.cells.find((candidate) => candidate.ref === "C2");
+    expect(cell?.value).toBe(999);
+    expect(cell?.formula).toBeUndefined();
   });
 
   it("propagates an omitted editor cell as a native clear", async () => {

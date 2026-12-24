@@ -5,7 +5,6 @@ import { SHEETS_FILL_COLORS } from "../commands/office/sheets-commands";
 import { StudioToolPane } from "./studio-pane";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
 import { conditionalCellCss, conditionalFormatStyles } from "../sheets/conditional-format";
-import { contentForDurableRequest } from "../data/durable-content";
 
 import {
   AlignCenter,
@@ -23,7 +22,7 @@ import {
   Filter,
 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { chartFirstRowIsHeader, chartSummary } from "../sheets/chart-dataset";
+import { chartFirstRowIsHeader, chartHasAxes, chartSummary, errorBarCells, suggestChart } from "../sheets/chart-dataset";
 export { chartDataset } from "../sheets/chart-dataset";
 import {
   memo,
@@ -71,7 +70,7 @@ import {
   type SheetsContent,
   type WorkbookSheet,
 } from "../sheets/model";
-import { cellVisualStyle } from "../sheets/cell-style";
+import { cellVisualStyle, sheetFontPx } from "../sheets/cell-style";
 import { exportOds, importOds } from "../sheets/ods";
 import { xlsxLens } from "../lenses/xlsx-lens";
 import {
@@ -124,18 +123,18 @@ import {
   clearCells,
   duplicateRowIndices,
   fillRange,
+  formatAfterInput,
   fillSeries,
-  formulaLiteralizationAddresses,
-  isFormulaLiteralization,
   offsetCellToRow,
   offsetFormula,
+  functionPlacement,
+  fillFunctionTemplate,
   parseCellInput,
   pasteBlock,
   replaceInCells,
   sortRows,
   selectionHasHeader,
   splitCellsPlan,
-  FORMULA_LITERALIZATION_MESSAGE,
   type CellsResult,
   type ClipboardBlock,
   type SortKey,
@@ -150,9 +149,8 @@ import {
   applyStudioHistory,
   type StudioHistoryEntry,
 } from "./artifact-studio-value-utils";
-import { xlsxFormulaSupport } from "../lenses/xlsx-formula-support";
+import { XLSX_RECOGNIZED_FORMULAS, xlsxFormulaSupport } from "../lenses/xlsx-formula-support";
 import { OFFICE_ARCHIVE_LIMITS, readBoundedArchive } from "../../../../shared/parser-limits";
-import { requestSpectra } from "../data/request";
 import { NumberField } from "@/components/ui/number-field";
 
 /** Clipboards rewrite line endings and may add a trailing newline. */
@@ -418,6 +416,36 @@ function occupiedBounds(sheet: WorkbookSheet) {
     columns = Math.max(columns, coordinate.column + 1);
   }
   return { rows, columns };
+}
+
+/** One line of text about a chart, written to the sheet once the person is done with it. */
+function ChartField({ label, value, placeholder, onSave }: { label: string; value: string; placeholder?: string; onSave: (value: string) => void }) {
+  const [draft, setDraft] = useState<string>();
+  return (
+    <label className="block">
+      <span className={PANEL_LABEL}>{label}</span>
+      <input
+        value={draft ?? value}
+        placeholder={placeholder}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+        onBlur={() => {
+          if (draft !== undefined && draft.trim() !== value) onSave(draft.trim());
+          setDraft(undefined);
+        }}
+        className={PANEL_INPUT}
+      />
+    </label>
+  );
+}
+
+/** A range as a person writes it: no sheet name when it is the sheet they are on, no dollar signs. */
+function plainRange(range: string, sheetName: string) {
+  const cells = (range.split("!").at(-1) ?? "").replaceAll("$", "");
+  const sheet = range.includes("!") ? range.slice(0, range.lastIndexOf("!")).replace(/^'|'$/g, "").replaceAll("''", "'") : sheetName;
+  return sheet === sheetName ? cells : `${range.slice(0, range.lastIndexOf("!") + 1)}${cells}`;
 }
 
 function cellIsOccupied(cell?: SheetCell) {
@@ -700,8 +728,6 @@ export const SheetsStudio = memo(function SheetsStudio({
    * a fullscreen tab have identical capabilities (D4).
    */
   const contract = useShellContract();
-  const protectNativeFormulas =
-    contract?.compatibilityProfile === "strict-native";
   const rootRef = useRef<HTMLDivElement>(null);
   const canEditCells = contract ? contract.can("edit") : !readOnly;
   const grantLocked = readOnly || !canEditCells;
@@ -801,8 +827,6 @@ export const SheetsStudio = memo(function SheetsStudio({
   const [noteDraft, setNoteDraft] = useState("");
   const [sortKeys, setSortKeys] = useState<SortKey[]>([]);
   const [libraryFilter, setLibraryFilter] = useState("");
-  const [chartTitleDraft, setChartTitleDraft] = useState("");
-  const [chartRangeDraft, setChartRangeDraft] = useState("");
   const [customFormatDraft, setCustomFormatDraft] = useState("");
   /** The formula bar, so the Formula command focuses the field a person types in. */
   const formulaInputRef = useRef<HTMLInputElement>(null);
@@ -831,21 +855,6 @@ export const SheetsStudio = memo(function SheetsStudio({
     (message: string | null, tone: "info" | "warning" = "info") =>
       setNotice(message ? { tone, message } : null),
     [setNotice],
-  );
-  const refuseFormulaLiteralization = useCallback(
-    (speculative: SheetsContent) => {
-      setNotice({ tone: "warning", message: FORMULA_LITERALIZATION_MESSAGE });
-      void contentForDurableRequest(artifactId, speculative).then(content => requestSpectra("/api/spectra/lenses/office", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "materialize",
-          artifactId,
-          content,
-        }),
-      })).catch(() => { /* The local refusal remains visible if diagnostics fail. */ });
-    },
-    [artifactId, setNotice],
   );
   const [importing, setImporting] = useState(false);
   const [viewport, setViewport] = useState<Viewport>({
@@ -1137,9 +1146,8 @@ export const SheetsStudio = memo(function SheetsStudio({
       const spec = SHEETS_FUNCTION_LIBRARY.find((entry) => entry.name === name);
       return {
         name,
-        summary: spec
-          ? `${spec.summary}${spec.native ? " Excel recalculates it." : " Spectra calculates it."}`
-          : "Spectra does not recognize this function, so it keeps Excel's text and Excel's value.",
+        summary: spec?.summary ??
+          (XLSX_RECOGNIZED_FORMULAS.has(name) ? "" : "Only Excel works this one out. Spectra shows Excel's last result."),
       };
     });
   }, [activeCell?.formula]);
@@ -1393,31 +1401,13 @@ export const SheetsStudio = memo(function SheetsStudio({
   }, [updateActiveSheet]);
 
   function setCell(address: string, cell: SheetCell, remember = true) {
-    const existing = activeSheet.cells[address];
-    if (
-      protectNativeFormulas &&
-      isFormulaLiteralization(existing, cell)
-    ) {
-      refuseFormulaLiteralization({
-        ...workbook,
-        sheets: workbook.sheets.map((sheet) =>
-          sheet.id !== activeSheet.id
-            ? sheet
-            : {
-                ...sheet,
-                cells: {
-                  ...sheet.cells,
-                  [address]: { value: cell.value ?? null },
-                },
-              },
-        ),
-      });
-      return;
-    }
     updateActiveSheet((sheet) => {
       const current = sheet.cells[address];
+      // What is written takes the place of what was there, a formula included.
+      const { value: _value, formula: _formula, nativeFormulaSupport, cachedValueStale: _stale, ...rest } = current ?? {};
       const merged = {
-        ...current,
+        ...rest,
+        ...(cell.formula && nativeFormulaSupport ? { nativeFormulaSupport: xlsxFormulaSupport(cell.formula) } : {}),
         ...cell,
         format: cell.format ?? current?.format,
       };
@@ -1497,7 +1487,7 @@ export const SheetsStudio = memo(function SheetsStudio({
         return;
       }
     }
-    setCell(address, { ...parsed, format: activeSheet.cells[address]?.format });
+    setCell(address, { ...parsed, format: formatAfterInput(activeSheet.cells[address]?.format, parsed.format) });
     setEditingAddress(null);
     setFormulaDraft(value);
   }
@@ -1702,8 +1692,6 @@ export const SheetsStudio = memo(function SheetsStudio({
       { keepBlankRows: true },
     );
     const origin = normalizedSelection.start;
-    const blocked: string[] = [];
-    const parsedByAddress: Record<string, SheetCell> = {};
     const writes: Array<{ address: string; cell: SheetCell }> = [];
     rows.forEach((values, rowOffset) =>
       values.forEach((value, columnOffset) => {
@@ -1716,43 +1704,17 @@ export const SheetsStudio = memo(function SheetsStudio({
           workbook.workbook.locale,
           workbook.workbook.date1904,
         );
-        parsedByAddress[address] = parsed;
         const existing = activeSheet.cells[address];
-        if (protectNativeFormulas && isFormulaLiteralization(existing, parsed)) {
-          blocked.push(address);
-          return;
-        }
         writes.push({
           address,
           cell: {
             ...parsed,
-            format: existing?.format,
+            format: formatAfterInput(existing?.format, parsed.format),
             provenance: { source: "clipboard", importedAt: Date.now() },
           },
         });
       }),
     );
-    if (blocked.length) {
-      refuseFormulaLiteralization({
-        ...workbook,
-        sheets: workbook.sheets.map((sheet) =>
-          sheet.id !== activeSheet.id
-            ? sheet
-            : {
-                ...sheet,
-                cells: {
-                  ...sheet.cells,
-                  ...Object.fromEntries(
-                    blocked.map((address) => [
-                      address,
-                      { value: parsedByAddress[address]?.value ?? null },
-                    ]),
-                  ),
-                },
-              },
-        ),
-      });
-    }
     if (!writes.length) return;
     updateActiveSheet((sheet) => {
       const cells = { ...sheet.cells };
@@ -2086,7 +2048,7 @@ export const SheetsStudio = memo(function SheetsStudio({
         const text = displayedText(address, cell);
         if (!text) continue;
         hasContent = true;
-        const size = cell?.format?.fontSize ?? 11;
+        const size = sheetFontPx(cell?.format?.fontSize);
         const weight = cell?.format?.bold ? 600 : 400;
         widest = Math.max(
           widest,
@@ -2111,7 +2073,7 @@ export const SheetsStudio = memo(function SheetsStudio({
       const text = displayedText(address, cell);
       if (!text && !cell?.format?.fontSize) continue;
       hasContent = true;
-      const size = cell?.format?.fontSize ?? 11;
+      const size = sheetFontPx(cell?.format?.fontSize);
       const lines = Math.max(1, text.split(/\r?\n/).length);
       tallest = Math.max(tallest, fittedRowHeight(lines, size, true));
     }
@@ -2220,19 +2182,25 @@ export const SheetsStudio = memo(function SheetsStudio({
     const view = gridRef.current;
     const viewWidth = view?.clientWidth ?? 480;
     const viewHeight = view?.clientHeight ?? 320;
-    const width = Math.min(440, Math.max(280, viewWidth - 36));
-    const height = Math.min(320, Math.max(220, viewHeight - 24));
-    const preferredX = (normalizedSelection.end.column + 1) * COLUMN_WIDTH + 16;
-    const preferredY = normalizedSelection.start.row * ROW_HEIGHT;
-    const minX = viewport.scrollLeft + 12;
-    const minY = viewport.scrollTop + 12;
-    const maxX = viewport.scrollLeft + Math.max(12, viewWidth - width - 12);
-    const maxY = viewport.scrollTop + Math.max(12, viewHeight - height - 12);
+    const width = Math.min(440, Math.max(280, viewWidth / zoom - 36));
+    const height = Math.min(320, Math.max(220, viewHeight / zoom - 24));
+    // From one cell, a chart takes the whole table around it.
+    const single = normalizedSelection.start.row === normalizedSelection.end.row && normalizedSelection.start.column === normalizedSelection.end.column;
+    const source = single ? currentRegion(activeSheet, normalizedSelection.start) : normalizedSelection;
+    const minX = viewport.scrollLeft / zoom + 12;
+    const minY = viewport.scrollTop / zoom + 12;
+    const maxX = minX + Math.max(0, viewWidth / zoom - width - 24);
+    const maxY = minY + Math.max(0, viewHeight / zoom - height - 24);
+    const right = (columnOffsets[source.end.column + 1] ?? 0) / zoom + 16;
+    const under = (rowOffsets[visibleRowIndices.indexOf(source.end.row) + 1] ?? 0) / zoom + 16;
+    // Beside the table; where that would run off the view, under it.
+    const below = right > maxX && under <= maxY;
+    const preferredX = (below ? (columnOffsets[source.start.column] ?? 0) / zoom + 16 : right);
+    const preferredY = below ? under : (rowOffsets[visibleRowIndices.indexOf(source.start.row)] ?? 0) / zoom;
     const chart: SheetChart = {
       id: `chart-${crypto.randomUUID()}`,
-      type: "line",
-      sourceRange: rangeLabel(normalizedSelection),
       title: `${activeSheet.name} chart`,
+      ...suggestChart(activeSheet, source, calculated),
       position: {
         x: Math.min(Math.max(preferredX, minX), maxX),
         y: Math.min(Math.max(preferredY, minY), maxY),
@@ -2252,9 +2220,24 @@ export const SheetsStudio = memo(function SheetsStudio({
     updateActiveSheet((sheet) => ({
       ...sheet,
       charts: sheet.charts.map((candidate) =>
-        candidate.id === chartId ? { ...candidate, ...patch } : candidate,
+        candidate.id === chartId
+          ? {
+              ...candidate,
+              // Pointed at other cells, a chart no longer reads the series it had.
+              ...(patch.sourceRange && patch.sourceRange !== candidate.sourceRange ? { series: undefined } : {}),
+              ...patch,
+            }
+          : candidate,
       ),
     }));
+  }
+
+  /** The cells a person typed for a chart to read, or nothing after saying what is wrong with them. */
+  function chartCells(text: string) {
+    const range = parseRange((text.split("!").at(-1) ?? "").replaceAll("$", "").toUpperCase());
+    if (range) return { range, sheet: text.includes("!") ? text.slice(0, text.lastIndexOf("!") + 1) : "" };
+    setImportNotice(`${text} is not a range Spectra can read. Use a form like A1:C12.`, "warning");
+    return null;
   }
 
   /**
@@ -3059,23 +3042,6 @@ export const SheetsStudio = memo(function SheetsStudio({
   }
 
   function applyCells(result: CellsResult, verb: string): boolean {
-    if (protectNativeFormulas) {
-      const lost = formulaLiteralizationAddresses(
-        activeSheet.cells,
-        result.cells,
-      );
-      if (lost.length) {
-        refuseFormulaLiteralization({
-          ...workbook,
-          sheets: workbook.sheets.map((sheet) =>
-            sheet.id !== activeSheet.id
-              ? sheet
-              : { ...sheet, cells: result.cells },
-          ),
-        });
-        return false;
-      }
-    }
     if (result.blocked.length) {
       const shown = result.blocked.slice(0, 3).join(", ");
       setImportNotice(
@@ -3376,33 +3342,40 @@ export const SheetsStudio = memo(function SheetsStudio({
   function insertFunctionTemplate(name: string) {
     const spec = SHEETS_FUNCTION_LIBRARY.find((entry) => entry.name === name);
     if (!spec) return;
-    const rangeText =
-      selectedAddresses.length > 1 ? selectionLabel : `${activeAddress}`;
-    const template = spec.template
-      .replaceAll("{range}", rangeText)
-      .replaceAll("{cell}", activeAddress);
-    setFormulaDraft(template);
-    if (formulaInputRef.current) formulaInputRef.current.value = template;
+    const { source, target } = functionPlacement(activeSheet.cells, normalizedSelection);
+    const { formula, caret } = fillFunctionTemplate(spec.template, source);
+    setRange({ start: target, end: target });
     setInspector(null);
-    requestAnimationFrame(() => formulaInputRef.current?.focus());
+    // After the bar has moved on to the cell the result goes in.
+    requestAnimationFrame(() => {
+      setFormulaDraft(formula);
+      const input = formulaInputRef.current;
+      if (!input) return;
+      input.value = formula;
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    });
   }
 
   function autoSumSelection() {
-    const selection = selectionCopy();
-    const column = selection.start.column;
-    let top = selection.start.row - 1;
-    while (
-      top >= 0 &&
-      activeSheet.cells[coordinateToAddress({ row: top, column })] !== undefined
-    )
-      top -= 1;
-    const first = top + 1;
-    if (first >= selection.start.row) {
-      const source = `${coordinateToAddress({ row: first, column })}:${coordinateToAddress({ row: selection.start.row - 1, column })}`;
-      commitInput(coordinateToAddress(selection.start), `=SUM(${source})`);
+    const { source, target } = functionPlacement(activeSheet.cells, normalizedSelection);
+    if (!source) {
+      setImportNotice("Put the cursor below the numbers you want totalled.");
       return;
     }
-    setImportNotice("Put the cursor below the numbers you want totalled.");
+    const totals: Record<string, SheetCell> = {};
+    const add = (cells: CellRange, into: CellCoordinate) => {
+      const address = coordinateToAddress(into);
+      const format = activeSheet.cells[address]?.format;
+      totals[address] = { formula: fillFunctionTemplate("=SUM({range})", cells).formula, ...(format ? { format } : {}) };
+    };
+    // Several columns get a total each, in the first row free under all of them.
+    if (source.start.row < source.end.row && source.start.column < source.end.column) {
+      const columns = Array.from({ length: source.end.column - source.start.column + 1 }, (_, i) => source.start.column + i);
+      const row = Math.max(...columns.map((column) => functionPlacement(activeSheet.cells, { start: { row: source.start.row, column }, end: { row: source.end.row, column } }).target.row));
+      for (const column of columns) add({ start: { row: source.start.row, column }, end: { row: source.end.row, column } }, { row, column });
+    } else add(source, target);
+    updateActiveSheet((sheet) => ({ ...sheet, cells: patchSheetCellRecord(sheet.cells, totals) }));
   }
 
   function replaceInSelection(scope: "sheet" | "selection"): boolean {
@@ -3591,7 +3564,8 @@ export const SheetsStudio = memo(function SheetsStudio({
       setCurrency: (code) =>
         formatSelection({ numberFormat: "currency", currency: code }),
       decimals: activeCell?.format?.decimals ?? 2,
-      setDecimals: (decimals) => formatSelection({ decimals }),
+      // Decimals need a number format to belong to, or Excel never hears of them.
+      setDecimals: (decimals) => formatSelection(!activeCell?.format?.numberFormat || activeCell.format.numberFormat === "general" ? { numberFormat: "number", thousands: false, decimals } : { decimals }),
       thousands: activeCell?.format?.thousands,
       toggleThousands: () =>
         formatSelection({ thousands: !activeCell?.format?.thousands }),
@@ -3872,7 +3846,16 @@ export const SheetsStudio = memo(function SheetsStudio({
         },
       },
       setTitle: () => toggleInspector("chart"),
-      setRange: () => toggleInspector("chart"),
+      ...(!selectedChart || chartHasAxes(selectedChart.type)
+        ? {
+            toggleTrendline: {
+              active: selectedChart?.trendline === true,
+              toggle: () => {
+                if (selectedChart) patchChart(selectedChart.id, { trendline: selectedChart.trendline ? undefined : true });
+              },
+            },
+          }
+        : {}),
       toggleLegend: {
         active: selectedChart?.showLegend !== false,
         toggle: () => {
@@ -4622,7 +4605,7 @@ export const SheetsStudio = memo(function SheetsStudio({
                               : merged
                                 ? 3
                                 : undefined,
-                      ...cellVisualStyle(style, zoom),
+                      ...cellVisualStyle(style, zoom, typeof calculatedCell?.value === "number" && !(showFormulas && cell?.formula)),
                       color: style?.textColor,
                       backgroundColor: style?.fillColor,
                       ...conditionalCellCss(conditionalStyle),
@@ -4840,6 +4823,7 @@ export const SheetsStudio = memo(function SheetsStudio({
                   </header>
                   <div className="sheets-chart-plot">
                     <SheetsChartView
+                      sheets={workbook.sheets}
                       sheet={activeSheet}
                       chart={chart}
                       calculated={calculated}
@@ -4859,12 +4843,15 @@ export const SheetsStudio = memo(function SheetsStudio({
                         if (range) setRange(range);
                       }}
                     >
-                      {chart.sourceRange}
+                      {plainRange(chart.sourceRange, activeSheet.name)}
                     </button>
                     {/* An unknown mean says why it is unknown instead of
-                        printing a dash the reader has to interpret. */}
+                        printing a dash the reader has to interpret. Several
+                        columns together have no mean worth reading. */}
                     <span>
-                      {statistics.mean === null
+                      {statistics.series > 1
+                        ? `${statistics.series} series`
+                        : statistics.mean === null
                         ? `n ${statistics.count} · no numeric values`
                         : `n ${statistics.count} · mean ${statistics.mean.toLocaleString(
                             workbook.workbook.locale,
@@ -4873,10 +4860,12 @@ export const SheetsStudio = memo(function SheetsStudio({
                     </span>
                   </footer>
                   <p className="sr-only">
-                    {chart.title} uses {chart.sourceRange}. It contains{" "}
+                    {chart.title} uses {chart.sourceRange}. It shows{" "}
                     {statistics.count}{" "}
                     {statistics.count === 1 ? "observation" : "observations"}
-                    {statistics.mean === null
+                    {statistics.series > 1
+                      ? ` of ${statistics.series} series.`
+                      : statistics.mean === null
                       ? "."
                       : `, with mean ${numberText(statistics.mean)}, minimum ${numberText(statistics.min ?? 0)}, maximum ${numberText(statistics.max ?? 0)}, and standard deviation ${numberText(statistics.standardDeviation ?? 0)}.`}
                   </p>
@@ -4971,7 +4960,7 @@ export const SheetsStudio = memo(function SheetsStudio({
                       Fewer
                     </button>
                     <span className="w-8 text-center text-ui tabular-nums text-[var(--text-primary)]">
-                      {activeCell?.format?.decimals ?? 2}
+                      {activeCell?.format?.decimals ?? "Auto"}
                     </span>
                     <button
                       type="button"
@@ -5691,9 +5680,8 @@ export const SheetsStudio = memo(function SheetsStudio({
                           ? `, and it currently reports ${activeCalculated.error}.`
                           : `, and it currently works out to ${formatCalculatedCell(activeCell, activeCalculated, workbook.workbook.locale, workbook.workbook.date1904)}.`}
                     </p>
-                    {/* Naming the functions is the explanation. A person reading
-                        an inherited sheet needs to know what each piece does, and
-                        whether Spectra or Excel is the one doing it. */}
+                    {/* Naming the functions is the explanation: a person reading
+                        an inherited sheet needs to know what each piece does. */}
                     {explainedFunctions.length ? (
                       <ul className="sheets-function-list">
                         {explainedFunctions.map((entry) => (
@@ -5734,11 +5722,6 @@ export const SheetsStudio = memo(function SheetsStudio({
                         <span className="sheets-function-summary">
                           {spec.summary}
                         </span>
-                        <span className="sheets-function-native">
-                          {spec.native
-                            ? "Live formula in Excel"
-                            : "Spectra calculates this"}
-                        </span>
                       </button>
                     </li>
                   ))}
@@ -5748,40 +5731,52 @@ export const SheetsStudio = memo(function SheetsStudio({
 
             {panelMode === "chart" && selectedChart ? (
               <>
-                <label className="block">
-                  <span className={PANEL_LABEL}>Title</span>
-                  <input
-                    value={chartTitleDraft || selectedChart.title}
-                    onChange={(event) => setChartTitleDraft(event.target.value)}
-                    onBlur={() =>
-                      chartTitleDraft.trim() &&
-                      patchChart(selectedChart.id, {
-                        title: chartTitleDraft.trim(),
-                      })
-                    }
-                    className={PANEL_INPUT}
-                  />
-                </label>
-                <label className="block">
-                  <span className={PANEL_LABEL}>Data range</span>
-                  <input
-                    value={chartRangeDraft || selectedChart.sourceRange}
-                    onChange={(event) => setChartRangeDraft(event.target.value)}
-                    onBlur={() => {
-                      const next = chartRangeDraft.trim().toUpperCase();
-                      if (!next) return;
-                      if (!parseRange(next)) {
-                        setImportNotice(
-                          `${next} is not a range Spectra can read. Use a form like A1:C12.`,
-                          "warning",
-                        );
-                        return;
-                      }
-                      patchChart(selectedChart.id, { sourceRange: next });
+                <ChartField
+                  key={`${selectedChart.id}:title`}
+                  label="Title"
+                  value={selectedChart.title}
+                  onSave={(title) => patchChart(selectedChart.id, { title })}
+                />
+                {chartHasAxes(selectedChart.type) ? (
+                  <>
+                    <ChartField
+                      key={`${selectedChart.id}:x`}
+                      label={selectedChart.type === "bar" ? "Side axis" : "Bottom axis"}
+                      placeholder="Name and unit, like Time (s)"
+                      value={selectedChart.xTitle ?? ""}
+                      onSave={(xTitle) => patchChart(selectedChart.id, { xTitle: xTitle || undefined })}
+                    />
+                    <ChartField
+                      key={`${selectedChart.id}:y`}
+                      label={selectedChart.type === "bar" ? "Bottom axis" : "Side axis"}
+                      placeholder="Name and unit, like Distance (m)"
+                      value={selectedChart.yTitle ?? ""}
+                      onSave={(yTitle) => patchChart(selectedChart.id, { yTitle: yTitle || undefined })}
+                    />
+                  </>
+                ) : null}
+                <ChartField
+                  key={`${selectedChart.id}:range`}
+                  label="Cells it shows"
+                  value={plainRange(selectedChart.sourceRange, activeSheet.name)}
+                  onSave={(text) => {
+                    const cells = text ? chartCells(text) : null;
+                    if (cells) patchChart(selectedChart.id, { sourceRange: `${cells.sheet}${rangeLabel(cells.range)}` });
+                  }}
+                />
+                {chartHasAxes(selectedChart.type) ? (
+                  <ChartField
+                    key={`${selectedChart.id}:errors`}
+                    label="Error bars from cells"
+                    placeholder="Cells with each ±, like C2:C6"
+                    value={plainRange(selectedChart.errorBars ?? "", activeSheet.name)}
+                    onSave={(text) => {
+                      if (!text) return patchChart(selectedChart.id, { errorBars: undefined });
+                      const cells = chartCells(text);
+                      if (cells) patchChart(selectedChart.id, { errorBars: `${cells.sheet}${errorBarCells(activeSheet, cells.range, calculated)}` });
                     }}
-                    className={PANEL_INPUT}
                   />
-                </label>
+                ) : null}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"

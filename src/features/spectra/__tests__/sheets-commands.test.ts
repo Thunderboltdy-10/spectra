@@ -1,3 +1,4 @@
+import { xlsxFormulaSupport } from "../lenses/xlsx-formula-support";
 import { describe, expect, it } from "vitest";
 import {
   SHEETS_FUNCTION_LIBRARY,
@@ -320,11 +321,9 @@ describe("sheets command bindings", () => {
     }
   });
 
-  it("marks the function library honestly against the lens", () => {
-    const native = SHEETS_FUNCTION_LIBRARY.filter((spec) => spec.native).map((spec) => spec.name);
-    expect(native.sort()).toEqual(
-      ["ABS", "AVERAGE", "COUNT", "COUNTA", "IF", "MAX", "MIN", "ROUND", "SUM"].sort(),
-    );
+  it("offers only functions Spectra works out itself", () => {
+    const beyond = SHEETS_FUNCTION_LIBRARY.filter((spec) => xlsxFormulaSupport(spec.template.replace(/\{\w+\}/g, "A1")) === "cached-only").map((spec) => spec.name);
+    expect(beyond).toEqual(["TEXT", "TODAY", "NOW", "DAYS360"]);
     const insert = bindings().find((binding) => binding.id === "formula.insert");
     const options = insert?.control?.kind === "menu" ? insert.control.options : [];
     expect(options.length).toBe(SHEETS_FUNCTION_LIBRARY.length);

@@ -6,6 +6,11 @@ import type { SheetBorderEdge, SheetCell } from "./model";
  * read-only workbook viewer so a file looks the same in both.
  */
 
+/** How big a cell's text is on the page: Excel's usual 11 points are 12 pixels here, with or without a format of its own. */
+export function sheetFontPx(points: number | undefined, zoom = 1) {
+  return ((points ?? 11) * 12 * zoom) / 11;
+}
+
 /** CSS for one border edge, or nothing when the edge is unset. */
 function borderCss(edge: SheetBorderEdge | null | undefined) {
   if (!edge) return undefined;
@@ -38,9 +43,14 @@ function borderCss(edge: SheetBorderEdge | null | undefined) {
 export function cellVisualStyle(
   format: SheetCell["format"],
   zoom: number,
+  numeric = false,
 ): CSSProperties {
+  // Numbers line up on the right unless told otherwise, so their digits can be compared.
+  const align = format?.align ?? (numeric ? "right" : undefined);
+  const justifyContent = align === "center" ? "center" : align === "right" ? "flex-end" : undefined;
   // Text sits on the cell's floor unless told otherwise, as the toolbar says.
-  if (!format) return { alignItems: "flex-end" };
+  const fontSize = sheetFontPx(format?.fontSize, zoom);
+  if (!format) return { alignItems: "flex-end", textAlign: align, justifyContent, fontSize };
   const borders = format.borders;
   const decoration = [
     format.underline ? "underline" : null,
@@ -50,19 +60,14 @@ export function cellVisualStyle(
     fontWeight: format.bold ? 700 : undefined,
     fontStyle: format.italic ? "italic" : undefined,
     textDecoration: decoration.length ? decoration.join(" ") : undefined,
-    textAlign: format.align,
+    textAlign: align,
     alignItems:
       format.verticalAlign === "top"
         ? "flex-start"
         : format.verticalAlign === "middle"
           ? "center"
           : "flex-end",
-    justifyContent:
-      format.align === "center"
-        ? "center"
-        : format.align === "right"
-          ? "flex-end"
-          : undefined,
+    justifyContent,
     whiteSpace: format.wrap ? "pre-wrap" : undefined,
     // Wrapped text needs a line box narrower than the cell to break inside it.
     lineHeight: format.wrap ? 1.25 : undefined,
@@ -78,7 +83,7 @@ export function cellVisualStyle(
           : format.fontFamily === "sans"
             ? "var(--font-sans), ui-sans-serif, system-ui, sans-serif"
             : format.fontFamily,
-    fontSize: format.fontSize ? format.fontSize * zoom : undefined,
+    fontSize,
     borderTop: borderCss(borders?.top),
     borderRight: borderCss(borders?.right),
     borderBottom: borderCss(borders?.bottom),

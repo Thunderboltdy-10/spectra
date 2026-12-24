@@ -45,6 +45,9 @@ export type SheetPreviewChart = SheetPreviewPlacement & {
   id: string;
   type: XlsxChartProjection["type"];
   title: string;
+  xTitle?: string;
+  yTitle?: string;
+  showLegend?: boolean;
   plot: ChartPlotData;
 };
 /** A picture on the sheet. Without `mediaId` it is a kind the browser can't draw (EMF, WMF). */
@@ -301,6 +304,9 @@ async function sheetPreview(bytes: Uint8Array): Promise<SheetPreview> {
       id: chart.id,
       type: chart.type,
       title: chart.title,
+      ...(chart.xTitle ? { xTitle: chart.xTitle } : {}),
+      ...(chart.yTitle ? { yTitle: chart.yTitle } : {}),
+      ...(chart.showLegend === false ? { showLegend: false } : {}),
       plot: chartPlotData(content.sheets, sheet, sheet.charts.find((candidate) => candidate.id === chart.id) ?? chart, calculation, locale),
       position: chart.position,
       ...(chart.anchor ? { anchor: chart.anchor } : {}),

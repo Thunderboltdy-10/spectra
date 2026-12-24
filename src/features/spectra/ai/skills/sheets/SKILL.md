@@ -26,6 +26,8 @@ it so the calculation stays live and anyone can see where each number comes from
 - Keep formulas readable. Prefer `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNTIF`, `IF`, `ROUND` and
   `XLOOKUP` (or `VLOOKUP`) to deeply nested expressions; split a long calculation across helper
   columns.
+- For repeated trials: `AVERAGE` for the mean, `STDEV.S` for the spread. `SLOPE`, `INTERCEPT`,
+  `RSQ` and `LINEST` describe a straight line; `T.TEST` and `CHISQ.TEST` compare groups.
 - Check that every range covers exactly the data rows, including the last one.
 
 ## Charts
@@ -35,6 +37,11 @@ it so the calculation stays live and anyone can see where each number comes from
   few slices.
 - The chart range includes the header row so series are named.
 - Give the chart a title that says what it shows.
+- One measured quantity against another (lab data) is a scatter chart: name both axes with their
+  units, add `errorBars` from the column of standard deviations or uncertainties, and
+  `trendline` when the relationship should be straight. The readback gives the line's equation
+  and R². Put the means and their spread in columns next to the x values so the chart can read
+  them.
 
 ## Editing
 
@@ -54,23 +61,22 @@ days, plus 10% contingency."
   "sheets": [{
     "name": "Trip budget",
     "rows": [
-      ["Item", "Unit cost (€)", "Quantity", "Total (€)"],
-      ["Travel", 120, 1, "=B2*C2"],
-      ["Hostel (nights)", 28, 3, "=B3*C3"],
-      ["Food (days)", 15, 4, "=B4*C4"],
-      ["Subtotal", "", "", "=SUM(D2:D4)"],
-      ["Contingency (10%)", "", "", "=D5*0.1"],
-      ["Total", "", "", "=D5+D6"]
+      ["Item", "Total (€)", "Unit cost (€)", "Quantity"],
+      ["Travel", "=C2*D2", 120, 1],
+      ["Hostel (nights)", "=C3*D3", 28, 3],
+      ["Food (days)", "=C4*D4", 15, 4],
+      ["Subtotal", "=SUM(B2:B4)"],
+      ["Contingency (10%)", "=B5*0.1"],
+      ["Total", "=B5+B6"]
     ],
     "format": [
       { "range": "A1:D1", "bold": true },
-      { "range": "B2:B4", "currency": "EUR" },
-      { "range": "D2:D7", "currency": "EUR" },
+      { "range": "B2:C7", "currency": "EUR" },
       { "range": "A7:D7", "bold": true }
     ],
     "frozenRows": 1,
-    "columnWidths": { "A": 180, "B": 120, "C": 90, "D": 110 },
-    "charts": [{ "type": "pie", "range": "A1:D4", "title": "Where the money goes" }]
+    "columnWidths": { "A": 180, "B": 110, "C": 120, "D": 90 },
+    "charts": [{ "type": "pie", "range": "A1:B4", "title": "Where the money goes" }]
   }]
 }
 ```

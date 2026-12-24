@@ -1382,7 +1382,7 @@ const SHEETS_SPECS: Spec<"sheets">[] = [
   ],
   [
     "chart.title",
-    "Set the title of the selected chart.",
+    "Set the title, axis names, cells and error bars of the selected chart.",
     {
       params: text,
       delta: "upsert-chart",
@@ -1392,14 +1392,13 @@ const SHEETS_SPECS: Spec<"sheets">[] = [
     },
   ],
   [
-    "chart.range",
-    "Set the data range of the selected chart.",
+    "chart.trendline",
+    "Show or hide the best-fit line on the selected chart.",
     {
-      params: text,
+      params: bool,
       delta: "upsert-chart",
       touches: ["charts"],
       manifest: "edit_chart",
-      field: true,
     },
   ],
   [

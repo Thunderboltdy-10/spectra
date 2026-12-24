@@ -36,11 +36,11 @@ describe("Office lens route projection boundary", () => {
     expect(
       officeLensErrorCode(
         new XlsxLensError(
-          "XLSX_FORMULA_LITERALIZATION_BLOCKED",
-          "A formula cell cannot be replaced by a literal through a value edit.",
+          "XLSX_NATIVE_WRITE_REFUSED",
+          "The Excel operation does not target an editable cell.",
         ),
       ),
-    ).toBe("XLSX_FORMULA_LITERALIZATION_BLOCKED");
+    ).toBe("XLSX_NATIVE_WRITE_REFUSED");
     expect(officeLensErrorCode(new Error("expected array"))).toBe(
       "OFFICE_LENS_FAILED",
     );

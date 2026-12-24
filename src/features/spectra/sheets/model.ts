@@ -1,3 +1,7 @@
+import { xlsxFormulaSupport } from "../lenses/xlsx-formula-support";
+import { dateFromSerial, formatWithCode, fractionText, generalNumber } from "./number-format";
+export { formatWithCode } from "./number-format";
+import { FUNCTION_ALIASES, SCIENCE_FUNCTIONS } from "./science-functions";
 import {
   dateToSerial,
   EXCEL_MAX_COL,
@@ -197,6 +201,14 @@ export type SheetChart = {
     | "histogram";
   sourceRange: string;
   title: string;
+  /** What the axis the points lie along says, with its unit: "Temperature (°C)". On a horizontal bar chart it runs up the side. */
+  xTitle?: string;
+  /** What the axis the values are read on says. */
+  yTitle?: string;
+  /** A straight line of best fit through each series, with its equation and R². */
+  trendline?: boolean;
+  /** Cells holding each point's uncertainty: one column for every series, or one column each. */
+  errorBars?: string;
   /** Off hides the key; a one-series chart rarely needs one. */
   showLegend?: boolean;
   /** Native combo chart series retain their plot family and axis assignment. */
@@ -600,6 +612,10 @@ export function normalizeSheetsContent(value: unknown): SheetsContent {
                 String(cell.input).trim().startsWith("=")
               ? String(cell.input).trim()
               : undefined;
+        // Read again for a formula marked as Excel's alone: Spectra may have learned it since.
+        const support = cell.nativeFormulaSupport === "cached-only" && formula
+          ? xlsxFormulaSupport(formula)
+          : cell.nativeFormulaSupport === "cached-only" || cell.nativeFormulaSupport === "recognized" ? cell.nativeFormulaSupport : undefined;
         const date1904 = workbookSource.date1904 === true;
         let scalar: SheetScalar | undefined =
           typeof value === "string" ||
@@ -632,11 +648,8 @@ export function normalizeSheetsContent(value: unknown): SheetsContent {
             {
               ...(scalar !== undefined ? { value: scalar } : {}),
               ...(formula ? { formula } : {}),
-              ...(cell.nativeFormulaSupport === "cached-only" ||
-              cell.nativeFormulaSupport === "recognized"
-                ? { nativeFormulaSupport: cell.nativeFormulaSupport }
-                : {}),
-              ...(cell.cachedValueStale === true
+              ...(support ? { nativeFormulaSupport: support } : {}),
+              ...(cell.cachedValueStale === true && support !== "recognized"
                 ? { cachedValueStale: true }
                 : {}),
               ...(cell.format && typeof cell.format === "object"
@@ -792,6 +805,10 @@ export function normalizeSheetsContent(value: unknown): SheetsContent {
                   typeof chart.title === "string"
                     ? chart.title.slice(0, 300)
                     : `Chart ${chartIndex + 1}`,
+                ...(typeof chart.xTitle === "string" && chart.xTitle ? { xTitle: chart.xTitle.slice(0, 300) } : {}),
+                ...(typeof chart.yTitle === "string" && chart.yTitle ? { yTitle: chart.yTitle.slice(0, 300) } : {}),
+                ...(chart.trendline === true ? { trendline: true } : {}),
+                ...(typeof chart.errorBars === "string" && parseRange(chart.errorBars.split("!").at(-1) ?? "") ? { errorBars: chart.errorBars } : {}),
                 ...(chart.showLegend === false ? { showLegend: false } : {}),
                 ...(series ? { series } : {}),
                 position: {
@@ -1154,7 +1171,7 @@ function tokenize(expression: string): Token[] {
       tokens.push({ type: "comma", value: character });
     else if (character === ":")
       tokens.push({ type: "colon", value: character });
-    else throw new Error("#VALUE!");
+    else throw new Error("#NAME?");
     index += 1;
   }
   return tokens;
@@ -1213,6 +1230,11 @@ function formulaErrorCode(error: unknown) {
     : null;
 }
 
+/** The error for a sum over no numbers at all. */
+function nothing(code: string): never {
+  throw new Error(code);
+}
+
 function scalar(value: FormulaValue): SheetScalar {
   return Array.isArray(value) ? scalar(value[0] ?? null) : value;
 }
@@ -1225,6 +1247,27 @@ function numeric(value: FormulaValue) {
   const parsed = Number(item);
   if (!Number.isFinite(parsed)) throw new Error("#VALUE!");
   return parsed;
+}
+
+/** A value as Excel writes it out in text. */
+function words(value: FormulaValue) {
+  const item = scalar(value);
+  return typeof item === "boolean" ? (item ? "TRUE" : "FALSE") : String(item ?? "");
+}
+
+/** Whether two values are the same to Excel: capitals don't matter, and an empty cell is 0 or no words. */
+function sameValue(left: SheetScalar, right: SheetScalar) {
+  if (typeof left === "string" && typeof right === "string") return left.toLocaleLowerCase() === right.toLocaleLowerCase();
+  if (left === null) return right === null || right === "" || right === 0 || right === false;
+  if (right === null) return left === "" || left === 0 || left === false;
+  return left === right;
+}
+
+/** Rounds the number as it reads, so 1.005 to two places is 1.01 and not the 1.00 its stored form would give. */
+function roundTo(value: number, digits: number, way: (value: number) => number = Math.round) {
+  const shifted = Number(`${Number(Math.abs(value).toPrecision(15))}e${digits}`);
+  const result = Number(`${way(Number.isFinite(shifted) ? shifted : 0)}e${-digits}`);
+  return value < 0 ? -result : result;
 }
 
 function flattened(values: FormulaValue[]) {
@@ -1388,6 +1431,11 @@ class FormulaParser {
   private consume() {
     return this.tokens[this.index++];
   }
+  /** An operator sign, as opposed to text that happens to read "-". */
+  private sign(...signs: string[]) {
+    const token = this.current();
+    return token?.type === "operator" && signs.includes(token.value);
+  }
   private comparison(): FormulaValue {
     let left = this.concatenate();
     while (
@@ -1401,12 +1449,12 @@ class FormulaParser {
       const compare =
         typeof a === "number" && typeof b === "number"
           ? a - b
-          : String(a ?? "").localeCompare(String(b ?? ""));
+          : words(a).localeCompare(words(b), undefined, { sensitivity: "accent" });
       left =
         operator === "=" || operator === "=="
-          ? a === b
+          ? sameValue(a, b)
           : operator === "<>"
-            ? a !== b
+            ? !sameValue(a, b)
             : operator === "<"
               ? compare < 0
               : operator === ">"
@@ -1419,15 +1467,15 @@ class FormulaParser {
   }
   private concatenate(): FormulaValue {
     let left = this.additive();
-    while (this.current()?.value === "&") {
+    while (this.sign("&")) {
       this.consume();
-      left = `${scalar(left) ?? ""}${scalar(this.additive()) ?? ""}`;
+      left = `${words(left)}${words(this.additive())}`;
     }
     return left;
   }
   private additive(): FormulaValue {
     let left = this.multiplicative();
-    while (this.current()?.value === "+" || this.current()?.value === "-") {
+    while (this.sign("+", "-")) {
       const operator = this.consume()!.value;
       const right = this.multiplicative();
       left =
@@ -1439,7 +1487,7 @@ class FormulaParser {
   }
   private multiplicative(): FormulaValue {
     let left = this.power();
-    while (this.current()?.value === "*" || this.current()?.value === "/") {
+    while (this.sign("*", "/")) {
       const operator = this.consume()!.value;
       const right = numeric(this.power());
       if (operator === "/" && right === 0) throw new Error("#DIV/0!");
@@ -1449,23 +1497,23 @@ class FormulaParser {
   }
   private power(): FormulaValue {
     let left = this.unary();
-    while (this.current()?.value === "^") {
+    while (this.sign("^")) {
       this.consume();
       left = Math.pow(numeric(left), numeric(this.unary()));
     }
     return left;
   }
   private unary(): FormulaValue {
-    if (this.current()?.value === "+") {
+    if (this.sign("+")) {
       this.consume();
       return numeric(this.unary());
     }
-    if (this.current()?.value === "-") {
+    if (this.sign("-")) {
       this.consume();
       return -numeric(this.unary());
     }
     let value = this.primary();
-    while (this.current()?.value === "%") {
+    while (this.sign("%")) {
       this.consume();
       value = numeric(value) / 100;
     }
@@ -1490,7 +1538,7 @@ class FormulaParser {
       this.consume();
       const args: FormulaArgument[] = [];
       const shapes: Array<{ rows: number; columns: number } | null> = [];
-      while (this.current() && this.current()!.value !== ")") {
+      while (this.current() && !(this.current()!.type === "paren" && this.current()!.value === ")")) {
         const start = this.index;
         this.rangeShape = null;
         try {
@@ -1513,7 +1561,9 @@ class FormulaParser {
       // Every nested call has finished by now, so these shapes belong to this
       // call and cannot be clobbered by a deeper one.
       this.argumentShapes = shapes;
-      return this.call(upper, args);
+      const answer = this.call(upper, args);
+      this.rangeShape = upper === "LINEST" && Array.isArray(answer) ? { rows: answer.length / 2, columns: 2 } : null;
+      return answer;
     }
     const local = upper.split("!").at(-1) ?? "";
     if (local.includes(":")) {
@@ -1550,8 +1600,10 @@ class FormulaParser {
       const failed = args.find(isFormulaError);
       if (failed) throw new Error(failed.code);
     }
-    if (name === "ISERROR" || name === "ISERR")
-      return isFormulaError(args[0] ?? null);
+    if (name === "NA") throw new Error("#N/A");
+    if (name === "ISERROR") return isFormulaError(args[0] ?? null);
+    if (name === "ISERR")
+      return isFormulaError(args[0] ?? null) && (args[0] as FormulaErrorValue).code !== "#N/A";
     if (name === "ISNA")
       return (
         isFormulaError(args[0] ?? null) &&
@@ -1604,7 +1656,7 @@ class FormulaParser {
         const candidate = args[index]!;
         const result = args[index + 1]!;
         if (isFormulaError(candidate)) throw new Error(candidate.code);
-        if (scalar(candidate) !== needle) continue;
+        if (!sameValue(scalar(candidate), needle)) continue;
         if (isFormulaError(result)) throw new Error(result.code);
         return result;
       }
@@ -1628,7 +1680,7 @@ class FormulaParser {
     if (name === "AVERAGE" || name === "AVG")
       return numbers.length
         ? numbers.reduce((total, value) => total + value, 0) / numbers.length
-        : 0;
+        : nothing("#DIV/0!");
     if (name === "MIN") return numbers.length ? Math.min(...numbers) : 0;
     if (name === "MAX") return numbers.length ? Math.max(...numbers) : 0;
     if (name === "COUNT") return numbers.length;
@@ -1663,7 +1715,7 @@ class FormulaParser {
         return matchingNumbers.length
           ? matchingNumbers.reduce((sum, value) => sum + value, 0) /
               matchingNumbers.length
-          : 0;
+          : nothing("#DIV/0!");
       return matchingNumbers.reduce((sum, value) => sum + value, 0);
     }
     if (name === "COUNTIFS" || name === "SUMIFS") {
@@ -1702,26 +1754,12 @@ class FormulaParser {
     if (name === "AND") return values.every(Boolean);
     if (name === "OR") return values.some(Boolean);
     if (name === "NOT") return !Boolean(scalar(args[0] ?? false));
-    if (name === "ROUND")
-      return Number(
-        numeric(args[0] ?? 0).toFixed(
-          Math.max(0, Math.min(12, numeric(args[1] ?? 0))),
-        ),
+    if (name === "ROUND" || name === "ROUNDUP" || name === "ROUNDDOWN" || name === "TRUNC")
+      return roundTo(
+        numeric(args[0] ?? 0),
+        Math.max(-15, Math.min(15, Math.trunc(numeric(args[1] ?? 0)))),
+        name === "ROUND" ? Math.round : name === "ROUNDUP" ? Math.ceil : Math.floor,
       );
-    if (name === "ROUNDUP" || name === "ROUNDDOWN") {
-      const digits = Math.max(-12, Math.min(12, numeric(args[1] ?? 0)));
-      const factor = Math.pow(10, digits);
-      const value = numeric(args[0] ?? 0) * factor;
-      return (
-        (name === "ROUNDUP"
-          ? value < 0
-            ? Math.floor(value)
-            : Math.ceil(value)
-          : value < 0
-            ? Math.ceil(value)
-            : Math.floor(value)) / factor
-      );
-    }
     if (name === "ABS") return Math.abs(numeric(args[0] ?? 0));
     if (name === "SQRT") {
       const value = numeric(args[0] ?? 0);
@@ -1748,7 +1786,7 @@ class FormulaParser {
     if (name === "LEFT" || name === "RIGHT") {
       const text = String(scalar(args[0] ?? "") ?? "");
       const count = Math.max(0, Math.round(numeric(args[1] ?? 1)));
-      return name === "LEFT" ? text.slice(0, count) : text.slice(-count);
+      return name === "LEFT" ? text.slice(0, count) : count ? text.slice(-count) : "";
     }
     if (name === "MID") {
       const text = String(scalar(args[0] ?? "") ?? "");
@@ -1781,19 +1819,19 @@ class FormulaParser {
       return index + 1;
     }
     if (name === "CONCAT" || name === "CONCATENATE")
-      return values.map((value) => value ?? "").join("");
+      return values.map(words).join("");
     if (name === "TEXTJOIN") {
       const delimiter = String(scalar(args[0] ?? "") ?? "");
       const ignoreEmpty = Boolean(scalar(args[1] ?? false));
       return flattened(args.slice(2))
         .filter((value) => !ignoreEmpty || (value !== null && value !== ""))
-        .map((value) => value ?? "")
+        .map(words)
         .join(delimiter);
     }
     if (name === "PRODUCT")
-      return numbers.reduce((product, value) => product * value, 1);
+      return numbers.length ? numbers.reduce((product, value) => product * value, 1) : 0;
     if (name === "MEDIAN") {
-      if (!numbers.length) return 0;
+      if (!numbers.length) return nothing("#NUM!");
       const sorted = [...numbers].sort((left, right) => left - right);
       const middle = Math.floor(sorted.length / 2);
       return sorted.length % 2
@@ -1801,18 +1839,15 @@ class FormulaParser {
         : (sorted[middle - 1]! + sorted[middle]!) / 2;
     }
     if (
-      ["STDEV", "STDEV.S", "STDEV.P", "VAR", "VAR.S", "VAR.P"].includes(name)
+      ["STDEV", "STDEV.S", "VAR", "VAR.S"].includes(name)
     ) {
-      const population = name.endsWith(".P");
       const varianceName = name.startsWith("VAR");
-      if (!numbers.length || (!population && numbers.length < 2))
-        throw new Error("#DIV/0!");
+      if (numbers.length < 2) throw new Error("#DIV/0!");
       const mean =
         numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
-      const denominator = population ? numbers.length : numbers.length - 1;
       const variance =
         numbers.reduce((sum, value) => sum + Math.pow(value - mean, 2), 0) /
-        denominator;
+        (numbers.length - 1);
       return varianceName ? variance : Math.sqrt(variance);
     }
     if (name === "MOD") {
@@ -1839,7 +1874,7 @@ class FormulaParser {
       const value = numeric(args[0] ?? 0);
       const base = numeric(args[1] ?? 10);
       if (value <= 0 || base <= 0 || base === 1) throw new Error("#NUM!");
-      return Math.log(value) / Math.log(base);
+      return base === 10 ? Math.log10(value) : base === 2 ? Math.log2(value) : Math.log(value) / Math.log(base);
     }
     if (name === "SIN") return Math.sin(numeric(args[0] ?? 0));
     if (name === "COS") return Math.cos(numeric(args[0] ?? 0));
@@ -1891,7 +1926,7 @@ class FormulaParser {
       if (![1, 0, -1].includes(matchType)) throw new Error("#N/A");
       const position =
         matchType === 0
-          ? source.findIndex((value) => value === needle)
+          ? source.findIndex((value) => value !== null && sameValue(value, needle))
           : sortedApproximatePosition(
               source,
               needle,
@@ -1917,7 +1952,7 @@ class FormulaParser {
       if (searchMode === -1) indices.reverse();
       if (matchMode === 0) {
         position =
-          indices.find((index) => lookup[index] === needle) ?? -1;
+          indices.find((index) => lookup[index] !== null && sameValue(lookup[index]!, needle)) ?? -1;
       } else {
         position =
           xlookupApproximatePosition(
@@ -1957,8 +1992,9 @@ class FormulaParser {
     }
     if (name === "LARGE" || name === "SMALL") {
       const position = Math.round(numeric(args[1] ?? 1));
-      if (position < 1 || position > numbers.length) throw new Error("#NUM!");
-      const sorted = [...numbers].sort((left, right) =>
+      const pool = flattened([args[0] ?? null]).filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+      if (position < 1 || position > pool.length) throw new Error("#NUM!");
+      const sorted = pool.sort((left, right) =>
         name === "LARGE" ? right - left : left - right,
       );
       return sorted[position - 1]!;
@@ -1998,7 +2034,7 @@ class FormulaParser {
         );
         const position = approximate
           ? sortedApproximatePosition(lookupValues, needle, "ascending")
-          : lookupValues.findIndex((value) => value === needle);
+          : lookupValues.findIndex((value) => value !== null && sameValue(value, needle));
         if (position === null || position < 0) throw new Error("#N/A");
         return table[position * width + index - 1] ?? null;
       } else {
@@ -2011,7 +2047,7 @@ class FormulaParser {
         );
         const position = approximate
           ? sortedApproximatePosition(lookupValues, needle, "ascending")
-          : lookupValues.findIndex((value) => value === needle);
+          : lookupValues.findIndex((value) => value !== null && sameValue(value, needle));
         if (position === null || position < 0) throw new Error("#N/A");
         return table[(index - 1) * width + position] ?? null;
       }
@@ -2089,10 +2125,20 @@ class FormulaParser {
       return value > 0 ? 1 : value < 0 ? -1 : 0;
     }
     if (name === "INT") return Math.floor(numeric(args[0] ?? 0));
-    if (name === "TRUNC") {
-      const digits = Math.max(0, Math.min(12, numeric(args[1] ?? 0)));
-      const factor = Math.pow(10, digits);
-      return Math.trunc(numeric(args[0] ?? 0) * factor) / factor;
+    const science = SCIENCE_FUNCTIONS[FUNCTION_ALIASES[name] ?? name];
+    if (science) {
+      const cells = (index: number) => flattened([args[index] ?? null]);
+      const numbersIn = (index: number) => cells(index).filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+      return science({
+        at: (index, fallback = 0) => (args[index] === undefined ? fallback : numeric(args[index]!)),
+        yes: (index, fallback = false) => (args[index] === undefined ? fallback : Boolean(scalar(args[index]!))),
+        cells,
+        numbers: numbersIn,
+        all: () => numbers,
+        count: args.length,
+        text: (index) => words(args[index] ?? null),
+        meets: formulaCriteriaMatches,
+      }, this.argumentShapes);
     }
     throw new Error("#NAME?");
   }
@@ -2298,87 +2344,6 @@ export function calculateWorkbook(content: SheetsContent) {
     for (const address of Object.keys(sheet.cells)) calculate(sheet, address);
   return result;
 }
-/**
- * A fraction close to `value`, with a denominator no larger than `limit`.
- * Excel's fraction formats are approximations too; stating the denominator
- * ceiling keeps ours honest rather than pretending at arbitrary precision.
- */
-function fractionText(value: number, limit = 99) {
-  const sign = value < 0 ? "-" : "";
-  const absolute = Math.abs(value);
-  const whole = Math.floor(absolute);
-  const remainder = absolute - whole;
-  if (remainder < 1 / (2 * limit))
-    return `${sign}${whole.toLocaleString("en-US")}`;
-  let bestNumerator = 1;
-  let bestDenominator = 1;
-  let bestError = Number.POSITIVE_INFINITY;
-  for (let denominator = 1; denominator <= limit; denominator += 1) {
-    const numerator = Math.round(remainder * denominator);
-    if (numerator === 0) continue;
-    const error = Math.abs(remainder - numerator / denominator);
-    if (error < bestError - 1e-12) {
-      bestError = error;
-      bestNumerator = numerator;
-      bestDenominator = denominator;
-    }
-  }
-  if (bestNumerator === bestDenominator)
-    return `${sign}${(whole + 1).toLocaleString("en-US")}`;
-  return whole
-    ? `${sign}${whole.toLocaleString("en-US")} ${bestNumerator}/${bestDenominator}`
-    : `${sign}${bestNumerator}/${bestDenominator}`;
-}
-
-/**
- * Renders a cell the way its number format says. Every branch is a real Excel
- * format family; nothing here invents a presentation the workbook cannot round
- * trip. A custom code is applied for the parts Spectra understands and
- * otherwise falls back to the plain number rather than printing a guess.
- */
-/**
- * Renders a number through an Excel format code.
- *
- * This is the one reader of a format code in the workbook, which is the point:
- * the `custom` number format and the `TEXT` function have to agree, and they can
- * only agree by being the same code. Codes Spectra cannot fully model degrade to
- * the closest honest reading rather than being dropped, and the stored number is
- * never touched — a format is a view of a value, never a rewrite of it.
- */
-function dateFromSerial(value: number, date1904 = false) {
-  if (Math.abs(value) < 3_000_000) return serialToDate(value, date1904);
-  return new Date(value);
-}
-
-export function formatWithCode(
-  value: number,
-  code: string,
-  locale?: string,
-  date1904 = false,
-) {
-  const codeDecimals = /\.(0+)/.exec(code)?.[1]?.length;
-  if (/[dmy]/i.test(code.replace(/\[[^\]]*]/g, "")) && /[dy]/i.test(code))
-    return new Intl.DateTimeFormat(locale).format(
-      dateFromSerial(value, date1904),
-    );
-  if (code.includes("%"))
-    return new Intl.NumberFormat(locale, {
-      style: "percent",
-      minimumFractionDigits: codeDecimals ?? 0,
-      maximumFractionDigits: codeDecimals ?? 0,
-    }).format(value);
-  if (/E\+/i.test(code))
-    return new Intl.NumberFormat(locale, {
-      notation: "scientific",
-      maximumFractionDigits: codeDecimals ?? 2,
-    }).format(value);
-  return new Intl.NumberFormat(locale, {
-    useGrouping: code.includes(","),
-    minimumFractionDigits: codeDecimals ?? 0,
-    maximumFractionDigits: codeDecimals ?? 12,
-  }).format(value);
-}
-
 export function formatCalculatedCell(
   cell: SheetCell | undefined,
   calculated: CalculatedCell | undefined,
@@ -2396,7 +2361,15 @@ export function formatCalculatedCell(
     Math.min(12, format?.decimals ?? (Number.isInteger(value) ? 0 : 2)),
   );
   const grouping = format?.thousands ?? true;
+  // A file's own code says it best, unless the decimals were changed here since.
+  const code = format?.customFormat;
+  const coded = code && (format.numberFormat === "date" || format.numberFormat === "time" || format.numberFormat === "custom" ||
+    (format.decimals ?? 0) === (/\.([0#]+)/.exec(code)?.[1]?.length ?? 0));
   try {
+    if (coded && format.numberFormat && format.numberFormat !== "general")
+      return formatWithCode(value, code, locale, date1904);
+    if ((!format?.numberFormat || format.numberFormat === "general") && format?.decimals === undefined && !format?.thousands)
+      return generalNumber(value, locale);
     switch (format?.numberFormat) {
       case "currency":
         return new Intl.NumberFormat(locale, {
@@ -2427,13 +2400,9 @@ export function formatCalculatedCell(
       case "fraction":
         return fractionText(value);
       case "scientific":
-        return new Intl.NumberFormat(locale, {
-          notation: "scientific",
-          minimumFractionDigits: Math.min(12, format.decimals ?? 2),
-          maximumFractionDigits: Math.min(12, format.decimals ?? 2),
-        }).format(value);
+        return formatWithCode(value, `0.${"0".repeat(Math.min(12, format.decimals ?? 2))}E+00`, locale);
       case "date":
-        return new Intl.DateTimeFormat(locale).format(
+        return new Intl.DateTimeFormat(locale, { timeZone: "UTC" }).format(
           dateFromSerial(value, date1904),
         );
       case "time":
@@ -2441,14 +2410,8 @@ export function formatCalculatedCell(
           hour: "2-digit",
           minute: "2-digit",
           ...(decimals > 0 ? { second: "2-digit" as const } : {}),
+          timeZone: "UTC",
         }).format(dateFromSerial(value, date1904));
-      case "custom":
-        return formatWithCode(
-          value,
-          format.customFormat ?? "",
-          locale,
-          date1904,
-        );
       default:
         return new Intl.NumberFormat(locale, {
           useGrouping: grouping,
@@ -2756,7 +2719,20 @@ export function mutateSheetAxis(
     }),
     charts: sheet.charts.flatMap((chart) => {
       const sourceRange = rewriteRange(chart.sourceRange);
-      return sourceRange ? [{ ...chart, sourceRange }] : [];
+      if (!sourceRange) return [];
+      const { series, errorBars, ...rest } = chart;
+      const shiftedBars = errorBars ? rewriteRange(errorBars) : null;
+      const shiftedSeries = series?.flatMap((entry) => {
+        const values = entry.values ? rewriteRange(entry.values) : undefined;
+        const categories = entry.categories ? rewriteRange(entry.categories) : undefined;
+        return values === null ? [] : [{ ...entry, ...(values ? { values } : {}), ...(categories ? { categories } : { categories: undefined }) }];
+      });
+      return [{
+        ...rest,
+        sourceRange,
+        ...(shiftedBars ? { errorBars: shiftedBars } : {}),
+        ...(shiftedSeries?.length ? { series: shiftedSeries } : {}),
+      }];
     }),
     mergedRanges: (sheet.mergedRanges ?? []).flatMap((range) => {
       const shifted = rewriteRange(range);

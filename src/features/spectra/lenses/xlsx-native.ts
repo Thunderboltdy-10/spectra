@@ -5,10 +5,12 @@ import {
 } from "@ariadng/office/xlsx";
 import {
   parseXml,
+  serializeNode,
   serializeXml,
   XmlElement,
   XmlText,
 } from "@ariadng/office/xml";
+import { insertInSchemaOrder } from "@ariadng/office/schema";
 import type {
   XlsxChartProjection,
   XlsxOperation,
@@ -29,6 +31,7 @@ import {
   DEFAULT_CHART_COLOR_XML,
   DEFAULT_CHART_STYLE_XML,
 } from "./xlsx-chart-assets";
+import { CHART_COLORS } from "../sheets/chart-dataset";
 import { excelColor, workbookPalette, type ExcelPalette } from "./xlsx-colors";
 
 export const SML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -338,11 +341,61 @@ async function projectTables(workbook: Workbook, sheet: Worksheet): Promise<Xlsx
   return result;
 }
 
+/** The words of a chart or axis title, in as many runs as the file split them; a title linked to a cell has that cell's text. */
+function chartTitleText(title: XmlElement | undefined) {
+  if (!title) return "";
+  const paragraphs = allDescendants(title, A_NS, "p").map((paragraph) => allDescendants(paragraph, A_NS, "t").map((run) => run.text()).join(""));
+  return (paragraphs.join(" ").trim() || textOf(firstDescendant(title, CHART_NS, "v"))).trim();
+}
+
 function chartText(chartRoot: XmlElement) {
   const modernTitle = firstDescendant(chartRoot, CHART_EX_NS, "title");
   if (modernTitle) return textOf(firstDescendant(modernTitle, CHART_EX_NS, "v"));
-  const title = firstDescendant(child(chartRoot, CHART_NS, "title") ?? chartRoot, A_NS, "t");
-  return textOf(title);
+  return chartTitleText(child(child(chartRoot, CHART_NS, "chart"), CHART_NS, "title"));
+}
+
+function chartPlots(chartRoot: XmlElement) {
+  const plotArea = child(child(chartRoot, CHART_NS, "chart"), CHART_NS, "plotArea");
+  return { plotArea, plots: plotArea?.elements().filter((node) => node.namespaceUri() === CHART_NS && /Chart$/.test(node.localName)) ?? [] };
+}
+
+/** The axes the chart's first plot is drawn on: the one its categories (or x values) lie along, and the one its values rise along. */
+function chartAxes(chartRoot: XmlElement) {
+  const { plotArea, plots } = chartPlots(chartRoot);
+  const [x, y] = (plots[0]?.findAll(CHART_NS, "axId") ?? []).map((id) =>
+    plotArea!.elements().find((node) => /Ax$/.test(node.localName) && child(node, CHART_NS, "axId")?.getAttribute("val") === id.getAttribute("val")));
+  return { x, y };
+}
+
+function chartSeriesNodes(chartRoot: XmlElement) {
+  return chartPlots(chartRoot).plots.flatMap((plot) => plot.findAll(CHART_NS, "ser"));
+}
+
+function linearTrendlines(series: XmlElement) {
+  return series.findAll(CHART_NS, "trendline").filter((line) => child(line, CHART_NS, "trendlineType")?.getAttribute("val") === "linear");
+}
+
+/** Error bars up and down whose size is read from cells. Bars of a fixed size or a percentage are left as they are. */
+function measuredErrorBars(series: XmlElement) {
+  return series.findAll(CHART_NS, "errBars").filter((bars) =>
+    child(bars, CHART_NS, "errDir")?.getAttribute("val") !== "x" && child(bars, CHART_NS, "errValType")?.getAttribute("val") === "cust");
+}
+
+/** The cells the error bars read: one column for every series, or one column each, side by side. */
+function chartErrorBars(chartRoot: XmlElement, defaultSheet: string) {
+  const references = chartSeriesNodes(chartRoot).map((series) => {
+    const bars = measuredErrorBars(series)[0];
+    const plus = bars && child(bars, CHART_NS, "plus");
+    const formula = plus ? textOf(child(firstDescendant(plus, CHART_NS, "numRef"), CHART_NS, "f")) : "";
+    const range = rangePart(formula);
+    return range ? { range, sheet: refSheetName(formula, defaultSheet) } : undefined;
+  });
+  const first = references[0];
+  if (!first || references.some((item) => !item || item.sheet !== first.sheet || item.range.start.row !== first.range.start.row || item.range.end.row !== first.range.end.row)) return undefined;
+  const columns = references.map((item) => item!.range.start.col);
+  const shared = columns.every((column) => column === columns[0]);
+  if (!shared && columns.some((column, index) => column !== columns[0]! + index)) return undefined;
+  return absoluteRange(`${quoteSheetPrefix(first.sheet)}${columnName(columns[0]! - 1)}${first.range.start.row}:${columnName(columns.at(-1)! - 1)}${first.range.end.row}`, defaultSheet);
 }
 
 function definedNameReference(workbook: Workbook, value: string | undefined) {
@@ -374,7 +427,7 @@ function chartExSeries(workbook: Workbook, chartRoot: XmlElement) {
   });
 }
 
-function chartReference(parent: XmlElement | undefined, localName: "cat" | "val") {
+function chartReference(parent: XmlElement | undefined, localName: "cat" | "val" | "xVal" | "yVal") {
   const container = parent?.find(CHART_NS, localName);
   const ref = container ? firstDescendant(container, CHART_NS, "numRef") ?? firstDescendant(container, CHART_NS, "strRef") : undefined;
   return ref ? textOf(ref.find(CHART_NS, "f")) : undefined;
@@ -396,15 +449,16 @@ function chartSeries(chartType: XmlElement, secondaryAxisIds = new Set<string>()
   );
   return seriesNodes.map((series) => ({
     name: textOf(firstDescendant(series.find(CHART_NS, "tx") ?? series, CHART_NS, "v")) || undefined,
-    categories: chartReference(series, "cat"),
-    values: chartReference(series, "val"),
+    categories: chartReference(series, "cat") ?? chartReference(series, "xVal"),
+    values: chartReference(series, "val") ?? chartReference(series, "yVal"),
     ...(chartTypeName ? { chartType: chartTypeName as "column" | "bar" | "line" | "area" | "scatter" } : {}),
     ...(chartType.localName === "histogramChart" ? { chartType: "column" as const } : {}),
     ...(chartType.findAll(CHART_NS, "axId").some((axis) => secondaryAxisIds.has(axis.getAttribute("val") ?? "")) ? { axis: "secondary" as const } : {}),
   }));
 }
 
-function chartSourceRange(series: Array<{ categories?: string; values?: string }>, defaultSheet: string) {
+/** The block of cells a chart reads, with the header row its series are named from. */
+function chartSourceRange(series: Array<{ categories?: string; values?: string }>, defaultSheet: string, names: string[] = []) {
   const references = series.flatMap((item) => [item.categories, item.values].filter((value): value is string => Boolean(value)));
   const parsed = references.map((reference) => ({ reference, range: rangePart(reference), sheet: refSheetName(reference, defaultSheet) }));
   if (!parsed.length || parsed.some((item) => !item.range || item.sheet !== parsed[0]!.sheet)) return undefined;
@@ -412,7 +466,9 @@ function chartSourceRange(series: Array<{ categories?: string; values?: string }
   if (!ranges.length) return undefined;
   const startCol = Math.min(...ranges.map((range) => range.start.col));
   const endCol = Math.max(...ranges.map((range) => range.end.col));
-  const startRow = Math.max(1, Math.min(...ranges.map((range) => range.start.row)) - (series.every((item) => item.categories) ? 1 : 0));
+  const firstRow = Math.min(...ranges.map((range) => range.start.row));
+  const named = series.every((item) => item.categories) || names.some((name) => rangePart(name)?.start.row === firstRow - 1);
+  const startRow = Math.max(1, firstRow - (named ? 1 : 0));
   const endRow = Math.max(...ranges.map((range) => range.end.row));
   return absoluteRange(`${quoteSheetPrefix(parsed[0]!.sheet)}$${columnName(startCol - 1)}$${startRow}:$${columnName(endCol - 1)}$${endRow}`, defaultSheet);
 }
@@ -575,6 +631,20 @@ async function projectComments(workbook: Workbook, sheet: Worksheet) {
   return comments;
 }
 
+/** What a report's graph says besides its points: its axes, its best-fit line and its uncertainties. */
+function chartDetails(chartRoot: XmlElement, defaultSheet: string) {
+  const { x, y } = chartAxes(chartRoot);
+  const xTitle = chartTitleText(child(x, CHART_NS, "title"));
+  const yTitle = chartTitleText(child(y, CHART_NS, "title"));
+  const errorBars = chartErrorBars(chartRoot, defaultSheet);
+  return {
+    ...(xTitle ? { xTitle } : {}),
+    ...(yTitle ? { yTitle } : {}),
+    ...(chartSeriesNodes(chartRoot).some((series) => linearTrendlines(series).length) ? { trendline: true } : {}),
+    ...(errorBars ? { errorBars } : {}),
+  };
+}
+
 async function projectCharts(workbook: Workbook, sheet: Worksheet, known?: WorksheetDrawing | null): Promise<XlsxChartProjection[]> {
   const drawing = known === undefined ? await worksheetDrawing(workbook, sheet, (await workbook.office.xml(sheet.partName)).root) : known;
   if (!drawing) return [];
@@ -590,8 +660,11 @@ async function projectCharts(workbook: Workbook, sheet: Worksheet, known?: Works
     const chartRoot = (await workbook.office.xml(chartPart.name)).root;
     const chart = chartTypeAndElement(chartRoot);
     const modern = "chartEx" in chart && chart.chartEx;
+    // A scatter chart's x axis counts values too, without being a second scale.
+    const across = chartAxes(chartRoot).x;
     const secondaryAxisIds = new Set(
       allDescendants(chartRoot, CHART_NS, "valAx")
+        .filter((axis) => axis !== across)
         .slice(1)
         .map((axis) => child(axis, CHART_NS, "axId")?.getAttribute("val") ?? ""),
     );
@@ -602,13 +675,15 @@ async function projectCharts(workbook: Workbook, sheet: Worksheet, known?: Works
         : chart.element
           ? chartSeries(chart.element, secondaryAxisIds)
           : [];
-    const sourceRange = chartSourceRange(series, sheet.name) ?? series[0]?.values ?? series[0]?.categories ?? `${sheet.name}!A1`;
+    const names = chartSeriesNodes(chartRoot).map((node) => textOf(child(firstDescendant(child(node, CHART_NS, "tx") ?? node, CHART_NS, "strRef"), CHART_NS, "f")));
+    const sourceRange = chartSourceRange(series, sheet.name, names) ?? series[0]?.values ?? series[0]?.categories ?? `${sheet.name}!A1`;
     const modernChart = modern ? chartRoot : undefined;
     result.push({
       id: `xlsx:chart:${sheet.sheetId}:${chartPart.name}`,
       type: chart.type,
       sourceRange,
       title: chartText(chartRoot),
+      ...chartDetails(chartRoot, sheet.name),
       ...(modern
         ? (firstDescendant(modernChart!, CHART_EX_NS, "legend") ? {} : { showLegend: false })
         : (child(child(chartRoot, CHART_NS, "chart"), CHART_NS, "legend") ? {} : { showLegend: false })),
@@ -974,232 +1049,243 @@ export async function setXlsxSheetProperties(workbook: Workbook, sheet: Workshee
   workbook.office.markDirty(sheet.partName);
 }
 
-function chartTitleXml(title: string) {
-  const document = parseXml(`<c:title xmlns:c="${CHART_NS}" xmlns:a="${A_NS}"><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1100"/><a:t/></a:r></a:p></c:rich></c:tx><c:layout/><c:overlay val="0"/></c:title>`);
-  const text = firstDescendant(document.root, A_NS, "t");
-  if (text) setText(text, title);
+function chartTitleXml(title: string, axis?: "across" | "up") {
+  const body = axis === "up" ? `<a:bodyPr rot="-5400000" vert="horz"/>` : `<a:bodyPr/>`;
+  const document = parseXml(`<c:title xmlns:c="${CHART_NS}" xmlns:a="${A_NS}"><c:tx><c:rich>${body}<a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="${axis ? 1000 : 1100}" b="${axis ? 0 : 1}"/><a:t/></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`);
+  setText(firstDescendant(document.root, A_NS, "t")!, title);
   return document.root;
 }
 
-function chartCacheXml(kind: "numCache" | "strCache", values: Array<string | number>) {
-  const cache = new XmlElement(kind, "c");
-  if (kind === "numCache") { const formatCode = new XmlElement("formatCode", "c"); formatCode.appendChild(new XmlText("General")); cache.appendChild(formatCode); }
-  const count = new XmlElement("ptCount", "c"); count.setAttribute("val", String(values.length)); cache.appendChild(count);
+/** Puts new words in a title and keeps how the file styled it; no words take the title away. */
+function setChartTitle(owner: XmlElement, title: string | undefined, axis?: "across" | "up") {
+  const existing = child(owner, CHART_NS, "title");
+  const runs = existing ? allDescendants(existing, A_NS, "r") : [];
+  if (title && runs.length) {
+    const paragraph = runs[0]!.parent!;
+    for (const other of allDescendants(existing!, A_NS, "p")) if (other !== paragraph) other.parent?.removeChild(other);
+    for (const run of runs.slice(1)) if (run.parent === paragraph) paragraph.removeChild(run);
+    setText(firstDescendant(runs[0]!, A_NS, "t")!, title);
+    return;
+  }
+  if (existing) owner.removeChild(existing);
+  if (title) insertInSchemaOrder(owner, chartTitleXml(title, axis));
+}
+
+/** A chart element with the prefix its owner uses: Excel writes `c:`, some programs write none. */
+function chartNode(owner: XmlElement, localName: string, value?: string) {
+  const node = new XmlElement(localName, owner.prefix);
+  if (value !== undefined) node.setAttribute("val", value);
+  return node;
+}
+
+type ChartValue = string | number | null;
+
+function chartCacheXml(owner: XmlElement, kind: "numCache" | "strCache", values: ChartValue[], formatCode = "General") {
+  const cache = chartNode(owner, kind);
+  if (kind === "numCache") {
+    const format = chartNode(owner, "formatCode");
+    setText(format, formatCode);
+    cache.appendChild(format);
+  }
+  cache.appendChild(chartNode(owner, "ptCount", String(values.length)));
   values.forEach((value, index) => {
-    const point = new XmlElement("pt", "c"); point.setAttribute("idx", String(index));
-    const valueElement = new XmlElement("v", "c"); valueElement.appendChild(new XmlText(String(value))); point.appendChild(valueElement); cache.appendChild(point);
+    // An empty cell is a gap, and words among numbers are no point.
+    if (value === null || value === "" || (kind === "numCache" && typeof value !== "number")) return;
+    const point = chartNode(owner, "pt");
+    point.setAttribute("idx", String(index));
+    const node = chartNode(owner, "v");
+    setText(node, String(value));
+    point.appendChild(node);
+    cache.appendChild(point);
   });
   return cache;
 }
 
 function cacheValues(workbook: Workbook, formula: string, defaultSheet: string) {
-  const sheetName = refSheetName(formula, defaultSheet);
-  const sheet = workbook.sheet(sheetName);
-  if (!sheet) return null;
-  const local = formula.slice(formula.lastIndexOf("!") + 1);
-  const range = rangePart(local);
-  if (!range) return null;
-  const result: Array<string | number> = [];
-  let kind: "numCache" | "strCache" = "numCache";
+  const sheet = workbook.sheet(refSheetName(formula, defaultSheet));
+  const range = sheet && rangePart(formula.slice(formula.lastIndexOf("!") + 1));
+  if (!sheet || !range) return null;
+  const values: ChartValue[] = [];
   for (let row = range.start.row; row <= range.end.row; row += 1) for (let col = range.start.col; col <= range.end.col; col += 1) {
     const value = sheet.getCell({ row, col });
-    if (value instanceof Date) result.push(dateToSerial(value, workbook._date1904()));
-    else if (typeof value === "number") result.push(value);
-    else if (typeof value === "boolean") result.push(value ? 1 : 0);
-    else { result.push(value ?? ""); kind = "strCache"; }
+    if (value instanceof Date) values.push(dateToSerial(value, workbook._date1904()));
+    else if (typeof value === "boolean") values.push(value ? 1 : 0);
+    else values.push(value ?? null);
   }
-  return { values: result, kind };
+  return { values, text: values.some((value) => typeof value === "string" && value !== "") };
 }
 
-function removeCache(ref: XmlElement) {
-  for (const node of [...ref.elements()].filter((candidate) => candidate.localName === "numCache" || candidate.localName === "strCache")) ref.removeChild(node);
-}
 
-function setChartRef(workbook: Workbook, container: XmlElement, formula: string | undefined, defaultSheet: string, preferStrings = false) {
+/** Points one part of a series at its cells and stores what they hold now, as Excel does for programs that show the chart without the workbook. */
+function setChartRef(workbook: Workbook, container: XmlElement, formula: string | undefined, defaultSheet: string) {
   if (!formula) return;
-  const existing = firstDescendant(container, CHART_NS, "numRef") ?? firstDescendant(container, CHART_NS, "strRef");
-  let ref = existing;
-  if (!ref) { ref = new XmlElement(preferStrings ? "strRef" : "numRef", "c"); container.appendChild(ref); }
-  const f = child(ref, CHART_NS, "f") ?? (() => { const created = new XmlElement("f", "c"); ref!.insertBefore(created, ref!.elements()[0] ?? null); return created; })();
-  // A cache refresh must preserve the existing source reference. Rewriting
-  // an unchanged formula can alter its spelling and fail native readback.
-  if (f.text() !== formula) setText(f, absoluteRange(formula, defaultSheet));
-  removeCache(ref);
-  const cache = cacheValues(workbook, formula, defaultSheet);
-  if (cache) ref.appendChild(chartCacheXml(cache.kind, cache.values));
+  const old = container.elements().find((node) => node.localName === "numRef" || node.localName === "strRef");
+  const written = old ? textOf(child(old, CHART_NS, "f")) : "";
+  const found = cacheValues(workbook, formula, defaultSheet);
+  // A name or another file: what Excel stored stays.
+  if (!found && written === formula) return;
+  const kind = container.localName === "tx" ? "strRef"
+    : container.localName !== "cat" && container.localName !== "xVal" ? "numRef"
+      : found ? (found.text ? "strRef" : "numRef") : (old?.localName ?? "numRef");
+  const formatCode = old ? textOf(child(child(old, CHART_NS, "numCache"), CHART_NS, "formatCode")) : "";
+  const ref = old?.localName === kind ? old : chartNode(container, kind);
+  for (const node of ref.elements()) if (/^(?:f|numCache|strCache)$/.test(node.localName)) ref.removeChild(node);
+  const source = chartNode(container, "f");
+  // A reference that didn't change keeps the file's own spelling.
+  setText(source, written === formula ? formula : absoluteRange(formula, defaultSheet).replace(/(\$[A-Z]+\$\d+):\1$/, "$1"));
+  const cache = found ? chartCacheXml(container, kind === "strRef" ? "strCache" : "numCache", found.values, formatCode || undefined) : null;
+  const first = ref.elements()[0] ?? null;
+  ref.insertBefore(source, first);
+  if (cache) ref.insertBefore(cache, first);
+  if (ref === old) return;
+  for (const node of container.elements()) container.removeChild(node);
+  container.appendChild(ref);
 }
 
 const PRIMARY_CATEGORY_AXIS_ID = "100000001";
 const PRIMARY_VALUE_AXIS_ID = "100000002";
 const SECONDARY_VALUE_AXIS_ID = "100000004";
 
-function chartAxisId(value: string) {
-  const node = new XmlElement("axId", "c");
-  node.setAttribute("val", value);
-  return node;
+function chartElement(xml: string) {
+  return parseXml(xml.replace(/^<c:(\w+)/, `<c:$1 xmlns:c="${CHART_NS}" xmlns:a="${A_NS}"`)).root;
 }
 
-function standardCategoryAxis(axisId: string, crossAxisId: string) {
-  const axis = new XmlElement("catAx", "c");
-  axis.appendChild(chartAxisId(axisId));
-  const scaling = new XmlElement("scaling", "c");
-  const orientation = new XmlElement("orientation", "c");
-  orientation.setAttribute("val", "minMax");
-  scaling.appendChild(orientation);
-  axis.appendChild(scaling);
-  const deleted = new XmlElement("delete", "c");
-  deleted.setAttribute("val", "0");
-  axis.appendChild(deleted);
-  const position = new XmlElement("axPos", "c");
-  position.setAttribute("val", "b");
-  axis.appendChild(position);
-  const tickLabels = new XmlElement("tickLblPos", "c");
-  tickLabels.setAttribute("val", "nextTo");
-  axis.appendChild(tickLabels);
-  const cross = new XmlElement("crossAx", "c");
-  cross.setAttribute("val", crossAxisId);
-  axis.appendChild(cross);
-  const crosses = new XmlElement("crosses", "c");
-  crosses.setAttribute("val", "autoZero");
-  axis.appendChild(crosses);
-  return axis;
+type AxisPlace = { type: Exclude<XlsxChartProjection["type"], "histogram">; secondary?: boolean };
+
+const AXIS_HEAD = (axisId: string) => `<c:axId val="${axisId}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/>`;
+const AXIS_LINE = `<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="7F7F7F"/></a:solidFill></a:ln></c:spPr>`;
+const GRID_LINES = `<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>`;
+const AXIS_TICKS = `<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/>${AXIS_LINE}`;
+
+/** The axis the categories stand along, or a scatter chart's x values. */
+function standardCategoryAxis(axisId: string, crossAxisId: string, { type }: AxisPlace) {
+  const name = type === "scatter" ? "valAx" : "catAx";
+  return chartElement(`<c:${name}>${AXIS_HEAD(axisId)}<c:axPos val="${type === "bar" ? "l" : "b"}"/>${AXIS_TICKS}<c:crossAx val="${crossAxisId}"/><c:crosses val="autoZero"/>${type === "scatter" ? `<c:crossBetween val="midCat"/>` : ""}</c:${name}>`);
 }
 
-function standardValueAxis(axisId: string, crossAxisId: string, position = "l") {
-  const axis = new XmlElement("valAx", "c");
-  axis.appendChild(chartAxisId(axisId));
-  const scaling = new XmlElement("scaling", "c");
-  const orientation = new XmlElement("orientation", "c");
-  orientation.setAttribute("val", "minMax");
-  scaling.appendChild(orientation);
-  axis.appendChild(scaling);
-  const deleted = new XmlElement("delete", "c");
-  deleted.setAttribute("val", "0");
-  axis.appendChild(deleted);
-  const positionNode = new XmlElement("axPos", "c");
-  positionNode.setAttribute("val", position);
-  axis.appendChild(positionNode);
-  const tickLabels = new XmlElement("tickLblPos", "c");
-  tickLabels.setAttribute("val", "nextTo");
-  axis.appendChild(tickLabels);
-  const cross = new XmlElement("crossAx", "c");
-  cross.setAttribute("val", crossAxisId);
-  axis.appendChild(cross);
-  const crosses = new XmlElement("crosses", "c");
-  crosses.setAttribute("val", "autoZero");
-  axis.appendChild(crosses);
-  const crossBetween = new XmlElement("crossBetween", "c");
-  crossBetween.setAttribute("val", "midCat");
-  axis.appendChild(crossBetween);
-  return axis;
+function standardValueAxis(axisId: string, crossAxisId: string, { type, secondary }: AxisPlace) {
+  return chartElement(`<c:valAx>${AXIS_HEAD(axisId)}<c:axPos val="${secondary ? "r" : type === "bar" ? "b" : "l"}"/>${secondary ? "" : GRID_LINES}${AXIS_TICKS}<c:crossAx val="${crossAxisId}"/><c:crosses val="${secondary ? "max" : "autoZero"}"/><c:crossBetween val="${type === "scatter" || type === "area" ? "midCat" : "between"}"/></c:valAx>`);
 }
 
-type StandardChartPlotOptions = {
-  categoryAxisId?: string;
-  valueAxisId?: string;
-  includeAxes?: boolean;
-  includeCategoryAxis?: boolean;
-  includeValueAxis?: boolean;
+const PLOTS: Record<Exclude<XlsxChartProjection["type"], "histogram" | "combo">, [name: string, head: string, tail: string]> = {
+  column: ["barChart", `<c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>`, `<c:gapWidth val="150"/>`],
+  bar: ["barChart", `<c:barDir val="bar"/><c:grouping val="clustered"/><c:varyColors val="0"/>`, `<c:gapWidth val="150"/>`],
+  line: ["lineChart", `<c:grouping val="standard"/><c:varyColors val="0"/>`, `<c:marker val="1"/>`],
+  area: ["areaChart", `<c:grouping val="standard"/><c:varyColors val="0"/>`, ""],
+  pie: ["pieChart", `<c:varyColors val="1"/>`, ""],
+  scatter: ["scatterChart", `<c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>`, ""],
 };
 
-function makeChartPlot(
-  type: Exclude<XlsxChartProjection["type"], "histogram">,
-  seriesXml: XmlElement[],
-  options: StandardChartPlotOptions = {},
-) {
-  const document = parseXml(`<c:plot xmlns:c="${CHART_NS}" xmlns:a="${A_NS}"/>`);
-  const plot = document.root;
-  const elementName = type === "column" || type === "bar" ? "barChart" : type === "area" ? "areaChart" : type === "pie" ? "pieChart" : type === "scatter" ? "scatterChart" : "lineChart";
-  const chart = new XmlElement(elementName, "c");
-  const categoryAxisId = options.categoryAxisId ?? PRIMARY_CATEGORY_AXIS_ID;
-  const valueAxisId = options.valueAxisId ?? PRIMARY_VALUE_AXIS_ID;
-  if (elementName === "barChart") {
-    const barDir = new XmlElement("barDir", "c");
-    barDir.setAttribute("val", type === "bar" ? "bar" : "col");
-    chart.appendChild(barDir);
-    const grouping = new XmlElement("grouping", "c");
-    grouping.setAttribute("val", "clustered");
-    chart.appendChild(grouping);
-  }
-  if (elementName === "areaChart" || elementName === "lineChart") {
-    const grouping = new XmlElement("grouping", "c");
-    grouping.setAttribute("val", "standard");
-    chart.appendChild(grouping);
-  }
-  for (const series of seriesXml) chart.appendChild(series);
-  if (elementName === "barChart") {
-    const gapWidth = new XmlElement("gapWidth", "c");
-    gapWidth.setAttribute("val", "150");
-    chart.appendChild(gapWidth);
-  }
-  if (elementName === "barChart" || elementName === "areaChart" || elementName === "lineChart") {
-    chart.appendChild(chartAxisId(categoryAxisId));
-    chart.appendChild(chartAxisId(valueAxisId));
-  }
-  plot.appendChild(chart);
-  if ((elementName === "barChart" || elementName === "areaChart" || elementName === "lineChart") && options.includeAxes !== false) {
-    if (options.includeCategoryAxis !== false) plot.appendChild(standardCategoryAxis(categoryAxisId, valueAxisId));
-    if (options.includeValueAxis !== false) plot.appendChild(standardValueAxis(valueAxisId, categoryAxisId));
-  }
+/** One plot of a chart with its series, on the axes given; a pie has none. */
+function makeChartPlot(type: keyof typeof PLOTS, series: XmlElement[], axisIds = [PRIMARY_CATEGORY_AXIS_ID, PRIMARY_VALUE_AXIS_ID]) {
+  const [name, head, tail] = PLOTS[type];
+  const axes = type === "pie" ? "" : axisIds.map((id) => `<c:axId val="${id}"/>`).join("");
+  const plot = chartElement(`<c:${name}>${head}${tail}${axes}</c:${name}>`);
+  for (const node of series) insertInSchemaOrder(plot, node);
   return plot;
+}
+
+/** The nodes of a new plot area: the plot and, unless it is a pie, its two axes. */
+function standardChartPlots(type: keyof typeof PLOTS, series: XmlElement[]) {
+  return [makeChartPlot(type, series), ...(type === "pie" ? [] : [
+    standardCategoryAxis(PRIMARY_CATEGORY_AXIS_ID, PRIMARY_VALUE_AXIS_ID, { type }),
+    standardValueAxis(PRIMARY_VALUE_AXIS_ID, PRIMARY_CATEGORY_AXIS_ID, { type }),
+  ])];
 }
 
 function chartSeriesForSource(workbook: Workbook, chart: XlsxChartProjection, defaultSheet: string): NonNullable<XlsxChartProjection["series"]> {
   if (chart.series?.length) return chart.series;
-  const bang = chart.sourceRange.lastIndexOf("!");
   const sourceSheet = refSheetName(chart.sourceRange, defaultSheet);
-  const local = bang >= 0 ? chart.sourceRange.slice(bang + 1) : chart.sourceRange;
-  const range = rangePart(local);
-  if (!range || range.start.col >= range.end.col || range.start.row >= range.end.row)
-    return [{ values: chart.sourceRange }];
-  const prefix = quoteSheetPrefix(sourceSheet);
-  const categoryStart = range.start.row + 1;
-  const categoryRange = `${prefix}$${columnName(range.start.col - 1)}$${categoryStart}:$${columnName(range.start.col - 1)}$${range.end.row}`;
+  const range = rangePart(chart.sourceRange.slice(chart.sourceRange.lastIndexOf("!") + 1));
+  if (!range) return [{ values: chart.sourceRange }];
   const source = workbook.sheet(sourceSheet);
-  return Array.from({ length: range.end.col - range.start.col }, (_, index) => {
-    const column = range.start.col + index + 1;
-    const header = source?.getCell({ row: range.start.row, col: column });
-    return {
-      ...(typeof header === "string" && header ? { name: header } : {}),
-      categories: categoryRange,
-      values: `${prefix}$${columnName(column - 1)}$${categoryStart}:$${columnName(column - 1)}$${range.end.row}`,
-    };
-  });
+  const header = (col: number) => {
+    const value = source?.getCell({ row: range.start.row, col });
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const columns = Array.from({ length: range.end.col - range.start.col + 1 }, (_, index) => range.start.col + index);
+  // As the page reads the range: words in its first row name the columns.
+  const named = range.start.row < range.end.row && columns.some(header);
+  const first = range.start.row + (named ? 1 : 0);
+  const prefix = quoteSheetPrefix(sourceSheet);
+  const cells = (col: number) => `${prefix}$${columnName(col - 1)}$${first}:$${columnName(col - 1)}$${range.end.row}`;
+  const across = columns.length > 1 && (named || chart.type === "scatter") ? columns[0] : undefined;
+  return columns.filter((col) => col !== across).map((col) => ({
+    ...(named && header(col) ? { name: header(col) } : {}),
+    ...(across ? { categories: cells(across) } : {}),
+    values: cells(col),
+  }));
 }
 
 type IndexedChartSeries = NonNullable<XlsxChartProjection["series"]>[number] & { nativeIndex?: number };
+
+/** Writes what a series is called and reads into its node; everything else about it stays. */
+function writeChartSeries(workbook: Workbook, node: XmlElement, series: IndexedChartSeries, nativeIndex: number, scatter: boolean, defaultSheet: string) {
+  const part = (localName: string) => {
+    const existing = child(node, CHART_NS, localName);
+    if (existing) return existing;
+    const created = chartNode(node, localName);
+    insertInSchemaOrder(node, created);
+    return created;
+  };
+  part("idx").setAttribute("val", String(nativeIndex));
+  part("order").setAttribute("val", String(nativeIndex));
+  const name = part("tx");
+  const headerReference = seriesHeaderReference(series.values, defaultSheet);
+  const header = headerReference ? cacheValues(workbook, headerReference, defaultSheet)?.values[0] : undefined;
+  if (headerReference && typeof header === "string" && header && (!series.name || header.trim() === series.name)) setChartRef(workbook, name, headerReference, defaultSheet);
+  else {
+    for (const old of name.elements()) name.removeChild(old);
+    const value = chartNode(name, "v");
+    setText(value, series.name ?? `Series ${nativeIndex + 1}`);
+    name.appendChild(value);
+  }
+  if (series.categories) setChartRef(workbook, part(scatter ? "xVal" : "cat"), series.categories, defaultSheet);
+  if (series.values) setChartRef(workbook, part(scatter ? "yVal" : "val"), series.values, defaultSheet);
+}
+
+/** How a series of each kind is drawn, in the page's colours: a workbook without a theme has none of its own to give. */
+function seriesLook(type: keyof typeof PLOTS, color: string) {
+  const fill = `<a:solidFill>${color}</a:solidFill>`;
+  if (type === "pie") return [];
+  if (type === "column" || type === "bar") return [`<c:spPr>${fill}</c:spPr>`, `<c:invertIfNegative val="0"/>`];
+  if (type === "area") return [`<c:spPr>${fill}</c:spPr>`];
+  return [
+    // Points without a line between them: the line on a scatter chart is the best fit.
+    type === "scatter" ? `<c:spPr><a:ln w="19050"><a:noFill/></a:ln></c:spPr>` : `<c:spPr><a:ln w="28575" cap="rnd">${fill}<a:round/></a:ln></c:spPr>`,
+    `<c:marker><c:symbol val="circle"/><c:size val="6"/><c:spPr>${fill}<a:ln w="9525">${fill}</a:ln></c:spPr></c:marker>`,
+    `<c:smooth val="0"/>`,
+  ];
+}
+
+function dressSeries(node: XmlElement, type: keyof typeof PLOTS, color: string) {
+  for (const look of seriesLook(type, color)) {
+    const part = chartElement(look);
+    if (!child(node, CHART_NS, part.localName)) insertInSchemaOrder(node, part);
+  }
+  if (type === "pie") {
+    const slices = Number(firstDescendant(node, CHART_NS, "numCache")?.find(CHART_NS, "ptCount")?.getAttribute("val")) || 0;
+    for (let index = 0; index < slices; index += 1)
+      insertInSchemaOrder(node, chartElement(`<c:dPt><c:idx val="${index}"/><c:bubble3D val="0"/><c:spPr><a:solidFill>${pageColor(index)}</a:solidFill></c:spPr></c:dPt>`));
+  }
+  return node;
+}
+
+function pageColor(index: number) {
+  return `<a:srgbClr val="${CHART_COLORS[index % CHART_COLORS.length]!.slice(1).toUpperCase()}"/>`;
+}
 
 function newChartSeries(
   workbook: Workbook,
   chart: XlsxChartProjection,
   defaultSheet: string,
-  sourceOverride?: IndexedChartSeries[],
+  source: IndexedChartSeries[] = chartSeriesForSource(workbook, chart, defaultSheet),
 ) {
-  const source = sourceOverride ?? chartSeriesForSource(workbook, chart, defaultSheet);
   return source.map((series, index) => {
-    const document = parseXml(`<c:ser xmlns:c="${CHART_NS}" xmlns:a="${A_NS}"/>`);
-    const ser = document.root;
-    const nativeIndex = (series as IndexedChartSeries).nativeIndex ?? index;
-    const idx = new XmlElement("idx", "c"); idx.setAttribute("val", String(nativeIndex)); ser.appendChild(idx);
-    const order = new XmlElement("order", "c"); order.setAttribute("val", String(nativeIndex)); ser.appendChild(order);
-    const tx = new XmlElement("tx", "c");
-    const headerReference = seriesHeaderReference(series.values ?? chart.sourceRange, defaultSheet);
-    const headerCache = headerReference ? cacheValues(workbook, headerReference, defaultSheet) : null;
-    const canUseHeaderReference = Boolean(
-      headerReference &&
-      headerCache?.values.length &&
-      (!series.name || String(headerCache.values[0]) === series.name),
-    );
-    if (canUseHeaderReference) setChartRef(workbook, tx, headerReference, defaultSheet, true);
-    else {
-      const v = new XmlElement("v", "c");
-      v.appendChild(new XmlText(series.name ?? `Series ${nativeIndex + 1}`));
-      tx.appendChild(v);
-    }
-    ser.appendChild(tx);
-    if (series.categories) { const cat = new XmlElement("cat", "c"); setChartRef(workbook, cat, series.categories, defaultSheet, true); ser.appendChild(cat); }
-    if (series.values || chart.sourceRange) { const val = new XmlElement("val", "c"); setChartRef(workbook, val, series.values ?? chart.sourceRange, defaultSheet); ser.appendChild(val); }
-    return ser;
+    const node = chartElement("<c:ser/>");
+    const nativeIndex = series.nativeIndex ?? index;
+    writeChartSeries(workbook, node, series, nativeIndex, chart.type === "scatter", defaultSheet);
+    return dressSeries(node, chart.type === "combo" || chart.type === "histogram" ? "column" : chart.type, pageColor(nativeIndex));
   });
 }
 
@@ -1394,96 +1480,103 @@ function updateChartExHistogram(workbook: Workbook, chartRoot: XmlElement, chart
   ensureChartExBinning(companion);
 }
 
-function comboChartPlots(workbook: Workbook, chart: XlsxChartProjection, defaultSheet: string) {
-  const source = chartSeriesForSource(workbook, chart, defaultSheet);
-  const primary: IndexedChartSeries[] = source.map((series, index) => ({ ...series, nativeIndex: index, chartType: series.chartType ?? (index === 0 ? "column" : "line") }));
-  const barSource = primary.filter((series) => series.chartType === "column" || series.chartType === "bar");
-  const lineSource = primary.filter((series) => series.chartType === "line");
-  const secondaryLines = lineSource.some((series) => series.axis === "secondary");
-  const barSeries = newChartSeries(workbook, { ...chart, type: "column" }, defaultSheet, barSource);
-  const lineSeries = newChartSeries(workbook, { ...chart, type: "line" }, defaultSheet, lineSource);
-  const valueAxisId = secondaryLines && !barSeries.length ? SECONDARY_VALUE_AXIS_ID : PRIMARY_VALUE_AXIS_ID;
-  const plots: XmlElement[] = [];
-  if (barSeries.length) plots.push(...makeChartPlot("column", barSeries, { includeAxes: false }).elements());
-  if (lineSeries.length) {
-    plots.push(...makeChartPlot("line", lineSeries, {
-      includeAxes: false,
-      valueAxisId: secondaryLines ? SECONDARY_VALUE_AXIS_ID : PRIMARY_VALUE_AXIS_ID,
-    }).elements());
-  }
-  if (barSeries.length || lineSeries.length) {
-    plots.push(standardCategoryAxis(PRIMARY_CATEGORY_AXIS_ID, valueAxisId));
-    plots.push(standardValueAxis(valueAxisId, PRIMARY_CATEGORY_AXIS_ID, valueAxisId === SECONDARY_VALUE_AXIS_ID ? "r" : "l"));
-    if (secondaryLines && barSeries.length) plots.push(standardValueAxis(SECONDARY_VALUE_AXIS_ID, PRIMARY_CATEGORY_AXIS_ID, "r"));
-  }
-  return plots;
+/** Columns and lines over the same categories; lines may have a scale of their own on the right. */
+function comboPlots(columns: XmlElement[], lines: XmlElement[], secondaryLines: boolean) {
+  const ownScale = secondaryLines && columns.length > 0;
+  const lineAxis = ownScale ? SECONDARY_VALUE_AXIS_ID : PRIMARY_VALUE_AXIS_ID;
+  if (!columns.length && !lines.length) return [];
+  return [
+    ...(columns.length ? [makeChartPlot("column", columns)] : []),
+    ...(lines.length ? [makeChartPlot("line", lines, [PRIMARY_CATEGORY_AXIS_ID, lineAxis])] : []),
+    standardCategoryAxis(PRIMARY_CATEGORY_AXIS_ID, PRIMARY_VALUE_AXIS_ID, { type: "combo" }),
+    standardValueAxis(PRIMARY_VALUE_AXIS_ID, PRIMARY_CATEGORY_AXIS_ID, { type: "combo" }),
+    ...(ownScale ? [standardValueAxis(SECONDARY_VALUE_AXIS_ID, PRIMARY_CATEGORY_AXIS_ID, { type: "combo", secondary: true })] : []),
+  ];
 }
 
+function comboSeries(workbook: Workbook, chart: XlsxChartProjection, defaultSheet: string): IndexedChartSeries[] {
+  return chartSeriesForSource(workbook, chart, defaultSheet).map((series, index) => ({ ...series, nativeIndex: index, chartType: series.chartType ?? (index === 0 ? "column" : "line") }));
+}
+
+function comboChartPlots(workbook: Workbook, chart: XlsxChartProjection, defaultSheet: string) {
+  const source = comboSeries(workbook, chart, defaultSheet);
+  const lines = source.filter((series) => series.chartType === "line");
+  return comboPlots(
+    newChartSeries(workbook, { ...chart, type: "column" }, defaultSheet, source.filter((series) => series.chartType !== "line")),
+    newChartSeries(workbook, { ...chart, type: "line" }, defaultSheet, lines),
+    lines.some((series) => series.axis === "secondary"),
+  );
+}
+
+/** Makes the chart's series read the cells asked for, reusing the ones it has so their colours and markers stay. */
 function updateChartSeries(workbook: Workbook, chartRoot: XmlElement, chart: XlsxChartProjection, defaultSheet: string) {
-  if (chartRoot.namespaceUri() === CHART_EX_NS || firstDescendant(chartRoot, CHART_EX_NS, "plotArea")) {
-    if (chart.type === "histogram") updateChartExHistogram(workbook, chartRoot, chart, defaultSheet);
-    return;
-  }
-  const plot = child(child(chartRoot, CHART_NS, "chart"), CHART_NS, "plotArea") ?? firstDescendant(chartRoot, CHART_NS, "plotArea");
-  const plotTypes = plot?.elements().filter((node) => node.namespaceUri() === CHART_NS && /Chart$/.test(node.localName)) ?? [];
-  if (plotTypes.some((candidate) => candidate.localName === "histogramChart")) {
-    const histogram = plotTypes.find((candidate) => candidate.localName === "histogramChart");
-    if (histogram) {
-      const existing = histogram.elements().find((node) => node.namespaceUri() === CHART_NS && node.localName === "histogramSeries");
-      if (existing) histogram.removeChild(existing);
-      for (const series of newChartSeries(workbook, { ...chart, type: "column" }, defaultSheet)) histogram.insertBefore(series, histogram.elements()[0] ?? null);
-    }
-    return;
-  }
-  if (chart.type === "combo" || plotTypes.length > 1) {
-    const requested: IndexedChartSeries[] = chartSeriesForSource(workbook, chart, defaultSheet).map((series, index) => ({ ...series, nativeIndex: index, chartType: series.chartType ?? (index === 0 ? "column" : "line") }));
-    const plots = plotTypes.filter((candidate) => candidate.localName === "barChart" || candidate.localName === "lineChart");
-    if (!plots.length) return;
-    plots.forEach((plotType) => {
-      const desiredType = plotType.localName === "barChart" ? "column" : "line";
-      const desired = requested.filter((series) => series.chartType === desiredType || (desiredType === "column" && series.chartType === "bar"));
-      const current = plotType.elements().filter((node) => node.namespaceUri() === CHART_NS && node.localName === "ser");
-      for (let index = current.length - 1; index >= desired.length; index -= 1) plotType.removeChild(current[index]!);
-      const next = plotType.elements().filter((node) => node.namespaceUri() === CHART_NS && node.localName === "ser");
-      for (let index = next.length; index < desired.length; index += 1) plotType.appendChild(newChartSeries(workbook, { ...chart, type: desiredType }, defaultSheet, [desired[index]!])[0]!);
-      const lineUsesSecondary = desiredType === "line" && desired.some((series) => series.axis === "secondary");
-      const valueAxisId = lineUsesSecondary ? SECONDARY_VALUE_AXIS_ID : PRIMARY_VALUE_AXIS_ID;
-      for (const axisId of plotType.elements().filter((node) => node.namespaceUri() === CHART_NS && node.localName === "axId")) {
-        const value = axisId.getAttribute("val");
-        if (value === PRIMARY_VALUE_AXIS_ID || value === SECONDARY_VALUE_AXIS_ID) axisId.setAttribute("val", value === PRIMARY_VALUE_AXIS_ID || value === SECONDARY_VALUE_AXIS_ID ? valueAxisId : value);
-      }
-      plotType.elements().filter((node) => node.namespaceUri() === CHART_NS && node.localName === "ser").forEach((ser, index) => {
-        const requestedSeries = desired[index]!;
-        const nativeIndex = requestedSeries.nativeIndex ?? index;
-        child(ser, CHART_NS, "idx")?.setAttribute("val", String(nativeIndex));
-        child(ser, CHART_NS, "order")?.setAttribute("val", String(nativeIndex));
-        const tx = child(ser, CHART_NS, "tx");
-        if (tx && requestedSeries.name) { const value = firstDescendant(tx, CHART_NS, "v"); if (value) setText(value, requestedSeries.name); }
-        const categories = child(ser, CHART_NS, "cat") ?? (() => { const created = new XmlElement("cat", "c"); ser.appendChild(created); return created; })();
-        setChartRef(workbook, categories, requestedSeries.categories, defaultSheet, true);
-        const values = child(ser, CHART_NS, "val") ?? (() => { const created = new XmlElement("val", "c"); ser.appendChild(created); return created; })();
-        setChartRef(workbook, values, requestedSeries.values ?? chart.sourceRange, defaultSheet);
-      });
+  const { plots } = chartPlots(chartRoot);
+  const combined = plots.length > 1;
+  const requested = combined ? comboSeries(workbook, chart, defaultSheet) : chartSeriesForSource(workbook, chart, defaultSheet) as IndexedChartSeries[];
+  for (const plot of combined ? plots.filter((node) => node.localName === "barChart" || node.localName === "lineChart") : plots.slice(0, 1)) {
+    const type = plot.localName === "scatterChart" ? "scatter" as const : plot.localName === "lineChart" ? "line" as const : "column" as const;
+    const desired = combined ? requested.filter((series) => (series.chartType === "line") === (type === "line")) : requested;
+    const current = plot.findAll(CHART_NS, "ser");
+    for (const extra of current.slice(desired.length)) plot.removeChild(extra);
+    desired.forEach((series, index) => {
+      const nativeIndex = series.nativeIndex ?? index;
+      if (current[index]) writeChartSeries(workbook, current[index]!, series, nativeIndex, type === "scatter", defaultSheet);
+      else insertInSchemaOrder(plot, newChartSeries(workbook, { ...chart, type }, defaultSheet, [{ ...series, nativeIndex }])[0]!);
     });
-    return;
   }
-  const requested = chartSeriesForSource(workbook, chart, defaultSheet);
-  for (const [index, plotType] of plotTypes.entries()) {
-    const series = plotType.elements().filter((node) => node.namespaceUri() === CHART_NS && node.localName === "ser");
-    for (let index = series.length - 1; index >= requested.length; index -= 1) plotType.removeChild(series[index]!);
-    for (let index = series.length; index < requested.length; index += 1) plotType.appendChild(newChartSeries(workbook, { ...chart, series: [requested[index]!] }, defaultSheet)[0]!);
-    const current = plotType.elements().filter((node) => node.namespaceUri() === CHART_NS && node.localName === "ser");
-    current.forEach((ser, seriesIndex) => {
-      const requestedSeries = requested[seriesIndex] ?? requested[0]!;
-      const tx = child(ser, CHART_NS, "tx");
-      if (tx && requestedSeries.name) { const value = firstDescendant(tx, CHART_NS, "v"); if (value) setText(value, requestedSeries.name); }
-      const categories = child(ser, CHART_NS, "cat");
-      if (requestedSeries.categories) { const target = categories ?? (() => { const created = new XmlElement("cat", "c"); ser.appendChild(created); return created; })(); setChartRef(workbook, target, requestedSeries.categories, defaultSheet, true); }
-      const values = child(ser, CHART_NS, "val") ?? (() => { const created = new XmlElement("val", "c"); ser.appendChild(created); return created; })();
-      setChartRef(workbook, values, requestedSeries.values ?? chart.sourceRange, defaultSheet);
-    });
-    if (index > 0) break;
+}
+
+/** Stores the values the chart's cells hold now, wherever the chart reads one: points, names, error bars, a linked title. */
+function refreshChartValues(workbook: Workbook, chartRoot: XmlElement, defaultSheet: string) {
+  for (const ref of [...allDescendants(chartRoot, CHART_NS, "numRef"), ...allDescendants(chartRoot, CHART_NS, "strRef")])
+    if (ref.parent) setChartRef(workbook, ref.parent, textOf(child(ref, CHART_NS, "f")), defaultSheet);
+}
+
+const TRENDLINE = `<c:trendline><c:spPr><a:ln w="15875"><a:solidFill><a:srgbClr val="595959"/></a:solidFill><a:prstDash val="dash"/></a:ln></c:spPr><c:trendlineType val="linear"/><c:dispRSqr val="1"/><c:dispEq val="1"/></c:trendline>`;
+
+function setTrendline(chartRoot: XmlElement, visible: boolean) {
+  for (const series of chartSeriesNodes(chartRoot)) {
+    const lines = linearTrendlines(series);
+    if (visible && !lines.length) insertInSchemaOrder(series, chartElement(TRENDLINE));
+    if (!visible) for (const line of lines) series.removeChild(line);
   }
+}
+
+function setErrorBars(workbook: Workbook, chartRoot: XmlElement, source: string | undefined, defaultSheet: string) {
+  const range = source ? rangePart(source) : null;
+  const nodes = chartSeriesNodes(chartRoot);
+  nodes.forEach((series, index) => {
+    for (const bars of measuredErrorBars(series)) series.removeChild(bars);
+    if (!source || !range) return;
+    const each = range.end.col - range.start.col + 1 === nodes.length;
+    const column = columnName(range.start.col - 1 + (each ? index : 0));
+    // Columns and bars have one direction only, so Excel leaves it out there.
+    const direction = series.parent?.localName === "barChart" ? "" : `<c:errDir val="y"/>`;
+    const bars = chartElement(`<c:errBars>${direction}<c:errBarType val="both"/><c:errValType val="cust"/><c:noEndCap val="0"/><c:plus/><c:minus/><c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="404040"/></a:solidFill></a:ln></c:spPr></c:errBars>`);
+    for (const side of ["plus", "minus"])
+      setChartRef(workbook, child(bars, CHART_NS, side)!, `${quoteSheetPrefix(refSheetName(source, defaultSheet))}$${column}$${range.start.row}:$${column}$${range.end.row}`, defaultSheet);
+    insertInSchemaOrder(series, bars);
+  });
+}
+
+/** Gives a chart the title, axes, key, best-fit line and error bars asked for. What already is as asked keeps the file's own styling. */
+function writeChartDetails(workbook: Workbook, chartRoot: XmlElement, chart: XlsxChartProjection, defaultSheet: string) {
+  const current = chartDetails(chartRoot, defaultSheet) as Pick<XlsxChartProjection, "xTitle" | "yTitle" | "trendline" | "errorBars">;
+  const owner = child(chartRoot, CHART_NS, "chart");
+  if (owner && chartText(chartRoot) !== chart.title) {
+    setChartTitle(owner, chart.title);
+    // Without this, Excel puts the only series' name where the title was.
+    const automatic = child(owner, CHART_NS, "autoTitleDeleted") ?? chartNode(owner, "autoTitleDeleted");
+    automatic.setAttribute("val", chart.title ? "0" : "1");
+    if (!automatic.parent) insertInSchemaOrder(owner, automatic);
+  }
+  const { x, y } = chartAxes(chartRoot);
+  const sideways = child(chartPlots(chartRoot).plots[0], CHART_NS, "barDir")?.getAttribute("val") === "bar";
+  if (x && (current.xTitle ?? "") !== (chart.xTitle ?? "")) setChartTitle(x, chart.xTitle, sideways ? "up" : "across");
+  if (y && (current.yTitle ?? "") !== (chart.yTitle ?? "")) setChartTitle(y, chart.yTitle, sideways ? "across" : "up");
+  const pie = chartPlots(chartRoot).plots[0]?.localName === "pieChart";
+  if (!pie && Boolean(current.trendline) !== Boolean(chart.trendline)) setTrendline(chartRoot, Boolean(chart.trendline));
+  if (!pie && current.errorBars !== chart.errorBars) setErrorBars(workbook, chartRoot, chart.errorBars, defaultSheet);
 }
 
 function setChartLegend(chartRoot: XmlElement, visible: boolean) {
@@ -1503,60 +1596,55 @@ function setChartLegend(chartRoot: XmlElement, visible: boolean) {
   const existing = child(chart, CHART_NS, "legend");
   if (!visible) { if (existing) chart.removeChild(existing); return; }
   if (existing) return;
-  const document = parseXml(`<c:legend xmlns:c="${CHART_NS}"><c:legendPos val="r"/><c:layout/><c:overlay val="0"/></c:legend>`);
-  // CT_Chart places the legend after plotArea and before the display
-  // switches. Appending it after c:dispBlanksAs is accepted by some readers
-  // but is a schema defect that Excel repairs on open.
-  const before = chart.elements().find((node) => ["plotVisOnly", "dispBlanksAs", "showDLbls", "showDataLabelsOverMaximum", "extLst"].includes(node.localName));
-  chart.insertBefore(document.root, before ?? null);
+  insertInSchemaOrder(chart, chartElement(`<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>`));
 }
 
-function setChartType(chartRoot: XmlElement, type: XlsxChartProjection["type"]) {
-  const info = chartTypeAndElement(chartRoot);
-  const current = info.element;
-  if (!current || !current.parent) return;
-  const oldElements = info.elements ?? [current];
-  const series = oldElements.flatMap((element) => element.elements()
-    .filter((node) => node.namespaceUri() === CHART_NS && (node.localName === "ser" || node.localName === "histogramSeries"))
-    .map((node) => node.localName === "ser" ? node.clone() : standardSeriesFromHistogram(node)));
-  const parent = current.parent;
-  for (const element of oldElements) if (element.parent === parent) parent.removeChild(element);
-  if (type === "combo") {
-    const combo = comboChartPlotsFromExisting(series);
-    for (const plot of combo) parent.appendChild(plot);
-    return;
+/** A series as another kind of chart takes it, in the colour it had: scatter charts name their cells differently, and each kind has parts the others refuse. */
+function seriesForType(source: XmlElement, type: keyof typeof PLOTS, index: number) {
+  const scatter = type === "scatter";
+  const color = ["marker", "spPr"].flatMap((name) => {
+    const fill = firstDescendant(child(source, CHART_NS, name) ?? new XmlElement("none"), A_NS, "solidFill")?.elements()[0];
+    return fill ? [serializeNode(fill)] : [];
+  })[0];
+  const node = chartElement("<c:ser/>");
+  for (const part of source.elements()) {
+    const name = part.localName;
+    if (["spPr", "marker", "smooth", "invertIfNegative", "pictureOptions", "shape", "explosion", "dPt"].includes(name)) continue;
+    if (type === "pie" && (name === "trendline" || name === "errBars")) continue;
+    const renamed = scatter ? ({ cat: "xVal", val: "yVal" } as Record<string, string>)[name] : ({ xVal: "cat", yVal: "val" } as Record<string, string>)[name];
+    const copy = part.clone();
+    if (renamed) copy.localName = renamed;
+    insertInSchemaOrder(node, copy);
   }
-  if (type === "histogram") {
-    // Histogram is a ChartEx feature. Callers migrate a legacy chart to a
-    // ChartEx part instead of emitting the non-standard c:histogramChart.
-    for (const plot of makeChartPlot("column", series).elements()) parent.appendChild(plot);
-    return;
-  }
-  for (const replacement of makeChartPlot(type, series).elements()) parent.appendChild(replacement);
+  return dressSeries(node, type, color ?? pageColor(index));
 }
 
-function standardSeriesFromHistogram(node: XmlElement) {
-  const document = parseXml(`<c:ser xmlns:c="${CHART_NS}" xmlns:a="${A_NS}"/>`);
-  const result = document.root;
-  for (const childName of ["idx", "order", "tx", "cat", "val"]) {
-    const childNode = child(node, CHART_NS, childName);
-    if (childNode) result.appendChild(childNode.clone());
+/** Draws the chart's series as another kind of chart. Axes that still fit stay, with their titles and number formats. */
+function setChartType(chartRoot: XmlElement, type: Exclude<XlsxChartProjection["type"], "histogram">) {
+  const { plotArea, plots } = chartPlots(chartRoot);
+  if (!plotArea || !plots.length) return;
+  const series = plots.flatMap((plot) => plot.elements().filter((node) => node.localName === "ser" || node.localName === "histogramSeries"));
+  const ids = plots[0]!.findAll(CHART_NS, "axId").map((axis) => axis.getAttribute("val") ?? "");
+  const axes = plotArea.elements().filter((node) => /Ax$/.test(node.localName));
+  const own = ids.map((id) => axes.find((axis) => child(axis, CHART_NS, "axId")?.getAttribute("val") === id));
+  const keep = type !== "pie" && type !== "combo" && own.length === 2 && own.every(Boolean) &&
+    (own[0]!.localName === "valAx") === (type === "scatter");
+  for (const node of [...plots, ...axes.filter((axis) => !keep || !own.includes(axis))]) plotArea.removeChild(node);
+  if (keep) {
+    child(own[0], CHART_NS, "axPos")?.setAttribute("val", type === "bar" ? "l" : "b");
+    child(own[1], CHART_NS, "axPos")?.setAttribute("val", type === "bar" ? "b" : "l");
+    // The axes change places, so their titles are written anew, turned the right way.
+    if ((child(plots[0], CHART_NS, "barDir")?.getAttribute("val") === "bar") !== (type === "bar"))
+      for (const axis of own) { const title = child(axis, CHART_NS, "title"); if (title) axis!.removeChild(title); }
   }
-  return result;
+  const next = type === "combo"
+    ? comboPlots(series.slice(0, 1).map((node) => seriesForType(node, "column", 0)), series.slice(1).map((node, index) => seriesForType(node, "line", index + 1)), false)
+    : keep ? [makeChartPlot(type, series.map((node, index) => seriesForType(node, type, index)), ids)]
+      : standardChartPlots(type, series.map((node, index) => seriesForType(node, type, index)));
+  for (const node of next) insertInSchemaOrder(plotArea, node);
 }
 
-function comboChartPlotsFromExisting(series: XmlElement[]) {
-  const first = series.slice(0, 1);
-  const rest = series.slice(1);
-  const plots: XmlElement[] = [];
-  if (first.length) plots.push(...makeChartPlot("column", first, { includeAxes: false }).elements());
-  if (rest.length) plots.push(...makeChartPlot("line", rest, { includeAxes: false }).elements());
-  if (first.length || rest.length) {
-    plots.push(standardCategoryAxis(PRIMARY_CATEGORY_AXIS_ID, PRIMARY_VALUE_AXIS_ID));
-    plots.push(standardValueAxis(PRIMARY_VALUE_AXIS_ID, PRIMARY_CATEGORY_AXIS_ID));
-  }
-  return plots;
-}
+
 
 async function writeExistingChart(workbook: Workbook, sheet: Worksheet, chart: XlsxChartProjection) {
   if (!chart.partName) return false;
@@ -1584,15 +1672,12 @@ async function writeExistingChart(workbook: Workbook, sheet: Worksheet, chart: X
     await createNativeChart(workbook, sheet, { ...chart, partName: undefined, drawingPartName: undefined, anchorId: undefined });
     return true;
   }
-  const title = firstDescendant(root, CHART_NS, "title");
-  if (title?.parent) title.parent.removeChild(title);
-  if (chart.title) {
-    const chartNode = child(root, CHART_NS, "chart");
-    if (chartNode) chartNode.insertBefore(chartTitleXml(chart.title), chartNode.elements()[0] ?? null);
-  }
   if (chart.showLegend !== undefined) setChartLegend(root, chart.showLegend);
   if (chart.type !== chartTypeAndElement(root).type) setChartType(root, chart.type);
-  updateChartSeries(workbook, root, chart, sheet.name);
+  const current = (await projectCharts(workbook, sheet)).find((candidate) => candidate.partName === chart.partName);
+  if (!current || current.sourceRange !== chart.sourceRange || JSON.stringify(current.series) !== JSON.stringify(chart.series))
+    updateChartSeries(workbook, root, chart, sheet.name);
+  writeChartDetails(workbook, root, chart, sheet.name);
   await updateChartAnchor(workbook, chart);
   workbook.office.markDirty(chart.partName);
   return true;
@@ -1697,20 +1782,15 @@ async function createNativeChart(workbook: Workbook, sheet: Worksheet, chart: Xl
     packageModel.addPart(chartPartName, CT_CHART_EX, serializeXml(chartExHistogramDocument(workbook, chart, sheet.name)));
     ensureChartExAssets(workbook, chartPartName);
   } else {
-    const chartDocument = parseXml(`<c:chartSpace xmlns:c="${CHART_NS}" xmlns:a="${A_NS}" xmlns:r="${REL}"><c:chart><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`);
+    const chartDocument = parseXml(`<c:chartSpace xmlns:c="${CHART_NS}" xmlns:a="${A_NS}" xmlns:r="${REL}"><c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`);
     const chartRoot = chartDocument.root;
-    const chartNode = child(chartRoot, CHART_NS, "chart")!;
-    const plotArea = child(chartNode, CHART_NS, "plotArea")!;
-    for (const node of [...plotArea.children]) plotArea.removeChild(node);
-    plotArea.appendChild(new XmlElement("layout", "c"));
-    if (chart.title) chartNode.insertBefore(chartTitleXml(chart.title), chartNode.elements()[0] ?? null);
-    if (chart.type === "combo") {
-      for (const plot of comboChartPlots(workbook, chart, sheet.name)) plotArea.appendChild(plot);
-    } else {
-      const standardType = chart.type === "histogram" ? "line" : chart.type;
-      for (const plot of makeChartPlot(standardType, newChartSeries(workbook, chart, sheet.name).map((node) => node.clone())).elements()) plotArea.appendChild(plot);
-    }
-    if (chart.showLegend !== false) setChartLegend(chartRoot, true);
+    const { plotArea } = chartPlots(chartRoot);
+    const type = chart.type === "histogram" ? "column" : chart.type;
+    const plots = type === "combo" ? comboChartPlots(workbook, chart, sheet.name) : standardChartPlots(type, newChartSeries(workbook, chart, sheet.name));
+    for (const plot of plots) insertInSchemaOrder(plotArea!, plot);
+    writeChartDetails(workbook, chartRoot, chart, sheet.name);
+    // One series needs no key, as on the page; a pie's key names its slices.
+    if (chart.showLegend !== false && (type === "pie" || chartSeriesNodes(chartRoot).length > 1)) setChartLegend(chartRoot, true);
     packageModel.addPart(chartPartName, CT_CHART, serializeXml(chartDocument));
   }
 
@@ -2011,8 +2091,11 @@ export async function updateNativeChartCaches(workbook: Workbook) {
     for (const chart of await projectCharts(workbook, sheet)) {
       if (!chart.partName) continue;
       const document = await workbook.office.xml(chart.partName);
-      updateChartSeries(workbook, document.root, chart, sheet.name);
-      workbook.office.markDirty(chart.partName);
+      const before = serializeNode(document.root);
+      if (document.root.namespaceUri() === CHART_EX_NS || firstDescendant(document.root, CHART_EX_NS, "plotArea")) {
+        if (chart.type === "histogram") updateChartExHistogram(workbook, document.root, chart, sheet.name);
+      } else refreshChartValues(workbook, document.root, sheet.name);
+      if (serializeNode(document.root) !== before) workbook.office.markDirty(chart.partName);
     }
   }
 }

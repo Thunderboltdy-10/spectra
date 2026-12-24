@@ -8,12 +8,12 @@ import {
   duplicateRowIndices,
   fillRange,
   fillSeries,
-  formulaLiteralizationAddresses,
-  isFormulaLiteralization,
   isPreservedFormula,
   offsetCellToRow,
   offsetFormula,
   parseCellInput,
+  fillFunctionTemplate,
+  functionPlacement,
   pasteBlock,
   replaceInCells,
   sortRows,
@@ -21,10 +21,12 @@ import {
   type ClipboardBlock,
 } from "../sheets/operations";
 import {
+  coordinateToAddress,
   formatCalculatedCell,
   formatWithCode,
   mutateWorkbookAxis,
   normalizeSheetsContent,
+  parseAddress,
   parseRange,
   rangeAddresses,
   rangeArea,
@@ -63,34 +65,13 @@ function live(formula: string, value: number): SheetCell {
 
 /** A cell holding Excel's own formula, kept as text with its cached result. */
 function cached(formula: string, value: number): SheetCell {
-  return { formula, value, nativeFormulaSupport: "cached-only" };
+  return { formula: excelOnly(formula), value, nativeFormulaSupport: "cached-only" };
 }
 
-describe("formula literalization detection", () => {
-  it("treats a value write onto a formula cell as literalization", () => {
-    expect(
-      isFormulaLiteralization(live("=ABS(C4-B4)", 1), { value: 999 }),
-    ).toBe(true);
-    expect(
-      formulaLiteralizationAddresses(
-        { D4: live("=ABS(C4-B4)", 1) },
-        { D4: { value: 999 } },
-      ),
-    ).toEqual(["D4"]);
-  });
-
-  it("does not treat a formula rewrite or a format-only cell as literalization", () => {
-    expect(
-      isFormulaLiteralization(live("=ABS(C4-B4)", 1), { formula: "=ABS(C4-B4)*1" }),
-    ).toBe(false);
-    expect(
-      formulaLiteralizationAddresses(
-        { D4: live("=ABS(C4-B4)", 1) },
-        { D4: live("=ABS(C4-B4)", 1) },
-      ),
-    ).toEqual([]);
-  });
-});
+/** The formula inside a function only Excel has. */
+function excelOnly(formula: string) {
+  return `=EXCELONLY(${formula.slice(1)})`;
+}
 
 describe("formula reference offsetting", () => {
   it("shifts relative references and pins locked ones", () => {
@@ -124,15 +105,14 @@ describe("fill", () => {
     expect(result.written).toBe(2);
   });
 
-  it("refuses to overwrite a formula Spectra only preserves", () => {
+  it("fills over a formula Spectra cannot work out, as Excel does", () => {
     const result = fillRange(
       { C2: { value: 10 }, C3: cached("=XLOOKUP(A3,D:D,E:E)", 42) },
       range("C2:C3"),
       "down",
     );
-    expect(result.blocked).toEqual(["C3"]);
-    expect(result.cells.C3?.formula).toBe("=XLOOKUP(A3,D:D,E:E)");
-    expect(result.cells.C3?.value).toBe(42);
+    expect(result.blocked).toEqual([]);
+    expect(result.cells.C3).toEqual({ value: 10 });
   });
 
   it("clears cells under an empty seed instead of leaving stale values", () => {
@@ -202,7 +182,7 @@ describe("fill series", () => {
     expect(result.cells.A3?.value).toBe("Control");
   });
 
-  it("never writes over a preserved formula", () => {
+  it("carries a series over a formula Spectra cannot work out", () => {
     const result = fillSeries(
       {
         A1: { value: 1 },
@@ -212,8 +192,9 @@ describe("fill series", () => {
       range("A1:A3"),
       "linear",
     );
-    expect(result.blocked).toEqual(["A3"]);
-    expect(result.cells.A3?.formula).toBe("=SUBTOTAL(9,A1:A2)");
+    expect(result.blocked).toEqual([]);
+    expect(result.cells.A3?.value).toBe(3);
+    expect(result.cells.A3?.formula).toBeUndefined();
   });
 });
 
@@ -267,15 +248,15 @@ describe("paste", () => {
     expect(result.cells.B5?.value).toBe(3);
   });
 
-  it("skips a target cell that holds a preserved formula", () => {
+  it("pastes over a formula Spectra cannot work out", () => {
     const result = pasteBlock(
       { A5: cached('=INDIRECT("A1")', 5) },
       block,
       { row: 4, column: 0 },
       "all",
     );
-    expect(result.blocked).toEqual(["A5"]);
-    expect(result.cells.A5?.formula).toBe('=INDIRECT("A1")');
+    expect(result.blocked).toEqual([]);
+    expect(result.cells.A5?.formula).not.toBe('=INDIRECT("A1")');
   });
 });
 
@@ -381,7 +362,7 @@ describe("find and replace", () => {
   it("keeps every character of a formula Spectra cannot evaluate", () => {
     const result = replaceInCells(cells, ["A4"], "control", "trial");
     expect(result.blocked).toEqual(["A4"]);
-    expect(result.cells.A4?.formula).toBe('=TEXTBEFORE(A1," control")');
+    expect(result.cells.A4?.formula).toBe(excelOnly('=TEXTBEFORE(A1," control")'));
     expect(result.written).toBe(0);
   });
 
@@ -801,8 +782,13 @@ describe("sheets engine correctness", () => {
     expect(parseCellInput("1,234.56", "en-US").value).toBe(1234.56);
     expect(parseCellInput("12%", "en-US")).toEqual({
       value: 0.12,
-      format: { numberFormat: "percent" },
+      format: { numberFormat: "percent", decimals: 0 },
     });
+    expect(parseCellInput("1,5", "en-US").value).toBe(1.5);
+    expect(parseCellInput("0,125", "en-US").value).toBe(0.125);
+    expect(parseCellInput("12,500", "en-US").value).toBe(12500);
+    expect(parseCellInput("6.02e23", "en-US").value).toBe(6.02e23);
+    expect(parseCellInput('=IF(A1>0;"a;b";SUM(B1:B3', "en-US").formula).toBe('=IF(A1>0,"a;b",SUM(B1:B3))');
     const iso = parseCellInput("2024-01-15", "en-US");
     expect(iso.value).toBe(dateToSerial(new Date("2024-01-15")));
     expect(iso.format?.numberFormat).toBe("date");
@@ -816,15 +802,13 @@ describe("sheets engine correctness", () => {
     expect(result.cells.A1?.format?.numberFormat).toBe("percent");
   });
 
-  it("refuses to destroy cached-only formula text on clear all and clear values", () => {
+  it("deletes a formula Spectra cannot work out when asked to", () => {
     const cells = { A1: cached("=XLOOKUP(1,A:A,B:B)", 1), B1: { value: 2 } };
-    const all = clearCells(cells, ["A1", "B1"], "all");
-    expect(all.blocked).toEqual(["A1"]);
-    expect(all.cells.A1?.formula).toBe("=XLOOKUP(1,A:A,B:B)");
-    expect(all.cells.B1).toBeUndefined();
-    const values = clearCells(cells, ["A1"], "values");
-    expect(values.blocked).toEqual(["A1"]);
-    expect(values.cells.A1?.formula).toBe("=XLOOKUP(1,A:A,B:B)");
+    expect(clearCells(cells, ["A1", "B1"], "all").cells).toEqual({});
+    const styled = clearCells({ A1: { ...cells.A1, format: { bold: true } } }, ["A1"], "values");
+    expect(styled.cells.A1?.formula).toBeUndefined();
+    expect(styled.cells.A1?.value).toBeUndefined();
+    expect(styled.cells.A1?.format).toEqual({ bold: true });
   });
 
   it("rewrites cross-sheet refs on insert and on rename", () => {
@@ -875,7 +859,7 @@ describe("sheets engine correctness", () => {
     const next = { ...previous, sheets: [{ ...original, cells: patchSheetCellRecord(original.cells, { B2: { value: 9 } }) }] };
     expect(cachedFormulaCells(next.sheets[0]!.cells).size).toBe(1);
     const marked = applyCachedStaleness(previous, next);
-    expect(marked.sheets[0]!.cells.C2).toMatchObject({ value: 3, cachedValueStale: true, formula: "=XLOOKUP(A2,A2:A2,B2:B2)" });
+    expect(marked.sheets[0]!.cells.C2).toMatchObject({ value: 3, cachedValueStale: true, formula: excelOnly("=XLOOKUP(A2,A2:A2,B2:B2)") });
     expect(marked.sheets[0]!.cells.A2).toBe(original.cells.A2);
     expect([...cachedFormulaCells(marked.sheets[0]!.cells).values()]).toEqual([marked.sheets[0]!.cells.C2]);
     const removed = patchSheetCellRecord(marked.sheets[0]!.cells, { C2: undefined });
@@ -1107,5 +1091,37 @@ describe("data tools on a plain selection", () => {
     expect(plan.rows).toEqual([{ row: 0, parts: ["Ana", "Lopez"] }]);
     expect(plan.occupied).toBe(false);
     expect(splitCellsPlan({ ...cells, B1: { value: "kept" } }, 0, 0, 3).occupied).toBe(true);
+  });
+});
+
+describe("where a function's result goes", () => {
+  const cells: Record<string, SheetCell> = {
+    A1: { value: "Temperature" }, B1: { value: "Time" },
+    A2: { value: 20 }, B2: { value: 310 }, A3: { value: 30 }, B3: { value: 205 }, A4: { value: 40 }, B4: { value: 121 },
+  };
+  const place = (from: string, to: string, extra: Record<string, SheetCell> = {}) => {
+    const { source, target } = functionPlacement({ ...cells, ...extra }, { start: parseAddress(from)!, end: parseAddress(to)! });
+    return [fillFunctionTemplate("{range}", source).formula, coordinateToAddress(target)];
+  };
+
+  it("never lands on the cells it reads", () => {
+    expect(place("B2", "B4")).toEqual(["B2:B4", "B5"]);
+    expect(place("B2", "B4", { B5: { value: 1 } })).toEqual(["B2:B4", "B6"]);
+    expect(place("B2", "B6")).toEqual(["B2:B4", "B5"]);
+    expect(place("A2", "B2")).toEqual(["A2:B2", "C2"]);
+    expect(place("A2", "A2")).toEqual(["A2", "C2"]);
+  });
+
+  it("takes the numbers above an empty cell, or else those to its left", () => {
+    expect(place("B5", "B5")).toEqual(["B2:B4", "B5"]);
+    expect(place("C3", "C3")).toEqual(["A3:B3", "C3"]);
+    expect(place("E9", "E9")).toEqual(["", "E9"]);
+  });
+
+  it("reads the first selected column as x and the last as y", () => {
+    const both = { start: parseAddress("A2")!, end: parseAddress("B4")! };
+    expect(fillFunctionTemplate("=SLOPE({y}, {x})", both).formula).toBe("=SLOPE(B2:B4, A2:A4)");
+    const one = { start: parseAddress("B2")!, end: parseAddress("B4")! };
+    expect(fillFunctionTemplate("=SLOPE({y}, {x})", one)).toEqual({ formula: "=SLOPE(, B2:B4)", caret: 7 });
   });
 });

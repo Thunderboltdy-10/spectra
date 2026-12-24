@@ -1,3 +1,4 @@
+import { typedFormula } from "./formula-text";
 import {
   coordinateToAddress,
   normalizeRange,
@@ -52,33 +53,6 @@ export type CellsResult = {
 /** True when this cell's formula is Excel's, not one Spectra can evaluate. */
 export function isPreservedFormula(cell: SheetCell | undefined) {
   return Boolean(cell?.formula) && cell?.nativeFormulaSupport === "cached-only";
-}
-
-/** Lens/API code for a value write that would destroy formula text. */
-export const XLSX_FORMULA_LITERALIZATION_BLOCKED =
-  "XLSX_FORMULA_LITERALIZATION_BLOCKED";
-
-export const FORMULA_LITERALIZATION_MESSAGE =
-  "A formula cell cannot be replaced by a literal through a value edit. Edit its formula text instead.";
-
-/** True when `incoming` is a value/clear write onto a cell that still holds a formula. */
-export function isFormulaLiteralization(
-  existing: SheetCell | undefined,
-  incoming: Partial<Pick<SheetCell, "formula" | "value">>,
-) {
-  return Boolean(existing?.formula) && !incoming.formula;
-}
-
-/** Addresses whose formula text would disappear between two cell maps. */
-export function formulaLiteralizationAddresses(
-  before: Record<string, SheetCell>,
-  after: Record<string, SheetCell>,
-) {
-  const lost: string[] = [];
-  for (const address of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (before[address]?.formula && !after[address]?.formula) lost.push(address);
-  }
-  return lost;
 }
 
 /** The border edges a preset writes, and the edges it clears. */
@@ -185,10 +159,6 @@ export function fillRange(
         : { row, column: normalized.start.column };
       const source = next[coordinateToAddress(seed)];
       const address = coordinateToAddress({ row, column });
-      if (isPreservedFormula(next[address])) {
-        blocked.push(address);
-        continue;
-      }
       if (!source) {
         delete next[address];
         continue;
@@ -268,10 +238,6 @@ export function fillSeries(
   const step = seriesStep(numericSeeds, kind);
   for (let offset = 1; offset < Math.min(length, 20_000); offset += 1) {
     const address = at(offset);
-    if (isPreservedFormula(next[address])) {
-      blocked.push(address);
-      continue;
-    }
     const base = next[at(0)] ?? {};
     let value: SheetScalar;
     if (sequence) {
@@ -325,10 +291,6 @@ export function pasteBlock(
           : { row: target.row + row, column: target.column + column },
       );
       const copied = block.cells[from];
-      if (isPreservedFormula(next[to])) {
-        blocked.push(to);
-        continue;
-      }
       if (!copied) {
         if (mode !== "formats") delete next[to];
         continue;
@@ -610,9 +572,15 @@ function parseLocaleNumber(text: string, locale: string) {
   if (!trimmed) return null;
   const { group, decimal } = localeNumberParts(locale);
   let body = trimmed;
-  if (group) body = body.split(group).join("");
-  if (decimal !== ".") body = body.replace(decimal, ".");
-  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(body)) return null;
+  // A separator that can't be marking thousands is a decimal one: a student
+  // who writes 1,5 means one and a half, whatever the sheet's language.
+  if (group && !body.includes(decimal) && body.split(group).length === 2 && !/^[+-]?[1-9]\d{0,2}\D\d{3}$/.test(body))
+    body = body.replace(group, ".");
+  else {
+    if (group) body = body.split(group).join("");
+    if (decimal !== ".") body = body.replace(decimal, ".");
+  }
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d{1,3})?$/i.test(body)) return null;
   const parsed = Number(body);
   return Number.isFinite(parsed) ? parsed : null;
 }
@@ -627,7 +595,7 @@ export function parseCellInput(
   locale = "en-US",
   date1904 = false,
 ): SheetCell {
-  if (value.startsWith("=")) return { formula: value };
+  if (value.startsWith("=")) return { formula: typedFormula(value) };
   const trimmed = value.trim();
   if (!trimmed) return {};
   if (/^(?:true|false)$/i.test(trimmed))
@@ -635,7 +603,7 @@ export function parseCellInput(
   if (trimmed.endsWith("%")) {
     const parsed = parseLocaleNumber(trimmed.slice(0, -1), locale);
     if (parsed !== null)
-      return { value: parsed / 100, format: { numberFormat: "percent" } };
+      return { value: Number((parsed / 100).toPrecision(15)), format: { numberFormat: "percent", decimals: /[.,](\d+)\s*%$/.exec(trimmed)?.[1]?.length ?? 0 } };
   }
   const numeric = parseLocaleNumber(trimmed, locale);
   if (numeric !== null) return { value: numeric };
@@ -646,6 +614,11 @@ export function parseCellInput(
     };
   }
   return { value };
+}
+
+/** The look of a cell something is written into: its own, plus the kind of number typed (12%, a date) if it had none. */
+export function formatAfterInput(existing: SheetCell["format"], typed: SheetCell["format"]) {
+  return typed && (!existing?.numberFormat || existing.numberFormat === "general") ? { ...existing, ...typed } : existing;
 }
 
 /** Percent and other number formats are a view of the value, never a rewrite. */
@@ -665,8 +638,7 @@ export function applyCellFormat(
 }
 
 /**
- * Clear contents, formats, or both. Cached-only formula text is never destroyed
- * by `all` or `values`; those cells are reported instead.
+ * Clear contents, formats, or both.
  */
 export function clearCells(
   cells: Record<string, SheetCell>,
@@ -682,10 +654,6 @@ export function clearCells(
     if (scope === "formats") {
       next[address] = { ...cell, format: undefined };
       written += 1;
-      continue;
-    }
-    if (isPreservedFormula(cell)) {
-      blocked.push(address);
       continue;
     }
     if (scope === "values") {
@@ -759,4 +727,71 @@ export function applyCachedStaleness(
       return touched ? { ...sheet, cells: patchSheetCellRecord(sheet.cells, patch) } : sheet;
     }),
   };
+}
+
+function isFilled(cell: SheetCell | undefined) {
+  return Boolean(cell?.formula) || (cell?.value !== undefined && cell.value !== null && cell.value !== "");
+}
+
+/**
+ * Where a function goes and which cells it reads. A result never lands on the
+ * data it reads: selected cells get it in the first free cell below them (or to
+ * the right of a single row), and an empty cell takes the numbers above it, or
+ * else those to its left. `source` is null when there is nothing to read yet.
+ */
+export function functionPlacement(cells: Record<string, SheetCell>, selection: CellRange): { source: CellRange | null; target: CellCoordinate } {
+  const at = (row: number, column: number) => cells[coordinateToAddress({ row, column })];
+  const { start, end } = normalizeRange(selection);
+  const isNumber = (row: number, column: number) => typeof at(row, column)?.value === "number" || Boolean(at(row, column)?.formula);
+  if (start.row === end.row && start.column === end.column && !isFilled(at(start.row, start.column))) {
+    let top = start.row;
+    while (top > 0 && isNumber(top - 1, start.column)) top -= 1;
+    if (top < start.row) return { source: { start: { row: top, column: start.column }, end: { row: start.row - 1, column: start.column } }, target: start };
+    let left = start.column;
+    while (left > 0 && isNumber(start.row, left - 1)) left -= 1;
+    return { source: left < start.column ? { start: { row: start.row, column: left }, end: { row: start.row, column: start.column - 1 } } : null, target: start };
+  }
+  // Empty cells selected along with the data are room for the result, not data.
+  const last = { ...end };
+  if (start.row < end.row) {
+    const rowFilled = (row: number) => Array.from({ length: end.column - start.column + 1 }, (_, i) => at(row, start.column + i)).some(isFilled);
+    while (last.row > start.row && !rowFilled(last.row)) last.row -= 1;
+    const target = { row: last.row + 1, column: last.column };
+    while (isFilled(at(target.row, target.column))) target.row += 1;
+    return { source: { start, end: last }, target };
+  }
+  while (last.column > start.column && !isFilled(at(last.row, last.column))) last.column -= 1;
+  const target = { row: last.row, column: last.column + 1 };
+  while (isFilled(at(target.row, target.column))) target.column += 1;
+  return { source: { start, end: last }, target };
+}
+
+/** A function's template over the cells it reads; `caret` is where the first missing part goes. */
+export function fillFunctionTemplate(template: string, source: CellRange | null) {
+  const column = (from: number, to: number) => source
+    ? rangeText({ start: { row: source.start.row, column: from }, end: { row: source.end.row, column: to } }) : "";
+  const wide = source && source.start.column < source.end.column;
+  const parts: Record<string, string> = {
+    range: source ? column(source.start.column, source.end.column) : "",
+    cell: source ? coordinateToAddress(source.start) : "",
+    x: source ? column(source.start.column, source.start.column) : "",
+    y: wide ? column(source.end.column, source.end.column) : "",
+  };
+  let caret = -1;
+  let formula = "";
+  let from = 0;
+  for (const match of template.matchAll(/\{(range|cell|x|y)\}/g)) {
+    formula += template.slice(from, match.index);
+    if (!parts[match[1]!] && caret < 0) caret = formula.length;
+    formula += parts[match[1]!];
+    from = match.index + match[0].length;
+  }
+  formula += template.slice(from);
+  return { formula, caret: caret < 0 ? formula.length : caret };
+}
+
+function rangeText(range: CellRange) {
+  const start = coordinateToAddress(range.start);
+  const end = coordinateToAddress(range.end);
+  return start === end ? start : `${start}:${end}`;
 }

@@ -1,3 +1,4 @@
+import { formulaIdentity } from "../sheets/formula-text";
 import { pptxTextFromObjects } from "./pptx-readback";
 import type { PptxProjection, XlsxProjection } from "./projection-contracts";
 
@@ -11,7 +12,7 @@ const words = (value: string) => value.replace(/\s+/g, " ").trim();
 
 function cells(projection: XlsxProjection, index: number) {
   return new Map(projection.sheets[index]!.cells.flatMap((cell) => {
-    const held = cell.formula ? `=${cell.formula.replace(/^=/, "").replace(/\s+/g, "").toUpperCase()}`
+    const held = cell.formula ? `=${formulaIdentity(cell.formula)}`
       : cell.value === null || cell.value === undefined || cell.value === "" ? "" : typeof cell.value === "object" ? JSON.stringify(cell.value) : words(String(cell.value));
     return held ? [[cell.ref, held] as const] : [];
   }));

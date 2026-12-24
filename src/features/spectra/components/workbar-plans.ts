@@ -277,7 +277,6 @@ const sheets: WorkbarPlan = {
     "table.create",
     "sheet.new",
     "chart.title",
-    "chart.range",
     "note.set",
   ],
   groups: { "navigate.find": "Find", "navigate.replace": "Find" },
@@ -312,7 +311,7 @@ const sheets: WorkbarPlan = {
       ...more("group:Names", "group:Auditing"),
     ],
     Review: [...fold("Notes")],
-    Chart: [...fold("Data"), ...fold("Type")],
+    Chart: [...hide("chart.trendline"), ...fold("Type"), ...hide("chart.title")],
   },
 };
 

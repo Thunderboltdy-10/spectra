@@ -724,6 +724,10 @@ export const sheetsContentSchema = z
               ]),
               sourceRange: z.string().min(2).max(100),
               title: z.string().max(300),
+              xTitle: z.string().max(300).optional(),
+              yTitle: z.string().max(300).optional(),
+              trendline: z.boolean().optional(),
+              errorBars: z.string().max(100).optional(),
               showLegend: z.boolean().optional(),
               series: z.array(z.object({
                 name: z.string().max(300).optional(),

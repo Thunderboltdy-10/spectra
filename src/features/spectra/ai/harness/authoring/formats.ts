@@ -22,9 +22,9 @@ export const AUTHORING_FORMATS: Record<AuthoredType, { create: string; edit: str
   },
   sheets: {
     create:
-      '{"sheets": [{"name": "Budget", "rows": [["Item", "Cost"], ["Rent", 500], ["Total", "=SUM(B2:B2)"]], "start"?: "A1", "format"?: [{"range": "A1:B1", "bold": true}], "charts"?: [{"type": "bar", "range": "A1:B3", "title"}], "frozenRows"?: 1, "columnWidths"?: {"A": 160}}]}. A value starting with "=" is a formula.',
+      '{"sheets": [{"name": "Budget", "rows": [["Item", "Cost"], ["Rent", 500], ["Total", "=SUM(B2:B2)"]], "start"?: "A1", "format"?: [{"range": "A1:B1", "bold": true}], "charts"?: [{"type": "column"|"bar"|"line"|"area"|"pie"|"scatter"|"combo"|"histogram", "range": "A1:B3", "title", "xTitle"?, "yTitle"?, "trendline"?: true, "errorBars"?: "C2:C3"}], "frozenRows"?: 1, "columnWidths"?: {"A": 160}}]}. A value starting with "=" is a formula.',
     edit:
-      'set_range {sheet?, range: "B2" or "B2:C4", values: [[...]]} | clear_range {range} | format_range {range, bold?, italic?, align?, wrap?, numberFormat?, decimals?, currency?, textColor?, fillColor?} | insert_rows/delete_rows {at: row number, count?} | insert_columns/delete_columns {at: letter, count?} | add_sheet {name} | rename_sheet {sheet, name} | delete_sheet {sheet} | add_chart {type, range, title?} | set_column_width {column, width} | freeze {rows?, columns?}',
+      'set_range {sheet?, range: "B2" or "B2:C4", values: [[...]]} | clear_range {range} | format_range {range, bold?, italic?, align?, wrap?, numberFormat?, decimals?, currency?, textColor?, fillColor?} | insert_rows/delete_rows {at: row number, count?} | insert_columns/delete_columns {at: letter, count?} | add_sheet {name} | rename_sheet {sheet, name} | delete_sheet {sheet} | add_chart {type, range, title, xTitle?, yTitle?, trendline?: true (straight line of best fit with its equation and R²), errorBars?: cells holding each ± (one column, or one per series), showLegend?} (stands beside the data) | edit_chart {chart: title or number, any of the same; null removes one} | delete_chart {chart} | set_column_width {column, width} | freeze {rows?, columns?}',
     read: "sheet and range (A1 notation)",
   },
   whiteboard: {

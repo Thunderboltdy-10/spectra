@@ -76,8 +76,11 @@ describe("Excel import geometry and formula projections", () => {
     ).toMatchObject({
       formula: "=XLOOKUP(A2,A:A,B:B)",
       value: 500,
-      nativeFormulaSupport: "cached-only",
+      nativeFormulaSupport: "recognized",
     });
+    expect(
+      projectExcelJsFormulaValue({ formula: "UNIQUE(A1:A9)", result: 4 }),
+    ).toMatchObject({ nativeFormulaSupport: "cached-only", value: 4 });
     expect(
       projectExcelJsFormulaValue({ formula: "SUM(B2:B3)", result: 60 }),
     ).toMatchObject({

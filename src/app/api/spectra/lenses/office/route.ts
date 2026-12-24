@@ -211,17 +211,17 @@ export async function writeOffice({ isSheet, payload, opened, base, projection, 
     comparePackages(payload, output),
   ]);
   const read = next.projection as OfficeProjection;
-  // Input edits deliberately clear every stored formula result; Excel works them out on reopen.
+  // An input edit works every formula's result out again, so results are no part of what was asked for.
   const recalculates = operations.some((operation) =>
     ["set-cell", "set-formula", "clear-cell", "rename-sheet", "reorder-sheets", "set-defined-names", "mutate-sheet-axis"].includes(operation.kind));
-  const requested = isSheet && recalculates
-    ? { ...(projection as XlsxProjection), sheets: (projection as XlsxProjection).sheets.map((sheet) => ({
-        ...sheet, cells: sheet.cells.map((cell) => cell.formula ? { ...cell, value: null } : cell) })) }
-    : projection;
+  const withoutResults = (book: XlsxProjection) => ({ ...book, sheets: book.sheets.map((sheet) => ({
+    ...sheet, cells: sheet.cells.map((cell) => cell.formula ? { ...cell, value: null } : cell) })) });
+  const requested = isSheet && recalculates ? withoutResults(projection as XlsxProjection) : projection;
   const exact = async () => {
     try {
-      return (isSheet ? await xlsxSemanticDigest(requested as XlsxProjection)
-        : await pptxProjectionSemanticDigest(requested as PptxProjection, base as PptxProjection)) === read.nativeBinding.semanticDigest;
+      if (isSheet) return await xlsxSemanticDigest(requested as XlsxProjection) ===
+        (recalculates ? await xlsxSemanticDigest(withoutResults(read as XlsxProjection)) : read.nativeBinding.semanticDigest);
+      return await pptxProjectionSemanticDigest(requested as PptxProjection, base as PptxProjection) === read.nativeBinding.semanticDigest;
     } catch {
       return false;
     }

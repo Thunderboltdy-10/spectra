@@ -249,31 +249,33 @@ export const SHEETS_CALC_MODES: readonly CommandControlOption[] = [
   { value: "manual", label: "Manual", hint: "Recalculate with F9", icon: Hand },
 ];
 
-/**
- * The function library offered in the Formula tab. `native` marks the functions
- * the XLSX lens recognises, so a mounted workbook can round-trip them as live
- * formulas; the rest are evaluated by Spectra and stay cached-only in a linked
- * file. The picker says which is which instead of pretending they are equal.
- */
+/** The function library offered in the Formula tab. Every one stays a live formula in Excel. */
 export type SheetsFunctionSpec = {
   name: string;
-  /** The template inserted into the formula bar, `{range}` filled from selection. */
+  /**
+   * The template inserted into the formula bar, `{range}` filled from the
+   * selection. `{x}` and `{y}` are its first and second column: measurements
+   * side by side, the way a results table has them.
+   */
   template: string;
   summary: string;
   group: "Aggregate" | "Logic" | "Lookup" | "Text" | "Date" | "Math" | "Statistics";
-  native?: boolean;
 };
 
 export const SHEETS_FUNCTION_LIBRARY: readonly SheetsFunctionSpec[] = [
-  { name: "SUM", template: "=SUM({range})", summary: "Adds the numbers in a range", group: "Aggregate", native: true },
-  { name: "AVERAGE", template: "=AVERAGE({range})", summary: "Mean of the numbers in a range", group: "Aggregate", native: true },
-  { name: "COUNT", template: "=COUNT({range})", summary: "How many numeric cells", group: "Aggregate", native: true },
-  { name: "COUNTA", template: "=COUNTA({range})", summary: "How many non-empty cells", group: "Aggregate", native: true },
-  { name: "MIN", template: "=MIN({range})", summary: "Smallest number in a range", group: "Aggregate", native: true },
-  { name: "MAX", template: "=MAX({range})", summary: "Largest number in a range", group: "Aggregate", native: true },
-  { name: "ROUND", template: "=ROUND({range}, 2)", summary: "Rounds to a number of decimals", group: "Math", native: true },
-  { name: "ABS", template: "=ABS({range})", summary: "Absolute value", group: "Math", native: true },
-  { name: "IF", template: "=IF({range} > 0, \"yes\", \"no\")", summary: "Chooses between two results", group: "Logic", native: true },
+  { name: "SUM", template: "=SUM({range})", summary: "Adds the numbers in a range", group: "Aggregate" },
+  { name: "AVERAGE", template: "=AVERAGE({range})", summary: "Mean of the numbers in a range", group: "Aggregate" },
+  { name: "COUNT", template: "=COUNT({range})", summary: "How many numeric cells", group: "Aggregate" },
+  { name: "COUNTA", template: "=COUNTA({range})", summary: "How many non-empty cells", group: "Aggregate" },
+  { name: "MIN", template: "=MIN({range})", summary: "Smallest number in a range", group: "Aggregate" },
+  { name: "MAX", template: "=MAX({range})", summary: "Largest number in a range", group: "Aggregate" },
+  { name: "ROUND", template: "=ROUND({range}, 2)", summary: "Rounds to a number of decimals", group: "Math" },
+  { name: "SQRT", template: "=SQRT({cell})", summary: "Square root", group: "Math" },
+  { name: "LN", template: "=LN({cell})", summary: "Natural logarithm", group: "Math" },
+  { name: "LOG10", template: "=LOG10({cell})", summary: "Logarithm in base 10", group: "Math" },
+  { name: "RADIANS", template: "=RADIANS({cell})", summary: "Turns degrees into radians", group: "Math" },
+  { name: "ABS", template: "=ABS({range})", summary: "Absolute value", group: "Math" },
+  { name: "IF", template: "=IF({range} > 0, \"yes\", \"no\")", summary: "Chooses between two results", group: "Logic" },
   { name: "IFERROR", template: "=IFERROR({range}, \"\")", summary: "Replaces an error with your own value", group: "Logic" },
   { name: "SUMIF", template: "=SUMIF({range}, \">0\")", summary: "Adds the cells that match one test", group: "Aggregate" },
   { name: "SUMIFS", template: "=SUMIFS({range}, {range}, \">0\")", summary: "Adds the cells that match every test", group: "Aggregate" },
@@ -282,7 +284,18 @@ export const SHEETS_FUNCTION_LIBRARY: readonly SheetsFunctionSpec[] = [
   { name: "AVERAGEIF", template: "=AVERAGEIF({range}, \">0\")", summary: "Mean of the cells that match a test", group: "Aggregate" },
   { name: "COUNTBLANK", template: "=COUNTBLANK({range})", summary: "How many cells are empty", group: "Aggregate" },
   { name: "MEDIAN", template: "=MEDIAN({range})", summary: "Middle value of a range", group: "Statistics" },
-  { name: "STDEV", template: "=STDEV({range})", summary: "Sample standard deviation", group: "Statistics" },
+  { name: "STDEV.S", template: "=STDEV.S({range})", summary: "Standard deviation of a sample, for error bars", group: "Statistics" },
+  { name: "STDEV.P", template: "=STDEV.P({range})", summary: "Standard deviation of a whole population", group: "Statistics" },
+  { name: "SLOPE", template: "=SLOPE({y}, {x})", summary: "Gradient of the best-fit line", group: "Statistics" },
+  { name: "INTERCEPT", template: "=INTERCEPT({y}, {x})", summary: "Where the best-fit line meets the y axis", group: "Statistics" },
+  { name: "RSQ", template: "=RSQ({y}, {x})", summary: "R², how well a straight line fits", group: "Statistics" },
+  { name: "CORREL", template: "=CORREL({x}, {y})", summary: "Correlation of two sets of measurements", group: "Statistics" },
+  { name: "LINEST", template: "=INDEX(LINEST({y}, {x}, TRUE, TRUE), 2, 1)", summary: "Uncertainty of the best-fit gradient", group: "Statistics" },
+  { name: "T.TEST", template: "=T.TEST({x}, {y}, 2, 3)", summary: "Chance that two groups differ by luck (p-value)", group: "Statistics" },
+  { name: "CHISQ.TEST", template: "=CHISQ.TEST({x}, {y})", summary: "Chance that counts differ from the expected (p-value)", group: "Statistics" },
+  { name: "CONFIDENCE.T", template: "=CONFIDENCE.T(0.05, STDEV.S({range}), COUNT({range}))", summary: "Half-width of a 95% confidence interval", group: "Statistics" },
+  { name: "QUARTILE.INC", template: "=QUARTILE.INC({range}, 1)", summary: "First, second or third quartile", group: "Statistics" },
+  { name: "MODE.SNGL", template: "=MODE.SNGL({range})", summary: "The value that appears most", group: "Statistics" },
   { name: "LARGE", template: "=LARGE({range}, 1)", summary: "Nth largest value", group: "Statistics" },
   { name: "SMALL", template: "=SMALL({range}, 1)", summary: "Nth smallest value", group: "Statistics" },
   { name: "RANK", template: "=RANK({cell}, {range})", summary: "Position of a value within a range", group: "Statistics" },
@@ -466,8 +479,10 @@ export type SheetsChartHandlers = {
   insert: () => void;
   hasSelection?: boolean;
   type?: ValueFacet<string>;
+  /** Opens the chart's title, axes, cells and error bars. */
   setTitle: () => void;
-  setRange: () => void;
+  /** Missing for a chart without axes, such as a pie. */
+  toggleTrendline?: SheetsToggle;
   toggleLegend?: SheetsToggle;
   remove: () => void;
   linkToDeck?: () => void;
@@ -656,7 +671,7 @@ export function sheetsStubHandlers(): SheetsCommandHandlers {
       hasSelection: true,
       type: { value: "column", set: noop },
       setTitle: noop,
-      setRange: noop,
+      toggleTrendline: { active: false, toggle: noop },
       toggleLegend: { active: true, toggle: noop },
       remove: noop,
       linkToDeck: noop,
@@ -1836,16 +1851,12 @@ export function sheetsCommandBindings(handlers: SheetsCommandHandlers): CommandB
 
   // §2.7 Formulas. The bar itself is pinned in General as the contract's
   // Formula favourite; the library, the auditing toggle and the calculation
-  // controls live here. Every entry says whether Excel will see a live formula
-  // or the value Spectra worked out, because that is the one thing a person
-  // cannot discover by looking at the cell.
+  // controls live here.
   const formula = handlers.formula;
   const functionOptions: CommandControlOption[] = SHEETS_FUNCTION_LIBRARY.map((spec) => ({
     value: spec.name,
     label: spec.name,
-    hint: spec.native
-      ? `${spec.summary} · stays a live formula in Excel`
-      : `${spec.summary} · Spectra calculates this one`,
+    hint: spec.summary,
   }));
 
   bindings.push(
@@ -2021,35 +2032,38 @@ export function sheetsCommandBindings(handlers: SheetsCommandHandlers): CommandB
   bindings.push(
     {
       id: "chart.title",
-      label: "Chart title",
+      label: "Titles and data",
       icon: PencilLine,
       contextualTab: "Chart",
       group: "Data",
-      priority: "secondary",
+      priority: "essential",
       requires: "edit",
       disabled: disabled || noChart || undefined,
-      hint: noChart ? "Select a chart first" : "Rename the selected chart",
+      hint: noChart ? "Select a chart first" : "The chart's title, its axes, the cells it shows and its error bars",
       touches: ["charts"],
       manifestOps: ["edit_chart"],
       onSelect: () => chart.setTitle(),
     },
-    {
-      id: "chart.range",
-      label: "Chart data range",
-      icon: Grid2x2,
+  );
+
+  if (chart.toggleTrendline) {
+    const line = chart.toggleTrendline;
+    bindings.push({
+      id: "chart.trendline",
+      label: "Best-fit line",
+      icon: TrendingUp,
       contextualTab: "Chart",
-      group: "Data",
-      priority: "secondary",
+      group: "Layout",
+      priority: "essential",
       requires: "edit",
       disabled: disabled || noChart || undefined,
-      hint: noChart
-        ? "Select a chart first"
-        : "Point the chart at a different range; it replots immediately",
+      active: line.active ?? false,
+      hint: noChart ? "Select a chart first" : "A straight line of best fit, with its equation and R²",
       touches: ["charts"],
       manifestOps: ["edit_chart"],
-      onSelect: () => chart.setRange(),
-    },
-  );
+      onSelect: () => line.toggle(),
+    });
+  }
 
   if (chart.toggleLegend) {
     const legend = chart.toggleLegend;

@@ -100,14 +100,6 @@
   line-height: 1.35;
 }
 
-/* Whether Spectra evaluates a function or hands it back to Excel unchanged. The
-   library says so on every row rather than letting a person find out later. */
-.sheets-function-native {
-  color: color-mix(in oklab, var(--text-secondary) 80%, transparent);
-  font-size: var(--text-micro);
-  letter-spacing: 0.01em;
-}
-
 /* The plain-sentence account of the active formula, above the library list. */
 .sheets-formula-explanation {
   display: grid;

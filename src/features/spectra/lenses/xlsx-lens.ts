@@ -1,8 +1,9 @@
 import { canonicalJsonValue } from "../../../../shared/canonical-json";
-import { Workbook, parseCellRef, type CellStyleUpdate } from "@ariadng/office/xlsx";
+import { Workbook, XLFN_FUNCTIONS, parseCellRef, type CellStyleUpdate } from "@ariadng/office/xlsx";
 import { dateToSerial } from "../sheets/excel-serial";
+import { plainFormula } from "../sheets/formula-text";
 import { comparePackageVerdicts as comparePackages } from "./package-verdicts";
-import { XmlElement } from "@ariadng/office/xml";
+import { XmlElement, XmlText } from "@ariadng/office/xml";
 import { OFFICE_ARCHIVE_LIMITS, prepareBoundedArchiveBytes } from "../../../../shared/parser-limits";
 import { sha256Payload } from "./docx-lens";
 import { normalizedCellFormat, xlsxOperationsBetween } from "./office-content";
@@ -26,7 +27,7 @@ import {
   XLSX_RECOGNIZED_FORMULAS,
   xlsxFormulaSupport,
 } from "./xlsx-formula-support";
-import { invalidateXlsxFormulaCaches } from "./xlsx-cache-policy";
+import { refreshXlsxFormulaResults } from "./xlsx-cache-policy";
 import {
   applyXlsxNativeOperation,
   nativeSheetById,
@@ -38,6 +39,10 @@ import {
 const SML = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 export { XLSX_RECOGNIZED_FORMULAS } from "./xlsx-formula-support";
+
+// The library marks newer functions the way Excel stores them, but misses this
+// one; unmarked, Excel shows #NAME? until the formula is typed again.
+(XLFN_FUNCTIONS as Set<string>).add("FORECAST.LINEAR");
 
 export type { XlsxCellProjection, XlsxProjection, XlsxSemanticDelta, XlsxSheetProjection } from "./projection-contracts";
 
@@ -224,6 +229,31 @@ async function clearCellStyle(workbook: Workbook, partName: string, ref: string)
   if (cell?.removeAttribute("s")) workbook.office.markDirty(partName);
 }
 
+/**
+ * Excel keeps a formula filled down a column in its top cell alone; the cells
+ * below only point at it. Before that top cell changes or goes, every cell of
+ * its group is given its own formula, so the ones below keep working. Without
+ * `ref`, every group in the sheet.
+ */
+async function giveCellsTheirOwnFormulas(workbook: Workbook, sheet: Pick<ReturnType<typeof findSheet>, "partName" | "getFormula">, ref?: string) {
+  const doc = await workbook.office.xml(sheet.partName);
+  const shared = descendants(doc.root).flatMap((cell) => {
+    if (cell.namespaceUri() !== SML || cell.localName !== "c") return [];
+    const formula = cell.find(SML, "f");
+    const at = cell.getAttribute("r")?.toUpperCase();
+    return formula && at && formula.getAttribute("t") === "shared" ? [{ formula, at, group: formula.getAttribute("si") }] : [];
+  });
+  const groups = new Set(shared.filter((cell) => cell.formula.getAttribute("ref") !== undefined && (!ref || cell.at === ref.toUpperCase())).map((cell) => cell.group));
+  const cells = shared.filter((cell) => groups.has(cell.group)).map((cell) => ({ ...cell, text: sheet.getFormula(cell.at) ?? "" }));
+  if (!cells.length) return;
+  for (const { formula, text } of cells) {
+    for (const child of [...formula.children]) formula.removeChild(child);
+    formula.appendChild(new XmlText(text));
+    for (const attribute of ["t", "ref", "si"]) formula.removeAttribute(attribute);
+  }
+  workbook.office.markDirty(sheet.partName);
+}
+
 async function projectWorkbook(workbook: Workbook, profile: LensCompatibilityProfile) {
   const date1904 = workbook._date1904();
   const entries: LensFidelityEntry[] = [];
@@ -246,7 +276,7 @@ async function projectWorkbook(workbook: Workbook, profile: LensCompatibilityPro
       .filter((ref): ref is string => Boolean(ref));
     const cells = refs.map((ref) => {
       const info = sheet.getCellInfo(ref);
-      const formula = sheet.getFormula(ref) ?? undefined;
+      const formula = plainFormula(sheet.getFormula(ref) ?? "") || undefined;
       const support = formula ? formulaSupport(formula) : undefined;
       const cellNode = cellNodes.get(ref.toUpperCase());
       const formulaNode = cellNode?.find(SML, "f");
@@ -426,6 +456,8 @@ async function applyDelta(carry: LensPreservedCarry<XlsxProjection>, delta: Xlsx
       "mutate-sheet-axis", "upsert-table", "remove-table", "upsert-chart", "remove-chart",
       "set-validations", "set-conditional-formats",
     ].includes(operation.kind)) {
+      if (operation.kind === "mutate-sheet-axis")
+        for (const sheet of workbook.sheets()) await giveCellsTheirOwnFormulas(workbook, sheet);
       try { await applyXlsxNativeOperation(workbook, operation, aliases); }
       catch (error) { throw new XlsxLensError("XLSX_NATIVE_WRITE_REFUSED", error instanceof Error ? error.message : "The native Excel edit is not safe to apply."); }
       if (["rename-sheet", "reorder-sheets", "set-defined-names", "mutate-sheet-axis"].includes(operation.kind)) formulaCachesNeedInvalidation = true;
@@ -445,6 +477,7 @@ async function applyDelta(carry: LensPreservedCarry<XlsxProjection>, delta: Xlsx
       continue;
     }
     parseCellRef(operation.ref);
+    if (operation.kind !== "set-cell-format") await giveCellsTheirOwnFormulas(workbook, sheet, operation.ref);
     if (operation.kind === "set-formula") {
       sheet.setFormula(operation.ref, operation.formula);
       formulaCachesNeedInvalidation = true;
@@ -458,13 +491,12 @@ async function applyDelta(carry: LensPreservedCarry<XlsxProjection>, delta: Xlsx
       else await clearCellStyle(workbook, sheet.partName, operation.ref);
     }
     else {
-      if (sheet.getFormula(operation.ref)) throw new XlsxLensError("XLSX_FORMULA_LITERALIZATION_BLOCKED", "A formula cell cannot be replaced by a literal through a value edit. Edit its formula text instead.");
       sheet.setCell(operation.ref, operation.value);
       formulaCachesNeedInvalidation = true;
     }
   }
   if (formulaCachesNeedInvalidation)
-    await invalidateXlsxFormulaCaches(workbook);
+    await refreshXlsxFormulaResults(workbook);
   if (formulaCachesNeedInvalidation || operations.some((operation) => operation.kind === "upsert-chart" || operation.kind === "upsert-table"))
     await updateNativeChartCaches(workbook);
   return workbook.save();

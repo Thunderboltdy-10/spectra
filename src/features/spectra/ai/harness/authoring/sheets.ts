@@ -1,3 +1,4 @@
+import { chartHasAxes, chartPlotData, errorBarCells, suggestChart } from "../../../sheets/chart-dataset";
 import { collectFormulaReferences } from "../../../sheets/formula-refs";
 import {
   columnIndex,
@@ -42,6 +43,19 @@ export type FormatSpec = Pick<
   | "customFormat"
 >;
 
+export type ChartSpec = {
+  type: SheetChart["type"];
+  range: string;
+  title: string;
+  xTitle?: string;
+  yTitle?: string;
+  trendline?: boolean;
+  errorBars?: string;
+  showLegend?: boolean;
+};
+
+type ChartEdit = { [Key in keyof ChartSpec]?: ChartSpec[Key] | null };
+
 export type SheetsEditOp =
   | { op: "set_range"; sheet?: string; range: string; values: CellInput[][] | CellInput }
   | { op: "clear_range"; sheet?: string; range: string }
@@ -51,7 +65,9 @@ export type SheetsEditOp =
   | { op: "add_sheet"; name: string }
   | { op: "rename_sheet"; sheet: string; name: string }
   | { op: "delete_sheet"; sheet: string }
-  | { op: "add_chart"; sheet?: string; type: SheetChart["type"]; range: string; title: string }
+  | ({ op: "add_chart"; sheet?: string } & ChartSpec)
+  | ({ op: "edit_chart"; sheet?: string; chart: string | number } & ChartEdit)
+  | { op: "delete_chart"; sheet?: string; chart: string | number }
   | { op: "set_column_width"; sheet?: string; column: string; width: number }
   | { op: "freeze"; sheet?: string; rows?: number; columns?: number };
 
@@ -61,7 +77,7 @@ export type SheetSpec = {
   rows?: CellInput[][];
   start?: string;
   format?: Array<{ range: string } & FormatSpec>;
-  charts?: Array<{ type: SheetChart["type"]; range: string; title: string }>;
+  charts?: ChartSpec[];
   frozenRows?: number;
   columnWidths?: Record<string, number>;
 };
@@ -101,6 +117,68 @@ function cellFor(input: CellInput, previous: SheetCell | undefined): SheetCell |
   if (typeof input === "string" && input.trim().startsWith("=")) return { ...base, formula: input.trim() };
   if (typeof input === "number" && !Number.isFinite(input)) return { ...base, value: null };
   return { ...base, value: input as SheetScalar };
+}
+
+const COLUMN_WIDTH = 122;
+const ROW_HEIGHT = 31;
+const CHART_GAP = 20;
+
+/** Where a new chart stands: beside the data, or under it when the table is wide, and never on another chart. */
+function chartPlace(sheet: WorkbookSheet): SheetChart["position"] {
+  const size = { width: 480, height: 300 };
+  const used = usedRange(sheet);
+  const span = (count: number, sizes: Record<string, number> | undefined, usual: number) =>
+    Array.from({ length: count }, (_, index) => sizes?.[String(index)] ?? usual).reduce((sum, next) => sum + next, 0);
+  const right = used ? span(used.end.column + 1, sheet.columnWidths, COLUMN_WIDTH) : 0;
+  const beside = right <= 1_000;
+  let y = beside ? CHART_GAP : span(used!.end.row + 1, sheet.rowHeights, ROW_HEIGHT) + CHART_GAP;
+  const x = (beside ? right : 0) + CHART_GAP;
+  const inTheWay = () => sheet.charts.find(({ position }) =>
+    position.x < x + size.width && position.x + position.width > x && position.y < y + size.height && position.y + position.height > y);
+  for (let other = inTheWay(); other; other = inTheWay()) y = other.position.y + other.position.height + CHART_GAP;
+  return { x, y, ...size };
+}
+
+function findChart(sheet: WorkbookSheet, wanted: string | number, label: string): SheetChart {
+  const name = String(wanted ?? "").trim();
+  const found = sheet.charts.find((chart) => chart.title.trim().toLowerCase() === name.toLowerCase() || chart.id === name)
+    ?? sheet.charts[Number(name) - 1]
+    ?? (name === "" && sheet.charts.length === 1 ? sheet.charts[0] : undefined);
+  if (!found)
+    throw new AuthoringError(`${label}: no chart "${name}" on "${sheet.name}". ${sheet.charts.length ? `Charts: ${sheet.charts.map((chart, index) => `${index + 1}. "${chart.title}"`).join(", ")}.` : "It has no charts."}`);
+  return found;
+}
+
+/** The parts of a chart an edit names; null takes a part away. */
+function chartParts(book: SheetsContent, sheet: WorkbookSheet, spec: ChartEdit, label: string): Partial<SheetChart> {
+  if (spec.type != null && !CHART_TYPES.has(spec.type)) throw new AuthoringError(`${label}: type must be one of ${[...CHART_TYPES].join(", ")}.`);
+  const cells = (text: string) => range(text.split("!").at(-1)!.replaceAll("$", ""), label);
+  if (spec.range != null) cells(spec.range);
+  if (spec.title !== undefined && !spec.title?.trim()) throw new AuthoringError(`${label}: title is empty.`);
+  return {
+    ...(spec.type ? { type: spec.type } : {}),
+    ...(spec.range ? { sourceRange: spec.range.includes("!") ? spec.range : spec.range.toUpperCase(), series: undefined } : {}),
+    ...(spec.title ? { title: spec.title.trim() } : {}),
+    ...(spec.xTitle !== undefined ? { xTitle: spec.xTitle?.trim() || undefined } : {}),
+    ...(spec.yTitle !== undefined ? { yTitle: spec.yTitle?.trim() || undefined } : {}),
+    ...(spec.trendline !== undefined ? { trendline: spec.trendline || undefined } : {}),
+    ...(spec.showLegend !== undefined ? { showLegend: spec.showLegend === false ? false : undefined } : {}),
+    ...(spec.errorBars !== undefined
+      ? { errorBars: spec.errorBars ? (spec.errorBars.includes("!") ? spec.errorBars : errorBarCells(sheet, cells(spec.errorBars), sheetsCalculation(book))) : undefined }
+      : {}),
+  };
+}
+
+function chartText(book: SheetsContent, sheet: WorkbookSheet, chart: SheetChart, index: number) {
+  const plot = chartPlotData(book.sheets, sheet, chart, sheetsCalculation(book));
+  const fits = (plot.fits ?? []).flatMap((fit, at) => fit
+    ? [`${plot.keys.length > 1 ? `${plot.keys[at]}: ` : ""}y = ${Number(fit.slope.toPrecision(4))}x ${fit.intercept < 0 ? "-" : "+"} ${Number(Math.abs(fit.intercept).toPrecision(4))}, R² = ${Number(fit.rSquared.toFixed(4))}`] : []);
+  return [
+    `${index + 1}. "${chart.title}" ${chart.type} of ${chart.sourceRange}`,
+    ...(chartHasAxes(chart.type) ? [`x axis ${chart.xTitle ? `"${chart.xTitle}"` : "unnamed"}`, `y axis ${chart.yTitle ? `"${chart.yTitle}"` : "unnamed"}`] : []),
+    ...(chart.errorBars ? [`error bars ${chart.errorBars}`] : []),
+    ...(fits.length ? [`best fit ${fits.join("; ")}`] : []),
+  ].join(", ");
 }
 
 function replaceSheet(content: SheetsContent, sheet: WorkbookSheet) {
@@ -303,16 +381,35 @@ export function applySheetsEdits(content: unknown, ops: SheetsEditOp[], ids: IdF
       case "add_chart": {
         const sheet = findSheet(book, op.sheet, label);
         if (!CHART_TYPES.has(op.type)) throw new AuthoringError(`${label}: type must be one of ${[...CHART_TYPES].join(", ")}.`);
-        range(op.range, label);
+        const target = range(String(op.range ?? "").split("!").at(-1)!.replaceAll("$", ""), label);
         if (!op.title?.trim()) throw new AuthoringError(`${label}: title is empty.`);
+        // Axes left unnamed take the names of the columns they show.
+        const { xTitle, yTitle } = op.range.includes("!") ? {} : suggestChart(sheet, target, sheetsCalculation(book));
         const chart: SheetChart = {
           id: ids("chart"),
           type: op.type,
-          sourceRange: op.range.toUpperCase(),
-          title: op.title.trim(),
-          position: { x: 40 + sheet.charts.length * 24, y: 40 + sheet.charts.length * 24, width: 480, height: 300 },
+          sourceRange: op.range,
+          title: op.title,
+          ...(chartHasAxes(op.type) ? { ...(xTitle ? { xTitle } : {}), ...(yTitle ? { yTitle } : {}) } : {}),
+          position: chartPlace(sheet),
+          ...chartParts(book, sheet, op, label),
         };
         book = replaceSheet(book, { ...sheet, charts: [...sheet.charts, chart] });
+        touch(sheet);
+        break;
+      }
+      case "edit_chart": {
+        const sheet = findSheet(book, op.sheet, label);
+        const chart = findChart(sheet, op.chart, label);
+        const next = { ...chart, ...chartParts(book, sheet, op, label) };
+        book = replaceSheet(book, { ...sheet, charts: sheet.charts.map((entry) => (entry.id === chart.id ? next : entry)) });
+        touch(sheet);
+        break;
+      }
+      case "delete_chart": {
+        const sheet = findSheet(book, op.sheet, label);
+        const chart = findChart(sheet, op.chart, label);
+        book = replaceSheet(book, { ...sheet, charts: sheet.charts.filter((entry) => entry.id !== chart.id) });
         touch(sheet);
         break;
       }
@@ -337,7 +434,7 @@ export function applySheetsEdits(content: unknown, ops: SheetsEditOp[], ids: IdF
       }
       default:
         throw new AuthoringError(
-          `${label}: unknown operation. Use set_range, clear_range, format_range, insert_rows, delete_rows, insert_columns, delete_columns, add_sheet, rename_sheet, delete_sheet, add_chart, set_column_width or freeze.`,
+          `${label}: unknown operation. Use set_range, clear_range, format_range, insert_rows, delete_rows, insert_columns, delete_columns, add_sheet, rename_sheet, delete_sheet, add_chart, edit_chart, delete_chart, set_column_width or freeze.`,
         );
     }
   });
@@ -431,6 +528,7 @@ export function sheetRangeText(content: unknown, options: { sheet?: string; rang
     ...lines,
     ...(clipped ? [`… more rows or columns; read a narrower range to see them.`] : []),
     ...(formulas.length ? [`Formulas: ${truncate(formulas.join("; "), 1_500)}`] : []),
+    ...(sheet.charts.length ? [`Charts: ${truncate(sheet.charts.map((chart, index) => chartText(book, sheet, chart, index)).join(". "), 1_200)}`] : []),
   ].join("\n");
 }
 

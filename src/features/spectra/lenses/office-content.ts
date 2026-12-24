@@ -27,6 +27,7 @@ import {
   type XlsxOperation,
   type XlsxProjection,
 } from "./projection-contracts";
+import { formulaIdentity, plainFormula } from "../sheets/formula-text";
 import { xlsxFormulaSupport } from "./xlsx-formula-support";
 import { parseAddress, columnName } from "../sheets/model";
 import { quoteSheetPrefix } from "../sheets/formula-refs";
@@ -589,19 +590,13 @@ export function xlsxArtifactContent(projection: XlsxProjection): SheetsContent {
         type: chart.type,
         sourceRange: canonicalChartRange(chart.sourceRange, sheet.name),
         title: chart.title,
+        ...(chart.xTitle ? { xTitle: chart.xTitle } : {}),
+        ...(chart.yTitle ? { yTitle: chart.yTitle } : {}),
+        ...(chart.trendline ? { trendline: true } : {}),
+        ...(chart.errorBars ? { errorBars: chart.errorBars } : {}),
         ...(chart.showLegend === false ? { showLegend: false } : {}),
         position: chart.position,
-        ...(chart.series?.length
-          ? {
-              series: chart.series.map((series) => ({
-                ...(series.name !== undefined ? { name: series.name } : {}),
-                ...(series.categories !== undefined ? { categories: series.categories } : {}),
-                ...(series.values !== undefined ? { values: series.values } : {}),
-                ...(series.chartType !== undefined ? { chartType: series.chartType } : {}),
-                ...(series.axis !== undefined ? { axis: series.axis } : {}),
-              })),
-            }
-          : {}),
+        ...(chart.series?.length ? { series: contentChartSeries(chart.series) } : {}),
       })),
       mergedRanges: [...sheet.merges],
       frozenRows: sheet.frozenRows,
@@ -1074,33 +1069,32 @@ export function xlsxProjectionFromContent(
           if (columnCount !== undefined) columnCount = Math.max(columnCount, coordinate.column + 1);
         }
         const previous = previousByRef.get(ref);
-        const nextValue =
-          value.value === undefined ? (previous?.value ?? null) : value.value;
-        const nextFormula =
+        // The file follows the page: a cell without a formula there has none
+        // here, and one without either is empty.
+        const written =
           typeof value.formula === "string" && value.formula
-            ? value.formula.replace(/^=/, "")
-            : previous?.formula;
+            ? plainFormula(value.formula.replace(/^=/, ""))
+            : undefined;
+        // Two spellings of one formula are no edit: the file keeps its own.
+        const nextFormula =
+          written && previous?.formula && formulaIdentity(written) === formulaIdentity(previous.formula)
+            ? previous.formula
+            : written;
+        const nextValue =
+          value.value === undefined ? (nextFormula ? (previous?.value ?? null) : null) : value.value;
         const format =
           "format" in value
             ? Object.keys(record(value.format)).length
               ? value.format
               : sheet.defaultCellFormat
             : previous?.format ?? sheet.defaultCellFormat;
-        if (
-          previous?.formula &&
-          !value.formula &&
-          Object.prototype.hasOwnProperty.call(value, "value")
-        )
-          throw codedOfficeContentError(
-            "XLSX_FORMULA_LITERALIZATION_BLOCKED",
-            `Formula ${sheet.name}!${ref} cannot be replaced by a literal through a value edit. Edit its formula text instead.`,
-          );
+        const { formula: _formula, formulaSupport: _support, formulaCache: _cache, ...held } = previous ?? {
+          id: `xlsx:${sheet.id.replace(/^xlsx:sheet:/, "")}:${ref}`,
+          ref,
+          value: null,
+        };
         return {
-          ...(previous ?? {
-            id: `xlsx:${sheet.id.replace(/^xlsx:sheet:/, "")}:${ref}`,
-            ref,
-            value: null,
-          }),
+          ...held,
           value: nextValue,
           ...(format ? { format } : {}),
           ...(nextFormula
@@ -1146,35 +1140,37 @@ export function xlsxProjectionFromContent(
             }];
           })
         : sheet.tables ?? [];
+      const nextCharts = Array.isArray(nextRecord.charts) ? nextRecord.charts : [];
+      const heldCharts = new Set(nextCharts.map((candidate) => record(candidate).id));
       const charts = Array.isArray(nextRecord.charts)
-        ? nextRecord.charts.flatMap((candidate, chartIndex) => {
+        ? nextCharts.flatMap((candidate, chartIndex) => {
             const chart = record(candidate);
             if (typeof chart.sourceRange !== "string") return [];
+            // A chart made here gets its name in the file only once saved, so
+            // until then its place tells which one it is.
+            const placed = (sheet.charts ?? [])[chartIndex];
             const previous = (sheet.charts ?? []).find((item) => item.id === chart.id)
-              ?? (sheet.charts ?? [])[chartIndex];
+              ?? (placed && !heldCharts.has(placed.id) ? placed : undefined);
             const position = record(chart.position);
+            const sourceRange = canonicalChartRange(chart.sourceRange, sheet.name);
+            const { xTitle: _xTitle, yTitle: _yTitle, trendline: _trendline, errorBars: _errorBars, series: heldSeries, ...kept } = previous ?? {
+              id: typeof chart.id === "string" ? chart.id : `xlsx:chart:${sheet.id}:new`, type: "line" as const, sourceRange, title: "Chart", position: { x: 0, y: 0, width: 760, height: 320 },
+            } as NonNullable<typeof previous>;
+            // Pointed at other cells, a chart no longer reads the series it had.
+            const repointed = previous?.sourceRange !== sourceRange &&
+              (!Array.isArray(chart.series) || sameData(chart.series, contentChartSeries(heldSeries)));
+            const asked = repointed ? undefined : Array.isArray(chart.series) ? chartSeriesFromContent(chart.series) : heldSeries;
+            const type = chartTypeInFile(typeof chart.type === "string" ? chart.type : kept.type, asked?.length ?? rangeWidth(sourceRange) - 1);
+            const series = asked && seriesAsType(asked, type, heldSeries);
             return [{
-              ...(previous ?? { id: typeof chart.id === "string" ? chart.id : `xlsx:chart:${sheet.id}:new`, type: "line" as const, sourceRange: canonicalChartRange(chart.sourceRange, sheet.name), title: "Chart", position: { x: 0, y: 0, width: 760, height: 320 } }),
-              ...(!previous && typeof chart.id === "string" ? { id: chart.id } : {}),
-              ...(typeof chart.type === "string" ? { type: chart.type } : {}),
-              sourceRange: canonicalChartRange(chart.sourceRange, sheet.name),
+              ...kept,
+              type,
+              sourceRange,
               ...(typeof chart.title === "string" ? { title: chart.title } : {}),
+              ...chartDetailsFromContent(chart, sheet.name),
               ...(typeof chart.showLegend === "boolean" ? { showLegend: chart.showLegend } : {}),
               ...(Object.keys(position).length ? { position: { x: Number(position.x) || 0, y: Number(position.y) || 0, width: Number(position.width) || 760, height: Number(position.height) || 320 } } : {}),
-              ...(Array.isArray(chart.series)
-                ? {
-                    series: chart.series.flatMap((candidate) => {
-                      const series = record(candidate);
-                      return [{
-                        ...(typeof series.name === "string" ? { name: series.name } : {}),
-                        ...(typeof series.categories === "string" ? { categories: series.categories } : {}),
-                        ...(typeof series.values === "string" ? { values: series.values } : {}),
-                        ...(typeof series.chartType === "string" ? { chartType: series.chartType } : {}),
-                        ...(typeof series.axis === "string" ? { axis: series.axis } : {}),
-                      }];
-                    }),
-                  }
-                : {}),
+              ...(series?.length ? { series } : {}),
             }];
           })
         : sheet.charts ?? [];
@@ -1249,7 +1245,7 @@ export function xlsxProjectionFromContent(
         const chart = record(candidate);
         if (typeof chart.sourceRange !== "string") return [];
         const position = record(chart.position);
-        return [{ id: typeof chart.id === "string" ? chart.id : `xlsx:chart:${next.id}:new`, type: typeof chart.type === "string" ? chart.type : "line", sourceRange: canonicalChartRange(chart.sourceRange, typeof nextRecord.name === "string" ? nextRecord.name : `Sheet ${index + 1}`), title: typeof chart.title === "string" ? chart.title : "Chart", ...(typeof chart.showLegend === "boolean" ? { showLegend: chart.showLegend } : {}), position: { x: Number(position.x) || 0, y: Number(position.y) || 0, width: Number(position.width) || 760, height: Number(position.height) || 320 }, ...(Array.isArray(chart.series) ? { series: chart.series.flatMap((candidate) => { const series = record(candidate); return [{ ...(typeof series.name === "string" ? { name: series.name } : {}), ...(typeof series.categories === "string" ? { categories: series.categories } : {}), ...(typeof series.values === "string" ? { values: series.values } : {}), ...(typeof series.chartType === "string" ? { chartType: series.chartType } : {}), ...(typeof series.axis === "string" ? { axis: series.axis } : {}) }]; }) } : {}) }];
+        return [{ id: typeof chart.id === "string" ? chart.id : `xlsx:chart:${next.id}:new`, type: typeof chart.type === "string" ? chart.type : "line", sourceRange: canonicalChartRange(chart.sourceRange, typeof nextRecord.name === "string" ? nextRecord.name : `Sheet ${index + 1}`), title: typeof chart.title === "string" ? chart.title : "Chart", ...chartDetailsFromContent(chart, typeof nextRecord.name === "string" ? nextRecord.name : `Sheet ${index + 1}`), ...(typeof chart.showLegend === "boolean" ? { showLegend: chart.showLegend } : {}), position: { x: Number(position.x) || 0, y: Number(position.y) || 0, width: Number(position.width) || 760, height: Number(position.height) || 320 }, ...(Array.isArray(chart.series) ? { series: chartSeriesFromContent(chart.series) } : {}) }];
       }) : [],
       validations: editorValidationRules(nextRecord),
       conditionalFormats: editorConditionalRules(nextRecord),
@@ -1273,6 +1269,72 @@ function canonicalChartRange(value: string, defaultSheet: string) {
   const local = bang >= 0 ? value.slice(bang + 1) : value;
   const absoluteLocal = local.split(":").map((part) => part.replace(/^\$?([A-Z]{1,3})\$?([1-9][0-9]*)$/i, (_match, column: string, row: string) => `$${column.toUpperCase()}$${row}`)).join(":");
   return `${quoteSheetPrefix(rawSheet)}${absoluteLocal}`;
+}
+
+function contentChartSeries(series: NonNullable<XlsxProjection["sheets"][number]["charts"]>[number]["series"]) {
+  return series?.map((entry) => ({
+    ...(entry.name !== undefined ? { name: entry.name } : {}),
+    ...(entry.categories !== undefined ? { categories: entry.categories } : {}),
+    ...(entry.values !== undefined ? { values: entry.values } : {}),
+    ...(entry.chartType !== undefined ? { chartType: entry.chartType } : {}),
+    ...(entry.axis !== undefined ? { axis: entry.axis } : {}),
+  }));
+}
+
+function chartSeriesFromContent(series: unknown[]) {
+  return series.map((candidate) => {
+    const entry = record(candidate);
+    return {
+      ...(typeof entry.name === "string" ? { name: entry.name } : {}),
+      ...(typeof entry.categories === "string" ? { categories: entry.categories } : {}),
+      ...(typeof entry.values === "string" ? { values: entry.values } : {}),
+      ...(typeof entry.chartType === "string" ? { chartType: entry.chartType } : {}),
+      ...(typeof entry.axis === "string" ? { axis: entry.axis } : {}),
+    };
+  });
+}
+
+function rangeWidth(value: string) {
+  const range = parseRange(value.split("!").at(-1)?.replaceAll("$", "") ?? "");
+  return range ? Math.abs(range.end.column - range.start.column) + 1 : 1;
+}
+
+/** Columns with lines over them take two series; with one, the file has a column chart. */
+function chartTypeInFile(type: string, seriesCount: number) {
+  return type === "combo" && seriesCount < 2 ? "column" : type;
+}
+
+type ChartSeries = { chartType?: unknown; axis?: unknown };
+
+/** Series name the kind of plot they are drawn as, so they follow when the chart becomes another kind. */
+function seriesAsType(series: ChartSeries[], type: string, inFile: ChartSeries[] | undefined) {
+  if (type === "combo") {
+    const lines = series.filter((entry) => entry.chartType === "line").length;
+    return lines && lines < series.length ? series : series.map((entry, index) => ({ ...entry, chartType: index ? "line" : "column" }));
+  }
+  return series.map(({ chartType: _chartType, axis: _axis, ...entry }, index) => ({
+    ...entry,
+    ...(type === "pie" ? {} : { chartType: type === "histogram" ? "column" : type }),
+    ...(inFile?.[index]?.axis ? { axis: inFile[index]!.axis } : {}),
+  }));
+}
+
+/** Whether two values hold the same, in whatever order their fields were written. */
+function sameData(left: unknown, right: unknown) {
+  const sorted = (_key: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value;
+  return JSON.stringify(left, sorted) === JSON.stringify(right, sorted);
+}
+
+/** A chart's axis titles, best-fit line and error bars; one that is missing on the page is gone from the file too. */
+function chartDetailsFromContent(chart: Record<string, unknown>, sheetName: string) {
+  if (chart.type === "pie" || chart.type === "histogram") return {};
+  return {
+    ...(typeof chart.xTitle === "string" && chart.xTitle ? { xTitle: chart.xTitle } : {}),
+    ...(typeof chart.yTitle === "string" && chart.yTitle ? { yTitle: chart.yTitle } : {}),
+    ...(chart.trendline === true ? { trendline: true } : {}),
+    ...(typeof chart.errorBars === "string" && chart.errorBars ? { errorBars: canonicalChartRange(chart.errorBars, sheetName) } : {}),
+  };
 }
 
 function axisEditPoint(
@@ -1394,12 +1456,7 @@ export function xlsxOperationsBetween(
           });
         continue;
       }
-      if (cell.formula !== old.formula) {
-          if (!cell.formula)
-            throw codedOfficeContentError(
-              "XLSX_FORMULA_LITERALIZATION_BLOCKED",
-              `Formula ${sheet.name}!${cell.ref} cannot be silently rewritten as a literal.`,
-            );
+      if (cell.formula && cell.formula !== old.formula) {
         operations.push({
           kind: "set-formula",
           sheetId: sheet.id,
@@ -1408,7 +1465,7 @@ export function xlsxOperationsBetween(
         });
       } else if (
         !cell.formula &&
-        JSON.stringify(cell.value) !== JSON.stringify(old.value)
+        (old.formula || JSON.stringify(cell.value) !== JSON.stringify(old.value))
       ) {
         operations.push({
           kind: "set-cell",
@@ -1478,7 +1535,7 @@ export function xlsxOperationsBetween(
     for (const chart of previous.charts ?? [])
       if (!newCharts.has(chart.id)) operations.push({ kind: "remove-chart", sheetId: sheet.id, chartId: chart.id });
     for (const chart of sheet.charts ?? [])
-      if (!oldCharts.has(chart.id) || JSON.stringify(oldCharts.get(chart.id)) !== JSON.stringify(chart))
+      if (!oldCharts.has(chart.id) || !sameData(oldCharts.get(chart.id), chart))
         operations.push({ kind: "upsert-chart", sheetId: sheet.id, chart });
     if (JSON.stringify(previous.validations ?? []) !== JSON.stringify(sheet.validations ?? []))
       operations.push({ kind: "set-validations", sheetId: sheet.id, validations: sheet.validations ?? [] });

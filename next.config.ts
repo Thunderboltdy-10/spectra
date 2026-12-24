@@ -40,6 +40,9 @@ const nextConfig: NextConfig = {
   // route limit so large saved versions are not silently truncated at 10 MiB.
   experimental: {
     proxyClientMaxBodySize: 256 * 1024 * 1024,
+    // Every release builds from scratch. The cache kept between builds once reused
+    // the old globals.css, and the site went out without its sign-in styles.
+    turbopackFileSystemCacheForBuild: false,
   },
   // Browser evidence is taken against the development server, but framework
   // diagnostics are not part of Spectra's product chrome.

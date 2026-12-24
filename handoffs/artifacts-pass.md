@@ -7,8 +7,9 @@ The rules for working from here are in [`efficiency-and-bridge-release.md`](effi
 ## Before this reaches `main`
 
 It changes `convex/`, `shared/` and the blob Worker (`workers/blobs`), and the app calls them. Convex must be deployed
-first, from Pablo's computer: `npm run deploy:prod -- --yes`. The blob Worker needs its own deploy: exporting a deck whose
-pictures had been shown failed without it. One sync fix is in the Rust Bridge and reaches people only with the next Bridge.
+first, from Pablo's computer: `npm run deploy:prod -- --yes`. That command also deploys the Workers and
+the gateway that changed, then pushes `main`; the blob Worker matters here, as exporting a deck whose pictures had been shown
+failed without its change. One sync fix is in the Rust Bridge and reaches people only with the next Bridge.
 
 The same changes, without the fixes below, are also uncommitted in the checkout on Pablo's computer. Take this branch
 there rather than committing those a second time.

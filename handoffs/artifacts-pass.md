@@ -1,13 +1,14 @@
 # Handoff: the artifacts pass (December 24, 2026)
 
-**State: first part finished, syncing checked in the running app with the real Bridge, nothing deployed.** What Pablo asked for
+**State: documents, sheets, slides, Spectra's AI, syncing, ManageBac and the Claude/ChatGPT connection worked through in the running app; nothing deployed.** What Pablo asked for
 and the earlier session's report are in [`artifacts-request.md`](efficiency-and-bridge-release/artifacts-request.md).
 The rules for working from here are in [`efficiency-and-bridge-release.md`](efficiency-and-bridge-release.md).
 
 ## Before this reaches `main`
 
-It changes `convex/` and `shared/` (a new table index, `orgTree:renameWork`, `artifactContent:liveRoom`), and the app calls
-them. Convex must be deployed first, from Pablo's computer: `npm run deploy:prod -- --yes`.
+It changes `convex/`, `shared/` and the blob Worker (`workers/blobs`), and the app calls them. Convex must be deployed
+first, from Pablo's computer: `npm run deploy:prod -- --yes`. The blob Worker needs its own deploy: exporting a deck whose
+pictures had been shown failed without it. One sync fix is in the Rust Bridge and reaches people only with the next Bridge.
 
 The same changes, without the fixes below, are also uncommitted in the checkout on Pablo's computer. Take this branch
 there rather than committing those a second time.
@@ -55,7 +56,50 @@ in the Library within about three seconds, with no duplicates.
   longer show asterisks; the document's name no longer flips while Spectra works; replies no longer guess that the file
   is open in Office.
 
+## Fixed since, by area
+
+**Word documents**
+- Pages and PDFs came out about 18% too tight; they now break where Word breaks them. Headers, footers and page numbers print.
+- A Word file made from a page looks like the page: font, spacing, paper, margins, header, footer, quotes, bold table
+  headings, rows kept whole. Exports used to drop all of it, and files opened in "Compatibility Mode".
+  `documentCopyLook` is the one place that says what a copy carries.
+- Charts are Word's own charts with their numbers; contents pages list real page numbers and keep up; captions count
+  themselves; figures go in as pictures; footnotes and equations (words, units, spaces, bold) reach the file.
+- The reference tools are together on the References tab.
+- A document stored before the equation fix keeps its flattened equations; imported files get new attributes only on their
+  next import, since docx has no reading version.
+
+**Sheets and slides**
+- Formulas, graphs and error bars for lab reports. Excel opens saved files without repairing, also ones other programs made.
+- Slides look as in PowerPoint; tables and graph numbers are edited on the slide; copy, cut, paste, group, layers, align and
+  arrows behave as there; undo no longer skips a step; Export to PDF and Ctrl+P give the real slides.
+
+**Spectra's AI**
+- Requests no longer die at the start on a busy server (heavy checks are built when used, `src/lib/lazily.ts`).
+- Every graph it added to a Word document used to be refused by a safety check and became a picture; it stays a graph now
+  (109 s to 25 s). It changes only what was asked, and hears when a file can't hold part of an edit.
+- Labels in drawings move off lines and other labels by themselves. Figure fonts now ship to the server
+  (`packageFolder()`; never `require.resolve` for files opened by path).
+- With the computer that keeps new work switched off, it asks to keep the work online, and a yes saves the finished text.
+- Pages it writes with a table keep their history and undo.
+
+**Syncing**
+- A page with a figure lost it when it became a Word file and could be marked as two versions; both fixed.
+- A new page whose first save to the computer failed gets its file once the folder is shared again (`convex/firstWrite.ts`).
+- A disk number the computer reuses no longer makes one file pass for another.
+
+**ManageBac, with Pablo's real key**: a new school connects in one step, a refused key is tried again by itself, one failed
+sync no longer hides deadlines, and the AI reads tasks as plain words. A second sync makes no duplicates. The key doesn't
+share dropbox files.
+
+**Claude and ChatGPT**: signing in, reading, editing, the view and disconnecting tried with a local test host. An edit takes
+4 s instead of 11.
+
+**Email**: asking about it now fetches it, and says why when it can't.
+
 ## Checks
+
+The numbers below are from the first part; each later commit ran the tests around it.
 
 Both type checks, lint, prebuild checks and the production build pass. 7,983 tests pass and 27 fail; the same 27 fail on
 `main` in the cloud. 20 need the sample Office files in `fixtures/office/`, which git ignores.
@@ -65,12 +109,16 @@ more tests fail on times written as "7:00 PM".
 
 ## Still to do
 
-1. Syncing: the Connections settings page, and the same file changed on both sides while offline. Two things need a new
+1. Google, Microsoft and Notion have not been tried for real: their app keys are not in the cloud, and only Pablo can sign in.
+2. **A question for Pablo:** a new page kept on the computer (the usual home) and filed in a synced folder gets no Word file
+   there unless "New files sync both ways" is on everywhere. `docs/workspace/02-sync.md` says it should be synced.
+3. Syncing: the Connections settings page, and the same file changed on both sides while offline. Two things need a new
    Bridge: a folder's "Synced 3 files" only counts again on a full check or "Sync now", so it lags after files are added,
    and CSV, text, Markdown and zip files are left out without a word.
-2. Real work in each remaining artifact type, and presentations with two people.
-3. The outline of direction for Pablo, then the work bars, the AI cursor, and Spectra beside a chat.
-4. Speed numbers for typing and scrolling, before/after screenshots, cleaning up the test files.
+4. Presentations with two people; the AI in slides, sheets, boards, flashcards and code.
+5. `window.print()` in sheets and flashcards; a document exported to PDF while it isn't open still uses the plain writer.
+6. The work bars, and Spectra beside a chat.
+7. Speed numbers for typing and scrolling, before/after screenshots, a full test run, cleaning up the test files.
 
 The signed-in app now runs in a cloud session too, with the Bridge: "A machine with no local instance" in
 [`docs/RUNBOOK.md`](../docs/RUNBOOK.md). To try AI there, put an

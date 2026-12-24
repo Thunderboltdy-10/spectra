@@ -1,6 +1,6 @@
 # Handoff: the artifacts pass (December 24, 2026)
 
-**State: first part finished and checked in code, not deployed, not tried in the running app since.** What Pablo asked for
+**State: first part finished, syncing checked in the running app with the real Bridge, nothing deployed.** What Pablo asked for
 and the earlier session's report are in [`artifacts-request.md`](efficiency-and-bridge-release/artifacts-request.md).
 The rules for working from here are in [`efficiency-and-bridge-release.md`](efficiency-and-bridge-release.md).
 
@@ -20,6 +20,26 @@ there rather than committing those a second time.
 - A type error, a lint warning, the generated Convex list, the command catalog, and two tests that described the old
   behaviour (a failed read is now asked for twice; an older clash both sides now agree on closes by itself).
 
+## Fixed with the app running in the cloud
+
+- **The edit that took about 47 seconds to reach its file, with the header on "Saved".** The page asked for the file as
+  soon as the editor had saved, while the room still held the words (it saves a person's edits every two to ten seconds).
+  The server wrote the file without them, answered "unchanged", and the page never asked again; the server's own safety
+  net brought them about 45 seconds later. The write now waits for the room (`artifact-native-sync.ts`). Typing without a
+  pause still sends the file every ten seconds.
+
+  | Last word typed until it is in the file | Before | After |
+  | --- | --- | --- |
+  | Two edits, 2.5 s apart, Word | 48.6 s | 4.1 s |
+  | Typing for about 20 s, Word | 49 to 54 s | 4.1 s |
+  | Two edits, Excel and PowerPoint | not measured | 5.0 s and 4.9 s |
+
+- **The Library card of a sheet showed 0 for formulas.** A file saved from Spectra keeps formulas without their results,
+  so Excel works them out again. The card now works them out too, as the open sheet does (`sheetFace`).
+
+Tried in the synced folder and right: copying, renaming and moving a file, and a save made the way Word does it. Each shows
+in the Library within about three seconds, with no duplicates.
+
 ## Checks
 
 Both type checks, lint, prebuild checks and the production build pass. 7,983 tests pass and 27 fail; the same 27 fail on
@@ -30,10 +50,12 @@ more tests fail on times written as "7:00 PM".
 
 ## Still to do
 
-1. Syncing: duplicates, the Connections settings page, skipped files, and the edit that took about 47 seconds to reach its
-   file while the header said "Saved" (cause unknown).
+1. Syncing: the Connections settings page, and the same file changed on both sides while offline. Two things need a new
+   Bridge: a folder's "Synced 3 files" only counts again on a full check or "Sync now", so it lags after files are added,
+   and CSV, text, Markdown and zip files are left out without a word.
 2. Real work in each remaining artifact type, and presentations with two people.
 3. The outline of direction for Pablo, then the work bars, the AI cursor, and Spectra beside a chat.
 4. Speed numbers for typing and scrolling, before/after screenshots, cleaning up the test files.
 
-Most of this needs the signed-in app, which only runs on Pablo's computer.
+The signed-in app now runs in a cloud session too, with the Bridge: "A machine with no local instance" in
+[`docs/RUNBOOK.md`](../docs/RUNBOOK.md). AI can't be tried there until it has an `OPENROUTER_API_KEY`.

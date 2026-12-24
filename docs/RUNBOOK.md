@@ -27,6 +27,20 @@ shell's own variables with new random values for Spectra's keys, then `npm run l
 once, put one of them in `SUPER_ADMIN_EMAILS` (in `.spectra-local/instances/1/env.local`) and run `scripts/local/seed.mjs`
 to make the school. AI needs a real `OPENROUTER_API_KEY`; the rest works without.
 
+`node scripts/local/test-person.mjs ada 9333` (or `ben`, `operator`) signs a made-up student in and keeps their browser
+open for a script to join. It only accepts a development Clerk key.
+
+The Bridge builds and runs on Linux too, enough to test syncing for real. It needs the packages Tauri lists for Linux and
+`xvfb`, `openbox` and `dbus-x11`:
+
+1. Make the icon sizes git ignores in `bridge/bridge-app/icons/` (`32x32.png`, `128x128.png`, `128x128@2x.png`) from
+   `app-icon.png`.
+2. In `bridge/`, with `SPECTRA_CONVEX_URL=http://127.0.0.1:3002 SPECTRA_ORIGINS=http://localhost:3000`:
+   `cargo build --locked -p spectra-bridge`.
+3. Run `spectra-bridge --autostart` under `dbus-run-session` on an `Xvfb` screen with `openbox`, with the same two
+   variables, its own `HOME` and `SPECTRA_BRIDGE_DATA_DIR`, and `LIBGL_ALWAYS_SOFTWARE=1`.
+4. Open Connections in the signed-in browser: it pairs by itself, and "Add a folder" opens the picker on that screen.
+
 ## Where the keys live
 
 All git-ignored, at the repository root, plain `KEY="value"` lines:

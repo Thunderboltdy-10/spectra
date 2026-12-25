@@ -52,3 +52,6 @@
 @import "../styles/spectra-connectors.css";
 @import "../styles/spectra-viewer.css";
 @import "../styles/spectra-find.css";
+@import "../styles/spectra-phone-work.css";
+@import "../styles/spectra-phone-pages.css";
+@import "../styles/spectra-phone.css"; /* a phone in the hand; last, so it has the last word */

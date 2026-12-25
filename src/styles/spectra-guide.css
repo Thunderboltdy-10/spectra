@@ -72,6 +72,9 @@
   font-weight: 600;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
+.guide-chip {
+  white-space: nowrap;
+}
 .guide-intro-done:hover {
   background: var(--bg-hover);
   color: var(--text-primary);

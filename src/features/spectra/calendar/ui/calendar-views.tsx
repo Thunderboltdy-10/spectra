@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { formatTime, isDeadline, layerFor } from "../domain/item-format";
 import { addLocalDays, startOfLocalDay } from "../domain/local-days";
 import type { CalendarItem } from "../domain/model";
+import { isPhone } from "../../shell/phone";
 
 /*
  * Calendar's other two views (04, "Views"): the month, a page of days to see
@@ -99,8 +100,10 @@ export function MonthGrid({
               data-past={day < today || undefined}
               data-weekend={weekend || undefined}
               style={{ "--cell-index": index } as CSSProperties}
+              // Under a finger the whole day is one thing to press: it opens.
+              onClick={() => isPhone() && onOpenDay(day)}
               onDoubleClick={(event) => {
-                if ((event.target as HTMLElement).closest("button")) return;
+                if (isPhone() || (event.target as HTMLElement).closest("button")) return;
                 shared.onCreateAt(date, null);
               }}
               onContextMenu={(event) => {

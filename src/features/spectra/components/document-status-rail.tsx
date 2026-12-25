@@ -230,6 +230,7 @@ export function DocumentStatusRail({
             return (
               <button
                 key={view.id}
+                data-view={view.id}
                 type="button"
                 role="radio"
                 aria-checked={canvas === view.id}

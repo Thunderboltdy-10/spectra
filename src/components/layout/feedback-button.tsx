@@ -61,7 +61,7 @@ async function photographPage(page: ReadonlySet<Node>): Promise<Blob | null> {
   }
 }
 
-export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
+export function FeedbackButton({ collapsed = false, formOnly = false }: { collapsed?: boolean; /** Only the form, for a place whose own row opens it (`feedback.open`). */ formOnly?: boolean }) {
   const createUploadUrl = useMutation(api.administration.feedbackUploadUrl);
   const submit = useMutation(api.administration.submitFeedback);
   const [open, setOpen] = useState(false);
@@ -183,6 +183,7 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
 
   return (
     <>
+      {formOnly ? null : (
       <Tooltip label="Send feedback" side={collapsed ? "right" : "top"}>
         <button
           type="button"
@@ -193,6 +194,7 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
           <Icon name="mail" size={16} aria-hidden="true" />
         </button>
       </Tooltip>
+      )}
       <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : sending ? undefined : close())}>
         <DialogContent className="feedback-dialog max-w-[520px] gap-0 p-5">
           <DialogTitle className="font-display text-title font-semibold">Send feedback</DialogTitle>

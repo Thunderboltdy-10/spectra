@@ -277,7 +277,7 @@ export function ResourceSurface({
             <PopoverTrigger asChild>
               <IconButton icon="settings" label="File settings" tooltipSide="bottom" />
             </PopoverTrigger>
-            <PopoverContent closable align="end" className="w-96 max-w-[calc(100vw-1rem)] p-0" aria-label="File settings">
+            <PopoverContent sheet closable align="end" className="w-96 max-w-[calc(100vw-1rem)] p-0" aria-label="File settings">
               <ul className="resource-surface-facts px-4 pt-4">
                 {presentation.disclosure.map((line) => (
                   <li key={line}>{line}</li>

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Plus } from "@/components/icons/glyph-icons";
+import { usePhone } from "../../shell/phone";
 
 /**
  * Writing cards one after another, the way Anki's Add window works: a front,
@@ -14,6 +15,7 @@ export function QuickCardEntry({
 }: {
   onAdd: (front: string, back: string) => void;
 }) {
+  const phone = usePhone();
   const [front, setFront] = useState("");
   const [back, setBack] = useState("");
   const [added, setAdded] = useState(0);
@@ -48,14 +50,14 @@ export function QuickCardEntry({
           event.preventDefault();
           if (front.trim()) backRef.current?.focus();
         }}
-        placeholder="New card: front"
+        placeholder={phone ? "Front" : "New card: front"}
         aria-label="Front of the new card"
       />
       <input
         ref={backRef}
         value={back}
         onChange={(event) => setBack(event.target.value)}
-        placeholder="Back, then Enter"
+        placeholder={phone ? "Back" : "Back, then Enter"}
         aria-label="Back of the new card"
       />
       <button type="submit" disabled={!front.trim() && !back.trim()}>

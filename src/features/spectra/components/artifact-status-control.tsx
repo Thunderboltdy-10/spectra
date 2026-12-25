@@ -104,7 +104,7 @@ export function ArtifactStatusControl({
       <span className="sr-only" role="status" aria-live="polite">
         {status.words ?? ""}
       </span>
-      <PopoverContent closable align="end" className="spectra-status-popover p-0" data-choice={status.state === "versions" || undefined} aria-label="Status details">
+      <PopoverContent sheet closable align="end" className="spectra-status-popover p-0" data-choice={status.state === "versions" || undefined} aria-label="Status details">
         <div className="spectra-status-popover-head">
           <span className="spectra-status-popover-glyph" style={{ color: status.hue }}>
             <Icon name={status.glyph} size={20} accent={status.hue} animate={status.running} />

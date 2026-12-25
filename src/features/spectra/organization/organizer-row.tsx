@@ -309,7 +309,7 @@ export const OrganizerRow = memo(function OrganizerRow({
             "grid size-6 place-items-center rounded-chip text-[var(--text-tertiary)] transition-opacity hover:bg-[var(--bg-tertiary)] hover:text-[var(--text-primary)]",
             node.pinned
               ? "text-[var(--accent-gold)] opacity-100"
-              : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
+              : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 phone:hidden",
           )}
         >
           <Star

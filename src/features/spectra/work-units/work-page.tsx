@@ -236,7 +236,7 @@ function AddToWork({ unit }: { unit: WorkUnitRead }) {
           Add
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="work-add" aria-label={`Add to ${unit.title}`}>
+      <PopoverContent sheet align="end" sideOffset={6} className="work-add" aria-label={`Add to ${unit.title}`}>
         <ArtifactFinder
           label="A name, or what it is about"
           about={about(unit)}

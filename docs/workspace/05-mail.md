@@ -23,6 +23,8 @@ artifacts. Sent ones disappear from Spectra 30 days after sending; they stay in 
   - Below, the chosen account's own **Labels** (Gmail) or **Folders** (Outlook), folded by default.
   - Spectra's own drafts, scheduled emails and "Sent from Spectra" (30 days) sit in Drafts, Scheduled and Sent,
     under "Written in Spectra".
+- **On a phone** one column shows at a time: the list, then the email over it with Back. The folders and accounts rise as
+  a sheet from their tab on the bar.
 - **Filter chips** over the list: Unread, Starred, Has files, From school (the school's email domains), From people
   (not newsletters or automated mail, by the provider's own categories and list headers), and **Needs you** when
   "Sort my inbox with AI" is on.

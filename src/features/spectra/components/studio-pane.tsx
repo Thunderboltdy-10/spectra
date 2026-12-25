@@ -18,7 +18,9 @@ import { createPortal } from "react-dom";
 import { type IconName } from "@/components/icons";
 import { X } from "@/components/icons/glyph-icons";
 import { IconButton } from "@/components/ui/icon-button";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { PanelHeader, PanelTabs } from "@/components/ui/side-panel";
+import { usePhone } from "../shell/phone";
 import { transitionFor } from "../motion/grammar";
 import { useSpectraMotion } from "../motion/motion-level";
 
@@ -175,8 +177,10 @@ export function useStudioPane({
   }, [kind]);
 
   const open = Boolean(kind || tool);
+  // On a phone it rises over the work and takes no room from it.
+  const phone = usePhone();
   const { limit, width, docked, requested } = studioPaneLayout({ surface, surfaceWidth, stored, narrow, stageMin });
-  const pushes = open && docked;
+  const pushes = open && docked && !phone;
 
   // The island keeps to what is left of the page. In a side panel the host
   // already centres it on what the panel leaves.
@@ -203,7 +207,7 @@ export function useStudioPane({
     width,
     docked,
     /** The room a side panel should add for this pane while it is open. */
-    requested: open ? requested : 0,
+    requested: open && !phone ? requested : 0,
     resizing,
     limit,
     /** No room beside the pane: a version on show takes the whole surface. */
@@ -215,7 +219,7 @@ export function useStudioPane({
     setStored,
     /** Spread on the surface: a pane beside the page takes its room from here. */
     surfaceProps: {
-      "data-pane": open ? (docked ? "beside" : "over") : undefined,
+      "data-pane": open && !phone ? (docked ? "beside" : "over") : undefined,
       "data-pane-resizing": resizing || undefined,
     },
     surfaceStyle: { paddingRight: pushes ? width : 0 } as CSSProperties,
@@ -239,6 +243,27 @@ export function StudioPane({
   const shown = kind ? PANES[kind] : null;
   const title = tool?.title ?? shown?.title ?? "";
   const icon = tool?.icon ?? shown?.icon;
+
+  const tabs =
+    kind && kinds.length > 1 ? (
+      <PanelTabs
+        label="About this artifact"
+        tabs={kinds.map((id) => ({ id, label: PANES[id].label, icon: PANES[id].icon }))}
+        value={kind}
+        onChange={(id) => onKind(id as StudioPaneKind)}
+      />
+    ) : null;
+  if (usePhone())
+    return (
+      <BottomSheet open={open} onOpenChange={(next) => !next && pane.close()} label={title} tall>
+        <div data-studio-pane={kind ?? tool?.id} className="flex min-h-0 flex-1 flex-col">
+          <PanelHeader title={title} icon={icon} className="pt-0">
+            {tabs}
+          </PanelHeader>
+          {kind ? <div className="studio-pane-body">{children}</div> : <div ref={pane.setHost} className="studio-pane-body studio-pane-tool" />}
+        </div>
+      </BottomSheet>
+    );
 
   function startResize(event: React.PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
@@ -304,14 +329,7 @@ export function StudioPane({
             icon={icon}
             control={<IconButton icon={<X className="size-4" />} label="Close this pane" size="compact" onClick={pane.close} />}
           >
-            {kind && kinds.length > 1 ? (
-              <PanelTabs
-                label="About this artifact"
-                tabs={kinds.map((id) => ({ id, label: PANES[id].label, icon: PANES[id].icon }))}
-                value={kind}
-                onChange={(id) => onKind(id as StudioPaneKind)}
-              />
-            ) : null}
+            {tabs}
           </PanelHeader>
           {/* What it shows changes in place: the pane itself does not come and go. */}
           {kind ? (

@@ -88,7 +88,9 @@ Spectra while sitting naturally inside each host. "Documented" and "experiment" 
   parts out where they make no sense and link to Spectra instead.
 - The [landing page](../src/app/landing/) already shows Spectra's real island, editor, calendar, Home brief and
   embeds with sample data. Keep it that way. Its branding and content change separately, later.
-- Phones are out of scope here.
+- On a phone, and in a panel narrower than 480 px, the view takes the phone's arrangement
+  ([SHELL.md](design/SHELL.md#on-a-phone)): the same code as the site, with no island. Not yet tried in the phone apps
+  themselves.
 
 ### The same rail and tabs
 

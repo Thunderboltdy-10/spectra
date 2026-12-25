@@ -1,7 +1,5 @@
 "use client";
 
-import { spectraObjectKey, useSpectraContextStore } from "@/stores/spectra-context-store";
-import { pagePlace } from "@/features/spectra/components/page-sides";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -23,7 +21,7 @@ import { isActiveRunStatus, useRunTabs } from "@/features/spectra/island/run-tab
 import { useTreeQuickView } from "@/features/spectra/organization/tree-client";
 import { useSpectraPreferences } from "@/features/spectra/settings/preference-store";
 import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
-import { NoticesBell, useRailDestinations, useRailNotices } from "./rail-parts";
+import { goToDestination, NoticesBell, useRailDestinations, useRailNotices } from "./rail-parts";
 import { RailRecentWorks } from "./rail-recent-works";
 import { useClassBook } from "@/features/spectra/school/use-class-book";
 import { threadName } from "@/features/spectra/threads/threads-model";
@@ -44,14 +42,13 @@ import { cancelPrefetchOnRest, prefetchOnRest } from "@/features/spectra/data/th
  * the destinations, recent threads, a few pinned works, and one account
  * row. Collapsed, the prism itself opens it again. It is 232 px wide, or 56 px of icons when collapsed — by the
  * user, by a crowded page, or below 1024 px. Its width is one CSS variable,
- * `--spectra-rail-width`, so the stage and the island follow it exactly.
+ * `--spectra-rail-width`, so the stage and the island follow it exactly. A
+ * phone has the bar at its foot instead (phone-bar.tsx).
  */
 
 export const RAIL_WIDTH = 232;
 export const RAIL_COLLAPSED_WIDTH = 56;
 const NARROW = "(max-width: 1023px)";
-/** Phones: the rail leaves the screen and opens over the page (spectra-field.css). */
-const PHONE = "(max-width: 639px)";
 const WIDTH_KEY = "spectra:sidebar-width";
 const RAIL_DEFAULT = 232;
 const RAIL_MIN = 200;
@@ -143,7 +140,7 @@ export function activeRailDestination(pathname: string): string | null {
   return RAIL_DESTINATIONS.find(({ routes, exact }) => routes.some((route) => pathname === route || (!exact && pathname.startsWith(`${route}/`))))?.key ?? null;
 }
 
-function pulseFrom(element: Element, strength = 0.7) {
+export function pulseFrom(element: Element, strength = 0.7) {
   if (!life.on) return;
   const r = element.getBoundingClientRect();
   life.pulse(r.left + r.width / 2, r.top + r.height / 2, strength);
@@ -189,10 +186,6 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
     [],
   );
   const collapsed = preferred || ((crowded || narrow) && !override);
-  // On a phone the open rail lies over the page; going somewhere puts it away.
-  useEffect(() => {
-    if (window.matchMedia?.(PHONE).matches) setOverride(false);
-  }, [pathname]);
   useLayoutEffect(() => {
     if (settled) document.documentElement.dataset.spectraSidebarCollapsed = String(collapsed);
   }, [collapsed, settled]);
@@ -352,34 +345,7 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
                   onMouseEnter={(event) => placeMarker(event.currentTarget)}
                   onClick={(event) => {
                     pulseFrom(event.currentTarget);
-                    // Over an artifact's tab, it is the Library's own page that comes back.
-                    const { openObjects, activeOpenObjectKey, tilesIsolated } = useSpectraContextStore.getState();
-                    const overTab =
-                      destination.key === "library" &&
-                      current &&
-                      (tilesIsolated || openObjects.some((row) => row.presentation === "tab" && spectraObjectKey(row) === activeOpenObjectKey));
-                    if (overTab && !event.metaKey && !event.ctrlKey && !event.shiftKey && spectraBus.command("library.showTab", {})) {
-                      event.preventDefault();
-                      return;
-                    }
-                    // A page opens where it was left; pressed again, at its start.
-                    // The Library's start is a page of the shell, not only its address.
-                    if (
-                      destination.key === "library" &&
-                      current &&
-                      !event.metaKey &&
-                      !event.ctrlKey &&
-                      !event.shiftKey &&
-                      spectraBus.command("navigation.home", {})
-                    ) {
-                      event.preventDefault();
-                      return;
-                    }
-                    const place = current ? null : pagePlace(destination.key);
-                    if (place && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
-                      event.preventDefault();
-                      router.push(place);
-                    }
+                    goToDestination(event, destination.key, current, router.push);
                   }}
                   className={itemClass}
                 >
@@ -460,14 +426,6 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
           <FeedbackButton collapsed={collapsed} />
         </div>
       </aside>
-      {/* Phones only (spectra-field.css): the rail is off the screen until this opens it, and a tap beside it puts it away. */}
-      {collapsed ? (
-        <button type="button" aria-label="Show navigation" className="spectra-rail-phone-opener" onClick={toggle}>
-          <Icon name="sidebar" size={18} />
-        </button>
-      ) : (
-        <button type="button" aria-label="Hide navigation" tabIndex={-1} className="spectra-rail-phone-scrim" onClick={toggle} />
-      )}
       {notices.panel}
     </>
   );
@@ -478,7 +436,7 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
  * is still moving come first, carrying its light, then the most recent. Each
  * opens as its own page; the + starts a new one right where the student is.
  */
-function RailThreads() {
+export function RailThreads() {
   const { island } = useLayoutProfile();
   const tabs = useRunTabs();
   const [threads, setThreads] = useState<SpectraThread[] | null>(null);
@@ -525,7 +483,7 @@ function RailThreads() {
             type="button"
             aria-label="Search threads"
             onClick={() => spectraBus.emit("threads.open", {})}
-            className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+            className="touch-target grid size-6 phone:size-9 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
           >
             <Icon name="search" size={13} />
           </button>
@@ -540,7 +498,7 @@ function RailThreads() {
                 pulseFrom(event.currentTarget, 0.6);
                 spectraBus.emit("island.compose", { fresh: true });
               }}
-              className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+              className="touch-target grid size-6 phone:size-9 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
             >
               <Icon name="add" size={14} />
             </button>
@@ -573,7 +531,7 @@ function RailThreads() {
                 onFocus={() => prefetchOnRest(thread._id)}
                 onClick={threadClick(thread)}
                 title={`${name}${place ? `, in ${place.title}` : ""}, ${formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}`}
-                className="flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+                className="flex h-8 phone:h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
               >
                 <span className="grid size-4 shrink-0 place-items-center">
                   {moving.has(thread._id) ? (
@@ -619,7 +577,7 @@ function useThreadPlaces() {
 }
 
 /** A few pinned works, opened where the page can hold them (the Side), else in the Library. */
-function PinnedWorks() {
+export function PinnedWorks() {
   const router = useSpectraRouter();
   const { nodes } = useTreeQuickView("favorites", ["work"]);
   const pinned = nodes.filter((node) => node.sourceId).slice(0, PINNED_LIMIT);
@@ -640,7 +598,7 @@ function PinnedWorks() {
                     if (!handled) router.push(`/library/${encodeURIComponent(node.sourceId!)}`);
                   }}
                   title={`${node.name} · ${formatRelativeTime(node.activityAt)}`}
-                  className="flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+                  className="flex h-8 phone:h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
                 >
                   <Icon name={presentNode(node.typeKey, node.source?.title ?? node.name, node.source?.nativeFormat).glyph} size={16} className="shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{node.name}</span>

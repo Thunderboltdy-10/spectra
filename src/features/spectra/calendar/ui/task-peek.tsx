@@ -6,6 +6,9 @@ import { createPortal } from "react-dom";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/components/icons";
 import { describeFailure } from "@/components/ui/truthful-state";
+import { useIslandMark } from "@/components/ui/island-marks";
+import { useSheetDrag } from "@/components/ui/use-sheet-drag";
+import { useBackCloses, usePhone } from "../../shell/phone";
 import { getSpectraArtifact, type SpectraArtifact } from "../../data/api";
 
 /*
@@ -150,6 +153,12 @@ export function TaskPeek({
     };
   }, [onClose]);
 
+  // On a phone it stands on the foot of the screen, as every card there does.
+  const phone = usePhone();
+  const drag = useSheetDrag(onClose);
+  useBackCloses(phone, onClose);
+  useIslandMark("hidden", phone);
+  useEffect(() => (phone ? drag(cardRef.current) : undefined), [drag, phone]);
   const { left, top, maxHeight, origin } = placeBeside(anchor, height);
   const artifact = loaded && "artifact" in loaded ? loaded.artifact : null;
 
@@ -157,15 +166,21 @@ export function TaskPeek({
     <div
       ref={cardRef}
       className="task-peek spectra-float"
-      style={{ left, top, width: WIDTH, ["--peek-max" as string]: `${maxHeight}px`, ["--peek-origin" as string]: origin }}
+      {...(phone ? { "data-dialog-sheet": "", "data-state": "open" } : {})}
+      style={phone ? undefined : { left, top, width: WIDTH, ["--peek-max" as string]: `${maxHeight}px`, ["--peek-origin" as string]: origin }}
       role="dialog"
       aria-label={artifact ? `Task: ${artifact.title}` : "Task"}
       onPointerEnter={onPointerEnter}
       // Typing in it keeps it open wherever the pointer goes; pressing outside or Escape closes it.
       onPointerLeave={() => {
-        if (!cardRef.current?.contains(document.activeElement)) onPointerLeave();
+        if (!phone && !cardRef.current?.contains(document.activeElement)) onPointerLeave();
       }}
     >
+      {phone ? (
+        <button type="button" tabIndex={-1} aria-hidden data-sheet-grip="" className="dialog-sheet-grip" onClick={onClose}>
+          <span />
+        </button>
+      ) : null}
       {schoolRecordId ? (
         <div className="task-peek-body school-task-peek">
           <SchoolTaskBody recordId={schoolRecordId} onOpenWork={onOpenFull} />

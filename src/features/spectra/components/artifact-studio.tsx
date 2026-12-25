@@ -10,6 +10,8 @@ import { OpenAnchorScope } from "../anchors/use-open-anchor";
 import { VersionStage, VersionTimeline } from "./history/version-history";
 import { textOf } from "./history/readable-version";
 import { fullViewOrigin } from "./full-view-origin";
+import { goBack, usePhone, usePhoneScene } from "../shell/phone";
+import { PhoneContents, PhoneWorkbarSlot } from "./phone-workbar";
 import { closeOnLeaving } from "./page-sides";
 import { StudioPane, StudioPaneToolProvider, useStudioPane, type StudioPaneKind } from "./studio-pane";
 import {
@@ -2349,7 +2351,7 @@ export function ArtifactStudio({
 
   if (mode === "tab") {
     return (
-      <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-default)]">
+      <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-default)] phone:border-l-0">
         {contextualBody}
       </section>
     );
@@ -4652,12 +4654,19 @@ function ArtifactStudioEditor({
      a work offers the way back to where it was opened from. */
   // Beside the page, its tab carries full screen and close.
   const tabbed = useBesideRail() !== null && mode === "split" && !instanceKey;
+  // On a phone it has the whole screen, so it always carries the way back.
+  const phone = usePhone();
+  const fillsPhone = phone && mode === "tab" && !compact && !instanceKey;
+  usePhoneScene("work", fillsPhone);
+  const phoneContents = useRef<(() => void) | null>(null);
+  const [workbarSlot, setWorkbarSlot] = useState<HTMLElement | null>(null);
   const backTo = useMemo(() => {
     if (mode !== "tab" || compact) return null;
     const origin = fullViewOrigin(artifact._id);
     if (origin) return { href: origin };
+    if (phone) return { href: null };
     return /^\/(library|workspace)(\/|$)/.test(pathname ?? "") ? null : { href: null };
-  }, [artifact._id, compact, mode, pathname]);
+  }, [artifact._id, compact, mode, pathname, phone]);
   // Things in the work form, unform and leave wakes in the field.
   useEditorFieldMoments(studioSurfaceRef);
   // Opened from a card or a row, the work grows out of it (MOTION.md, "Shared elements"), wherever it opens.
@@ -6093,6 +6102,8 @@ function ArtifactStudioEditor({
       style={{ "--studio-accent": meta.color, ...pane.surfaceStyle } as CSSProperties}
     >
       <StudioMenuRegistry.Provider value={studioMenu.registry}>
+      <PhoneWorkbarSlot.Provider value={fillsPhone ? workbarSlot : null}>
+      <PhoneContents.Provider value={fillsPhone ? phoneContents : null}>
       <StudioPaneToolProvider value={pane.toolHost}>
       {/* Legacy coarse cursors are only for peers on the pre-v2 protocol.
           Anyone publishing a semantic frame is rendered by InteractionLayer,
@@ -6118,9 +6129,13 @@ function ArtifactStudioEditor({
                 icon={ArrowLeft}
                 onClick={() => {
                   // Back to the page it came from; its tab goes with it.
-                  if (!backTo.href) return void requestStudioClose();
-                  closeOnLeaving(artifact._id);
-                  router.push(backTo.href);
+                  const leave = () => {
+                    if (!backTo.href) return void requestStudioClose();
+                    closeOnLeaving(artifact._id);
+                    router.push(backTo.href);
+                  };
+                  if (phone) goBack(leave);
+                  else leave();
                 }}
               />
             ) : null}
@@ -6138,7 +6153,7 @@ function ArtifactStudioEditor({
             presence={
               <>
               <HandInBar artifactId={artifact._id} />
-              <SharedPeopleButton artifactId={artifact._id} onShare={onShare} onCopy={() => void makeCopy()} />
+              {fillsPhone ? null : <SharedPeopleButton artifactId={artifact._id} onShare={onShare} onCopy={() => void makeCopy()} />}
               <StudioPresenceIndicator
                 transport={live.transport}
                 currentAccountId={live.accountId}
@@ -6225,15 +6240,17 @@ function ArtifactStudioEditor({
                         ? "Preparing copy…"
                         : "Download original file"}
                     </WorkbarMenuAction>
-                    <WorkbarMenuAction
-                      disabled={nativeRecoveryBusy !== null}
-                      onSelect={requestNativeCopy}
-                    >
-                      <Download className="h-4 w-4" />{" "}
-                      {nativeRecoveryBusy === "materialize"
-                        ? "Queueing local copy…"
-                        : "Keep a copy on this computer"}
-                    </WorkbarMenuAction>
+                    {phone ? null : (
+                      <WorkbarMenuAction
+                        disabled={nativeRecoveryBusy !== null}
+                        onSelect={requestNativeCopy}
+                      >
+                        <Download className="h-4 w-4" />{" "}
+                        {nativeRecoveryBusy === "materialize"
+                          ? "Queueing local copy…"
+                          : "Keep a copy on this computer"}
+                      </WorkbarMenuAction>
+                    )}
                   </>
                 ) : null}
                 {onShare && artifact.storageHome !== "device" && ASSIGNABLE(artifact.blueprintKey) ? (
@@ -6289,7 +6306,7 @@ function ArtifactStudioEditor({
               </>
             }
             close={
-              tabbed ? null : (
+              tabbed || fillsPhone ? null : (
                 <IconButton
                   label="Close"
                   onClick={() => requestStudioClose()}
@@ -6808,7 +6825,10 @@ function ArtifactStudioEditor({
           />
         ) : null}
       </StudioPane>
+      {fillsPhone ? <div ref={setWorkbarSlot} className="phone-workbar" /> : null}
       </StudioPaneToolProvider>
+      </PhoneContents.Provider>
+      </PhoneWorkbarSlot.Provider>
       </StudioMenuRegistry.Provider>
       {studioMenu.element}
       {instanceKey ? null : <CreationCover />}

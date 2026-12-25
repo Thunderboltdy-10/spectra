@@ -84,6 +84,12 @@ export function refreshComposerBands() {
   schedule();
 }
 
+/** A band slides in from below the window, itself or with what holds it: what it covers is known once it has settled. */
+function settle(event: Event) {
+  const moved = event.target as Node;
+  for (const band of bands) if (moved.contains(band)) return schedule();
+}
+
 /** Registers one mounted band; the returned cleanup must run on unmount. */
 export function registerComposerBand(band: HTMLElement): () => void {
   bands.add(band);
@@ -92,6 +98,8 @@ export function registerComposerBand(band: HTMLElement): () => void {
   // registry, not the route, owns the variable's lifetime.
   if (!listening) {
     window.addEventListener("resize", schedule);
+    document.addEventListener("transitionend", settle);
+    document.addEventListener("animationend", settle);
     listening = true;
   }
   schedule();
@@ -100,6 +108,8 @@ export function registerComposerBand(band: HTMLElement): () => void {
     observer?.unobserve(band);
     if (bands.size === 0 && listening) {
       window.removeEventListener("resize", schedule);
+      document.removeEventListener("transitionend", settle);
+      document.removeEventListener("animationend", settle);
       listening = false;
     }
     schedule();

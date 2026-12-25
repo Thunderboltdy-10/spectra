@@ -16,6 +16,9 @@ the Library list, and done tasks disappear 30 days after they were done.
 
 - Views: day, week, month; **Timetable** when the school has periods (the week with rows for periods instead of hours,
   lessons and other items snapped to their period). Today's `/timetable` opens this view.
+- **On a phone** it opens on today, with the week's days over it to press (a dot under each that holds something); the
+  week becomes three days, and the layers rise as a sheet from their tab on the bar. A page narrower than 560 px on a
+  computer shows three days from today in place of the week.
 - Header actions: **New** (Event, Task) and Today.
 - **Layers sidebar**, by account (the account's colour stripe and nickname):
   - Spectra (the person's own events, work blocks, reminders, dated tasks).

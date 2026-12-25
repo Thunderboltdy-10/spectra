@@ -34,6 +34,7 @@ vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: false,
 import { CalendarApplication } from "../calendar/ui/calendar-application";
 import { prepareConversation } from "../components/conversation-part";
 import { spectraBus } from "../events";
+import { asPhone } from "@/test/phone";
 
 /** A block's title leads with its time ("09:00 – 10:00: Essay draft"); match it by the event. */
 const blockTitled = (title: string) => new RegExp(`: ${title}(\.|$)`);
@@ -183,6 +184,40 @@ describe("Calendar application", () => {
     await waitFor(() => expect(container.querySelector(".spectra-calendar-week-caption")?.textContent).toBe("Oct"));
     fireEvent.click(screen.getByRole("button", { name: /^Next (week|day|month)/ }));
     await waitFor(() => expect(container.querySelector(".spectra-calendar-week-caption")?.textContent).toBe("Nov"));
+  });
+
+  it("opens on today alone on a phone, with the week's days to press and three days in place of a week", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 8, 30, 8, 0) });
+    const leave = asPhone();
+    try {
+      installFetch(() => undefined);
+      const { container } = render(<CalendarApplication />);
+      await waitFor(() => expect(container.querySelector(".cal-toolbar")?.getAttribute("data-view")).toBe("day"));
+      expect(container.querySelector(".cal-view-menu")?.textContent).toBe("Day");
+      expect(screen.getByRole("radio", { name: "3 days" })).toBeTruthy();
+      expect(screen.queryByRole("radio", { name: "Week" })).toBeNull();
+      const days = container.querySelector<HTMLElement>(".cal-strip")!;
+      fireEvent.click(within(days).getByRole("button", { name: /Friday/ }));
+      await waitFor(() => expect(within(days).getByRole("button", { name: /Friday/ }).getAttribute("aria-current")).toBe("date"));
+    } finally {
+      leave();
+    }
+  });
+
+  it("shows three days, from today, where a week would run off a narrow page", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 8, 30, 8, 0) });
+    const width = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, top: 0, left: 0, right: 480, bottom: 700, width: 480, height: 700, toJSON: () => ({}) });
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    try {
+      installFetch(() => undefined);
+      const { container } = render(<CalendarApplication />);
+      await waitFor(() => expect(container.querySelector(".cal-view-menu")?.textContent).toBe("3 days"));
+      expect(container.querySelector(".cal-toolbar")?.getAttribute("data-view")).toBe("week");
+      // The calendars keep their button: it is a computer's page, only a thin one.
+      expect(screen.getByRole("button", { name: /calendars$/ })).toBeTruthy();
+    } finally {
+      width.mockRestore();
+    }
   });
 
   it("shows each date once across the autumn daylight-saving change", async () => {

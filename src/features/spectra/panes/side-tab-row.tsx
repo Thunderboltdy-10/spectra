@@ -6,6 +6,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { spectraBus } from "../events";
 import { SideAccount } from "../connections/side-account";
 import { frontBeside, tabsBeside, type PaneTab } from "./pane-model";
+import { usePhone } from "../shell/phone";
 import { usePanes } from "./pane-store";
 import { TAB_MIME, closePaneTab, dropIndexAt, expandBeside, land, showBeside } from "./pane-drop";
 import { PaneTabChip, useRunningThreads } from "./main-tab-row";
@@ -93,9 +94,11 @@ export function SideTabRow() {
 /** Shows and puts away what is open beside, from the page's top corner whatever the page and however the Side is drawn. */
 export function SideToggle() {
   const { side, sideActive, sideTucked, page } = usePanes();
+  const phone = usePhone();
   const tabs = tabsBeside(side, page);
   const front = frontBeside({ side, sideActive }, page);
-  if (!tabs.length) return null;
+  // A phone shows one thing at a time: there is no beside.
+  if (!tabs.length || phone) return null;
   const open = Boolean(front) && !sideTucked;
   return (
     <IconButton

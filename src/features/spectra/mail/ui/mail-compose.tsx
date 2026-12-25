@@ -491,7 +491,7 @@ function SignatureButton({ box, bodyHtml, onInsert }: { box: MailboxWire; bodyHt
           Add signature
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" side="bottom" className="mail-sign-pop">
+      <PopoverContent sheet align="end" side="bottom" className="mail-sign-pop">
         <Textarea autoFocus rows={4} value={text} maxLength={2000} placeholder="Your name, class or role" onChange={(event) => setText(event.target.value)} />
         <p>Saved for {boxName(box)}: new emails from it start with it.</p>
         <Button

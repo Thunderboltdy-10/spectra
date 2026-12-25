@@ -16,9 +16,12 @@
   pointer-events: none;
   transition: bottom var(--motion-base) var(--ease-standard);
 }
-.tray-dock[data-centre="screen"] {
-  right: 0;
-  left: 0;
+/* A narrow window keeps it on the page, clear of the rail, like the island. */
+@media (min-width: 1024px) {
+  .tray-dock[data-centre="screen"] {
+    right: 0;
+    left: 0;
+  }
 }
 /* Something is being carried: the strip of places takes the row over the island, the tray the one above. */
 .tray-dock[data-dragging] {

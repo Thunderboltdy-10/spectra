@@ -1,0 +1,167 @@
+/*
+ * An artifact in the hand (SHELL.md, "On a phone"). The work is the screen:
+ * the frames and margins that lay it on a desk go, and what stood beside it
+ * comes under it or rises over it.
+ */
+
+/* ------------------------------------------------------------ on any sheet */
+
+html[data-spectra-phone] .spectra-artifact-studio .editor-sheet {
+  --sheet-pad-x: 18px;
+  --sheet-pad-y: 22px;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+html[data-spectra-phone] .spectra-flashcard-studio {
+  padding-right: 0;
+}
+
+html[data-spectra-phone] .spectra-quiz-studio.spectra-quiz-studio [data-quiz-panel="editor"] {
+  padding: 0 0 24px;
+}
+
+/* ------------------------------------------------ the contents, as a sheet */
+
+.bottom-sheet .spectra-item-rail.spectra-item-rail {
+  width: 100%;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 0 14px 14px;
+  border: 0;
+  background: transparent;
+}
+.bottom-sheet .spectra-item-rail h2.spectra-item-rail-toggle {
+  display: flex;
+  align-items: baseline;
+  color: var(--text-primary);
+  font-size: var(--text-title);
+}
+.bottom-sheet .spectra-item-rail .spectra-item-rail-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+/* Pictures of pages stand two to a row, like cards on a table. */
+.bottom-sheet .spectra-item-rail .spectra-item-rail-list:has([data-has-preview]) {
+  display: grid;
+  align-content: start;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.bottom-sheet .spectra-item-rail .spectra-item-rail-add {
+  height: 48px;
+  flex: none;
+  font-size: var(--text-ui);
+}
+
+/* ---------------------------------------------------------------- documents */
+
+html[data-spectra-phone] .spectra-document-canvas-shell .ProseMirror.spectra-prose {
+  padding: 26px 20px 48px;
+}
+
+/* ------------------------------------------------------------------- slides */
+
+html[data-spectra-phone] .presentation-workspace {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+html[data-spectra-phone] .spectra-artifact-studio[data-blueprint="presentation"] .presentation-stage.presentation-stage {
+  --notes-room: 108px;
+  justify-content: flex-start;
+  padding: 14px 12px;
+}
+html[data-spectra-phone] .spectra-artifact-studio[data-blueprint="presentation"] .presentation-stage > .presentation-notes {
+  width: 100%;
+  margin-top: 10px;
+}
+/* The way to the other slides comes first, then what is said over this one. */
+html[data-spectra-phone] .presentation-under-stage {
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 6px;
+}
+html[data-spectra-phone] .presentation-under-stage .spectra-workbar-item-selector {
+  width: 100%;
+}
+html[data-spectra-phone] .presentation-under-stage .spectra-workbar-item-trigger {
+  height: 44px;
+  flex: 1;
+  justify-content: center;
+}
+html[data-spectra-phone] .presentation-under-stage .spectra-workbar-step {
+  width: 44px;
+  height: 44px;
+}
+html[data-spectra-phone] .spectra-artifact-studio[data-blueprint="presentation"] .presentation-notes-toggle {
+  height: 40px;
+  padding-inline: 6px;
+}
+
+/* ------------------------------------------------- grids, boards and code */
+
+html[data-spectra-phone] .spectra-artifact-studio .sheets-grid-frame {
+  margin-inline: 0;
+  border-inline: 0;
+  border-radius: 0;
+}
+html[data-spectra-phone] .spectra-artifact-studio .whiteboard-shell.whiteboard-shell {
+  padding: 0 !important;
+}
+html[data-spectra-phone] .spectra-artifact-studio .whiteboard-shell > main {
+  border: 0 !important;
+  border-radius: 0;
+}
+html[data-spectra-phone] .spectra-artifact-studio .spectra-sheets-studio > .sheets-formula-bar {
+  height: 40px;
+  margin: 0;
+  border-inline: 0;
+  border-top: 0;
+  border-radius: 0;
+}
+html[data-spectra-phone] .spectra-artifact-studio .spectra-sheets-studio {
+  margin-top: 0;
+}
+
+/* ------------------------------------------------- a document's foot and its tables */
+
+/* Pages lie side by side only where two fit, so a phone offers the other two views. */
+html[data-spectra-phone] .document-rail {
+  height: 38px;
+}
+html[data-spectra-phone] .document-rail button {
+  height: 30px;
+  padding-inline: 12px;
+}
+html[data-spectra-phone] .document-rail :is([data-count="characters"], [data-view="spread"]) {
+  display: none;
+}
+html[data-spectra-keyboard] .document-rail {
+  display: none;
+}
+/* A table keeps columns wide enough to read and slides under the finger. */
+html[data-spectra-phone] .spectra-document-studio .ProseMirror table :is(td, th) {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+html[data-spectra-phone] .spectra-document-studio .ProseMirror .tableWrapper > table {
+  min-width: calc(var(--table-columns, 3) * 136px) !important;
+}
+html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(4)) { --table-columns: 4; }
+html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(5)) { --table-columns: 5; }
+html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(6)) { --table-columns: 6; }
+html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(7)) { --table-columns: 7; }
+html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(8)) { --table-columns: 8; }
+html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(9)) { --table-columns: 9; }
+html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(10)) { --table-columns: 10; }
+/* A heading over its content keeps to one line, and what explains it takes the rest. */
+html[data-spectra-phone] .sheet-more-toggle > span:first-of-type,
+html[data-spectra-phone] .sheet-section-head > h3 {
+  flex: none;
+  white-space: nowrap;
+}

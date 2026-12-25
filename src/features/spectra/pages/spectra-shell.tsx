@@ -20,6 +20,8 @@ import {
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
+import { threadHref } from "../chat/home-routes";
+import { isPhone, usePhone } from "../shell/phone";
 import { readyPart, whenSettled } from "../shell/ready-part";
 import { ArtifactStudio, prepareStudio } from "../components/artifact-studio-part";
 import { useConvex, useMutation, useQuery } from "convex/react";
@@ -1185,7 +1187,9 @@ export function SpectraShell({
     )?.id ?? null;
   /* The thread beside is the Side's, as on every page (the same row of tabs,
      kept across pages): the one in front, unless the Side is put away. */
-  const sideTucked = usePanes((state) => state.sideTucked);
+  // A phone shows one thing at a time: nothing opens beside the Library there.
+  const phone = usePhone();
+  const sideTucked = usePanes((state) => state.sideTucked) || phone;
   const sideFront = usePanes((state) => frontBeside(state, state.page));
   const sideThreadTab = !sideTucked && sideFront?.kind === "thread" ? sideFront : null;
   const liveThread = useMemo(
@@ -2021,7 +2025,9 @@ export function SpectraShell({
   const setLiveThread = useCallback(
     (thread: { id: string; title: string } | null) => {
       const panes = usePanes.getState();
-      if (thread) {
+      if (thread && isPhone()) {
+        router.push(threadHref(thread.id));
+      } else if (thread) {
         // A conversation takes the chat browser's place.
         setChatBrowserOpen(false);
         panes.open("side", threadSeed(thread.id, thread.title));
@@ -2030,7 +2036,7 @@ export function SpectraShell({
         if (front?.kind === "thread") leaveSide(front.id);
       }
     },
-    [],
+    [router],
   );
   const tiledArtifacts = useMemo(
     () =>
@@ -2887,7 +2893,7 @@ export function SpectraShell({
     const mounted = useSpectraContextStore.getState().openObjects.some((object) => object.type === "artifact" && object.id === artifactId)
       ? readyStudioArtifacts.find((artifact) => artifact._id === artifactId)
       : undefined;
-    return loadArtifactForOpen(artifactId, historyMode, mode,
+    return loadArtifactForOpen(artifactId, historyMode, isPhone() ? "tab" : mode,
       isProgrammaticOpen() || isProgrammaticFollowOpen(), mounted);
   }
 
@@ -2948,6 +2954,7 @@ export function SpectraShell({
     // press. A work already open full in a tab stays full across a reload.
     // One already in front in its own tab is never covered: the next gets a tab too.
     const full = takeFullViewRequest(routeArtifactId) ||
+      isPhone() ||
       studio.mode === "tab" ||
       useSpectraContextStore.getState().openObjects.some((row) =>
         row.type === "artifact" && row.id === routeArtifactId && row.presentation === "tab");

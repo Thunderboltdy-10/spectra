@@ -14,6 +14,16 @@
   animation: chat-column-in var(--motion-base) var(--ease-standard);
 }
 
+/* A page too narrow for both has the threads drawn over the conversation. */
+.chat-thread-column[data-over] {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: calc(var(--z-chrome) + 1);
+  width: min(304px, 86%);
+  background: color-mix(in oklab, var(--bg-desk) 28%, var(--bg-primary));
+  box-shadow: var(--shadow-lg);
+}
+
 @keyframes chat-column-in {
   from {
     opacity: 0;

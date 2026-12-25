@@ -73,6 +73,7 @@ export function CalendarItemCard({
         : null}
       {opened ? (
         <PopoverContent
+        sheet
           side="right"
           align="start"
           sideOffset={10}

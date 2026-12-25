@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 import { Figtree, IBM_Plex_Mono, Newsreader } from "next/font/google";
 import "./globals.css";
@@ -6,6 +6,7 @@ import { Providers } from "@/components/providers";
 import { SkipLink } from "@/components/ui/skip-link";
 import { getClerkPublishableKey } from "@/lib/clerk-config";
 import { checkDeploymentConsistency } from "@/lib/boot-diagnostics";
+import { BOOT_SCRIPT } from "./boot-script";
 
 // Run at module load time (server only). Logs a warning if the Convex
 // deployment and public URL variables disagree on environment.
@@ -55,6 +56,22 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  // The desk reaches under a phone's notch and home bar; what stands there keeps clear of them itself.
+  viewportFit: "cover",
+  // Where the browser can, the page makes room for the on-screen keyboard instead of hiding behind it.
+  interactiveWidget: "resizes-content",
+  // The desk's two colours, for the strip a phone draws above the page: the browser reads them before any stylesheet.
+  themeColor: [
+    // eslint-disable-next-line spectra/no-raw-hex-in-styles -- the browser's own bar takes no variables
+    { media: "(prefers-color-scheme: light)", color: "#f3f1ec" },
+    // eslint-disable-next-line spectra/no-raw-hex-in-styles -- the browser's own bar takes no variables
+    { media: "(prefers-color-scheme: dark)", color: "#121211" },
+  ],
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
@@ -65,12 +82,7 @@ export default function RootLayout({
     <html lang="en" suppressHydrationWarning className={`${figtree.variable} ${newsreader.variable} ${plexMono.variable}`}>
       <head>
         <meta name="color-scheme" content="light dark" />
-        <script
-          dangerouslySetInnerHTML={{
-            __html:
-              'try{var d=document.documentElement;if(localStorage.getItem("spectra:sidebar-collapsed")==="true"||matchMedia("(max-width: 1023px)").matches)d.dataset.spectraSidebarCollapsed="true";var w=Number(localStorage.getItem("spectra:sidebar-width"));if(w>=200&&w<=400)d.style.setProperty("--spectra-rail-expanded-width",w+"px");if(window.spectraDesktop)d.dataset.spectraApp="desktop";var p=location.pathname;if(p==="/"||["landing","sign-in","sign-up","join","request-access","legal","public","school-data"].indexOf(p.split("/")[1])>=0){d.dataset.spectraPublic="";d.style.colorScheme="light"}}catch{}',
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: BOOT_SCRIPT }} />
       </head>
       <body className="antialiased">
         <SkipLink />

@@ -2,7 +2,7 @@
 
 import { useIslandMarks } from "@/components/ui/island-marks";
 import { IslandSeal } from "./island-seal";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -45,6 +45,7 @@ import { ThreadView } from "./thread-view";
 import { IslandLap, IslandLight, useIslandWriting, type IslandLightLevel } from "./island-light";
 import { PEEK_LIFE_MS, PEEK_REST_MS, ReplyPeek, peekLine } from "./reply-peek";
 import { useIslandRestsHidden } from "./phone-rest";
+import { usePhone, useScene } from "../shell/phone";
 import { runTabCard } from "./run-tabs";
 import { useFlip, useTabDrag } from "./use-tab-drag";
 import { isHomePath, threadHref } from "../chat/home-routes";
@@ -155,9 +156,13 @@ export function Island() {
 
   const [hidden, setHidden] = useState(false);
   const phoneRest = useIslandRestsHidden();
+  const phone = usePhone();
+  const scene = useScene();
   // Home is where a new chat starts: the field stays open there whatever the island's rest elsewhere.
   const atHome = isHomePath(usePathname() ?? "");
-  const wake = atHome ? "prism" : preferences.ai.islandWake;
+  // A thread filling a phone keeps the field up as its reply bar.
+  const replying = phone && scene === "thread";
+  const wake = atHome || replying ? "prism" : preferences.ai.islandWake;
   const restShape: Shape | null = hidden || phoneRest || wake !== "prism" ? null : "composer";
   // Folded into Spectra's icon, as it always is on a phone: the bar unrolls out of it and back (island-seal.tsx).
   const sealed = phoneRest || (wake === "icon" && !hidden);
@@ -1165,10 +1170,11 @@ export function Island() {
   /* ------------------------------------------------------------ render */
 
   const composerVisible = shown === "composer";
-  // Arriving on Home puts the cursor in the field, ready to ask; never over a dialog or a field the user is in.
+  // Arriving on Home puts the cursor in the field, ready to ask; never over a dialog or a field the user is in,
+  // and not on a phone, where it would bring the keyboard up over the thread.
   const homeArrival = useRef(false);
   useEffect(() => {
-    if (!atHome) {
+    if (!atHome || phone) {
       homeArrival.current = false;
       return;
     }
@@ -1181,7 +1187,7 @@ export function Island() {
       composerRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [atHome, composerVisible]);
+  }, [atHome, composerVisible, phone]);
   // Opened to write in: it takes the keyboard on the commit that makes it usable (no longer inert).
   useEffect(() => {
     if (!composerVisible || !focusOnShow.current) return;
@@ -1206,7 +1212,8 @@ export function Island() {
     : workingUnseen
     ? workingLine(liveCaption ?? workingUnseen.caption)
     : focus
-      ? `Continue in ${shortTitle(focusTitle)}`
+      // On a phone the thread is all there is on screen, so it needs no name.
+      ? replying ? "Reply" : `Continue in ${shortTitle(focusTitle)}`
       : "Ask Spectra anything";
   const focusedPlaceholder = !focus && workingUnseen ? "Ask something else" : undefined;
 
@@ -1230,6 +1237,12 @@ export function Island() {
   useEffect(() => {
     if (sealed && composerVisible) setEverOpened(true);
   }, [composerVisible, sealed]);
+  // On a phone the field stands where the bar at the foot was.
+  useLayoutEffect(() => {
+    if (!phone || !composerVisible) return;
+    document.documentElement.toggleAttribute("data-spectra-composing", true);
+    return () => document.documentElement.removeAttribute("data-spectra-composing");
+  }, [composerVisible, phone]);
   useEffect(() => refreshComposerBands(), [lowered, railHas, restShape, seat]);
   // The tab in hand: the thread whose card is open, else the thread the field writes into.
   // A message just sent holds the place of its thread until the server lists it.
@@ -1428,9 +1441,10 @@ export function Island() {
       }}
       className={cn(
         // The island floats at the bottom centre: of the page between the columns, gliding as they change, or of the screen, staying put.
+        // A narrow window has no room to spare, so the screen's middle would lay it over the rail: there it is always the page's.
         "pointer-events-none fixed bottom-0 z-composer-dock flex flex-col items-center gap-2",
         preferences.ai.islandCentre === "screen"
-          ? "left-0 right-0"
+          ? "left-0 right-0 max-[1023px]:left-[calc(var(--spectra-rail-width,0px)+var(--spectra-lead-width,0px))] max-[1023px]:right-[calc(var(--spectra-side-width,0px)+8px)]"
           : "left-[calc(var(--spectra-rail-width,0px)+var(--spectra-lead-width,0px))] right-[calc(var(--spectra-side-width,0px)+8px)]",
         "transition-[opacity,left,right,bottom] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
       )}

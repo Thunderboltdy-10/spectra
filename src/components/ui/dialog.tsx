@@ -7,6 +7,8 @@ import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { LAYERS, LAYER_CLASS, type SpectraLayer } from "./layers";
 import { HostLayer, useFocusReturn } from "./layer-context";
+import { useBackCloses, usePhone } from "@/features/spectra/shell/phone";
+import { useSheetDrag } from "./use-sheet-drag";
 
 /**
  * Spectra's one dialog (CANON R16, ARCHITECTURE-PLATFORM §3).
@@ -54,12 +56,28 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+/** On a phone a dialog is a sheet: it is pulled down by its grip, or put away with the phone's Back. */
+function SheetGrip() {
+  const grip = React.useRef<HTMLButtonElement>(null);
+  const leave = React.useCallback(() => grip.current?.click(), []);
+  const drag = useSheetDrag(leave);
+  useBackCloses(true, leave);
+  React.useEffect(() => drag(grip.current?.closest<HTMLElement>("[data-dialog-sheet]") ?? null), [drag]);
+  return (
+    <DialogPrimitive.Close ref={grip} tabIndex={-1} aria-hidden data-sheet-grip="" className="dialog-sheet-grip">
+      <span />
+    </DialogPrimitive.Close>
+  );
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     layer?: DialogLayer;
     hideCloseButton?: boolean;
     overlayClassName?: string;
+    /** Keeps the shape its class gives it on a phone, where a dialog is otherwise a sheet from the foot of the screen. */
+    ownShape?: boolean;
   }
 >(
   (
@@ -69,6 +87,7 @@ const DialogContent = React.forwardRef<
       layer = "modal",
       hideCloseButton = false,
       overlayClassName,
+      ownShape = false,
       onOpenAutoFocus,
       onCloseAutoFocus,
       ...props
@@ -76,6 +95,7 @@ const DialogContent = React.forwardRef<
     ref,
   ) => {
     const focusReturn = useFocusReturn(onOpenAutoFocus, onCloseAutoFocus);
+    const sheet = usePhone() && !ownShape;
     // A dialog forms from what opened it and parts where it was when it closes (LIFE.md).
     return (
       <DialogPortal>
@@ -88,15 +108,17 @@ const DialogContent = React.forwardRef<
             className,
           )}
           aria-modal="true"
+          {...(sheet ? { "data-dialog-sheet": "" } : {})}
           {...props}
           {...focusReturn}
         >
-          <IslandMark kind={layer === "modal" ? "hidden" : "inert"} />
+          <IslandMark kind={layer === "modal" || sheet ? "hidden" : "inert"} />
+          {sheet ? <SheetGrip /> : null}
           <HostLayer layer={layer}>{children}</HostLayer>
           {hideCloseButton ? null : (
             <DialogPrimitive.Close
               aria-label="Close dialog"
-              className="absolute right-4 top-4 grid size-8 place-items-center rounded-control text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+              className="touch-target absolute right-4 top-4 grid size-8 place-items-center rounded-control text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
             >
               <Icon name="close" size={16} aria-hidden="true" />
             </DialogPrimitive.Close>

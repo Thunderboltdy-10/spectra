@@ -2,7 +2,11 @@
 
 import { PanelResizer } from "@/components/ui/panel-resizer";
 import { GripVertical, PanelLeft, Plus } from "@/components/icons/glyph-icons";
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { usePhone } from "../shell/phone";
+import { PhoneContents } from "./phone-workbar";
+import { useOptionalStudioContract } from "./studio-contract";
 
 export type StudioItemRailEntry = {
   id: string;
@@ -62,22 +66,57 @@ export function StudioItemRail({
   const skipClickRef = useRef(false);
   const railRef = useRef<HTMLElement>(null);
   const canDrag = Boolean(onMove) || exportable;
-  if (collapsed) return null;
-  return (
-    <aside ref={railRef} className="spectra-item-rail" aria-label={label}>
-      <PanelResizer target={railRef} variable="--item-rail-width" storageKey="spectra.studio.itemRailWidth" min={220} max={440} initial={292} label={`Resize ${label.toLowerCase()}`} />
+  const phone = usePhone();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const contents = useContext(PhoneContents);
+  const type = useOptionalStudioContract()?.type;
+  useEffect(() => {
+    if (!phone || !contents) return;
+    const show = () => setSheetOpen(true);
+    contents.current = show;
+    return () => {
+      if (contents.current === show) contents.current = null;
+    };
+  }, [contents, phone]);
+  // The editor's own "Show slides" opens the sheet too; arriving with the rail open does not.
+  const wasCollapsed = useRef(collapsed);
+  useEffect(() => {
+    if (wasCollapsed.current && !collapsed) setSheetOpen(true);
+    wasCollapsed.current = collapsed;
+  }, [collapsed]);
+  const closeSheet = () => {
+    setSheetOpen(false);
+    if (!collapsed) onToggleCollapsed();
+  };
+  const choose = (id: string) => {
+    onSelect(id);
+    if (phone) closeSheet();
+  };
+  if (collapsed && !phone) return null;
+  const body = (
+    <>
+      {phone ? null : (
+        <PanelResizer target={railRef} variable="--item-rail-width" storageKey="spectra.studio.itemRailWidth" min={220} max={440} initial={292} label={`Resize ${label.toLowerCase()}`} />
+      )}
       <div className="spectra-item-rail-head">
-        <button
-          type="button"
-          className="spectra-item-rail-toggle"
-          onClick={onToggleCollapsed}
-          aria-expanded="true"
-          aria-label={`Hide ${label.toLowerCase()}`}
-        >
-          <PanelLeft className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{label}</span>
-          <span className="spectra-item-rail-count">{count}</span>
-        </button>
+        {phone ? (
+          <h2 className="spectra-item-rail-toggle">
+            <span className="truncate">{label}</span>
+            <span className="spectra-item-rail-count">{count}</span>
+          </h2>
+        ) : (
+          <button
+            type="button"
+            className="spectra-item-rail-toggle"
+            onClick={onToggleCollapsed}
+            aria-expanded="true"
+            aria-label={`Hide ${label.toLowerCase()}`}
+          >
+            <PanelLeft className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{label}</span>
+            <span className="spectra-item-rail-count">{count}</span>
+          </button>
+        )}
       </div>
       {tools}
       <ul className="spectra-item-rail-list">
@@ -130,12 +169,12 @@ export function StudioItemRail({
               data-index={showIndex || undefined}
               onClick={() => {
                 if (skipClickRef.current) return;
-                onSelect(item.id);
+                choose(item.id);
               }}
               onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
                 if (event.key !== "Enter" && event.key !== " ") return;
                 event.preventDefault();
-                onSelect(item.id);
+                choose(item.id);
               }}
             >
               {item.preview}
@@ -166,13 +205,31 @@ export function StudioItemRail({
         <button
           type="button"
           className="spectra-item-rail-add"
-          onClick={onAdd}
+          onClick={() => {
+            onAdd();
+            if (phone) closeSheet();
+          }}
         >
           <Plus className="h-3.5 w-3.5" />
           {addLabel ?? "Add"}
         </button>
       ) : null}
       {footer}
+    </>
+  );
+  // On a phone the contents rise over the work, and choosing one puts them away.
+  if (phone)
+    return (
+      <BottomSheet open={sheetOpen} onOpenChange={(open) => !open && closeSheet()} label={label}>
+        {/* The rail's own look and the work's ink come from the studio it left. */}
+        <div className="spectra-artifact-studio contents" data-blueprint={type}>
+          <div className="spectra-item-rail">{body}</div>
+        </div>
+      </BottomSheet>
+    );
+  return (
+    <aside ref={railRef} className="spectra-item-rail" aria-label={label}>
+      {body}
     </aside>
   );
 }

@@ -11,7 +11,8 @@ import {
   Undo2,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,7 +22,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { moveKey, planGroupedLayout, type GroupedLayout } from "@/components/ui/adaptive-groups";
+import { moveKey, planGroupedLayout, type GroupedLayout, type GroupedStep } from "@/components/ui/adaptive-groups";
 import { SelectField } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -59,6 +60,7 @@ import {
   type ArrangedGroup,
   type WorkbarAction as PlacedAction,
 } from "./workbar-arrange";
+import { PhoneWorkbarSlot } from "./phone-workbar";
 import {
   HISTORY_GROUP,
   WORKBAR_METRICS,
@@ -160,6 +162,17 @@ const EMPTY_LAYOUT: Pick<GroupedLayout, "labelHidden" | "groupMenus" | "inMore">
 
 function tooltipOf(action: CommandBinding) {
   return action.hint ? `${action.label} · ${action.hint}` : action.label;
+}
+
+/**
+ * On a phone the row scrolls under the thumb, so nothing has to give way for
+ * room: every tool keeps its icon, words stay only where there is no icon that
+ * says them, and what is rarely wanted waits in More.
+ */
+function footLayout(arranged: ReturnType<typeof arrangeWorkbar>, steps: readonly GroupedStep[]) {
+  const labelHidden = new Set(steps.flatMap((step) => ("hideLabel" in step ? [step.hideLabel] : [])));
+  const inMore = new Set(arranged.groups.flatMap((group) => group.actions.filter((action) => action.rare).map((action) => action.id)));
+  return { labelHidden, inMore, groupMenus: new Set<string>() };
 }
 
 function layoutKey(layout: Pick<GroupedLayout, "labelHidden" | "groupMenus" | "inMore">) {
@@ -347,14 +360,22 @@ export function ArtifactWorkbar({
   }, [selectionContext, tabSignature]);
   const tabStrip = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    // A tab that appears or is chosen off the edge of a narrow strip scrolls into view.
+    // A tab that appears or is chosen off the edge of a narrow strip scrolls into view, and stays there as the strip finds its width.
     const strip = tabStrip.current;
     const tab = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     if (!strip || !tab) return;
-    const left = tab.offsetLeft - strip.offsetLeft;
-    if (left < strip.scrollLeft) strip.scrollLeft = left;
-    else if (left + tab.offsetWidth > strip.scrollLeft + strip.clientWidth)
-      strip.scrollLeft = left + tab.offsetWidth - strip.clientWidth;
+    const show = () => {
+      if (!strip.clientWidth) return;
+      const left = tab.offsetLeft - strip.offsetLeft;
+      if (left < strip.scrollLeft || tab.offsetWidth >= strip.clientWidth) strip.scrollLeft = left;
+      else if (left + tab.offsetWidth > strip.scrollLeft + strip.clientWidth)
+        strip.scrollLeft = left + tab.offsetWidth - strip.clientWidth;
+    };
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(show);
+    observer.observe(strip);
+    return () => observer.disconnect();
   }, [activeTab, tabSignature]);
 
   const arranged = useMemo(
@@ -374,6 +395,8 @@ export function ArtifactWorkbar({
     [activeTab, arranged, contract.type],
   );
   const folded = useMemo(() => rareGroupsOf(arranged), [arranged]);
+  const foot = useContext(PhoneWorkbarSlot);
+  const atFoot = Boolean(foot);
   const moreAlways = Boolean(overflow);
   const measureSignature = barGroups
     .map((group) => `${group.name}:${group.actions.map((action) => `${action.id}/${action.label}/${action.disabled ? 1 : 0}`).join(",")}`)
@@ -382,7 +405,7 @@ export function ArtifactWorkbar({
   useLayoutEffect(() => {
     const host = commandsHostRef.current;
     const measure = measureRef.current;
-    if (!host || !measure) return;
+    if (!host || !measure || atFoot) return;
     const recompute = () => {
       const hostWidth = host.clientWidth;
       // Before the first layout there is nothing honest to plan against.
@@ -443,7 +466,7 @@ export function ArtifactWorkbar({
     // commands must not re-plan, or a selection that only changes state would
     // relayout the bar every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measureSignature, customizing, moreAlways, overrun]);
+  }, [atFoot, measureSignature, customizing, moreAlways, overrun]);
 
   // A new set of commands is planned from what is measured again.
   useLayoutEffect(() => setOverrun(0), [measureSignature]);
@@ -453,15 +476,22 @@ export function ArtifactWorkbar({
     const host = commandsHostRef.current;
     // Only a bar laid out to the plan says whether the plan fits: the first
     // frame shows every command inline, which always runs past the edge.
-    if (!host || customizing || layoutKey(collapse) !== plannedRef.current) return;
+    if (!host || atFoot || customizing || layoutKey(collapse) !== plannedRef.current) return;
     const shown = [...host.children].filter((child) => !child.classList.contains("spectra-workbar-measure"));
     const right = Math.max(...shown.map((child) => child.getBoundingClientRect().right));
     const over = Math.ceil(right - host.getBoundingClientRect().right);
     // A font rendering wider than measured is a few pixels, never the whole bar.
     if (over > 0) setOverrun((current) => Math.min(MAX_WORKBAR_OVERRUN, current + over));
-  }, [collapse, customizing]);
+  }, [atFoot, collapse, customizing]);
+  // Another tab's tools are read from their beginning.
+  useEffect(() => {
+    if (atFoot) commandsHostRef.current?.scrollTo({ left: 0 });
+  }, [activeTab, atFoot]);
 
-  const layout = customizing ? EMPTY_LAYOUT : collapse;
+  const layout = useMemo(
+    () => (atFoot ? footLayout(arranged, steps) : customizing ? EMPTY_LAYOUT : collapse),
+    [arranged, atFoot, collapse, customizing, steps],
+  );
   const moreGroups = useMemo(
     () => arranged.groups
       .map((group) => ({ name: group.name, actions: group.actions.filter((action) => layout.inMore.has(action.id)) }))
@@ -509,18 +539,59 @@ export function ArtifactWorkbar({
     step(event.key === "ArrowLeft" ? -1 : 1);
   };
 
-  return (
+  const primaryButton =
+    showPrimary && primary ? (
+      <button
+        type="button"
+        className="spectra-workbar-primary spectra-workbar-primary-action"
+        disabled={primary.disabled || primary.busy}
+        onClick={() => {
+          const binding: CommandBinding = {
+            id: `primary-${primary.label.toLowerCase().replaceAll(" ", "-")}`,
+            label: primary.label,
+            icon: primary.icon,
+            disabled: primary.disabled || primary.busy,
+            requires: primary.requires,
+            priority: "essential",
+            keepLabel: true,
+            onSelect: primary.onSelect,
+          };
+          executeCommand(commandForBinding(contract.type, binding, -1), commandCtx);
+        }}
+      >
+        {primary.icon ? <primary.icon className="size-3.5 shrink-0" /> : null}
+        <span>{primary.label}</span>
+      </button>
+    ) : null;
+
+  const bar = (
     <div
       ref={rootRef}
       className={cn("spectra-editor-workbar spectra-artifact-workbar", className)}
+      data-at-foot={atFoot || undefined}
       role="toolbar"
       aria-label={label}
       aria-orientation="horizontal"
       data-workbar-density={contract.density}
       data-workbar-customizing={customizing || undefined}
     >
+      {/* On a phone the tabs are one button that says which is open. A tab that comes with a selection shows its name there at once. */}
+      {atFoot && tabs.length > 1 ? (
+        <WorkbarMenu
+          label={activeTab}
+          ariaLabel={`${label} categories, ${activeTab}`}
+          triggerClassName="phone-workbar-tab"
+        >
+          {tabs.map((tab) => (
+            <WorkbarMenuAction key={tab} data-active={tab === activeTab || undefined} onSelect={() => setActiveTab(tab)}>
+              <span className="min-w-0 flex-1 truncate">{tab}</span>
+              {tab === activeTab ? <Check className="size-4" /> : null}
+            </WorkbarMenuAction>
+          ))}
+        </WorkbarMenu>
+      ) : null}
       {/* Rail one: the tab strip, and the bar's own settings at its right edge. */}
-      <div className="spectra-workbar-rail-tabs">
+      {atFoot ? null : <div className="spectra-workbar-rail-tabs">
         <div ref={tabStrip} className="spectra-command-tabs" role="tablist" aria-label={`${label} categories`}>
           {tabs.map((tab) => (
             <button
@@ -593,7 +664,7 @@ export function ArtifactWorkbar({
             </button>
           </Tooltip>
         </div>
-      </div>
+      </div>}
       {/* Rail two: the active tab's commands, in their groups. */}
       <div className="spectra-workbar-rail-commands">
         <div className="spectra-workbar-commands relative" ref={commandsHostRef}>
@@ -687,43 +758,21 @@ export function ArtifactWorkbar({
               {overflow}
             </WorkbarMenu>
           ) : null}
+          {atFoot ? trailing : null}
         </div>
         <div className="spectra-workbar-trail">
-          {context ? (
+          {context && !atFoot ? (
             <span className="spectra-workbar-context" title={context}>
               {context}
             </span>
           ) : null}
-          {trailing}
-          {showPrimary && primary ? (
-            <button
-              type="button"
-              className="spectra-workbar-primary spectra-workbar-primary-action"
-              disabled={primary.disabled || primary.busy}
-              onClick={() => {
-                const binding: CommandBinding = {
-                  id: `primary-${primary.label.toLowerCase().replaceAll(" ", "-")}`,
-                  label: primary.label,
-                  icon: primary.icon,
-                  disabled: primary.disabled || primary.busy,
-                  requires: primary.requires,
-                  priority: "essential",
-                  keepLabel: true,
-                  onSelect: primary.onSelect,
-                };
-                executeCommand(commandForBinding(contract.type, binding, -1), commandCtx);
-              }}
-            >
-              {primary.icon ? (
-                <primary.icon className="size-3.5 shrink-0" />
-              ) : null}
-              <span>{primary.label}</span>
-            </button>
-          ) : null}
+          {atFoot ? null : trailing}
+          {primaryButton}
         </div>
       </div>
     </div>
   );
+  return foot ? createPortal(bar, foot) : bar;
 
   /**
    * Customise mode, on the live bar: every group open, each command a chip a

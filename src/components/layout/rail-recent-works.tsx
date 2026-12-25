@@ -94,14 +94,14 @@ export function RailRecentWorks() {
   if (works !== null && !shown.length) return null;
   return (
     <section aria-label="Recent artifacts" className="mb-3">
-      <div className="flex h-7 items-center gap-1 pl-2.5 pr-1">
+      <div className="flex h-7 items-center gap-1 pl-2.5 pr-1 phone:h-9">
         <h2 className="min-w-0 flex-1 truncate text-micro font-medium text-[var(--text-tertiary)]">Recent</h2>
         <Tooltip label="Search your artifacts" side="right">
           <button
             type="button"
             aria-label="Search your artifacts"
             onClick={() => spectraBus.emit("shell.openCommandBar", { only: "works" })}
-            className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+            className="touch-target grid size-6 phone:size-9 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
           >
             <Icon name="search" size={13} />
           </button>
@@ -111,7 +111,7 @@ export function RailRecentWorks() {
             type="button"
             aria-label="New artifact"
             onClick={() => router.push("/library?new=document")}
-            className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+            className="touch-target grid size-6 phone:size-9 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
           >
             <Icon name="add" size={14} />
           </button>
@@ -136,7 +136,7 @@ export function RailRecentWorks() {
                 data-rail-recent-work={work.workId}
                 onClick={workClick(work.workId)}
                 title={work.activityAt ? `${work.title}, ${formatRelativeTime(work.activityAt)}` : work.title}
-                className="flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+                className="flex h-8 phone:h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
               >
                 <Icon name={presented(work).glyph} size={15} className="shrink-0" style={{ color: presented(work).color }} />
                 <span className="min-w-0 flex-1 truncate">

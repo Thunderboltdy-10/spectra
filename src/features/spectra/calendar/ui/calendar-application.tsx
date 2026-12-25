@@ -6,9 +6,13 @@ import { CalendarWeekGhost } from "./calendar-week-ghost";
 import { ChevronLeft, ChevronRight, LockKeyhole, School } from "@/components/icons/glyph-icons";
 import Link from "next/link";
 import type { BarCommand } from "@/components/ui/adaptive-bar";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { IconButton } from "@/components/ui/icon-button";
 import { PageHeader } from "@/components/ui/page-header";
 import { PanelResizer } from "@/components/ui/panel-resizer";
+import { PhonePanelTab } from "@/components/ui/side-panel";
+import { isPhone, usePhone } from "../../shell/phone";
+import { WeekStrip } from "./week-strip";
 import { life } from "../../life/life";
 import { prismPoint, useLifeArrival, useLifeDeparture } from "../../life/use-life";
 import { getAiSurfaceLocation, subscribeFollowAi } from "../../collaboration/follow-ai";
@@ -21,6 +25,8 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ProductEmptyState, ProductErrorState } from "../../components/product-state";
@@ -58,6 +64,7 @@ import { CalendarComposer, type CalendarDraft, type ComposerPlace } from "./cale
 import type { CalendarView } from "../domain/views";
 import { Icon } from "@/components/icons";
 import { Segmented } from "@/components/ui/segmented";
+import { useNarrowerThan } from "@/components/ui/use-narrower-than";
 import { useQuery } from "../../data/use-kept-query";
 import { useAuthedArgs } from "../../data/use-authed-args";
 import { api } from "../../../../../convex/_generated/api";
@@ -143,6 +150,12 @@ function rangeTitle(mode: CalendarMode, start: number, span: number) {
   return new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" }).formatRange(first, last);
 }
 
+/** The same, where the toolbar has little room for it. */
+function shortMonths(start: number, span: number) {
+  const months = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" });
+  return span === 1 ? months.format(start) : months.formatRange(start, addLocalDays(start, span - 1));
+}
+
 const SIDE_OPEN = "spectra:calendar-side:v1";
 
 function readStored(key: string) {
@@ -173,7 +186,7 @@ function writeStored(key: string, value: string) {
 function writeViewToAddress(view: CalendarView) {
   try {
     const url = new URL(window.location.href);
-    if (view === "week") url.searchParams.delete("view");
+    if (view === (isPhone() ? "day" : "week")) url.searchParams.delete("view");
     else url.searchParams.set("view", view);
     window.history.replaceState(window.history.state, "", url);
   } catch {
@@ -589,6 +602,9 @@ export function CalendarApplication({
   const [focusedStart, setFocusedStart] = useState(initialStart);
   /** Which way the last step went, so the title and the page slide that way. */
   const [stepDir, setStepDir] = useState<-1 | 0 | 1>(0);
+  const phone = usePhone() && !still;
+  /** On a phone the calendars are a sheet, up only while it is asked for. */
+  const [calendarsUp, setCalendarsUp] = useState(false);
   const { picked, pick } = useCalendarPicks();
   // Read as the page renders (not after it), so opening the Calendar never shows the column open and then folds it away.
   const sideOpen = useSyncExternalStore(subscribeSide, readSide, () => true);
@@ -599,6 +615,8 @@ export function CalendarApplication({
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  /** A slip of a window, or Spectra beside a chat: a week's columns would run off its edge. */
+  const slim = useNarrowerThan(bodyRef, 560) && !still;
   // Until the first frame is up the column moves without animating (a reload may open it closed).
   const [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -846,6 +864,26 @@ export function CalendarApplication({
       ignoreScrollRef.current = false;
     });
   }, [days, overview, daySpan, mode]);
+
+  // A phone, or a narrow window, has room for three days: a week's columns would be too thin to read.
+  // It opens on today, and a phone with today alone.
+  const few = phone || slim;
+  const weekSpan = few ? 3 : 7;
+  const wasFew = useRef(false);
+  useLayoutEffect(() => {
+    if (few === wasFew.current) return;
+    wasFew.current = few;
+    if (modeRef.current !== "grid" || (!phone && daySpanRef.current === 1)) return;
+    const span = phone && new URL(window.location.href).searchParams.get("view") !== "week" ? 1 : weekSpan;
+    const shown = focusedStartRef.current;
+    const now = startOfLocalDay(focusAt ?? Date.now());
+    const day = !few ? startOfLocalWeek(shown) : phone || startOfLocalWeek(now) === startOfLocalWeek(shown) ? now : shown;
+    daySpanRef.current = span;
+    setDaySpanState(span);
+    setFocusedStart(day);
+    if (!daysRef.current.includes(day)) setDays(daysAround(day));
+    scrollWeekRef.current = day;
+  }, [few, focusAt, phone, weekSpan]);
 
   const overviewUnavailable = overview === null;
   useEffect(() => {
@@ -1383,7 +1421,7 @@ export function CalendarApplication({
       jumpTo(new Date(startOfLocalWeek(anchor)));
       return;
     }
-    const span = next === "day" ? 1 : 7;
+    const span = next === "day" ? 1 : weekSpan;
     if (mode !== "grid") {
       // The grid comes back: it opens again on working hours, at this span.
       openedOnHoursRef.current = false;
@@ -1447,7 +1485,7 @@ export function CalendarApplication({
     setDaySpanState(span);
     const scroller = scrollerRef.current;
     const anchor = around === undefined ? -1 : daysRef.current.indexOf(startOfLocalDay(around));
-    const near = anchor >= 0 ? Math.max(0, anchor - (span > 1 ? 1 : 0)) : daysRef.current.findIndex((day) => day === focusedStartRef.current);
+    const near = anchor >= 0 ? Math.max(0, anchor - (span > 1 && !isPhone() ? 1 : 0)) : daysRef.current.findIndex((day) => day === focusedStartRef.current);
     // A whole week is the week of the day kept in view, never the one before it.
     const weekOf = anchor >= 0 ? anchor : near;
     const monday = span === 7 && weekOf >= 0 ? daysRef.current.indexOf(startOfLocalWeek(daysRef.current[weekOf]!)) : -1;
@@ -1633,7 +1671,7 @@ export function CalendarApplication({
 
   const viewOptions = [
     { value: "day" as const, label: "Day" },
-    { value: "week" as const, label: "Week" },
+    { value: "week" as const, label: few ? "3 days" : "Week" },
     { value: "month" as const, label: "Month" },
     // The timetable is offered when the school has one (or it was asked for by address).
     ...(lessonsWeek || mode === "timetable" ? [{ value: "timetable" as const, label: "Timetable" }] : []),
@@ -1660,7 +1698,26 @@ export function CalendarApplication({
         .sort((a, b) => a.name.localeCompare(b.name)),
     [book],
   );
-  const title = rangeTitle(mode, mode === "timetable" ? startOfLocalWeek(focusedStart) : focusedStart, daySpan);
+  // On a phone the strip under it says which day, so the title keeps to the month.
+  const title = phone && shownView === "day" ? rangeTitle("month", focusedStart, 1) : slim && !phone ? shortMonths(focusedStart, mode === "month" ? 1 : daySpan) : rangeTitle(mode, mode === "timetable" ? startOfLocalWeek(focusedStart) : focusedStart, daySpan);
+  const sidebar = (
+    <CalendarSidebar
+      focusedStart={mode === "timetable" ? startOfLocalWeek(focusedStart) : mode === "month" ? days[0]! : focusedStart}
+      span={mode === "month" ? days.length : mode === "timetable" ? 7 : daySpan}
+      busyDays={busyDays}
+      onJump={(day) => {
+        setCalendarsUp(false);
+        goTo(day);
+      }}
+      picked={picked}
+      onPick={pick}
+      classes={sidebarClasses}
+      layers={layers}
+      onSpotlight={setSpotlight}
+      feedUrl={(token) => `${window.location.origin}/api/spectra/public/calendar/${token}.ics`}
+      hasSchool={hasSchool}
+    />
+  );
 
   return (
     <div className="spectra-wave-y relative flex h-full min-h-0 overflow-hidden text-[var(--text-primary)]">
@@ -1670,29 +1727,24 @@ export function CalendarApplication({
           {still ? null : <CalendarTabs current="calendar" />}
         </div>
 
-        <div ref={bodyRef} className="cal-body" data-side={still ? "none" : sideOpen ? "open" : "closed"} data-settled={settled || undefined}>
-          {still ? null : (
+        <div ref={bodyRef} className="cal-body" data-side={still || phone ? "none" : sideOpen ? "open" : "closed"} data-settled={settled || undefined}>
+          {still ? null : phone ? (
+            <>
+              <PhonePanelTab id="calendars" icon="layers" title="Calendars" open={calendarsUp} onOpen={() => setCalendarsUp(true)} />
+              <BottomSheet open={calendarsUp} onOpenChange={setCalendarsUp} label="Calendars" tall>
+                {sidebar}
+              </BottomSheet>
+            </>
+          ) : (
             <div className="cal-side-shell" aria-hidden={!sideOpen || undefined} inert={!sideOpen || undefined} data-spectra-section="layers">
               {sideOpen ? <PanelResizer target={bodyRef} variable="--cal-side-open" storageKey="spectra.calendar.sideWidth" min={220} max={380} initial={252} label="Resize calendars" /> : null}
-              <CalendarSidebar
-                focusedStart={mode === "timetable" ? startOfLocalWeek(focusedStart) : mode === "month" ? days[0]! : focusedStart}
-                span={mode === "month" ? days.length : mode === "timetable" ? 7 : daySpan}
-                busyDays={busyDays}
-                onJump={goTo}
-                picked={picked}
-                onPick={pick}
-                classes={sidebarClasses}
-                layers={layers}
-                onSpotlight={setSpotlight}
-                feedUrl={(token) => `${window.location.origin}/api/spectra/public/calendar/${token}.ics`}
-                hasSchool={hasSchool}
-              />
+              {sidebar}
             </div>
           )}
 
           <section className="cal-sheet" aria-label={title}>
-            <div className="cal-toolbar">
-              {still ? null : (
+            <div className="cal-toolbar" data-view={shownView}>
+              {still || phone ? null : (
                 <IconButton icon="sidebar" size="compact" label={sideOpen ? "Hide calendars" : "Show calendars"} onClick={toggleSide} className="cal-side-toggle" data-open={sideOpen || undefined} />
               )}
               <button type="button" className="cal-today" data-here={showsToday || undefined} onClick={() => goTo(mode === "month" ? firstOfMonth(Date.now()) : startOfLocalDay(Date.now()))}>
@@ -1713,7 +1765,23 @@ export function CalendarApplication({
               <span className="cal-toolbar-gap" />
               {refreshing ? <span className="cal-refreshing" role="status" aria-label="Updating" /> : null}
               <Segmented value={shownView} onChange={changeView} options={viewOptions} label="View" className="cal-views" />
+              <DropdownMenu>
+                <DropdownMenuTrigger className="cal-view-menu">
+                  {viewOptions.find((option) => option.value === shownView)?.label}
+                  <Icon name="chevronDown" size={14} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-[160px]">
+                  <DropdownMenuRadioGroup value={shownView} onValueChange={(next) => changeView(next as CalendarView)}>
+                    {viewOptions.map((option) => (
+                      <DropdownMenuRadioItem key={option.value} value={option.value}>
+                        {option.label}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
+            {shownView === "day" ? <WeekStrip day={focusedStart} busyDays={busyDays} onPick={goTo} /> : null}
             <CalendarSchoolChanges timeZone={timezone} onOpen={openWork} />
             {continuation && !error ? (
               <div className="cal-more" role="status">

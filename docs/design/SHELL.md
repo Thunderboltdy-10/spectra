@@ -91,6 +91,59 @@ The available width is measured, not the viewport.
 
 Nothing ever wraps to a second row. AdaptiveBar handles the commands (see [LANGUAGE.md](LANGUAGE.md)).
 
+**A narrow window on a computer** (half a screen, or Spectra beside a chat) is still the computer's Spectra: the rail
+stays, as icons, and everything answers to a mouse.
+
+- What a page shows depends on the width it has, not on the window: its styles ask their container, and a component
+  that draws something else asks `useNarrowerThan(ref, px)`.
+- A page's own column (the Library's side, the threads) lies over the page when both don't fit, only when asked for. A
+  press outside it, Escape or choosing something in it puts it back.
+- What is open beside a page covers it when there is no room for both. It keeps its row of tabs, which is how it is
+  closed, and the island stands in the page's middle.
+- Under 1024 px the island is always centred on the page, whatever the setting says: the screen's middle would lay it
+  over the rail.
+- Calendar under 560 px shows three days, from today, in place of the week.
+
+## On a phone
+
+The same pages at the same addresses, arranged for a hand. Never a second site, and never a page that only a phone has.
+
+**What counts as a phone** is one query (`shell/phone-query.ts`): narrower than 480 px, or a touch screen narrower than
+640 px, or one held sideways. The boot script marks the page with `html[data-spectra-phone]` before it is drawn; styles
+use that or Tailwind's `phone:`, and components ask `usePhone()`. A tablet keeps the rail.
+
+```text
+┌───────────────────────┐
+│ Title        + Add  … │
+│                       │
+│         page          │
+│              ┌────────┤
+│              │ Panel  │   what stands beside the page on a computer
+├──────┬───────┴────────┤
+│ Home │ Library ◆ Cal… │   the desk, with the open place as a tab of the page
+└──────┴────────────────┘
+```
+
+- **The bar at the foot** (`phone-bar.tsx`) takes the rail's place. The desk shows under the page there, and on it stand
+  the first three places of the person's own rail, Spectra's prism between them, and **More**, a sheet with the rest of
+  the rail. The open place hangs from the page as a tab of its paper.
+- **One thing at a time.** A work or a thread fills the screen, puts the bar away and carries a Back button; the phone's
+  own Back does the same. Nothing opens beside anything.
+- **Panels rise from the foot.** What a page has beside it on a computer (threads, folders, calendars, comments, a
+  work's slides or files) is a folder tab on the bar (`PhonePanelTab`) or a button in the work, and opens as a
+  `BottomSheet`. Pull it down, press the page over it or go Back to put it away.
+- **Dialogs and large popovers are sheets too** (`data-dialog-sheet`, `<PopoverContent sheet>`). A small menu stays a
+  menu, with rows a finger can hit.
+- **The prism** is the island folded away. Pressed, the field opens where the bar was; in a thread it stays open as the
+  reply bar.
+- **Holding a finger** on something opens the menu a right click opens. A finger moving over a list scrolls it and never
+  starts a drag; **Move to** in the menu does what dragging does.
+- **Targets are at least 44 px**, or 40 px in a row of tools. Keyboard hints are left out, and what appears on hover is
+  always there.
+- **The on-screen keyboard** puts the bar away, and an editor's tools stand on top of it (`useKeyboardInset`).
+- **Safe areas:** the page reaches under the notch and the home bar; what stands at an edge keeps clear of it itself.
+- **Held sideways**, the bar is 44 px with names beside the icons.
+
 ## The threads view
 
 The threads view is how the user finds any conversation.
@@ -158,6 +211,8 @@ The same shell, given another **place** ([`layout-profile.tsx`](../../src/featur
 A component asks the profile what there is room for, never which assistant it is in.
 
 - The rail starts collapsed and works as usual. There is no island and no window controls.
+- It is often half as wide as a window: the rules for a narrow window apply, and under 480 px, or in the phone apps,
+  the ones for a phone, with a fourth place in the bar where the prism would be.
 - One background everywhere, the host's own. The active and hovered rail items wear the tone the stage would have.
 - A button that would write in the island hands its words to the chat ([MCP.md](../MCP.md#the-same-rail-and-tabs)).
 
@@ -191,7 +246,7 @@ A component asks the profile what there is room for, never which assistant it is
 | Home | Hub | Nothing | |
 | Library | Cards or list | Its own sidebar on the left, collapsible | See [LIBRARY.md](LIBRARY.md). Workspaces open inside it. The artifact can go fullscreen. |
 | Workspace | A place in the Library | As the Library | `/workspace/<id>` redirects to `/library?workspaceId=<id>` |
-| Calendar | Week or month | **Plans**, collapsible | The grid opens on working hours (about 07:00), with a now line, quiet axes and type-coloured event markers |
+| Calendar | Week or month; a day on a phone | **Plans**, collapsible | The grid opens on working hours (about 07:00), with a now line, quiet axes and type-coloured event markers |
 | Calendar › Tasks | Every task from every source, assignments included | Details, collapsible | See `docs/workspace/04-calendar-tasks.md` |
 | Mail | All inboxes, each account, Drafts, Scheduled, Sent; a list and a reader | The open email | See `docs/workspace/05-mail.md` |
 | Settings | Sections | Nothing | The section list folds into a popover when the Side opens |

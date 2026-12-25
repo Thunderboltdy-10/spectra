@@ -43,6 +43,8 @@ import {
 import { workspaceHref } from "../pages/shell-location";
 import { carriedSplitWorkId } from "./carried-work";
 import { pageOf } from "./page-sides";
+import { isPhone, usePhone } from "../shell/phone";
+import { threadHref } from "../chat/home-routes";
 import { settingsHref } from "../app-map";
 
 /**
@@ -80,7 +82,9 @@ export function RouteSidePanelHost() {
   const { preferences, replace: replacePreferences } = useSpectraPreferences();
   const eligible = ROUTE_SIDE_PANEL_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
   const threadsOnly = !eligible && THREAD_SIDE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
-  const tucked = usePanes((state) => state.sideTucked);
+  // A phone shows one thing at a time: what would open beside opens as its own page.
+  const phone = usePhone();
+  const tucked = usePanes((state) => state.sideTucked) || phone;
   // What Spectra is writing now, so a thread beside streams as the island's own card does.
   const liveExchange = useIslandEngine()?.engine.liveExchange ?? null;
   const [work, setWork] = useState<SpectraArtifact | null>(null);
@@ -155,9 +159,13 @@ export function RouteSidePanelHost() {
   const openThread = useCallback(async (target: ConversationTarget) => {
     const result = await threadLoad.load(target);
     if (!result) return false;
+    if (isPhone()) {
+      router.push(threadHref(result.thread._id));
+      return true;
+    }
     usePanes.getState().open("side", threadSeed(result.thread._id, threadName(result.thread)));
     return true;
-  }, [threadLoad]);
+  }, [router, threadLoad]);
   const loadThread = useCallback(
     async (
       target: ConversationTarget,
@@ -189,7 +197,7 @@ export function RouteSidePanelHost() {
   // The Side reads the kept tabs itself, so it never waits on Main's row to mount.
   useLayoutEffect(() => usePanes.getState().hydrate(), []);
   useEffect(() => {
-    if (!eligible || !hydrated) return;
+    if (!eligible || !hydrated || phone) return;
     setSideHostReady(true);
     const carried = carriedSplitWorkId();
     const panes = usePanes.getState();
@@ -202,7 +210,7 @@ export function RouteSidePanelHost() {
       workLoad.cancel();
       threadLoad.cancel();
     };
-  }, [eligible, hydrated, loadWork, page, threadLoad, workLoad]);
+  }, [eligible, hydrated, loadWork, page, phone, threadLoad, workLoad]);
 
   // Its tab closed from the row (or moved to Main): the artifact leaves the Side.
   const workTabOpen = sideTabs.some((tab) => tab.kind === "artifact" && tab.ref === work?._id);
@@ -247,7 +255,7 @@ export function RouteSidePanelHost() {
             targetId: artifactId,
             view: "artifact",
             navigate: () =>
-              surface === "full" ? fullscreen(artifactId) : loadWork(artifactId),
+              surface === "full" || isPhone() ? fullscreen(artifactId) : loadWork(artifactId),
           }),
         navigate: (destination, targetId) => {
           if (destination === "library") {
@@ -293,7 +301,7 @@ export function RouteSidePanelHost() {
       // Already open full here: it stays full, and only lands on the place asked for.
       const fullHere = window.location.pathname === `/library/${encodeURIComponent(command.workId)}`;
       if (fullHere) return;
-      if (command.surface === "full") {
+      if (command.surface === "full" || isPhone()) {
         fullscreen(command.workId);
         return;
       }

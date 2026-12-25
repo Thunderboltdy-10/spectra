@@ -50,10 +50,11 @@ function ViewerBody({ file, actions }: { file: ViewedFile; actions?: ReactNode }
     <DialogContent
       // A file opened from inside another dialog (feedback, an admin sheet) shows above it.
       layer="composer-dock"
+      ownShape
       className={
         wide
           ? "flex h-[100dvh] w-screen max-w-none flex-col gap-3 rounded-none p-4"
-          : "flex h-[min(88vh,960px)] w-[min(1180px,calc(100vw-32px))] max-w-none flex-col gap-3 p-4"
+          : "flex h-[min(88vh,960px)] w-[min(1180px,calc(100vw-32px))] max-w-none flex-col gap-3 p-4 phone:h-dvh phone:max-h-none phone:w-screen phone:rounded-none phone:border-0"
       }
       data-file-viewer={file.kind}
       data-wide={wide || undefined}

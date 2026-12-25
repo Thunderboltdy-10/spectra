@@ -2,8 +2,11 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { PanelResizer } from "@/components/ui/panel-resizer";
+import { PhonePanelTab } from "@/components/ui/side-panel";
 import { useLayoutProfile } from "../shell/layout-profile";
+import { usePhone, useScene } from "../shell/phone";
 import { artifactSeed, tabDrag } from "../panes/pane-drop";
 import { presentNode } from "./library-note";
 import { OrganizerRail, type OrganizerLocation } from "./organizer-rail";
@@ -24,8 +27,36 @@ const ROOM_WITH_ARTIFACT = 900;
 
 const { getState, setState } = useLibrarySide;
 
+type FrameProps = { elsewhere: ReactNode; artifactOpen?: boolean; children: ReactNode };
+
 /** The page with the side beside it. `elsewhere` fills the side while the Library's list is not on screen. */
-export function LibrarySideFrame({ elsewhere, artifactOpen = false, children }: { elsewhere: ReactNode; artifactOpen?: boolean; children: ReactNode }) {
+export function LibrarySideFrame(props: FrameProps) {
+  return usePhone() ? <PhoneFrame {...props} /> : <WideFrame {...props} />;
+}
+
+/** On a phone the side is a sheet, brought up by its folder tab on the bar. */
+function PhoneFrame({ elsewhere, children }: FrameProps) {
+  const { over, held } = useLibrarySide();
+  const onPage = useScene() === null;
+  useLayoutEffect(() => {
+    setState({ narrow: true, over: false });
+    return () => setState({ narrow: false, over: false, slot: null });
+  }, []);
+  return (
+    <div className="library-side-frame">
+      {children}
+      {onPage ? <PhonePanelTab id="library-side" icon="folderTree" title="Folders" open={over} onOpen={() => setState({ over: true })} /> : null}
+      <BottomSheet open={over} onOpenChange={(open) => setState({ over: open })} label="Folders" tall>
+        <div ref={takeSlot} className="library-side-sheet">
+          {held ? null : elsewhere}
+        </div>
+      </BottomSheet>
+    </div>
+  );
+}
+const takeSlot = (slot: HTMLElement | null) => setState({ slot });
+
+function WideFrame({ elsewhere, artifactOpen = false, children }: FrameProps) {
   const frame = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLElement>(null);
   const { open, over, narrow, held } = useLibrarySide();

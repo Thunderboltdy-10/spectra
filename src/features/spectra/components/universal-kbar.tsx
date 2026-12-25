@@ -1016,7 +1016,7 @@ export function UniversalKBar({ variant = "dialog", asked }: { variant?: "dialog
           inputRef.current?.focus();
         }}
         overlayClassName={leaving ? "find-leaving" : undefined}
-        className={`find-box top-[12vh] max-w-[680px] translate-y-0 gap-0 overflow-hidden p-0${leaving ? " find-leaving" : ""}`}
+        className={`find-box top-[12vh] max-w-[min(680px,calc(100vw-24px))] translate-y-0 gap-0 overflow-hidden p-0${leaving ? " find-leaving" : ""}`}
       >
         <DialogTitle className="sr-only">Find anything</DialogTitle>
         {body}

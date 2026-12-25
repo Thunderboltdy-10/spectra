@@ -246,7 +246,8 @@ export function useOrganizerDrag(context: DragContext) {
   /** Call from a row's `onPointerDown`. Nothing starts until the pointer moves. */
   const beginDrag = useCallback(
     (event: React.PointerEvent, nodeIds: string[], label: string) => {
-      if (event.button !== 0 || nodeIds.length === 0) return;
+      // A finger moving over a row scrolls the list; its menu has Move to.
+      if (event.button !== 0 || event.pointerType === "touch" || nodeIds.length === 0) return;
       pendingRef.current = {
         nodeIds,
         label,

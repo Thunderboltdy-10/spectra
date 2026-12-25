@@ -24,7 +24,8 @@ export type IconButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>
   command?: string;
 };
 
-const SIZES = { compact: "size-7", default: "size-9", large: "size-10" } as const;
+/* On a phone they are drawn larger, and what a finger can press is larger again (touch-target, spectra-phone.css). */
+const SIZES = { compact: "size-7 phone:size-9", default: "size-9 phone:size-10", large: "size-10 phone:size-11" } as const;
 const GLYPHS = { compact: 16, default: 18, large: 20 } as const;
 
 /** An icon-only control: always named, always with a tooltip (LANGUAGE.md). */
@@ -44,7 +45,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
         aria-keyshortcuts={shortcut}
         {...commandTarget(command)}
         className={cn(
-          "grid shrink-0 place-items-center rounded-control text-[var(--text-secondary)] outline-none",
+          "touch-target grid shrink-0 place-items-center rounded-control text-[var(--text-secondary)] outline-none",
           "transition-[color,background-color,transform] duration-[var(--motion-fast)] ease-[var(--ease-standard)]",
           "hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-[0.96]",
           "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]",

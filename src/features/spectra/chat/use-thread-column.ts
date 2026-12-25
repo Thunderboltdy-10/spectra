@@ -8,7 +8,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
  * It steps aside while a work is open beside the conversation (three columns
  * would crush all three) and comes back when the work closes. While it shows,
  * the island centres itself over the conversation rather than the whole sheet.
+ * A page too narrow for both has it drawn over the conversation, like a menu.
  */
+
+/** Under this the threads and the conversation don't fit side by side. */
+export const THREAD_COLUMN_ROOM = 720;
 
 export const THREAD_COLUMN_WIDTH = 304;
 export const THREAD_COLUMN_MIN = 240;
@@ -36,7 +40,7 @@ function keptWidth() {
   }
 }
 
-export function useThreadColumn(studioBeside: boolean) {
+export function useThreadColumn(studioBeside: boolean, over = false) {
   const [open, setOpen] = useState(false);
   const restoreAfterStudio = useRef(false);
 
@@ -57,14 +61,27 @@ export function useThreadColumn(studioBeside: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studioBeside]);
 
+  // The page got too narrow while it was open: it steps aside until it is asked for.
+  // One opened with the page ("Search threads" from anywhere) was asked for, so it stays.
+  const settled = useRef(false);
+  useEffect(() => {
+    if (over && settled.current) setOpen(false);
+  }, [over]);
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      settled.current = true;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
   useLayoutEffect(() => {
     const root = document.documentElement;
-    if (open) root.style.setProperty("--spectra-lead-width", `${keptWidth()}px`);
+    if (open && !over) root.style.setProperty("--spectra-lead-width", `${keptWidth()}px`);
     else root.style.removeProperty("--spectra-lead-width");
     return () => {
       root.style.removeProperty("--spectra-lead-width");
     };
-  }, [open]);
+  }, [open, over]);
 
   return { open, setOpen: choose };
 }

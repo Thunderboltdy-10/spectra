@@ -5,7 +5,7 @@ import { noteHomeThread } from "../components/page-sides";
 import { ArtifactStudio, prepareStudio } from "../components/artifact-studio-part";
 import { leaveBeside } from "../panes/pane-drop";
 import { usePanes } from "../panes/pane-store";
-import { requestFullView } from "../components/full-view-origin";
+import { rememberFullViewOrigin, requestFullView } from "../components/full-view-origin";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
@@ -68,15 +68,18 @@ import {
 import type { ThreadsBrowserHandle } from "../threads/threads-view";
 import { threadName } from "../threads/threads-model";
 import { ChatRunsPanel } from "../chat/chat-runs-panel";
+import { PhonePanelTab } from "@/components/ui/side-panel";
+import { useNarrowerThan } from "@/components/ui/use-narrower-than";
 import { ChatThreadColumn } from "../chat/chat-thread-column";
 import { HomeLead } from "../chat/home-lead";
 import { HomeDay } from "../today/home-day";
 import { HomeEditButton } from "../today/home-edit";
 import { ThreadRenameField } from "../chat/thread-rename-field";
 import { useThreadActions } from "../chat/use-thread-actions";
-import { takeAskedThreads, useThreadColumn } from "../chat/use-thread-column";
+import { takeAskedThreads, THREAD_COLUMN_ROOM, useThreadColumn } from "../chat/use-thread-column";
 import { HOME_PATH, threadHref } from "../chat/home-routes";
 import { workspaceHref } from "./shell-location";
+import { goBack, isPhone, usePhone, usePhoneScene } from "../shell/phone";
 import { whenSettled } from "../shell/ready-part";
 import { settingsHref } from "../app-map";
 
@@ -115,8 +118,11 @@ function chatLoadErrorMessage(threadId: string | null) {
  * every thread switch wait on it. useSearchParams still sees the change.
  */
 function replaceHomeAddress(href: string) {
-  if (`${window.location.pathname}${window.location.search}` === href) return;
-  window.history.replaceState(null, "", href);
+  const here = `${window.location.pathname}${window.location.search}`;
+  if (here === href) return;
+  // On a phone a thread fills the screen, so opening one from Home is a step that Back takes back.
+  const steps = isPhone() && here === HOME_PATH;
+  window.history[steps ? "pushState" : "replaceState"](null, "", href);
 }
 
 export function ChatShell() {
@@ -393,7 +399,8 @@ export function ChatShell() {
   // What was open beside this thread opens beside it again.
   const carriedWorkRef = useRef<string | null>(null);
   useEffect(() => {
-    carriedWorkRef.current = carriedSplitWorkId();
+    // Beside a thread there is nothing on a phone, so nothing is brought along.
+    carriedWorkRef.current = isPhone() ? null : carriedSplitWorkId();
   }, []);
   useEffect(() => noteHomeThread(threadId ?? undefined), [threadId]);
   const openArtifact = useCallback(
@@ -404,6 +411,12 @@ export function ChatShell() {
         disengageFollow("user_input");
       }
       const artifact = artifacts.find((item) => item._id === artifactId);
+      if (isPhone() && artifact?.blueprintKey !== "thread_reference") {
+        rememberFullViewOrigin(artifactId, `${window.location.pathname}${window.location.search}`);
+        requestFullView(artifactId);
+        router.push(`/library/${encodeURIComponent(artifactId)}`);
+        return;
+      }
       if (!artifact || artifact.content === undefined) {
         // Result cards can arrive before the broad overview projection includes a
         // newly created Inbox artifact, and the overview carries no content, so
@@ -441,7 +454,7 @@ export function ChatShell() {
       }
       studio.openSplit(artifact);
     },
-    [artifacts, composerThread?.id, selectThread, studio, threadId],
+    [artifacts, composerThread?.id, router, selectThread, studio, threadId],
   );
   useEffect(() => {
     const carried = carriedWorkRef.current;
@@ -502,7 +515,9 @@ export function ChatShell() {
   };
   const besideWork = studio.mode === "split" ? studio.activeArtifact : null;
   useWorkBeside("home", besideWork, studio.closeStudio);
-  const sideTucked = usePanes((state) => state.sideTucked);
+  const phone = usePhone();
+  const sideTucked = usePanes((state) => state.sideTucked) || phone;
+  usePhoneScene("thread", phone && Boolean(threadId));
 
 
   const focusedArtifact = studio.activeArtifact;
@@ -673,7 +688,9 @@ export function ChatShell() {
     root.style.setProperty("--spectra-side-width", `${Math.round(studioPanelWidth)}px`);
     return () => void root.style.removeProperty("--spectra-side-width");
   }, [studioBeside, studioPanelWidth]);
-  const column = useThreadColumn(studioBeside);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const threadsOver = useNarrowerThan(pageRef, THREAD_COLUMN_ROOM) && !phone;
+  const column = useThreadColumn(studioBeside, threadsOver);
   // Home is this page before a thread: the day lifts away once one is sent or opened, and comes back with a new one.
   const started = Boolean(threadId || detail || runEngine.liveExchange || loading);
   const [leadState, setLeadState] = useState<"shown" | "leaving" | "gone">(requestedThreadId ? "gone" : "shown");
@@ -754,9 +771,11 @@ export function ChatShell() {
       : []),
   ];
   return (
-    <div className="relative isolate flex h-full min-h-0">
-      {column.open && studio.mode !== "tab" ? (
+    <div ref={pageRef} className="relative isolate flex h-full min-h-0">
+      {(column.open || phone) && studio.mode !== "tab" ? (
         <ChatThreadColumn
+          open={column.open}
+          over={threadsOver}
           ref={threadsRef}
           selectedId={threadId}
           onChoose={(thread) => selectThread(thread._id, threadName(thread))}
@@ -772,27 +791,31 @@ export function ChatShell() {
         }
       >
         {/* Home has no header, but its threads stay one press away. */}
-        {atHome && !column.open ? (
+        {atHome && phone ? (
+          <PhonePanelTab id="threads" icon="conversations" title="Threads" open={column.open} onOpen={() => column.setOpen(true)} />
+        ) : atHome && !column.open ? (
           <div className="absolute left-6 top-3 z-chrome">
             <IconButton icon="sidebar" label="Show threads" onClick={() => column.setOpen(true)} />
           </div>
         ) : null}
         {/* Home arranged by its owner: sections, their order, shortcuts (today/home-edit). */}
         {atHome ? (
-          <div className="absolute right-6 top-3 z-chrome">
+          <div className="absolute right-6 top-3 z-chrome phone:static phone:flex phone:h-12 phone:shrink-0 phone:items-center phone:justify-end phone:px-2">
             <HomeEditButton />
           </div>
         ) : null}
-        <div className={atHome ? "hidden" : "shrink-0 px-6 pt-2.5"}>
+        <div className={atHome ? "hidden" : "shrink-0 px-6 pt-2.5 phone:px-1.5 phone:pt-1"}>
           <PageHeader
             level="nested"
             lead={
-              column.open ? null : (
+              phone ? (
+                <IconButton icon="arrowLeft" label="Back" onClick={() => goBack(() => selectThread(null))} />
+              ) : column.open ? null : (
                 <IconButton icon="sidebar" label="Show threads" onClick={() => column.setOpen(true)} />
               )
             }
             title={<CrossfadeText value={visibleTitle} primitive="reveal" className="chat-thread-title block truncate" />}
-            commands={chatCommands}
+            commands={phone ? chatCommands.filter((command) => command.id !== "search") : chatCommands}
             plan={CHAT_BAR_PLAN}
             barLabel="Thread commands"
           />

@@ -110,7 +110,8 @@ export function planLayout({
 }
 
 const GAP = 4;
-const MORE = 32;
+/** The More button at its larger size, the one a phone draws. */
+const MORE = 40;
 
 function glyphOf(icon: BarCommand["icon"], size = 16) {
   return typeof icon === "string" ? <Icon name={icon as IconName} size={size} /> : icon;
@@ -135,7 +136,7 @@ function Command({ command, iconOnly }: { command: BarCommand; iconOnly: boolean
       aria-keyshortcuts={command.shortcut}
       {...commandTarget(command.command)}
       className={cn(
-        "inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-3 text-ui font-medium text-[var(--text-secondary)] outline-none",
+        "touch-target inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-3 text-ui font-medium text-[var(--text-secondary)] outline-none",
         "transition-[color,background-color] duration-[var(--motion-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
         "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] disabled:pointer-events-none disabled:opacity-45",
         command.active && "bg-[var(--bg-hover)] text-[var(--text-primary)]",
@@ -223,7 +224,7 @@ export function AdaptiveBar({
       ))}
       {menu.length ? (
         <DropdownMenu>
-          <DropdownMenuTrigger aria-label={`More ${label.toLowerCase()}`} className="grid size-8 shrink-0 place-items-center rounded-control text-[var(--text-secondary)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] data-[state=open]:bg-[var(--bg-hover)]">
+          <DropdownMenuTrigger aria-label={`More ${label.toLowerCase()}`} className="touch-target grid size-8 shrink-0 place-items-center rounded-control phone:size-10 text-[var(--text-secondary)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] data-[state=open]:bg-[var(--bg-hover)]">
             <Icon name="more" size={16} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" layer={layer}>

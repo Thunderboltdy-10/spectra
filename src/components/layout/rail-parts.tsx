@@ -2,21 +2,26 @@
 
 import { usePathname } from "next/navigation";
 import Link from "next/link";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { WorkingMark } from "@/components/ui/skeleton";
 import type { AdministrationIdentity } from "@/features/spectra/administration/api";
 import { readIdentity } from "@/features/spectra/administration/identity";
 import { railFor } from "@/features/spectra/app-map";
+import { pagePlace } from "@/features/spectra/components/page-sides";
 import { openWorkInSide, sideClick } from "@/features/spectra/components/side-open";
 import type { SpectraSchoolMessage } from "@/features/spectra/data/api";
 import { spectraBus } from "@/features/spectra/events";
 import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { useLifeEntrance } from "@/features/spectra/life/use-life";
+import { artifactIdFromSpectraLocation } from "@/features/spectra/pages/shell-location";
+import { isPhone, usePhone } from "@/features/spectra/shell/phone";
 import { NeedsYouRow, needsYouCountWords, useNeedsYou, type NeedsYouList } from "@/features/spectra/sync/needs-you";
 import { cn } from "@/lib/utils";
+import { spectraObjectKey, useSpectraContextStore } from "@/stores/spectra-context-store";
 import { syncRetryDelayMs } from "../../../shared/sync-retry-policy";
 import { MessageLetter } from "./message-letter";
 import { reviewShareInvitations, SHARE_INVITATIONS_HREF, type ShellNotification } from "./shell-notifications";
@@ -93,6 +98,35 @@ export function useRailDestinations() {
   useLayoutEffect(() => setRemembered(rememberedRoles()), []);
   const destinations = useMemo(() => destinationsFor(identity, remembered), [identity, remembered]);
   return { identity, destinations };
+}
+
+function fillsScreen(place: string) {
+  const [pathname, search = ""] = place.split("?");
+  return Boolean(artifactIdFromSpectraLocation(pathname, search) || new URLSearchParams(search).get("threadId"));
+}
+
+/**
+ * Pressing a destination: a page opens where it was left, and pressed again it
+ * goes to its start. The Library's start is a page of the shell, not only its
+ * address. A press the browser reads as "in a new tab" is left to it.
+ */
+export function goToDestination(event: MouseEvent, key: string, current: boolean, go: (path: string) => void) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+  if (key === "library" && current) {
+    // Over an artifact's tab, it is the Library's own page that comes back.
+    const { openObjects, activeOpenObjectKey, tilesIsolated } = useSpectraContextStore.getState();
+    const overTab = tilesIsolated || openObjects.some((row) => row.presentation === "tab" && spectraObjectKey(row) === activeOpenObjectKey);
+    if ((overTab && spectraBus.command("library.showTab", {})) || spectraBus.command("navigation.home", {})) {
+      event.preventDefault();
+      return;
+    }
+  }
+  const place = current ? null : pagePlace(key);
+  // On a phone an artifact or a thread fills the screen, and Back is the way to it: the bar leads to pages.
+  if (place && !(isPhone() && fillsScreen(place))) {
+    event.preventDefault();
+    go(place);
+  }
 }
 
 /** What is waiting for the person: the bell's state, and the panel it opens. */
@@ -296,9 +330,11 @@ function NotificationsPanel({
   onChoose: (item: ShellNotification) => void;
   onClose: () => void;
 }) {
+  const phone = usePhone();
   const panelRef = useRef<HTMLElement>(null);
   useLifeEntrance(panelRef);
   useEffect(() => {
+    if (phone) return;
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Element | null;
@@ -310,21 +346,15 @@ function NotificationsPanel({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onPointer);
     };
-  }, [onClose]);
+  }, [onClose, phone]);
   // Unread first, then the rest; each row says by its mark what kind it is.
   const shown = items.slice(0, 30);
   const groups = [
     { label: "New", items: shown.filter((item) => !item.readAt && item.kind !== "share" && item.kind !== "sharing") },
     { label: needsYou?.count || shown.some((item) => !item.readAt && item.kind !== "share" && item.kind !== "sharing") ? "Earlier" : "Recent", items: shown.filter((item) => item.readAt || item.kind === "share" || item.kind === "sharing") },
   ].filter((group) => group.items.length);
-  return (
-    <section
-      ref={panelRef}
-      aria-label="Notifications"
-      // Anchored beside the bell at the rail's foot, opening upward and never taller than the window.
-      data-notices-panel=""
-      className="fixed bottom-3 left-[calc(var(--spectra-rail-width,232px)+8px)] z-panel flex max-h-[calc(100dvh-24px)] w-[340px] flex-col overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
-    >
+  const contents = (
+    <>
       <header className="flex items-center gap-2 border-b border-[var(--border-subtle)] py-2 pl-4 pr-2">
         <strong data-panel-title className="min-w-0 flex-1 text-caption">
           Notifications
@@ -383,6 +413,23 @@ function NotificationsPanel({
           Send feedback
         </button>
       </footer>
+    </>
+  );
+  if (phone)
+    return (
+      <BottomSheet open label="Notifications" onOpenChange={(open) => !open && onClose()}>
+        {contents}
+      </BottomSheet>
+    );
+  return (
+    <section
+      ref={panelRef}
+      aria-label="Notifications"
+      // Anchored beside the bell at the rail's foot, opening upward and never taller than the window.
+      data-notices-panel=""
+      className="fixed bottom-3 left-[calc(var(--spectra-rail-width,232px)+8px)] z-panel flex max-h-[calc(100dvh-24px)] w-[340px] flex-col overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
+    >
+      {contents}
     </section>
   );
 }

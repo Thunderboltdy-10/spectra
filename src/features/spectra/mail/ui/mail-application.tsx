@@ -6,10 +6,13 @@ import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { Icon, type IconName } from "@/components/icons";
 import type { BarCommand } from "@/components/ui/adaptive-bar";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { Button } from "@/components/ui/button";
 import { PanelResizer } from "@/components/ui/panel-resizer";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchField } from "@/components/ui/search-field";
+import { PhonePanelTab } from "@/components/ui/side-panel";
+import { useNarrowerThan } from "@/components/ui/use-narrower-than";
 import { toast } from "@/components/ui/toast";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
@@ -18,6 +21,7 @@ import { replySubject } from "@/lib/connectors/mail-format";
 import { useQuery } from "../../data/use-kept-query";
 import { useAuthedArgs } from "../../data/use-authed-args";
 import { requestSpectra } from "../../data/request";
+import { useBackCloses, usePhone } from "../../shell/phone";
 import { goConnect } from "../connect-mail";
 import { cleanEmail } from "../clean-email";
 import { boxInk } from "../ink";
@@ -140,6 +144,14 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   /** Drafts still exactly as "New email" made them: "+" goes back to one instead of making another. */
   const [blanks, setBlanks] = useState<ReadonlySet<string>>(new Set());
   const frameRef = useRef<HTMLDivElement>(null);
+  const phone = usePhone();
+  // With little room it is the list or the email, never slivers of both.
+  const single = useNarrowerThan(frameRef, 760);
+  const folded = collapsed || single;
+  /** On a phone the mailboxes are a sheet, up only while it is asked for. */
+  const [sideUp, setSideUp] = useState(false);
+  const putAway = useCallback(() => setOpen(null), []);
+  useBackCloses(phone && Boolean(open), putAway);
   const [chip, setChip] = useState<Chip | null>(null);
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<MailSummary[] | null>(null);
@@ -791,36 +803,57 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   } else if (envelopeFolder && !targets.length) list = envelopeList ?? providerList;
   else list = providerList;
 
+  const side = (
+    <MailSide
+      boxes={boxes ?? []}
+      scope={scope}
+      folder={folder}
+      folders={folders}
+      counts={sideCounts}
+      collapsed={folded && !phone}
+      onScope={changeScope}
+      onFolder={(next) => {
+        setSideUp(false);
+        if (single) setOpen(null);
+        goTo(next);
+      }}
+      onWrite={() => void write()}
+      // Without the room for it there is nothing to unfold.
+      onCollapse={single ? undefined : setCollapsed}
+      onSettings={() => {
+        setSideUp(false);
+        setSettings(true);
+      }}
+      onRetryFolders={(connectionId) =>
+        setFolders((current) => {
+          const next = { ...current };
+          delete next[connectionId];
+          return next;
+        })
+      }
+    />
+  );
+
   return (
-    <div className="mail-app spectra-wave-y relative flex h-full min-h-0 overflow-hidden text-[var(--text-primary)]">
+    <div className="mail-app spectra-wave-y relative flex h-full min-h-0 overflow-hidden text-[var(--text-primary)]" data-open={open ? true : undefined}>
       <div className="cal-page mail-page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-spectra-app-surface="true">
         <div className="cal-head">
           <PageHeader title="Mail" commands={commands} barLabel="Mail commands" />
         </div>
-        <div ref={frameRef} className="mail-frame" data-side={collapsed ? "closed" : "open"} data-settled={settled || undefined}>
+        <div ref={frameRef} className="mail-frame" data-side={folded ? "closed" : "open"} data-single={single || undefined} data-settled={settled || undefined}>
+          {phone ? (
+            <>
+              {open ? null : <PhonePanelTab id="mailboxes" icon="inbox" title="Mailboxes" open={sideUp} onOpen={() => setSideUp(true)} />}
+              <BottomSheet open={sideUp} onOpenChange={setSideUp} label="Mailboxes" tall>
+                {side}
+              </BottomSheet>
+            </>
+          ) : (
           <div className="mail-side-shell" data-spectra-section="mailboxes">
-            {collapsed ? null : <PanelResizer target={frameRef} variable="--mail-side-open" storageKey="spectra.mail.sideWidth" min={208} max={380} initial={252} label="Resize mailboxes" />}
-            <MailSide
-              boxes={boxes ?? []}
-              scope={scope}
-              folder={folder}
-              folders={folders}
-              counts={sideCounts}
-              collapsed={collapsed}
-              onScope={changeScope}
-              onFolder={goTo}
-              onWrite={() => void write()}
-              onCollapse={setCollapsed}
-              onSettings={() => setSettings(true)}
-              onRetryFolders={(connectionId) =>
-                setFolders((current) => {
-                  const next = { ...current };
-                  delete next[connectionId];
-                  return next;
-                })
-              }
-            />
+            {folded ? null : <PanelResizer target={frameRef} variable="--mail-side-open" storageKey="spectra.mail.sideWidth" min={208} max={380} initial={252} label="Resize mailboxes" />}
+            {side}
           </div>
+          )}
 
           <section className="mail-sheet" data-spectra-section="mail" data-open={open ? true : undefined}>
             <div className="mail-list-col">
@@ -865,6 +898,12 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
             </div>
 
             <div className="mail-pane">
+              {single && open ? (
+                <button type="button" className="mail-back" onClick={putAway}>
+                  <Icon name="arrowLeft" size={18} />
+                  <span>{found ? "Results" : folderName}</span>
+                </button>
+              ) : null}
               <div className="mail-pane-scroll">
                 {drafts.map((id) => (
                   <div key={id} className="mail-pane-slot" hidden={!(open?.kind === "compose" && open.id === id)}>

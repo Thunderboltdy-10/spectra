@@ -69,7 +69,7 @@ export function MailSide({
   onScope: (scope: string) => void;
   onFolder: (folder: Folder) => void;
   onWrite: () => void;
-  onCollapse: (collapsed: boolean) => void;
+  onCollapse?: (collapsed: boolean) => void;
   onSettings: () => void;
   onRetryFolders: (connectionId: string) => void;
 }) {
@@ -93,11 +93,11 @@ export function MailSide({
     <nav className="mail-side" data-collapsed={collapsed || undefined} aria-label="Mailboxes">
       <div className="mail-side-top">
         <AccountMenu boxes={boxes} chosen={chosen} collapsed={collapsed} onScope={onScope} onSettings={onSettings} />
-        <Tooltip label={collapsed ? "Show mailboxes" : "Hide mailboxes"} side="right">
+        {onCollapse ? <Tooltip label={collapsed ? "Show mailboxes" : "Hide mailboxes"} side="right">
           <button type="button" className="mail-side-fold" aria-label={collapsed ? "Show mailboxes" : "Hide mailboxes"} aria-expanded={!collapsed} onClick={() => onCollapse(!collapsed)}>
             <Icon name="sidebar" size={16} />
           </button>
-        </Tooltip>
+        </Tooltip> : null}
       </div>
 
       <Tooltip label="New email" side="right" disabled={!collapsed} className="flex">

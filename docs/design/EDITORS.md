@@ -25,6 +25,11 @@ The workbar is the command bar inside each artifact editor.
   - The order is saved per user and per editor.
   - Users cannot change which commands collapse or how. The plan follows each command by id wherever it has been
     moved.
+- **On a phone** the workbar stands at the foot of the screen, over the keyboard while writing (`PhoneWorkbarSlot`):
+  - the current tab is a menu at its start, and that tab's commands slide in one row beside it;
+  - nothing collapses there, since the row slides;
+  - the header keeps Back, the work's name, sharing, comments, the status control and the menu;
+  - what lists the work's parts (slides, cards, questions, files) opens as a sheet from the picker (`PhoneContents`).
 - **Each plan is reviewed** with screenshots at the editor widths that really occur:
   - fullscreen with the companion open and closed;
   - in the Side at its default and minimum widths.

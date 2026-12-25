@@ -395,7 +395,7 @@ function FeedMenu({ layers, feedUrl }: { layers: ReturnType<typeof useCalendarLa
           <Icon name="share" size={14} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="right" sideOffset={10} className="cal-feed">
+      <PopoverContent sheet align="start" side="right" sideOffset={10} className="cal-feed">
         <p className="cal-feed-title">See Spectra&apos;s events in another calendar</p>
         <p className="cal-feed-detail">Paste this link into Google Calendar, Outlook or your phone. It only shows your own events and planned work, and anyone with the link can see them.</p>
         {token ? (
@@ -460,7 +460,7 @@ function AddCalendar({ layers, state }: { layers: ReturnType<typeof useCalendarL
           Add calendar
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" side="right" sideOffset={10} className="cal-add-sheet">
+      <PopoverContent sheet align="start" side="right" sideOffset={10} className="cal-add-sheet">
         <p className="cal-feed-title">Add a calendar</p>
         {offAccounts.length ? (
           <div className="cal-add-section">

@@ -58,7 +58,7 @@ const SheetContent = React.forwardRef<
           <HostLayer layer={layer}>{children}</HostLayer>
           <DialogPrimitive.Close
             aria-label="Close panel"
-            className="absolute right-3 top-3 grid size-8 place-items-center rounded-control text-[var(--text-secondary)] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+            className="touch-target absolute right-3 top-3 grid size-8 place-items-center rounded-control text-[var(--text-secondary)] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
           >
             <Icon name="close" size={16} aria-hidden="true" />
           </DialogPrimitive.Close>

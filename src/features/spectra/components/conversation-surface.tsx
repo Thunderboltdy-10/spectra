@@ -2293,7 +2293,7 @@ export function ConversationSurface({
         className={cn(
           "min-h-0 flex-1 overflow-y-auto",
           // Full page, it scrolls clear of the island like any page; in the Side the island is not below it.
-          compact ? "px-5 pb-8 pt-5" : "spectra-page-scroll px-5 pt-10 sm:px-8",
+          compact ? "px-5 pb-8 pt-5" : "spectra-page-scroll px-5 pt-10 sm:px-8 phone:px-4 phone:pt-0",
         )}
       >
         {lead}

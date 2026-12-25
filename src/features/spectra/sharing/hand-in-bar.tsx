@@ -84,7 +84,7 @@ function MemberBar({ status }: { status: MemberStatus }) {
             <span>Returned{status.score !== undefined ? `, ${scoreWords(status.score, status.maxScore)}` : ""}</span>
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="handin-pop">
+        <PopoverContent sheet align="end" className="handin-pop">
           <p className="handin-pop-title">{status.title}</p>
           {status.score !== undefined ? <p className="handin-pop-score">{scoreWords(status.score, status.maxScore)}</p> : null}
           {status.feedback ? <blockquote className="handin-pop-feedback">{status.feedback}</blockquote> : <p className="share-quiet">No note with it.</p>}
@@ -124,7 +124,7 @@ function MemberBar({ status }: { status: MemberStatus }) {
             Hand in
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="handin-pop">
+        <PopoverContent sheet align="end" className="handin-pop">
           <p className="handin-pop-title">Hand in {status.title}?</p>
           <p className="share-quiet">
             {quiz

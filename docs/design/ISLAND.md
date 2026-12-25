@@ -31,6 +31,10 @@ so every change of state is the same matter rearranging itself.
     lets pointer events through.
   - It returns when the pointer comes back.
 
+- **On a phone** it rests as the prism, in the middle of the bar at the foot, or at the end of an editor's tools. Pressed,
+  the field opens where the bar was. In a thread the field stays open as the reply bar. A sheet hides it while it is up
+  (see [SHELL.md](SHELL.md#on-a-phone)).
+
 ### The wake setting
 
 Settings → Spectra → "The dock at rest" offers:

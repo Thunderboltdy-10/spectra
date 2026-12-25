@@ -89,6 +89,29 @@ export function SurfaceSearch({
   );
 }
 
+/** On a phone, everything that puts something here: made new, or brought in. */
+export function SurfaceMakeMenu({ disabled, importing, onNew, onAdd }: { disabled?: boolean; importing?: boolean; onNew: () => void; onAdd?: () => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger disabled={disabled} aria-label="New or add" aria-busy={importing || undefined} className={cn(controlClass, "w-10 justify-center px-0 text-[var(--text-primary)]")}>
+        {importing ? <Loader2 className="animate-spin" /> : <Plus />}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-[210px]">
+        <DropdownMenuItem onSelect={onNew}>
+          <Plus className="size-3.5" />
+          New
+        </DropdownMenuItem>
+        {onAdd ? (
+          <DropdownMenuItem onSelect={onAdd}>
+            <Upload className="size-3.5" />
+            Add files
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** Shelf or List, at the top of the Library and in a class. Same things, same
     filters, different shape. */
 export function SurfaceViewSwitch<View extends string>({
@@ -306,8 +329,9 @@ export function SurfaceSelectToggle({ selecting, onToggle }: { selecting: boolea
  * how the shelf is shown, what it holds, its order. One menu, so the bar
  * stays the place you are, a search, and New (LIBRARY.md, "Views").
  */
-export function SurfaceMoreMenu({
+export function SurfaceMoreMenu<View extends string>({
   place,
+  look,
   cardSize,
   onCardSizeChange,
   threadsShown,
@@ -326,6 +350,8 @@ export function SurfaceMoreMenu({
 }: {
   /** What the open place itself offers, first. */
   place?: ReactNode;
+  /** The ways to see it, where the bar has no room for their switch. */
+  look?: { view: View; views: ReadonlyArray<{ key: View; label: string }>; onChange: (next: View) => void };
   /** How large the cards are; absent in the list. */
   cardSize?: CardSize;
   onCardSizeChange?: (next: CardSize) => void;
@@ -362,6 +388,18 @@ export function SurfaceMoreMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[230px]">
         {place}
+        {look ? (
+          <>
+            <DropdownMenuRadioGroup value={look.view} onValueChange={(next) => look.onChange(next as View)}>
+              {look.views.map((view) => (
+                <DropdownMenuRadioItem key={view.key} value={view.key}>
+                  {view.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         {onPick ? (
           <DropdownMenuItem onSelect={onPick} data-library-select>
             <CheckSquare className="size-3.5 text-[var(--text-tertiary)]" />
@@ -373,7 +411,7 @@ export function SurfaceMoreMenu({
             <DropdownMenuItem onSelect={onSelectAll}>
               <CheckSquare className="size-3.5 text-[var(--text-tertiary)]" />
               Select all
-              <span className="ml-auto text-micro text-[var(--text-tertiary)]">Ctrl A</span>
+              <span className="ml-auto text-micro text-[var(--text-tertiary)] phone:hidden">Ctrl A</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>

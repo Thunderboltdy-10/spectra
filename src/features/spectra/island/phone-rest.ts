@@ -1,22 +1,13 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
+import { usePhone, useScene } from "../shell/phone";
 
 /*
- * On a phone the island rests as Spectra's icon at the bottom of the screen,
- * which a press opens. A page showing the island off — Setup's
+ * On a phone the island rests as Spectra's icon in the bar at the foot of the
+ * screen, which a press opens. A page showing the island off — Setup's
  * island step — keeps it up while it is on screen.
  */
-const PHONE = "(max-width: 639px)";
-
-function subscribePhone(listener: () => void) {
-  if (typeof window.matchMedia !== "function") return () => {};
-  const media = window.matchMedia(PHONE);
-  media.addEventListener("change", listener);
-  return () => media.removeEventListener("change", listener);
-}
-const isPhone = () => typeof window.matchMedia === "function" && window.matchMedia(PHONE).matches;
-
 let showcases = 0;
 const listeners = new Set<() => void>();
 function subscribeShowcase(listener: () => void) {
@@ -24,11 +15,12 @@ function subscribeShowcase(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-/** Whether the island rests hidden here: a phone, with nothing showing it off. */
+/** Whether the island rests hidden here: a phone, with nothing showing it off and no thread to reply in. */
 export function useIslandRestsHidden() {
-  const phone = useSyncExternalStore(subscribePhone, isPhone, () => false);
+  const phone = usePhone();
+  const scene = useScene();
   const showcased = useSyncExternalStore(subscribeShowcase, () => showcases > 0, () => false);
-  return phone && !showcased;
+  return phone && scene !== "thread" && !showcased;
 }
 
 /** Keeps the island up while the calling component is mounted. */

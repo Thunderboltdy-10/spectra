@@ -677,6 +677,27 @@
 .cal-views {
   flex-shrink: 0;
 }
+/* The same choice in one button, where the row has no room for all of them. */
+.cal-view-menu {
+  display: none;
+  height: 32px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 13px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  outline: none;
+}
+.cal-view-menu:is(:hover, [data-state="open"]) {
+  background: var(--bg-hover);
+}
+.cal-view-menu:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
 
 .cal-more {
   display: flex;
@@ -1589,6 +1610,22 @@
 
   .cal-range-text {
     font-size: 20px;
+  }
+}
+
+@container cal-page (max-width: 720px) {
+  .cal-views {
+    display: none;
+  }
+  .cal-view-menu {
+    display: inline-flex;
+  }
+  .cal-range-text {
+    font-size: 17px;
+  }
+  .cal-timetable {
+    min-width: calc(76px + var(--tt-days, 5) * 132px);
+    grid-template-columns: 76px repeat(var(--tt-days, 5), minmax(0, 1fr));
   }
 }
 

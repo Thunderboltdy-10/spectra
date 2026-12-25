@@ -1648,6 +1648,12 @@ body {
   width: 15px;
   height: 15px;
 }
+/* What a hand does on the board, or a mouse, whichever is in use. */
+.whiteboard-invite-touch { display: none; }
+@media (hover: none) {
+  .whiteboard-invite-mouse { display: none; }
+  .whiteboard-invite-touch { display: inline; }
+}
 .whiteboard-invite kbd {
   min-width: 18px;
   padding: 1px 4px;

@@ -90,6 +90,8 @@ animated layout properties.
 - Opening, closing and collapsing slide from the panel's edge, while the content fades in after the frame.
 - The rail's switch between full and icons is a morph: labels fade while the width springs.
 - When the Side floats over the stage, it rises with elevation.
+- On a phone a panel rises from the foot and follows the finger that pulls it down: let go far enough down, or
+  with a flick, it leaves; otherwise it springs back.
 
 ### Pages and sub-pages
 

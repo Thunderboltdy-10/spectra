@@ -568,6 +568,14 @@ export function StudioSplitShell({
       document.removeEventListener("pointerup", onUp);
     };
   }, [contentReserve, controlledOverlay, minWidth, onWidthChange]);
+  // Drawn over the whole page there is nothing beside it, so the island keeps the page's own middle and width.
+  const covers = overlay && insetRight === 0;
+  useEffect(() => {
+    if (!covers) return;
+    const root = document.documentElement;
+    root.dataset.spectraSideOver = "";
+    return () => void delete root.dataset.spectraSideOver;
+  }, [covers]);
   return (
     <aside
       ref={panelRef}

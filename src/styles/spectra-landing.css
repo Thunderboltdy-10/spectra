@@ -179,6 +179,7 @@
 }
 
 .sp-header-link {
+  white-space: nowrap;
   padding: 8px 12px;
   color: var(--text-secondary);
   font-size: 14.5px;
@@ -186,6 +187,10 @@
   text-decoration: none;
 }
 
+/* On a phone the two ways in stand right under the title, so the header keeps the short one. */
+@media (max-width: 479.98px) {
+  .sp-header-actions .landing-button { display: none; }
+}
 .sp-header-link:hover {
   color: var(--text-primary);
 }

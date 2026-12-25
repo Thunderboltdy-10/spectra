@@ -171,7 +171,8 @@ with motion built in. Its states are not added per page.
 **Overlays.**
 
 - Menu;
-- Popover;
+- Popover, with `sheet` for one that holds more than a few choices: on a phone it rises from the foot;
+- BottomSheet: what stands beside the page on a computer, on a phone (see [SHELL.md](SHELL.md#on-a-phone));
 - Tooltip: on every icon-only control, showing the name and the shortcut when there is one;
 - Dialog and ConfirmDialog.
 

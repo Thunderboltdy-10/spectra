@@ -92,6 +92,7 @@ export function SlideChartData({ chart, kind, types = SLIDE_CHART_TYPES, blank =
     <Popover open onOpenChange={(open) => { if (!open) onClose(); }}>
       <PopoverAnchor virtualRef={anchorRef} />
       <PopoverContent
+        sheet
         side="right"
         align="start"
         sideOffset={14}

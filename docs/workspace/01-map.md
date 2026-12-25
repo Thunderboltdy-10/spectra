@@ -26,6 +26,8 @@ left, scrolled to the same spot.
 - **Account menu** (from the account row): Profile, Settings, Theme, Help, Sign out. Nothing else; the other entries it
   has today move to their homes (table below). This is what `docs/design/SHELL.md` already asks for.
 - **Notifications** open from the bell, not from the account menu.
+- **On a phone** a bar at the foot takes the rail's place, one thing fills the screen at a time, and what stands in the
+  Side rises as a sheet. Same pages, same addresses (`docs/design/SHELL.md`, "On a phone").
 
 ## Panes and tabs
 

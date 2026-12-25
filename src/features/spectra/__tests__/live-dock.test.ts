@@ -343,7 +343,7 @@ describe("Live Dock V2", () => {
     // placed high on the page rather than centred.
     expect(kbar).toContain('from "@/components/ui/dialog"');
     expect(kbar).toContain("<DialogTitle className=\"sr-only\">Find anything</DialogTitle>");
-    expect(kbar).toContain("top-[12vh] max-w-[680px] translate-y-0");
+    expect(kbar).toContain("top-[12vh] max-w-[min(680px,calc(100vw-24px))] translate-y-0");
     expect(kbar).not.toContain("useModalFocus");
     // The field is the box's own surface: no second focus contour inside it.
     expect(read("src/styles/spectra-app.css")).toContain(".find-box .find-input:focus-visible");

@@ -98,6 +98,8 @@ import { menuBlocks } from "../app-map";
 import { OrganizerRail, type OrganizerLocation } from "./organizer-rail";
 import { OrganizerRow, ROW_HEIGHT, type RowCallbacks } from "./organizer-row";
 import { useRowPeek } from "./row-peek";
+import { usePhone } from "../shell/phone";
+import { useNarrowerThan } from "@/components/ui/use-narrower-than";
 import { spectraBus } from "../events";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { subscribeIdleSurfaceRefresh } from "../data/idle-surface";
@@ -105,6 +107,7 @@ import {
   SurfaceHiddenTypes,
   SurfaceMoreMenu,
   SurfaceAddButton,
+  SurfaceMakeMenu,
   SurfaceNewButton,
   SurfaceSearch,
   SurfaceSelectToggle,
@@ -387,6 +390,10 @@ function LibraryOrganizerBody({
   busy: hostBusy = false,
   firstRun = false,
 }: LibraryOrganizerProps) {
+  const phone = usePhone();
+  const barRef = useRef<HTMLElement>(null);
+  /** With little room, cards or a list is chosen under More, so the place's name keeps its line. */
+  const slimBar = useNarrowerThan(barRef, 540) || phone;
   const now = useNow(60_000);
   const book = useClassBook();
   const productOnline = useProductOnline();
@@ -1585,6 +1592,9 @@ function LibraryOrganizerBody({
     />
   );
 
+  const makeHere = () => (onlyWhat === "works" ? startWork() : onlyWhat === "workspaces" && onNewWorkspace ? onNewWorkspace(null) : createWorkHere("document"));
+  const addHere = () => setAdding({ place: herePlace() });
+
   return (
     <ShelfSelectionProvider value={shelfSelection}>
     <div
@@ -1597,7 +1607,7 @@ function LibraryOrganizerBody({
       </IsolatedErrorBoundary>
       {/* The Explorer's bar, one line across the page with the panel's own row beside it:
           getting around and where you are, then finding, how it looks, and making. */}
-      <header className="surface-bar library-bar">
+      <header ref={barRef} className="surface-bar library-bar">
         <div className="surface-bar-where">
           {toolbarLead}
           <nav aria-label="Location" className="flex min-w-0 items-center gap-0.5 overflow-x-auto text-ui">
@@ -1627,17 +1637,19 @@ function LibraryOrganizerBody({
               if (firstResult) openNode(firstResult);
             }}
           />
-          {shelfable ? <SurfaceViewSwitch compact view={shelf ? "shelf" : "list"} onChange={setView} views={VIEW_CHOICES} /> : null}
-          {inTrash ? null : (
-            <SurfaceNewButton
-              disabled={busy || hostBusy}
-              onNew={() => (onlyWhat === "works" ? startWork() : onlyWhat === "workspaces" && onNewWorkspace ? onNewWorkspace(null) : createWorkHere("document"))}
-            />
+          {shelfable && !slimBar ? <SurfaceViewSwitch compact view={shelf ? "shelf" : "list"} onChange={setView} views={VIEW_CHOICES} /> : null}
+          {inTrash ? null : phone ? (
+            <SurfaceMakeMenu disabled={busy || hostBusy} importing={importing} onNew={makeHere} onAdd={onImportFile ? addHere : undefined} />
+          ) : (
+            <>
+              <SurfaceNewButton disabled={busy || hostBusy} onNew={makeHere} />
+              {onImportFile ? <SurfaceAddButton disabled={busy || hostBusy} importing={importing} onAdd={addHere} /> : null}
+            </>
           )}
-          {inTrash || !onImportFile ? null : <SurfaceAddButton disabled={busy || hostBusy} importing={importing} onAdd={() => setAdding({ place: herePlace() })} />}
           {onToggleSelect && selecting && !inTrash ? <SurfaceSelectToggle selecting onToggle={onToggleSelect} /> : null}
           <SurfaceMoreMenu
             place={inFolder && !onlyWhat ? placeEntries : undefined}
+            look={slimBar && shelfable ? { view: shelf ? "shelf" : "list", views: VIEW_CHOICES, onChange: setView } : undefined}
             cardSize={shelf ? cardSize : undefined}
             onCardSizeChange={setCardSize}
             onPick={onToggleSelect && !selecting && !inTrash ? onToggleSelect : undefined}
@@ -2405,7 +2417,7 @@ function NodeMenu({
       >
         {glyph}
         {bound.label}
-        {item.shortcut ? <span className="ml-auto text-micro text-[var(--text-tertiary)]">{item.shortcut}</span> : null}
+        {item.shortcut ? <span className="ml-auto text-micro text-[var(--text-tertiary)] phone:hidden">{item.shortcut}</span> : null}
       </DropdownMenuItem>
     );
   };

@@ -2,6 +2,7 @@
 
 import { ChevronDown, ChevronLeft, ChevronRight } from "@/components/icons/glyph-icons";
 import {
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,6 +17,7 @@ import { createPortal } from "react-dom";
 import { useFloatingLayer } from "@/components/ui/layer-context";
 import { LAYER_CLASS } from "@/components/ui/layers";
 import { cn } from "@/lib/utils";
+import { PhoneContents } from "./phone-workbar";
 
 export type WorkbarItem = { value: string; label: string; disabled?: boolean };
 
@@ -65,6 +67,7 @@ export function WorkbarItemSelector({
   const current = index >= 0 ? items[index] : items[0];
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const contents = useContext(PhoneContents);
 
   if (!items.length || !current) return null;
   const step = (delta: number) => {
@@ -92,7 +95,7 @@ export function WorkbarItemSelector({
         aria-haspopup="listbox"
         aria-expanded={open}
         data-open={open || undefined}
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => (contents?.current ? contents.current() : setOpen((was) => !was))}
       >
         <span className="spectra-workbar-item-label">{current.label}</span>
         <span className="spectra-workbar-item-position">

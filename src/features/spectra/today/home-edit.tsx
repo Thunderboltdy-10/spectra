@@ -43,6 +43,7 @@ export function HomeEditButton() {
         </button>
       </PopoverTrigger>
       <PopoverContent
+        sheet
         align="end"
         sideOffset={8}
         layer="toast"

@@ -85,7 +85,7 @@ function ShellFrame() {
           ))}
         </div>
       </div>
-      <div data-life-ghost className="mx-auto max-w-5xl space-y-4 px-8 pt-12">
+      <div data-life-ghost className="mx-auto max-w-5xl space-y-4 px-8 pt-12 phone:px-4 phone:pt-6">
         <Skeleton bar className="h-8 w-56" />
         <Skeleton bar className="h-4 w-80" />
         <div className="space-y-3 pt-6">

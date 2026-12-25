@@ -162,3 +162,6 @@ nextjs-portal {
   --animate-surface-in: spectra-surface-in 420ms var(--ease-standard) both;
   --animate-fade-in: chat-fade-in 240ms var(--ease-standard) both;
 }
+
+/* `phone:` is for a phone in the hand (shell/phone.ts), not a narrow window. */
+@custom-variant phone (&:where([data-spectra-phone], [data-spectra-phone] *));

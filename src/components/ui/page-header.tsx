@@ -55,7 +55,7 @@ export function PageHeader({
   useLifeLanding(ref, lifeKey ?? (typeof title === "string" ? title : barLabel ?? "page"));
   return (
     <header ref={ref} className={cn("min-w-0", className)}>
-      <div className="flex min-h-10 min-w-0 items-center gap-3">
+      <div className="flex min-h-10 min-w-0 items-center gap-3 phone:flex-wrap phone:gap-y-1">
         {lead ? <div className="flex min-w-0 shrink items-center gap-1">{lead}</div> : null}
         <h1
           data-panel-title
@@ -75,7 +75,7 @@ export function PageHeader({
         {commands.length ? (
           <AdaptiveBar commands={commands} plan={plan} label={barLabel ?? "Page commands"} className="min-w-12" />
         ) : null}
-        {accessory ? <div className={cn("shrink-0", !commands.length && "ml-auto")}>{accessory}</div> : null}
+        {accessory ? <div className={cn("shrink-0 phone:ml-0 phone:basis-full", !commands.length && "ml-auto")}>{accessory}</div> : null}
       </div>
       {description ? (
         <p className={level !== "nested" ? "page-greeting-line mt-2" : "mt-1.5 max-w-2xl text-caption leading-5 text-[var(--text-secondary)]"}>{description}</p>

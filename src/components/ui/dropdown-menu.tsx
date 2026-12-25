@@ -50,7 +50,7 @@ const DropdownMenuContent = React.forwardRef<
           sideOffset={sideOffset}
           collisionPadding={typeof collisionPadding === "number" ? clearOfIsland(layer, collisionPadding) : collisionPadding}
           className={cn(
-            "max-h-[min(70dvh,32rem)] min-w-[11rem] overflow-y-auto rounded-card border border-[var(--border-default)] p-1.5 text-[var(--text-primary)] shadow-[var(--shadow-lg)]",
+            "max-h-[min(70dvh,32rem)] min-w-[11rem] phone:min-w-[14rem] overflow-y-auto rounded-card border border-[var(--border-default)] p-1.5 text-[var(--text-primary)] shadow-[var(--shadow-lg)]",
             LAYER_CLASS[layer],
             "spectra-float origin-[var(--radix-dropdown-menu-content-transform-origin)]",
             className,
@@ -69,7 +69,7 @@ const DropdownMenuContent = React.forwardRef<
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName;
 
 const itemBase =
-  "relative flex w-full cursor-pointer select-none items-center gap-2.5 rounded-chip px-2 py-1.5 text-ui outline-none transition-colors data-[highlighted]:bg-[var(--bg-hover)] data-[highlighted]:text-[var(--text-primary)] data-[disabled]:pointer-events-none data-[disabled]:opacity-40";
+  "relative flex w-full cursor-pointer select-none items-center gap-2.5 rounded-chip px-2 py-1.5 text-ui outline-none transition-colors phone:min-h-11 phone:gap-3 phone:px-3 data-[highlighted]:bg-[var(--bg-hover)] data-[highlighted]:text-[var(--text-primary)] data-[disabled]:pointer-events-none data-[disabled]:opacity-40";
 
 const DropdownMenuItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,

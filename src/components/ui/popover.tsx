@@ -6,6 +6,9 @@ import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { clearOfIsland, LAYER_CLASS, type SpectraLayer } from "./layers";
 import { useFloatingLayer } from "./layer-context";
+import { useBackCloses, usePhone } from "@/features/spectra/shell/phone";
+import { useIslandMark } from "./island-marks";
+import { useSheetDrag } from "./use-sheet-drag";
 
 /**
  * Spectra's one anchored popover.
@@ -72,12 +75,29 @@ function useScrollThroughLock(root: HTMLElement | null) {
   }, [root]);
 }
 
+/** One that is a sheet on a phone is pulled down by its grip, or put away with the phone's Back. */
+function SheetGrip() {
+  const grip = React.useRef<HTMLButtonElement>(null);
+  const leave = React.useCallback(() => grip.current?.click(), []);
+  const drag = useSheetDrag(leave);
+  useBackCloses(true, leave);
+  useIslandMark("hidden");
+  React.useEffect(() => drag(grip.current?.closest<HTMLElement>("[data-dialog-sheet]") ?? null), [drag]);
+  return (
+    <PopoverPrimitive.Close ref={grip} tabIndex={-1} aria-hidden data-sheet-grip="" className="dialog-sheet-grip">
+      <span />
+    </PopoverPrimitive.Close>
+  );
+}
+
 const PopoverContent = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> & {
     layer?: SpectraLayer;
     /** A close button in its corner, for one that reads as a small page rather than a menu. */
     closable?: boolean;
+    /** One that holds more than a short list or a few choices: on a phone it stands on the foot of the screen. */
+    sheet?: boolean;
   }
 >(
   (
@@ -87,11 +107,13 @@ const PopoverContent = React.forwardRef<
       collisionPadding = 8,
       layer: explicitLayer,
       closable = false,
+      sheet = false,
       children,
       ...props
     },
     ref,
   ) => {
+    const asSheet = usePhone() && sheet;
     const layer = useFloatingLayer(explicitLayer);
     const [root, setRoot] = React.useState<HTMLDivElement | null>(null);
     useScrollThroughLock(root);
@@ -116,8 +138,10 @@ const PopoverContent = React.forwardRef<
             "spectra-float origin-[var(--radix-popover-content-transform-origin)]",
             className,
           )}
+          {...(asSheet ? { "data-dialog-sheet": "" } : {})}
           {...props}
         >
+          {asSheet ? <SheetGrip /> : null}
           {closable ? (
             <span className="pointer-events-none sticky top-0 z-chrome -mb-8 flex h-8 justify-end">
               <PopoverPrimitive.Close

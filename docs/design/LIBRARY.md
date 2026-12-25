@@ -24,7 +24,8 @@ device (`spectra.library.view`).
 
 - **The bar** sits on top, in line with the row of the panel beside it: back, forward, the path, search, Cards or List,
   New, Add and one menu. The contents start right under it. When it gets narrow the path keeps its room: search folds to
-  its icon first (a press opens it), then New and Add drop their words.
+  its icon first (a press opens it), then Cards or List moves into the menu, then New and Add drop their words. On a
+  phone the bar holds the place's name, search, one + for both New and Add, and the menu.
 - **The side** has its own section below.
 - **The menu** (`SurfaceMoreMenu`) holds the rest: card size, what to show, where it is from, Pick several, and the
   order in the list. It wears the active tone while something narrows the view.

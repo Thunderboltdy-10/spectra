@@ -1,0 +1,596 @@
+/*
+ * Spectra in the hand (SHELL.md, "On a phone"). The page fills the screen from
+ * edge to edge and stands on the desk, which shows at the foot as the bar that
+ * leads to everything. `data-spectra-phone` is set before the first frame
+ * (boot-script.ts) and kept by shell/phone.ts; `data-spectra-scene` says that
+ * an artifact or a thread has the whole screen, and `data-spectra-keyboard`
+ * that the person is writing.
+ */
+html[data-spectra-phone] {
+  --phone-bar: 56px;
+  /* The home bar's own space is part of it, less what the bar already leaves under its names. */
+  --phone-foot: calc(var(--phone-bar) + max(env(safe-area-inset-bottom, 0px) - 8px, 0px));
+}
+html[data-spectra-phone]:is([data-spectra-scene], [data-spectra-keyboard], [data-spectra-rail="none"]) {
+  --phone-foot: 0px;
+}
+html[data-spectra-phone],
+html[data-spectra-phone][data-spectra-sidebar-collapsed],
+html[data-spectra-phone]:not([data-spectra-sidebar-collapsed="false"]) {
+  --spectra-rail-width: 0px;
+  /* Nothing stands beside the page, whatever a wider window was last left with. */
+  --spectra-lead-width: 0px !important;
+  --spectra-side-width: 0px !important;
+}
+
+/* Held closer and read in passing, words are a step larger. */
+html[data-spectra-phone] {
+  --text-caption: 13.5px;
+  --text-ui: 15px;
+  --text-body: 16px;
+}
+html[data-spectra-phone][data-spectra-interface-text="large"] {
+  --text-micro: 13.5px;
+  --text-caption: 14.5px;
+  --text-ui: 16px;
+  --text-body: 17px;
+}
+
+html[data-spectra-phone] .page-greeting {
+  font-size: 32px;
+}
+html[data-spectra-phone] .page-greeting--place {
+  font-size: 24px;
+}
+html[data-spectra-phone] .page-greeting-line {
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+/* The bar is beneath the page, so nothing covers its end but a panel's tab, or a thread's reply field. */
+html[data-spectra-phone] .spectra-page-scroll {
+  padding-bottom: 28px;
+  scroll-padding-bottom: 28px;
+}
+html[data-spectra-panel-tab] .spectra-page-scroll {
+  padding-bottom: 64px;
+}
+html[data-spectra-scene="thread"] .spectra-page-scroll {
+  padding-bottom: calc(var(--spectra-composer-safe-area, 0px) + 20px);
+}
+
+/* What a finger can press reaches past what is drawn. */
+html[data-spectra-phone] .touch-target:not(.absolute, .fixed) {
+  position: relative;
+}
+html[data-spectra-phone] .touch-target::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  translate: -50% -50%;
+}
+html[data-spectra-phone] :is(button, a, [role="button"], [role="tab"], [role="menuitem"], label) {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+/* What shows itself under a pointer stands in sight where there is none, and
+   holding something opens its own menu, not the browser's. */
+@media (hover: none) {
+  :is([class*="group-hover:opacity-100"], [class*="group-hover/"][class*=":opacity-100"], .ap-row-remove, .days-row-remove, .cal-filter-more) {
+    opacity: 1;
+  }
+  :is(a, button, [role="button"], img) {
+    -webkit-touch-callout: none;
+  }
+}
+/* There is no keyboard to press them on. */
+html[data-spectra-phone] :is(button, a, [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]) kbd {
+  display: none;
+}
+
+/* The page: one sheet the width of the screen. */
+html[data-spectra-phone] .spectra-app-shell {
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  transition: none;
+}
+html[data-spectra-phone] [data-shell-sheet] {
+  height: calc(100dvh - var(--phone-foot) - var(--keyboard-inset, 0px));
+  margin: 0;
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  box-shadow:
+    0 1px 0 var(--border-subtle),
+    0 10px 24px -14px rgb(52 40 28 / 0.28);
+}
+.dark[data-spectra-phone] [data-shell-sheet],
+html[data-spectra-phone] .dark [data-shell-sheet] {
+  box-shadow: 0 1px 0 var(--border-subtle);
+}
+
+/* ------------------------------------------------------------------ the bar */
+
+.phone-bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: var(--z-chrome);
+  display: flex;
+  height: var(--phone-foot);
+  align-items: stretch;
+  padding: 0 calc(8px + env(safe-area-inset-right, 0px)) 0 calc(8px + env(safe-area-inset-left, 0px));
+  transition: opacity 180ms var(--ease-standard);
+}
+/* While the account loads the desk is already there, under the page's outline. */
+html[data-spectra-phone] .spectra-shell-frame::after {
+  position: fixed;
+  inset: auto 0 0;
+  height: var(--phone-foot);
+  background: var(--bg-desk);
+  content: "";
+}
+.phone-bar[hidden],
+html[data-spectra-keyboard] .phone-bar {
+  display: none;
+}
+/* The island's field stands where the bar was. */
+html[data-spectra-composing] .phone-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.phone-bar-item {
+  position: relative;
+  display: flex;
+  height: var(--phone-bar);
+  min-width: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  font-weight: 550;
+  line-height: 13px;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    scale var(--motion-fast) var(--ease-standard);
+}
+.phone-bar-item > span:last-of-type {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-bar-item:active {
+  scale: 0.95;
+}
+.phone-bar-item[data-current] {
+  color: var(--text-primary);
+}
+.phone-bar-item:focus-visible {
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
+}
+.phone-bar-seat {
+  width: 68px;
+  flex: none;
+}
+.phone-bar-dot {
+  position: absolute;
+  top: -1px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-primary);
+  box-shadow: 0 0 0 2px var(--bg-desk);
+}
+
+/* The open place: a tab cut from the page's own paper, hanging from its edge. */
+.phone-bar-tab {
+  --fillet: 7px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: calc(var(--phone-bar) - 4px);
+  border-radius: 0 0 14px 14px;
+  background: var(--bg-primary);
+  box-shadow:
+    0 1px 0 var(--border-subtle),
+    0 8px 14px -10px rgb(52 40 28 / 0.3);
+  transition:
+    translate 320ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    width 320ms cubic-bezier(0.22, 1.08, 0.36, 1);
+}
+/* Where the tab meets the page, the paper curves into it. */
+.phone-bar-tab::before,
+.phone-bar-tab::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: var(--fillet);
+  height: var(--fillet);
+}
+.phone-bar-tab::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 100%, transparent calc(var(--fillet) - 0.5px), var(--bg-primary) var(--fillet));
+}
+.phone-bar-tab::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 100%, transparent calc(var(--fillet) - 0.5px), var(--bg-primary) var(--fillet));
+}
+
+/* A page's panels, as tabs standing on the bar: the same paper, waiting. */
+.phone-panel-tabs {
+  position: absolute;
+  right: 14px;
+  bottom: 100%;
+  display: flex;
+  gap: 6px;
+}
+.phone-panel-tab {
+  display: inline-flex;
+  height: 36px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--border-default);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: var(--bg-elevated);
+  box-shadow: 0 -6px 18px -8px rgb(52 40 28 / 0.22);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.phone-panel-tab > svg {
+  color: var(--text-secondary);
+}
+.phone-panel-tab:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
+}
+
+/* ----------------------------------------------------- Spectra's mark on it */
+
+html[data-spectra-phone] [data-island-dock] {
+  right: 0;
+  left: 0;
+  bottom: var(--keyboard-inset, 0px);
+}
+html[data-spectra-phone] .island-band {
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+html[data-spectra-phone][data-spectra-keyboard] .island-band {
+  padding-bottom: 8px;
+}
+html[data-spectra-phone] .island-seal-seat {
+  bottom: calc(max(env(safe-area-inset-bottom, 0px) - 8px, 0px) + 1px);
+}
+/* With an artifact on the screen its tools have the bar, and the mark stands at their end. */
+html[data-spectra-phone][data-spectra-scene="work"] .island-seal-seat {
+  right: calc(4px + env(safe-area-inset-right, 0px));
+  bottom: calc(max(env(safe-area-inset-bottom, 0px) - 8px, 0px) - 1px);
+  left: auto;
+  margin: 0;
+}
+html[data-spectra-keyboard] .island-seal {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------- an artifact on the screen */
+
+/* Nothing covers the page's end: the mark stands in a bar under it. */
+html[data-spectra-phone]:not([data-spectra-scene="thread"]) {
+  --spectra-composer-safe-area: 0px !important;
+}
+
+html[data-spectra-phone] .spectra-artifact-studio.spectra-artifact-studio[data-studio-mode] {
+  --spectra-studio-inline-inset: 14px;
+}
+html[data-spectra-phone] .spectra-artifact-studio[data-studio-mode="tab"] .spectra-artifact-header.spectra-artifact-header {
+  padding-block: 3px;
+  padding-inline: 4px 6px !important;
+  border-bottom: 1px solid var(--border-subtle);
+}
+html[data-spectra-phone] .spectra-artifact-identity-cluster {
+  gap: 4px;
+}
+html[data-spectra-phone] .spectra-artifact-studio[data-studio-mode] .spectra-artifact-title {
+  font-size: 17px !important;
+}
+
+/* Its tools: one row on the desk, scrolled under the thumb, with the mark at its end. */
+.phone-workbar {
+  flex: none;
+  background: var(--bg-desk);
+  box-shadow: 0 -1px 0 var(--border-subtle);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.phone-workbar:empty {
+  display: none;
+}
+html[data-spectra-keyboard] .phone-workbar {
+  padding-bottom: 0;
+}
+.phone-workbar .spectra-editor-workbar.spectra-editor-workbar[data-at-foot] {
+  height: 52px;
+  flex-direction: row;
+  align-items: center;
+  margin: 0 !important;
+  padding: 0 62px 0 6px;
+}
+html[data-spectra-keyboard] .phone-workbar .spectra-editor-workbar.spectra-editor-workbar[data-at-foot] {
+  padding-right: 6px;
+}
+.phone-workbar .phone-workbar-tab.phone-workbar-tab {
+  height: 40px;
+  flex: none;
+  gap: 4px;
+  padding: 0 8px 0 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: color-mix(in oklab, var(--editor-ink, var(--text-primary)) 88%, var(--text-primary));
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.phone-workbar .spectra-editor-workbar > .spectra-workbar-rail-commands {
+  height: 52px;
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.phone-workbar .spectra-workbar-commands {
+  height: 52px;
+  padding-inline: 8px 14px;
+  overflow: auto hidden !important;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  /* More goes on past the edge, so the last tool there fades. */
+  mask-image: linear-gradient(to right, transparent, #000 10px, #000 calc(100% - 18px), transparent);
+}
+.phone-workbar .spectra-workbar-commands::-webkit-scrollbar {
+  display: none;
+}
+.phone-workbar .spectra-workbar-commands > * {
+  flex: none;
+}
+.phone-workbar .spectra-workbar-commands :is(.spectra-artifact-workbar-action, .spectra-workbar-menu-trigger, .spectra-workbar-overflow) {
+  height: 40px;
+  min-width: 40px;
+  justify-content: center;
+}
+.phone-workbar .spectra-workbar-commands svg {
+  width: 18px;
+  height: 18px;
+}
+.phone-workbar .spectra-workbar-trail:empty {
+  display: none;
+}
+.phone-workbar .spectra-workbar-primary-action {
+  height: 38px;
+}
+
+/* ------------------------------------------------------------ bottom sheets */
+
+.bottom-sheet {
+  position: fixed;
+  inset: auto 0 var(--keyboard-inset, 0px);
+  display: flex;
+  max-width: 560px;
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - max(env(safe-area-inset-top, 0px), 12px) - 28px);
+  flex-direction: column;
+  margin-inline: auto;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border: 1px solid var(--border-default);
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  background: var(--bg-elevated);
+  box-shadow: 0 -12px 48px -8px rgb(52 40 28 / 0.28);
+  color: var(--text-primary);
+  outline: none;
+  transition: translate 220ms var(--ease-standard);
+}
+.dark .bottom-sheet {
+  box-shadow: 0 -12px 48px -8px rgb(0 0 0 / 0.7);
+}
+.bottom-sheet[data-tall] {
+  height: 88dvh;
+}
+.bottom-sheet[data-pulled] {
+  transition: none;
+}
+.bottom-sheet[data-state="open"] {
+  animation: bottom-sheet-in 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.bottom-sheet[data-state="closed"] {
+  animation: bottom-sheet-out 200ms cubic-bezier(0.5, 0, 0.75, 0.4) forwards;
+  pointer-events: none !important;
+}
+.bottom-sheet[data-pulled-away][data-state="closed"] {
+  animation: none;
+}
+@keyframes bottom-sheet-in {
+  from {
+    translate: 0 100%;
+  }
+}
+@keyframes bottom-sheet-out {
+  to {
+    translate: 0 100%;
+  }
+}
+/* A dialog is one of them: whatever width and place it takes on a computer, here it stands on the foot of the screen. */
+[data-dialog-sheet][data-dialog-sheet][data-dialog-sheet] {
+  inset: auto 0 var(--keyboard-inset, 0px);
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - env(safe-area-inset-top, 0px) - 28px);
+  margin-inline: auto;
+  translate: none;
+  border-width: 1px 0 0;
+  border-radius: 20px 20px 0 0;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -12px 48px -8px rgb(52 40 28 / 0.28);
+  transition: translate 220ms var(--ease-standard);
+}
+.dark [data-dialog-sheet][data-dialog-sheet][data-dialog-sheet] {
+  box-shadow: 0 -12px 48px -8px rgb(0 0 0 / 0.7);
+}
+[data-dialog-sheet][data-dialog-sheet][data-dialog-sheet][data-pulled] {
+  transition: none;
+}
+[data-dialog-sheet][data-dialog-sheet][data-dialog-sheet][data-state="open"] {
+  animation: bottom-sheet-in 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-dialog-sheet][data-dialog-sheet][data-dialog-sheet][data-state="closed"] {
+  animation: bottom-sheet-out 200ms cubic-bezier(0.5, 0, 0.75, 0.4) forwards;
+}
+[data-dialog-sheet][data-dialog-sheet][data-dialog-sheet][data-pulled-away][data-state="closed"] {
+  animation: none;
+}
+/* A popover that holds a page's worth stands there too, wherever it was opened from. */
+html[data-spectra-phone] [data-radix-popper-content-wrapper]:has(> [data-dialog-sheet]) {
+  inset: auto 0 var(--keyboard-inset, 0px) !important;
+  min-width: 100% !important;
+  transform: none !important;
+}
+html[data-spectra-phone] [data-radix-popper-content-wrapper] > [data-dialog-sheet][data-dialog-sheet][data-dialog-sheet] {
+  position: relative;
+  width: 100%;
+  max-width: none;
+  padding-top: 26px;
+}
+html[data-spectra-phone] .task-peek[data-dialog-sheet] {
+  --peek-max: calc(100dvh - var(--keyboard-inset, 0px) - 96px);
+  padding-top: 20px;
+}
+.dialog-sheet-grip {
+  position: absolute;
+  z-index: var(--z-chrome);
+  top: 0;
+  left: 50%;
+  display: grid;
+  width: 96px;
+  height: 20px;
+  place-items: center;
+  translate: -50% 0;
+  outline: none;
+}
+.dialog-sheet-grip > span {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-dialog-sheet][data-dialog-sheet][data-dialog-sheet],
+  .bottom-sheet,
+  .phone-bar-tab {
+    transition: none;
+  }
+  .bottom-sheet[data-state="open"] {
+    animation: spectra-veil-in 120ms linear;
+  }
+  .bottom-sheet[data-state="closed"] {
+    animation: spectra-veil-out 120ms linear forwards;
+  }
+}
+
+.bottom-sheet-grip {
+  display: grid;
+  width: 100%;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  cursor: grab;
+  outline: none;
+  touch-action: none;
+}
+.bottom-sheet-grip > span {
+  width: 36px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+/* ------------------------------------------------------------------- More */
+
+.phone-more-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  text-align: left;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.phone-more-row > svg:first-child {
+  flex: none;
+  color: var(--text-secondary);
+}
+.phone-more-row:active {
+  background: var(--bg-hover);
+}
+.phone-more-row[aria-current="page"] {
+  background: var(--bg-hover);
+}
+.phone-more-row:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring-color);
+}
+.phone-more-places {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+/* A row of tabs runs off the page's edge, so it is seen to go on. */
+html[data-spectra-phone] .panel-tab-row {
+  scroll-snap-type: x proximity;
+  mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+}
+html[data-spectra-phone] .panel-tab-row > :last-child {
+  margin-right: 20px;
+}
+/* So does a strip of choices wider than the page. */
+html[data-spectra-phone] .spectra-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* On its side a phone is short: the bar slims, each name beside its mark. */
+@media (max-height: 480px) {
+  html[data-spectra-phone] {
+    --phone-bar: 44px;
+  }
+  html[data-spectra-phone] .phone-bar-item {
+    flex-direction: row;
+    gap: 8px;
+    font-size: var(--text-caption);
+  }
+  html[data-spectra-phone] .page-title-lane {
+    padding-top: 10px;
+  }
+}

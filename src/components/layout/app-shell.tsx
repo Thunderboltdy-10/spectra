@@ -41,7 +41,9 @@ import { TileDropLayer } from "@/features/spectra/panes/tile-drop";
 import { Tray } from "@/features/spectra/tray/tray-mount";
 import { WorkUnitsMount } from "@/features/spectra/work-units/work-units-mount";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
+import { useHoldForMenu, usePhone } from "@/features/spectra/shell/phone";
 import { pageAhead } from "./page-ahead";
+import { PhoneBar } from "./phone-bar";
 import { Rail } from "./rail";
 import { ScrollMemory } from "./scroll-memory";
 import { PageFind } from "./page-find";
@@ -68,11 +70,13 @@ export function AppShell({ children, onOpenElsewhere, seenBy }: { children: Reac
 
 function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: ReactNode; onOpenElsewhere?: (path: string) => void; seenBy?: string }) {
   const { rail, island, ownWindow } = useLayoutProfile();
+  const phone = usePhone();
+  useHoldForMenu();
   const router = useRouter();
   const pathname = usePathname();
   const ahead = useMemo(() => pageAhead((path) => router.prefetch(path)), [router]);
   const noScroll = under(pathname, FIXED_PAGES);
-  const workTabs = under(pathname, TABBED_PAGES);
+  const workTabs = !phone && under(pathname, TABBED_PAGES);
   useStartPage();
 
   useLayoutEffect(() => {
@@ -112,7 +116,7 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
       {ownWindow ? <SignedInContinue /> : null}
       <AroundThePage><UniversalKBarMount /></AroundThePage>
       {ownWindow ? <DesktopOpenListener /> : null}
-      {rail === "side" ? <AroundThePage><Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></AroundThePage> : null}
+      {rail === "side" && !phone ? <AroundThePage><Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></AroundThePage> : null}
       <div
         data-shell-sheet=""
         data-tabbed={workTabs ? "" : undefined}
@@ -176,6 +180,8 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
         </div>
         <RouteSidePanelHost />
       </div>
+      {/* On a phone the desk is under the page, not beside it. */}
+      {rail === "side" && phone ? <AroundThePage><Suspense fallback={null}><PhoneBar onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></Suspense></AroundThePage> : null}
     </div>
   );
 }

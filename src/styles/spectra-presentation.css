@@ -454,6 +454,19 @@
   order: 2;
   text-align: left;
 }
+.spectra-artifact-studio[data-blueprint="presentation"] .presentation-notes-toggle :is(strong, span) {
+  white-space: nowrap;
+}
+/* Beside a chat or in a slip of a window the name keeps its words and the
+   slide's title gives way; the arrow still says whether the notes are open. */
+@container (max-width: 560px) {
+  .spectra-artifact-studio[data-blueprint="presentation"] .presentation-notes-toggle span {
+    display: none;
+  }
+  .spectra-artifact-studio[data-blueprint="presentation"] .presentation-under-stage > .presentation-notes-toggle {
+    flex: 1 0 max-content;
+  }
+}
 .spectra-artifact-studio[data-blueprint="presentation"] .presentation-notes-toggle svg {
   order: 3;
 }

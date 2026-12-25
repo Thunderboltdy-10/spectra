@@ -2,7 +2,9 @@
 
 import { Icon } from "@/components/icons";
 import { ChevronRight } from "@/components/icons/glyph-icons";
+import { IconButton } from "@/components/ui/icon-button";
 import { cn } from "@/lib/utils";
+import { usePhone } from "../shell/phone";
 import type { OrganizerLocation } from "./organizer-rail";
 import type { TreeNode } from "./tree-client";
 
@@ -35,6 +37,17 @@ export function LibraryCrumbs({
   dropNodeId?: string | null;
   onNavigate: (location: OrganizerLocation) => void;
 }) {
+  if (usePhone()) {
+    // One line in the hand: the place you are in, and the way back up to the one it is in.
+    const above = tail ? steps.at(-1) : steps.at(-2);
+    const name = tail ?? steps.at(-1)?.label;
+    return (
+      <>
+        {above ? <IconButton icon="arrowLeft" label={`Back to ${above.label}`} onClick={above.onSelect ?? (() => onNavigate({ kind: "folder", nodeId: above.nodeId }))} /> : null}
+        <h1 className="library-place-name" data-inside={above ? "" : undefined}>{name}</h1>
+      </>
+    );
+  }
   return (
     <>
       {steps.map((step, index) => {

@@ -5021,7 +5021,10 @@ export function WhiteboardStudio({
                 </button>
               ))}
             </div>
-            <small>Double-click anywhere to type. Pictures and text paste straight in.</small>
+            <small>
+              <span className="whiteboard-invite-mouse">Double-click anywhere to type. Pictures and text paste straight in.</span>
+              <span className="whiteboard-invite-touch">Move the board with two fingers.</span>
+            </small>
           </div>
         ) : null}
         {!compact && oneNoteReadOnly ? (

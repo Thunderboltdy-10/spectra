@@ -5,7 +5,10 @@ import { Icon, type IconName } from "@/components/icons";
 import { spectraBus } from "@/features/spectra/events";
 import { useLifeLanding } from "@/features/spectra/life/use-life";
 import { cn } from "@/lib/utils";
+import { usePhone, usePhoneTabRow } from "@/features/spectra/shell/phone";
+import { createPortal } from "react-dom";
 import { AdaptiveBar, type BarCommand, type CollapseStep } from "./adaptive-bar";
+import { BottomSheet } from "./bottom-sheet";
 import { OverflowMenu } from "./dropdown-menu";
 import { IconButton } from "./icon-button";
 import { HostLayer } from "./layer-context";
@@ -136,7 +139,18 @@ export function PanelTabs({
   className?: string;
 }) {
   const refs = React.useRef(new Map<string, HTMLButtonElement>());
-  const keep = primaryCount && primaryCount > 0 && primaryCount < tabs.length ? primaryCount : tabs.length;
+  const row = React.useRef<HTMLDivElement>(null);
+  // A phone's row slides, so it holds them all.
+  const phone = usePhone();
+  const keep = !phone && primaryCount && primaryCount > 0 && primaryCount < tabs.length ? primaryCount : tabs.length;
+  // The one that is open is on screen, wherever it stands in the row. The page itself stays where it is.
+  React.useEffect(() => {
+    const strip = row.current;
+    const tab = refs.current.get(value);
+    if (!phone || !strip || !tab) return;
+    const left = tab.offsetLeft - strip.offsetLeft;
+    strip.scrollTo({ left: left - (strip.clientWidth - tab.offsetWidth) / 2 });
+  }, [phone, value]);
   const ordered = [...tabs];
   const current = ordered.findIndex((tab) => tab.id === value);
   if (current >= keep) ordered.splice(keep - 1, 0, ...ordered.splice(current, 1));
@@ -150,7 +164,7 @@ export function PanelTabs({
   return (
     // The More menu sits beside the tab list, not in it: a tab list holds only tabs.
     <div className={cn("@container/tabs mt-1 flex min-w-0 items-center gap-0.5 border-b border-[var(--border-subtle)] pb-1.5", className)}>
-      <div role="tablist" aria-label={label} className="flex min-w-0 items-center gap-0.5">
+      <div ref={row} role="tablist" aria-label={label} className="panel-tab-row flex min-w-0 items-center gap-0.5 phone:overflow-x-auto phone:[scrollbar-width:none]">
       {shown.map((tab, index) => {
         const selected = tab.id === value;
         return (
@@ -175,7 +189,7 @@ export function PanelTabs({
               event.preventDefault();
             }}
             className={cn(
-              "inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-control px-2 text-caption font-medium outline-none transition-colors duration-[var(--motion-fast)]",
+              "inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-2 text-caption phone:h-10 phone:px-3 font-medium outline-none transition-colors duration-[var(--motion-fast)]",
               "focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]",
               selected
                 ? "bg-[var(--bg-hover)] text-[var(--text-primary)]"
@@ -183,7 +197,7 @@ export function PanelTabs({
             )}
           >
             <Icon name={tab.icon} size={16} animate={tab.busy} />
-            <span className={cn(selected ? "inline" : "hidden @min-[420px]/tabs:inline")}>{tab.label}</span>
+            <span className={cn(selected ? "inline" : cn("hidden phone:inline", tabs.length < 3 ? "@min-[240px]/tabs:inline" : tabs.length < 4 ? "@min-[340px]/tabs:inline" : "@min-[420px]/tabs:inline"))}>{tab.label}</span>
             {tab.count ? (
               <span
                 data-alert={tab.alert || undefined}
@@ -216,29 +230,7 @@ export function PanelTabs({
   );
 }
 
-/**
- * A page's collapsible panel. Place it last in a `relative flex` row beside
- * the page's own content: it measures that row to keep the stage at its
- * minimum.
- */
-export function SidePanel({
-  id,
-  title,
-  icon,
-  label,
-  defaultOpen = true,
-  defaultWidth = DEFAULT_WIDTH,
-  minWidth = MIN_WIDTH,
-  stageMin = 560,
-  commands,
-  plan,
-  header,
-  children,
-  className,
-  onOpenChange,
-  revealKey,
-  onClose,
-}: {
+type SidePanelProps = {
   /** Remembers open and width under this key, per page. */
   id: string;
   title: string;
@@ -264,7 +256,86 @@ export function SidePanel({
    * it, and hiding it lets the thing go instead of folding the panel to a tab.
    */
   onClose?: () => void;
-}) {
+};
+
+/**
+ * A page's collapsible panel. Place it last in a `relative flex` row beside
+ * the page's own content: it measures that row to keep the stage at its
+ * minimum. On a phone it is a sheet that rises from the foot of the screen,
+ * and its tab stands on the bar there.
+ */
+export function SidePanel(props: SidePanelProps) {
+  return usePhone() ? <PhonePanel {...props} /> : <ColumnPanel {...props} />;
+}
+
+/** It never opens by itself: arriving on a page shows the page. */
+/** A page's panel put away on a phone: a folder tab standing on the bar, which brings it up. */
+export function PhonePanelTab({ id, icon, title, open, onOpen }: { id: string; icon: IconName; title: string; open: boolean; onOpen: () => void }) {
+  const row = usePhoneTabRow();
+  // The page under it keeps clear of it (spectra-phone.css).
+  React.useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.spectraPanelTab = id;
+    return () => {
+      if (root.dataset.spectraPanelTab === id) delete root.dataset.spectraPanelTab;
+    };
+  }, [id]);
+  if (!row) return null;
+  return createPortal(
+    <button type="button" data-panel-tab={id} className="phone-panel-tab" aria-haspopup="dialog" aria-expanded={open} onClick={onOpen}>
+      <Icon name={icon} size={16} />
+      {title}
+    </button>,
+    row,
+  );
+}
+
+function PhonePanel({ id, title, icon, label, commands, plan, header, children, onOpenChange, revealKey, onClose }: SidePanelProps) {
+  const [open, setOpen] = React.useState(Boolean(onClose));
+  const revealed = React.useRef(revealKey);
+  React.useEffect(() => {
+    if (revealKey == null || revealKey === revealed.current) return;
+    revealed.current = revealKey;
+    setOpen(true);
+  }, [revealKey]);
+  React.useEffect(() => onOpenChange?.(open), [onOpenChange, open]);
+  const change = (next: boolean) => {
+    if (!next && onClose) onClose();
+    else setOpen(next);
+  };
+  return (
+    <>
+      {onClose ? null : <PhonePanelTab id={id} icon={icon} title={title} open={open} onOpen={() => setOpen(true)} />}
+      <BottomSheet open={open} onOpenChange={change} label={label ?? title} tall>
+        <PanelHeader title={title} icon={icon} commands={commands} plan={plan} className="pt-0">
+          {header}
+        </PanelHeader>
+        <div data-side-panel={id} className="spectra-thin-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-3">
+          {children}
+        </div>
+      </BottomSheet>
+    </>
+  );
+}
+
+function ColumnPanel({
+  id,
+  title,
+  icon,
+  label,
+  defaultOpen = true,
+  defaultWidth = DEFAULT_WIDTH,
+  minWidth = MIN_WIDTH,
+  stageMin = 560,
+  commands,
+  plan,
+  header,
+  children,
+  className,
+  onOpenChange,
+  revealKey,
+  onClose,
+}: SidePanelProps) {
   const [stored, setStored] = React.useState<Stored>({ open: defaultOpen, width: defaultWidth });
   const [rowWidth, setRowWidth] = React.useState(0);
   const [override, setOverride] = React.useState(false);

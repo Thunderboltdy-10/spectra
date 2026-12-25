@@ -310,6 +310,10 @@
 [data-tabbed]:has(.pane-side-toggle) .pane-row--main {
   padding-right: 36px;
 }
+/* A Side over the whole page leaves the island the page's middle. */
+html[data-spectra-side-over] {
+  --spectra-side-width: 0px !important;
+}
 /* A Side that reaches the corner leaves the button its place. */
 .pane-row--side {
   padding-right: 42px;
@@ -418,13 +422,10 @@
   }
 }
 
-@media (max-width: 767px) {
-  /* One pane on a phone: Main's row keeps only the Library's own tabs. */
-  .pane-main-header .pane-tab,
-  .pane-main-header .pane-new,
-  .pane-row--side {
-    display: none;
-  }
+/* One pane on a phone: Main's row keeps only the Library's own tabs. A narrow
+   window keeps them all, or what lies over the page could not be closed. */
+html[data-spectra-phone] :is(.pane-main-header .pane-tab, .pane-main-header .pane-new, .pane-row--side) {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

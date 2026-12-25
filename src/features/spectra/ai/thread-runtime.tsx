@@ -128,7 +128,7 @@ export function ThreadRuntimeChip({ threadId }: { threadId: string }) {
             className={cn("runtime-chip", problem && "runtime-chip--problem")}
           >
             <RuntimeDot provider={runtime.provider} problem={Boolean(problem)} />
-            <span className="truncate">{problem ? `${problem.short}, Spectra answers` : label}</span>
+            <span className="runtime-chip-name truncate">{problem ? `${problem.short}, Spectra answers` : label}</span>
             <Icon name="chevronDown" size={14} className="shrink-0 text-[var(--text-tertiary)]" />
           </DropdownMenuTrigger>
         </Tooltip>

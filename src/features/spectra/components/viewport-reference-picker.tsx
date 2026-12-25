@@ -110,6 +110,7 @@ export function ViewportReferencePicker() {
       <DialogContent
         layer="composer-dock"
         hideCloseButton
+        ownShape
         overlayClassName="backdrop-blur-none"
         aria-label="Pick referenced artifact from page"
         className="bottom-5 top-auto max-w-[min(520px,calc(100vw-24px))] -translate-y-0 gap-0 rounded-card p-3"

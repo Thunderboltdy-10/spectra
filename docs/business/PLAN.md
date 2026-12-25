@@ -9,8 +9,8 @@ a number proves it wrong. Dates assume the May exam session and that you leave t
    a licence is ever asked for money.
 2. **Your own school is first, and you ask it once.** You ask with evidence: twelve first-year students who keep coming
    back without you reminding them, then their whole year group.
-3. **The price is €15 per student per year, teachers included, minimum €2,500.** Your school pays €1,500 for its first
-   year.
+3. **The price is €60 per student per year, teachers included.** That is €18,000 for a school of 300. Your own school
+   pays half in its first year.
 4. **You don't fight ChatGPT.** Students keep asking questions there. Spectra is where the work lives, whichever AI they
    use. *ChatGPT gives you an answer. Spectra keeps the work.*
 5. **The line is "Where schoolwork gets done."**
@@ -87,33 +87,46 @@ understand.
 
 | School | Per year |
 |---|---|
-| Up to 166 students | €2,500 |
-| 300 students | €4,500 |
-| 500 students | €7,500 |
-| Your school, first year | €1,500, for a public quote, its name on the site and two calls with other schools |
+| 100 students or fewer | €6,000 |
+| 300 students | €18,000 |
+| 500 students | €30,000 |
+| Your school, first year | Half: €30 per student, for a public quote, its name on the site and two calls with other schools |
 
-**Why this price.** It comes from what schools already pay, since Spectra's own cost figures aren't reliable yet.
+**Why this price.** It comes from what schools already pay, since Spectra's own cost figures aren't reliable yet. The
+question is which products to compare with.
 
-- Flint is listed at $3,000 for 150 users, $4,000 for 250 and $6,500 for 500 (third-party listings).
-- ManageBac's bundle is quoted "from about $38 per student" (one third-party site).
-- Microsoft's academic Copilot is $18 per person per month.
+| | Per person per year | What it is |
+|---|---|---|
+| Flint | about $13–20 (third-party listings) | A tutor added to lessons |
+| ManageBac | from about $38 (one third-party site) | Where work is set |
+| **Spectra** | **€60** | **Where work is done, by students and teachers** |
+| Microsoft's academic Copilot | $216 | AI in Office |
+| Claude Team, standard seat | $240 | A chat for one adult |
 
-At €15 a school can say yes without a committee. A monthly price per person would look small and add up to a frightening
-total: €10 a month for 300 people is €30,000 a year.
+Priced like Flint, Spectra says it is another tutor, which section 1 says it isn't. At €60
+it costs more than a tutor and about a quarter of one Claude or Copilot seat. It is also about 0.3% of a year's day
+tuition at your school.
+
+**Families can carry it.** Some schools charge platforms to families. One Rome school's 2019–20 booklist charged €130 for
+Kognity (seen in search results, I couldn't open the document). At €60, a school can add it to the resources fee instead
+of finding €18,000 in its budget. Offer that when you give the price.
+
+**This price needs a decision-maker.** €18,000 won't be waved through, so the pilots have to prove it. If your school
+says yes at once, raise the public price to €90 for the next. If it says no, ask what it would take before lowering
+anything. Start with one whole year group if you must, and keep the price per student.
 
 **How it stays premium.** A public price, no discounts beyond the founding year, a proper contract, an answer within a
-school day. Things look cheap when they are free forever or always on offer. €15 with everything included looks
-confident.
+school day.
 
 **Protect yourself.** The AI allowance becomes one shared pot per school, set at 40% of what the school pays, with a
-warning at 80%. Today's limit is $2 per person per month, which would let 300 people use up to $6,000 in ten months.
-That is a ceiling, not a cost, but it is higher than the licence. What people do with their own ChatGPT or Claude costs
-Spectra no AI spend.
+warning at 80%. Today's limit of $2 per person per month would let 300 people use up to $6,000 in ten months. That is a
+ceiling, not a cost, and the full price covers it. In the half-price year it doesn't quite, so the pot still matters.
+What people do with their own ChatGPT or Claude costs Spectra no AI spend.
 
 **Individuals.** Anyone whose school isn't on Spectra can use it alone, **free until at least September 2027**, with a
 small AI allowance and their own ChatGPT or Claude. They add deadlines with ManageBac's personal calendar link, so no
-school key is needed. A paid plan comes only once people hit the limit and ask for more. Start at about €8 a month or
-€59 a year. When their school buys a licence, their own plan ends.
+school key is needed. A paid plan comes only once people hit the limit and ask for more. Start at
+€10 a month, twice what a school pays per student. When their school buys a licence, their own plan ends.
 
 This is the mix you were worried about, made simple: **the school buys it for all, or a student uses it alone.** Never
 half a school. "Some students have it because their parents paid" is the version that would lose a school's trust.
@@ -192,8 +205,9 @@ Ask, in this order:
 5. Who looks after data protection?
 6. What would make you say no?
 
-Question 3 gives you the AI spend without asking "how much do you spend on AI?". If my example is close, **the teachers'
-Claude alone costs twice what Spectra would cost for every student and teacher.**
+Question 3 gives you the AI spend without asking "how much do you spend on AI?". If my example is close, **the school
+pays about $240 a year for each teacher's Claude, and would pay €60 per student for Spectra.** Hear their number before
+you say yours.
 
 ### The hard questions
 
@@ -301,8 +315,8 @@ $25 a month per developer.
 | What makes cost grow? | The same, by connected services, by months since joining, and by Spectra's AI against their own subscription |
 
 **Look at the price again in the week of 22 March,** with eight weeks of real use, before the meeting in April. If a
-typical active student costs more than 40 cents a month, lower the allowance or raise the price for the second school.
-At €15 a year, 40% is €6, or 50 cents a month over twelve months.
+typical active student costs more than €1.50 a month, lower the allowance or raise the price for the second school. At €60
+a year, 40% is €24, or €2 a month over twelve months.
 
 ## 9. Money
 
@@ -312,8 +326,8 @@ At €15 a year, 40% is €6, or 50 cents a month over twelve months.
   €75,000 and expects you to put in half as much yourself. Confirm the 2027 terms.
 - **Raise money only for speed,** when three schools pay and more are asking than you can set up.
 
-Three schools of 300 is about €13,500 a year. That is no salary yet, but it proves that schools pay, and everything
-later depends on that proof.
+Three schools of 300 at full price is €54,000 a year. That pays for the running costs, proper legal work and some help.
+The first one matters most, because it proves that schools pay.
 
 ## 10. The calendar
 
@@ -351,11 +365,12 @@ real.
 **Read at the source:** the teen survey, ManageBac's public roadmap, OpenAI's teen and plugin pages, Microsoft's Study
 and Learn pages, the Spanish data principles, IE's announcement, Claude's age rule and prices, and the code.
 
-**Second-hand:** Flint's and ManageBac's prices, IE's current platform (a page by its staff), ENISA's terms, AI Act
+**Second-hand:** Flint's, ManageBac's and Kognity's prices, IE's current platform (a page by its staff), ENISA's terms, AI Act
 dates, how other student apps grew. "I found none" means not in their public pages. I haven't used Flint or Toddle from
 the inside.
 
-**My judgement:** €15, 40%, and the 7-of-12 line.
+**My judgement:** €60, 40%, and the 7-of-12 line. No source says what a school would pay for this, because nothing quite
+like it is on sale. The April meeting is the first real test of the price.
 
 ### Sources
 
@@ -366,7 +381,7 @@ the inside.
 - Flint: [comparison](https://flintk12.com/compare/best-ai-platforms-for-k12-education), [listed prices](https://www.aitools-directory.com/tools/flint-ai-tutoring-for-schools/), [Cognita's rollout](https://itbrief.news/story/cognita-rolls-out-ai-learning-platform-to-90-schools)
 - Toddle: [IB Diploma](https://www.toddleapp.com/ib-dp/), [plans](https://www.toddleapp.com/pricing)
 - IB student tools: [RevisionDojo](https://www.revisiondojo.com/blog/revisiondojo-for-ib-teachers-departments), [Clastify](https://www.clastify.com/), [TaskTrack](https://prori.ai/products/tasktrack--b77f4d4f-d5cf-4a69-a7f6-720cad2d2863)
-- ManageBac: [roadmap](https://portal.productboard.com/managebac/2-managebac-roadmap/tabs/5-plans), [calendar links](https://help.managebac.com/hc/en-us/articles/360018804712-Managing-your-calendars), [quoted price](https://pricingnow.com/question/managebac-pricing/), free connectors ([1](https://github.com/levnw/managebac-mcp), [2](https://github.com/Sukarth/managebac-mcp), [3](https://github.com/chiang881/managebac-mcp), [4](https://github.com/allen546/mb-cli), [5](https://glama.ai/mcp/servers/bobby-sills/managebac-mcp))
+- ManageBac: [roadmap](https://portal.productboard.com/managebac/2-managebac-roadmap/tabs/5-plans), [calendar links](https://help.managebac.com/hc/en-us/articles/360018804712-Managing-your-calendars), [quoted price](https://pricingnow.com/question/managebac-pricing/), [Rome booklist with Kognity](https://www.romeinternationalschool.it/uploaded/files/APPLY/Booklist_IB_DP_2019_20.pdf), free connectors ([1](https://github.com/levnw/managebac-mcp), [2](https://github.com/Sukarth/managebac-mcp), [3](https://github.com/chiang881/managebac-mcp), [4](https://github.com/allen546/mb-cli), [5](https://glama.ai/mcp/servers/bobby-sills/managebac-mcp))
 - Student founders: [Zach Smith](https://www.entrepreneur.com/starting-a-business/how-this-18-year-old-high-school-student-built-a-powerful/435673), [Turbo AI](https://podcast.trends.vc/episodes/the-20-year-olds-who-built-a-10m-business-empire/transcript)
 - IE: [ChatGPT Edu](https://www.ie.edu/university/news-events/news/ie-university-becomes-one-first-top-universities-integrate-openai-tools-throughout-entire-academic-ecosystem/), [AI Engine](https://sites.google.com/view/teachingwithai/getting-started-with-ai), [Venture Lab](https://www.ie.edu/university/news-events/news/1000-students-over-world-strengthen-entrepreneurial-mindset-ie-universitys-venture-lab/)
 - Showing how work was made: [Grammarly Authorship](https://www.grammarly.com/edu/authorship), [Turnitin Clarity](https://www.turnitin.co.uk/blog/turnitin-clarity-bringing-transparency-to-the-student-writing-process)

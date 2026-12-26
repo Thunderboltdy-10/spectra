@@ -46,8 +46,17 @@ export function Start({ name, typed, papers, onName }: StartProps) {
   const [who, setWho] = useState<Who>("student");
   // Said to the bar itself: a rule on the page that looks for this section restyles every open editor.
   useEffect(() => {
-    document.querySelector(".wk-header")?.toggleAttribute("data-away", near);
-  }, [near]);
+    const bar = document.querySelector(".wk-header");
+    const node = formRef.current;
+    if (!bar || !node) return;
+    // It comes back when they scroll up again.
+    const observer = new IntersectionObserver(([entry]) => bar.toggleAttribute("data-away", Boolean(entry && (entry.isIntersecting || entry.boundingClientRect.top < 0))), { rootMargin: "0px 0px -25% 0px" });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      bar.removeAttribute("data-away");
+    };
+  }, []);
   useEffect(() => {
     if (!near) return;
     shine("wk-end", { el: formRef.current, hues: [0, 6], strength: 0.22, flow: 0.5, rx: 120, ry: 90, halo: { radius: 28 }, ease: 1200 });

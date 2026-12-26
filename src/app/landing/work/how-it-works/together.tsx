@@ -61,13 +61,17 @@ export function Together() {
     round: async (beat) => {
       const { wait, signal } = beat;
       for (let tries = 0; !studioRef.current?.querySelector('button[aria-label="Next slide"]') && tries < 50 && !signal.aborted; tries += 1) await wait(120);
-      // The slide is the visitor's once they work on it.
-      if (mine.current || signal.aborted) return wait(60_000);
+      // The slide is the visitor's while they work on it.
+      while (mine.current && !signal.aborted) {
+        mine.current = false;
+        await wait(20_000);
+      }
+      if (signal.aborted) return;
       const spectra = { surface: "how-together", show: (state: InteractionState | null) => put("henryAi", state), apply: (content: unknown) => (mine.current ? undefined : show(content)), wait, signal };
       at("maya", LEO, "s3-card-0", "I'll present this one");
-      await wait(1700);
+      await wait(500);
       at("henryAi", SPECTRA, "s3-card-2", "Checking this against your notes");
-      await wait(900);
+      await wait(800);
       await perform(OPENED, START, ONE, SPECTRA, "how-one", spectra);
       await wait(500);
       await say("s3-title", "can you add the total?", beat);
@@ -86,8 +90,8 @@ export function Together() {
 
   return (
     <section ref={sceneRef} className="hw-scene" data-lay="middle" {...tone("#ff8a5c", "#ff647f")} aria-labelledby="hw-together">
-      <Thought id="hw-together" text="We have to do this one together.">
-        You, your friends and Spectra can work on the same slides at the same time. Nobody has to send versions around.
+      <Thought id="hw-together" text="You can work on it together.">
+        You, your friends and Spectra can be in the same artifact at the same time. Nobody has to send versions around.
       </Thought>
       <div className="hw-stage hw-together" onPointerDownCapture={() => { mine.current = true; }}>
         <Scaled width={1160} height={584} shortest={340} least={0.5}>

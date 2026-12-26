@@ -10,31 +10,33 @@ import { WorldContext } from "../../kit/world-context";
 import { LightField } from "../../spectra/light/light-field";
 import { Start, type Paper } from "../ending";
 import { Header } from "../header";
-import { Desk } from "./desk";
+import { GuideProvider } from "./guide";
+import { Hero } from "./hero";
 import { HowWorld, howShowcase } from "./how-world";
 import { tone } from "./thought";
 
 /*
- * How Spectra works, told by doing it. Each scene opens on something a
- * student says to themselves in a normal week, and under it is the part of
- * Spectra that answers it: the app's own component, working, for the visitor
- * to use. Everything is read from a stand-in world held in memory.
+ * How Spectra works, one part after another: the island, how things are kept,
+ * a piece of work, the Library, the artifacts, Home, the calendar, working
+ * together and the agents. Each is the app's own component, going round by
+ * itself and there to be used, read from a stand-in world held in memory.
  */
 
 const SCENES = [
+  later(() => import("./places").then((module) => ({ default: module.Places })), 900),
+  later(() => import("./open-work").then((module) => ({ default: module.OpenWork })), 900),
+  later(() => import("./library").then((module) => ({ default: module.Library })), 1000),
+  later(() => import("./artifacts").then((module) => ({ default: module.Artifacts })), 900),
   later(() => import("./due").then((module) => ({ default: module.Due })), 1000),
-  later(() => import("./find").then((module) => ({ default: module.Find })), 1000),
-  later(() => import("./study").then((module) => ({ default: module.Study })), 1100),
-  later(() => import("./plan").then((module) => ({ default: module.Plan })), 1000),
+  later(() => import("./plan").then((module) => ({ default: module.Plan })), 900),
   later(() => import("./together").then((module) => ({ default: module.Together })), 1000),
-  later(() => import("./check").then((module) => ({ default: module.Check })), 1100),
+  later(() => import("./check").then((module) => ({ default: module.Check })), 900),
 ];
 const PAPERS: [Paper, Paper, Paper] = [
   { title: "Cell respiration notes", lines: ["Respiration releases energy from glucose as ATP.", "It happens in every living cell, all the time."] },
   { title: "Yeast lab method", lines: ["Mix 5 g of dried yeast with 100 ml of warm water and 2 g of sugar.", "Put a balloon over each tube."] },
   { title: "Four stages", lines: ["Glycolysis", "Link reaction", "Krebs cycle", "Electron transport"] },
 ];
-const TITLE = "This is how you work in Spectra.".split(" ");
 
 export function HowPage() {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -71,24 +73,14 @@ export function HowPage() {
       <Header at="How it works" />
       {/* The editors keep their own wheel; the page keeps scrolling under it. */}
       <main className="sp-main hw-main" onWheelCapture={(event) => event.stopPropagation()}>
-        <section className="hw-hero" {...tone("#4f9fe6", "#ff9a6b")}>
-          <div className="hw-hero-copy">
-            <h1>
-              {TITLE.map((word, index) => (
-                <span key={index} style={{ "--i": index, "--hue": index < 4 ? "var(--wk-a)" : "var(--wk-b)" } as CSSProperties}>
-                  {word}{" "}
-                </span>
-              ))}
-            </h1>
-            <p>Everything on this page works. Open it, type in it, move it.</p>
-          </div>
-        </section>
         <ShowcaseProvider world={showcase}>
           <WorldContext.Provider value={world}>
-            <Desk />
-            {SCENES.map((scene, index) => (
-              <LaterScene key={index} scene={scene} />
-            ))}
+            <GuideProvider>
+              <Hero />
+              {SCENES.map((scene, index) => (
+                <LaterScene key={index} scene={scene} />
+              ))}
+            </GuideProvider>
           </WorldContext.Provider>
         </ShowcaseProvider>
         <div {...tone("#4f9fe6", "#ff9a6b")}>

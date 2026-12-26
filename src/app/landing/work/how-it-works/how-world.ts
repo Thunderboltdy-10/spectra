@@ -5,46 +5,24 @@ import { fn, type ShowcaseWorld } from "@/features/spectra/showcase/showcase-pro
 import { ndjsonStream, type ShowcaseRequest } from "@/features/spectra/showcase/showcase-transport";
 import type { Person } from "../../spectra/hands";
 import { CLASS_KEYS, SOURCE_PACK, classOfFolder, folderOf, inClass, treeNode } from "../../world/classes";
-import { CLASSES, type ClassKey } from "../../world/works";
+import { CLASSES, WORKS, type ClassKey } from "../../world/works";
+import { DAYS } from "../../world/school";
+import type { WorkUnitRead } from "@/features/spectra/work-units/work-unit-model";
 import { dayAt } from "../../world/story";
 import { StoryWorld } from "../../world/world";
+import type { Reply } from "../../world/replies";
 import { answerOf } from "./agent-replies";
+import { islandReply } from "./island-replies";
+import { LAB_CRITERIA, LAB_DUE, LAB_METHOD, LAB_REPORT, linkOf, unitOf } from "./how-works";
 
 /*
  * This page's stand-in Spectra: the landing's shared world, whose student has
- * no name here, with the library to search and agents that answer.
+ * no name here, with a library, an island and agents that answer.
  */
 
 export const YOU: Person = { name: "You", colour: "#4f9fe6", hue: 4 };
 export const LEO: ActorIdentity = { clientId: "how-leo", kind: "human", name: "Leo", accountId: "leo" };
 export const SPECTRA: ActorIdentity = { clientId: "how-spectra", kind: "ai", name: "Spectra", accountId: "spectra" };
-
-const text = (id: string, type: string, words: string, attrs?: Record<string, unknown>) => ({ id, type, text: words, ...(attrs ? { attrs } : {}) });
-
-/** A Word file from the student's own laptop. */
-const LAB_METHOD: SpectraArtifact = {
-  _id: "how-lab-method",
-  blueprintKey: "document",
-  title: "Yeast lab method",
-  content: {
-    blocks: [
-      text("m-title", "heading", "Yeast lab: method", { level: 1 }),
-      text("m-a", "paragraph", "Mix 5 g of dried yeast with 100 ml of warm water and 2 g of sugar. Pour 20 ml into each of five tubes."),
-      text("m-b", "paragraph", "Put a balloon over each tube and stand the tubes in water at 10, 20, 30, 40 and 50 °C for ten minutes."),
-      text("m-c", "paragraph", "Measure how far round each balloon is. The bigger it is, the more carbon dioxide the yeast made."),
-    ],
-  },
-  summary: "How we measured the carbon dioxide yeast makes at five temperatures.",
-  tags: [],
-  status: "active",
-  createdAt: dayAt(-3, 11),
-  updatedAt: dayAt(-3, 12),
-  placements: [{ workspaceId: CLASSES.biology.workspaceId, workspaceTitle: CLASSES.biology.title, nodeId: "node-how-lab-method" }],
-  placementStatus: "workspace",
-  ownership: "owned",
-  accessLevel: "modify",
-  capabilities: ["read", "modify", "share", "delete", "use", "comment"],
-};
 
 /** A work of the shared world told as this page's own student's, who has no name here. */
 export function told(work: SpectraArtifact, words: [from: string, to: string][] = []): SpectraArtifact {
@@ -54,12 +32,48 @@ export function told(work: SpectraArtifact, words: [from: string, to: string][] 
 }
 
 export class HowWorld extends StoryWorld {
+  protected override viewer = "You";
+
   constructor() {
     super();
     this.comments = [];
     for (const [id, work] of this.works) this.works.set(id, told(work));
-    this.works.set(LAB_METHOD._id, LAB_METHOD);
+    for (const work of [LAB_METHOD, LAB_REPORT, LAB_CRITERIA]) this.works.set(work._id, work);
   }
+
+  /** How the island rests: up at the top of the page, folded into its icon at the foot of the screen after that. */
+  rest: "prism" | "icon" = "prism";
+  restAs(rest: "prism" | "icon") {
+    this.rest = rest;
+    this.emit({ type: "settings" });
+  }
+
+  protected override replyTo(prompt: string): Reply {
+    return islandReply(prompt);
+  }
+
+  /** The pieces of work in progress. */
+  units: WorkUnitRead[] = [
+    unitOf("unit-lab", "Yeast lab report", LAB_DUE, {
+      goal: "A two page report on how temperature changes how fast yeast respires.",
+      cardMessage: "The results are written.",
+      told: true,
+      next: { text: "Finish the conclusion with your numbers.", artifactId: LAB_REPORT._id } as WorkUnitRead["next"],
+      links: [linkOf(LAB_REPORT, "draft"), linkOf(LAB_CRITERIA, "criteria"), linkOf(WORKS.sheet, "evidence"), linkOf(LAB_METHOD, "evidence")],
+    }),
+    unitOf("unit-test", "Biology test", DAYS.biologyTest, {
+      cardMessage: "You know 5 of the 8 cards.",
+      told: true,
+      next: { text: "Take the quiz.", artifactId: WORKS.quiz._id } as WorkUnitRead["next"],
+      links: [linkOf(WORKS.notes, "draft"), linkOf(WORKS.cards, "practice"), linkOf(WORKS.quiz, "practice"), linkOf(WORKS.deck, "material")],
+    }),
+    unitOf("unit-ia", "History IA", 12, {
+      cardMessage: "The first two sources are evaluated.",
+      told: true,
+      next: { text: "Give the second source a date.", artifactId: WORKS.ia._id } as WorkUnitRead["next"],
+      links: [linkOf(WORKS.ia, "draft"), linkOf(SOURCE_PACK, "evidence")],
+    }),
+  ];
 
   /** The Library's top level: a workspace for each class. */
   get places(): TreeNode[] {
@@ -100,16 +114,6 @@ export class HowWorld extends StoryWorld {
       .sort((a, b) => b.activityAt - a.activityAt);
   }
 
-  /** Finds words in the title, the summary or the work itself. */
-  find(term: string): TreeNode[] {
-    const words = term.toLowerCase().split(/\s+/).filter(Boolean);
-    const said = (id: string | undefined) => {
-      const work = id === SOURCE_PACK._id ? SOURCE_PACK : this.works.get(id ?? "");
-      return work ? `${work.title} ${work.summary ?? ""} ${JSON.stringify(work.content)}`.toLowerCase() : "";
-    };
-    return this.rows().filter((row) => words.every((word) => said(row.sourceId).includes(word) || row.parentPath![0]!.toLowerCase().includes(word)));
-  }
-
   workOf(node: TreeNode) {
     return node.sourceId === SOURCE_PACK._id ? SOURCE_PACK : (this.works.get(node.sourceId ?? "") ?? null);
   }
@@ -124,6 +128,10 @@ export class HowWorld extends StoryWorld {
     );
   }
 }
+
+/** One object for each, so an account read again is the same account. */
+const layer = (islandWake: "prism" | "icon") => [{ scope: "account", values: { ai: { islandWake, openConversationAfterSend: true } }, updatedAt: 1 }];
+const LAYERS = { prism: layer("prism"), icon: layer("icon") };
 
 /** The library opens once it knows whose it is. */
 const SESSION = {
@@ -160,10 +168,19 @@ export function howShowcase(world: HowWorld): ShowcaseWorld {
       },
       [fn("orgTree", "quickViewPage")]: () => page(world.rows()),
       [fn("orgTree", "workspaceTallies")]: () => world.tallies(),
+      [fn("accountPreferences", "layers")]: () => LAYERS[world.rest],
       [fn("identity", "session")]: () => SESSION,
+      [fn("workUnits", "list")]: () => world.units,
+      [fn("workUnits", "open")]: (args) => world.units.find((unit) => unit.workUnitId === args.workUnitId) ?? null,
       [fn("dailyBriefs", "today")]: () => null,
     },
+    // A piece of work asks what else belongs in it; this one already has everything.
+    mutations: { [fn("semantic", "related")]: () => ({ results: [], mode: "keyword", cached: false, tookMs: 0 }) },
     route: (request) => {
+      if (request.url.pathname === "/api/spectra" && request.body?.action === "hideRunTab") {
+        world.putAway.add(String(request.body.runId ?? ""));
+        return { ok: true };
+      }
       if (request.url.pathname === "/api/spectra/administration") return { account: { name: "", accountId: "henry" }, membership: { role: "student", schoolName: "Your school" } };
       if (request.url.pathname === "/api/spectra/agents/bench") return answer(request);
       return base.route(request);

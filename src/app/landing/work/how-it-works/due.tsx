@@ -163,8 +163,8 @@ export function Due() {
 
   return (
     <section ref={sceneRef} className="hw-scene" data-lay="middle" {...tone("#9176e8", "#ffab4a")} aria-labelledby="hw-due">
-      <Thought id="hw-due" text="What do I have to do?">
-        Your tasks come in from ManageBac by themselves. Messages and emails can go in too, and everything lands on its day.
+      <Thought id="hw-due" text="Home shows what is due.">
+        Your tasks come in from ManageBac by themselves. Messages and emails can go in too, so you only look in one place.
       </Thought>
       <div ref={stageRef} className="hw-stage hw-due">
         <div className="hw-window" onClickCapture={stay}>

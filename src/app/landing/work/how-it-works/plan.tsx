@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { ArtifactEmbed } from "@/features/spectra/components/artifact-embed";
 import type { SpectraArtifactEmbed } from "@/features/spectra/data/api";
 import { morph } from "../../kit/filing";
@@ -64,8 +64,8 @@ export function Plan() {
   const comingRef = useRef<HTMLStyleElement>(null);
   const coming = useRef(new Set<string>());
   const { layer, hand } = useHands();
-  const [state, setState] = useState<"todo" | "planning" | "planned">("todo");
-  const busy = useRef(false);
+  /** The visitor is moving things in it: it stays as they leave it for a while. */
+  const mine = useRef(false);
 
   /** Keeps what is on its way from showing before it is set down. */
   const hold = (title: string, hidden: boolean) => {
@@ -85,9 +85,6 @@ export function Plan() {
   };
 
   const plan = async (signal?: AbortSignal) => {
-    if (busy.current) return;
-    busy.current = true;
-    setState("planning");
     for (const { item } of TASKS) hold(item.title, true);
     for (const { item } of TASKS) world.place(item);
     const stage = sceneRef.current!;
@@ -116,13 +113,14 @@ export function Plan() {
         spectra.remove();
       }),
     );
-    setState("planned");
-    busy.current = false;
   };
-  const back = () => {
-    world.unplace(...TASKS.map(({ item }) => item.id));
+  /** The blocks fade out of the week, and the tasks are to do again. */
+  const back = async (wait: (ms: number) => Promise<void>) => {
+    const blocks = TASKS.map(({ item }) => blockIn(calendarRef.current, item.title));
+    await Promise.all(blocks.map((block) => block?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" }).finished.catch(() => undefined)));
     for (const card of cardRefs.current) delete card?.dataset.taken;
-    setState("todo");
+    world.unplace(...TASKS.map(({ item }) => item.id));
+    await wait(900);
   };
 
   useLoop(sceneRef, {
@@ -132,10 +130,18 @@ export function Plan() {
       if (still) {
         for (const { item } of TASKS) world.place(item);
         for (const card of cardRefs.current) if (card) card.dataset.taken = "";
-        return setState("planned");
+        return;
       }
-      await wait(1500);
-      if (!busy.current) await plan(signal);
+      await wait(1000);
+    },
+    round: async ({ wait, signal }) => {
+      await plan(signal);
+      await wait(5200);
+      while (mine.current && !signal.aborted) {
+        mine.current = false;
+        await wait(12_000);
+      }
+      if (!signal.aborted) await back(wait);
     },
   });
 
@@ -143,8 +149,8 @@ export function Plan() {
     <section ref={sceneRef} className="hw-scene" data-lay="right" {...tone("#4f9fe6", "#48c997")} aria-labelledby="hw-plan">
       <style ref={comingRef} />
       <div className="hw-copy">
-        <Thought id="hw-plan" text="When am I going to do all this?">
-          Spectra finds the time around your lessons. If you don&rsquo;t like when something is, drag it somewhere else.
+        <Thought id="hw-plan" text="It finds the time for you.">
+          Your lessons are already in the calendar. Spectra puts your work in the free time around them, and you can drag it anywhere else.
         </Thought>
         <div className="hw-tasks" aria-hidden>
           {TASKS.map(({ item }, index) => (
@@ -153,11 +159,8 @@ export function Plan() {
             </div>
           ))}
         </div>
-        <button type="button" className="wk-button" disabled={state === "planning"} onClick={() => (state === "planned" ? back() : void plan())}>
-          {state === "planned" ? "Take them out again" : state === "planning" ? "Finding the time" : "Find time for these"}
-        </button>
       </div>
-      <div className="hw-stage hw-plan">
+      <div className="hw-stage hw-plan" onPointerDownCapture={(event) => { if (event.isTrusted) mine.current = true; }}>
         <div ref={calendarRef} className="hw-window">
           <Window at="calendar" width={1160} height={680} shortest={500} label="The calendar in Spectra">
             <div className="sp-calendar"><CalendarApplication startAt={TODAY} still /></div>

@@ -24,6 +24,7 @@ export function Check() {
   const sceneRef = useRef<HTMLElement>(null);
   const talkRef = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<number | null>(null);
+  const mine = useRef(false);
   const helper = at === null ? null : HELPERS[at]!;
 
   // Every visit starts from the first question.
@@ -33,6 +34,10 @@ export function Check() {
   const take = (index: number) => {
     window.localStorage.removeItem(`spectra.agent.try.${HELPERS[index]!.id}`);
     setAt(index);
+  };
+  const choose = (index: number) => {
+    mine.current = true;
+    take(index);
   };
   // The agent is asked something as it is opened, and the first answer is written for the visitor to see it marked.
   useEffect(() => {
@@ -67,17 +72,25 @@ export function Check() {
   }, [at]);
 
   useLoop(sceneRef, {
-    open: async ({ wait }) => {
-      await wait(900);
-      setAt((was) => was ?? 0);
+    open: ({ wait }) => wait(700),
+    round: async ({ wait, signal, round, still }) => {
+      // The conversation is the visitor's while they are in it.
+      while (mine.current && !signal.aborted) {
+        mine.current = false;
+        await wait(20_000);
+      }
+      if (signal.aborted) return;
+      const index = round % HELPERS.length;
+      take(index);
+      await wait(still || HELPERS[index]!.reply ? 12_500 : 7500);
     },
   });
 
   return (
     <section ref={sceneRef} className="hw-scene" data-lay="left" {...tone("#e6bf2e", "#48c997")} aria-labelledby="hw-check">
       <div className="hw-copy">
-        <Thought id="hw-check" text="Is this good enough?">
-          Ask before your teacher does. Each agent does one job, and it can use your own criteria. You can also make one for yourself.
+        <Thought id="hw-check" text="Agents check it with you.">
+          Each agent does one job and can use your own criteria. Use one of these, or make your own.
         </Thought>
       </div>
       <div className="hw-stage hw-check">
@@ -85,11 +98,11 @@ export function Check() {
           <ul className="as-shelf hw-shelf">
             {CARDS.map((card, index) => (
               <div key={card.id} className="hw-agent" data-on={at === index || undefined}>
-                <AgentShelfCard card={card} onOpen={() => take(index)} onUse={() => take(index)} />
+                <AgentShelfCard card={card} onOpen={() => choose(index)} onUse={() => choose(index)} />
               </div>
             ))}
           </ul>
-          <div ref={talkRef} className="hw-talk" data-on={helper ? "" : undefined}>
+          <div ref={talkRef} className="hw-talk" onPointerDownCapture={(event) => { if (event.isTrusted) mine.current = true; }} onKeyDownCapture={(event) => { if (event.isTrusted) mine.current = true; }} data-on={helper ? "" : undefined}>
             {helper ? (
               <>
                 <h3>{helper.name}</h3>

@@ -33,7 +33,9 @@ export type WorldEvent =
   | { type: "run_started"; reply: Reply; prompt: string; runId: string; threadId: string; quiet: boolean }
   | { type: "run_finished"; reply: Reply; runId: string; threadId: string }
   | { type: "reading"; workId: string | null }
-  | { type: "calendar" };
+  | { type: "calendar" }
+  /** How this student has Spectra set changed. */
+  | { type: "settings" };
 
 type Trace = { run: SpectraRun; card: SpectraResultCard; artifacts: SpectraArtifact[] };
 type CardView = {
@@ -100,6 +102,9 @@ export class StoryWorld {
   private live = new Map<string, { run: SpectraRun; card: SpectraResultCard; thread: SpectraThread }>();
   /** ManageBac's state as the calendar sees it; "stale" makes it sync. */
   sourceStale = false;
+  /** Who the student is to themselves. */
+  protected viewer = "Henry";
+
   /** Works that open by id but are not Henry's, so no list of his shows them. */
   private outside = new Map<string, SpectraArtifact>([
     [PAGE_BOARD._id, PAGE_BOARD],
@@ -150,8 +155,8 @@ export class StoryWorld {
     return () => void this.listeners.delete(listener);
   }
 
-  private emit(event: WorldEvent) {
-    if (event.type === "calendar") this.touched();
+  protected emit(event: WorldEvent) {
+    if (event.type === "calendar" || event.type === "settings") this.touched();
     for (const listener of [...this.listeners]) listener(event);
   }
 
@@ -271,11 +276,16 @@ export class StoryWorld {
 
   /* ---- runs ---- */
 
+  /** What the island answers to someone's words. */
+  protected replyTo(prompt: string): Reply {
+    return replyFor(prompt);
+  }
+
   private runStream(request: ShowcaseRequest) {
     const body = request.body ?? {};
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (body.action !== "run" || !prompt) return json(409, { error: "This run has finished." });
-    const reply = replyFor(prompt);
+    const reply = this.replyTo(prompt);
     const runId = this.id("run");
     const fresh = this.fresh;
     this.fresh = false;
@@ -404,6 +414,9 @@ export class StoryWorld {
     return [...this.traces.values()].flat().sort((a, b) => b.run.updatedAt - a.run.updatedAt);
   }
 
+  /** Answers taken off the island; each stays in its conversation. */
+  readonly putAway = new Set<string>();
+
   private runTabs(): SpectraRunTab[] {
     const working = [...this.live.values()].map(({ run, card, thread }) => ({
       _id: `tab-${run._id}`,
@@ -417,7 +430,7 @@ export class StoryWorld {
       card,
       context: null,
     }) as unknown as SpectraRunTab);
-    return [...working, ...this.allTraces().map((trace) => ({
+    return [...working, ...this.allTraces().filter((trace) => !this.putAway.has(trace.run._id)).map((trace) => ({
       _id: `tab-${trace.run._id}`,
       runId: trace.run._id,
       threadId: trace.run.threadId!,
@@ -469,12 +482,15 @@ export class StoryWorld {
         return { threads: [...this.threads.values()].sort((a, b) => b.updatedAt - a.updatedAt), hasMore: false, nextCursor: null };
       case "thread": {
         const thread = this.threads.get(params.get("threadId") ?? "");
+        // Words just sent: their thread is opened before it has an id of its own.
+        if (!thread && (params.get("threadId") ?? "").startsWith("pending:"))
+          return { thread: { _id: params.get("threadId"), title: "", origin: "chat", status: "active", createdAt: Date.now(), updatedAt: Date.now() }, messages: [], traces: [], viewerName: "", messagePage: { hasOlder: false }, activeExecution: null };
         if (!thread) return json(404, { error: "No such conversation." });
         return {
           thread,
           messages: this.messages.get(thread._id) ?? [],
           traces: (this.traces.get(thread._id) ?? []).map((trace) => ({ run: trace.run, operations: [], cards: [trace.card], artifacts: trace.artifacts })),
-          viewerName: "Henry",
+          viewerName: this.viewer,
           messagePage: { hasOlder: false },
           activeExecution: null,
         };
@@ -483,7 +499,10 @@ export class StoryWorld {
         return { messages: this.messages.get(params.get("threadId") ?? "") ?? [], hasOlder: false };
       case "threadRunTrace": {
         const trace = (this.traces.get(params.get("threadId") ?? "") ?? []).find((entry) => entry.run._id === params.get("runId"));
-        return trace ? { run: trace.run, operations: [], cards: [trace.card], events: [], artifacts: trace.artifacts } : json(404, { error: "No such run." });
+        if (trace) return { run: trace.run, operations: [], cards: [trace.card], events: [], artifacts: trace.artifacts };
+        // Still working: the thread opened over it reads the run as it is so far.
+        const live = this.live.get(params.get("runId") ?? "");
+        return live ? { run: live.run, operations: [], cards: [live.card], events: [], artifacts: [] } : json(404, { error: "No such run." });
       }
       case "runEvents":
         return { events: [] };

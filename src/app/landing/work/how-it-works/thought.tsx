@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 /** The two colours a scene is told in: its words take them at once, the paper behind the page as it is reached. */
 export const tone = (a: string, b: string) => ({ "data-tone": `${a} ${b}`, style: { "--wk-a": a, "--wk-b": b } as CSSProperties });
 
-export function Thought({ id, text, children }: { id: string; text: string; children: ReactNode }) {
+export function Thought({ id, text, children }: { id: string; text: string; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -44,7 +44,7 @@ export function Thought({ id, text, children }: { id: string; text: string; chil
           ))}
         </span>
       </h2>
-      <p>{children}</p>
+      {children ? <p>{children}</p> : null}
     </div>
   );
 }

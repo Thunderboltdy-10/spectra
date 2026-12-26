@@ -1,4 +1,5 @@
 import type { Subject } from "../film/subjects";
+import { managebacDay } from "../live/desk";
 import { Chrome, ManageBacMark } from "./chrome";
 import { Web, type WebIcon } from "./marks";
 
@@ -20,7 +21,7 @@ const Workspace = () => (
 type Tag = "Formative" | "Summative" | "HL" | "SL" | "Test" | "Exhibition";
 type Task = { title: string; when: string; of: string; tags: Tag[]; hue: "red" | "navy" | "amber" };
 
-export function TaskLine({ task }: { task: Task }) {
+function TaskLine({ task }: { task: Task }) {
   return (
     <>
       <span className="wx-mb-kind" data-hue={task.hue}><i><Web icon="task" size={18} /></i></span>
@@ -36,17 +37,17 @@ export function TaskLine({ task }: { task: Task }) {
   );
 }
 
-export const taskOf = (subject: Subject, title: string): Task => ({
+const taskOf = (subject: Subject, title: string): Task => ({
   title,
-  when: "Mar 12, 11:59 PM",
+  when: `${managebacDay().short}, 11:59 PM`,
   of: `IB DP ${subject.course} (DP 1)`,
   tags: [subject.course.endsWith("HL") ? "HL" : "SL", "Summative"],
   hue: "red",
 });
 
-const LATER: [string, Task][] = [
-  ["Monday, Mar 15", { title: "Unit 4 Test", when: "Mar 15, 9:00 AM", of: "IB DP Mathematics: Analysis and Approaches (DP 1)", tags: ["Test"], hue: "amber" }],
-  ["Thursday, Mar 18", { title: "Exhibition Draft", when: "Mar 18, 3:30 PM", of: "IB DP Theory of Knowledge (DP 1)", tags: ["Formative", "Exhibition"], hue: "navy" }],
+const LATER: [number, Task & { at: string }][] = [
+  [3, { title: "Unit 4 Test", when: "", at: "9:00 AM", of: "IB DP Mathematics: Analysis and Approaches (DP 1)", tags: ["Test"], hue: "amber" }],
+  [6, { title: "Exhibition Draft", when: "", at: "3:30 PM", of: "IB DP Theory of Knowledge (DP 1)", tags: ["Formative", "Exhibition"], hue: "navy" }],
 ];
 
 const Waiting = () => <span className="wx-mb-state"><Web icon="clockFull" size={19} />Not Assessed Yet</span>;
@@ -81,12 +82,12 @@ export function ManageBac({ subject, name }: { subject: Subject; name: string })
               <span className="wx-mb-select">All Classes and Year Groups<Web icon="caret" size={20} /></span>
             </div>
             <div className="wx-mb-list">
-              <p>Friday, Mar 12</p>
+              <p>{managebacDay().long}</p>
               <div className="wx-mb-task" data-k="mb-row" data-ours=""><TaskLine task={taskOf(subject, name)} /><Waiting /></div>
-              {LATER.map(([day, task]) => (
-                <div key={day}>
-                  <p>{day}</p>
-                  <div className="wx-mb-task"><TaskLine task={task} /><Waiting /></div>
+              {LATER.map(([after, task]) => (
+                <div key={after}>
+                  <p>{managebacDay(after).long}</p>
+                  <div className="wx-mb-task"><TaskLine task={{ ...task, when: `${managebacDay(after).short}, ${task.at}` }} /><Waiting /></div>
                 </div>
               ))}
             </div>

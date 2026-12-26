@@ -1,67 +1,58 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { Icon } from "@/components/icons";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ShowcaseProvider } from "@/features/spectra/showcase/showcase-provider";
+import { WorldContext } from "../kit/world-context";
 import { follow, stillness } from "./film/engine";
 import { compose } from "./film/score";
-import { BEAT, BEATS, linesFor, RESTS } from "./film/script";
-import { FRIEND, keptBeside, type Subject } from "./film/subjects";
-import { AgentMaker, AgentNotes, Agents } from "./agents";
-import { ManageBacMark } from "./outside/chrome";
-import { ManageBac, TaskLine, taskOf } from "./outside/managebac";
+import { BEAT, BEATS, LINES, RESTS } from "./film/script";
+import type { Subject } from "./film/subjects";
+import { Desk } from "./live/desk";
+import { playhead } from "./live/playhead";
+import { SpectraWindow } from "./live/spectra-window";
+import { finishedDraft } from "./live/works";
+import { ManageBac } from "./outside/managebac";
 import { WordFoot, WordTop } from "./outside/word";
-import { Board, Brief, Draft, Notes, Source } from "./sheets";
-import { KeptCard, SleeveFront } from "./sleeve";
-import { Calendar, IslandField, SchoolTask, StudioFoot } from "./windows";
-import { StudioTop } from "./workbars";
 
 /*
- * The stage: one window that stays while the reader scrolls, with everything
- * the story needs already on it. Nothing here moves by itself; the score
- * (film/score.ts) places each `data-` body for the beat the scroll is at.
+ * The stage: three windows that take turns in one place while the reader
+ * scrolls. ManageBac and Word are copies of the real programs; Spectra's is
+ * the app itself (live/), reading a stand-in student's work. The score
+ * (film/score.ts) moves them and plays the edits.
  */
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
-const ARROW = "M2.2 1.6 13.4 8 8.2 9.3 5.6 14.2z";
-const PRISM = "M8 1.2 14.2 8 8 14.8 1.8 8z";
+/** The size the outside programs have on a laptop, wide and on a narrow stage. */
+const LAPTOP = { wide: 1240, narrow: 560 };
 
-function Hand({ who, name, ai = false }: { who: string; name: string; ai?: boolean }) {
-  return (
-    <span className="wk-hand" data-hand={who} aria-hidden>
-      <svg viewBox="0 0 16 16" width="22" height="22">
-        <path d={ai ? PRISM : ARROW} fill="currentColor" stroke="#fff" strokeWidth="0.9" strokeLinejoin="round" />
-      </svg>
-      <span>{name}</span>
-    </span>
-  );
+/** Below this, windows fill the screen and what is in them is laid out for a phone. */
+const NARROW = 760;
+
+type Room = { narrow: boolean; top: number; width: number; height: number; line: number; title: number; air: number };
+
+function roomFor(width: number, height: number): Room {
+  const narrow = width < NARROW;
+  const line = narrow ? Math.min(30, width * 0.076) : Math.max(30, Math.min(46, height * 0.052, width * 0.044));
+  const top = narrow ? 64 + line * 2.2 + 26 : 64 + line * 1.1 + 34;
+  return {
+    narrow,
+    top,
+    width: narrow ? width - 16 : Math.min(1280, width - 40, (height - top) * 1.95),
+    height: height - top - (narrow ? 12 : 26),
+    line,
+    title: narrow ? Math.min(44, width * 0.112) : Math.max(46, Math.min(78, height * 0.09, width * 0.08)),
+    air: Math.max(14, Math.min(40, height * 0.038)),
+  };
 }
 
-/** Where each paper comes from, by the mark its program is known by. */
-const FROM = [
-  <ManageBacMark key="0" />,
-  <svg key="1" viewBox="0 0 16 16" width="16" height="16"><path d="M3 .5h7l3.5 3.5v11.5H3z" fill="#fff" stroke="#b9b4ac" /><rect y="6.5" width="13" height="6.5" rx="1.2" fill="#d93025" /><path d="M2 11.5V8h1a1 1 0 0 1 0 2H2m3.5-2v3.5h.6a1.7 1.7 0 0 0 0-3.5zM11 8H9.300v3.5m0-1.7h1.400" fill="none" stroke="#fff" strokeWidth="0.9" /></svg>,
-  <Icon key="2" name="word" size={18} />,
-  <Icon key="3" name="whiteboard" size={18} />,
-  <Icon key="4" name="onenote" size={18} />,
-];
-
-function Page({ children }: { children: ReactNode }) {
-  return (
-    <div className="wk-page" data-k="page">
-      {children}
-      <i className="wk-scan" data-k="scan" />
-    </div>
-  );
-}
-
-/** A caption, each word written in the colours of the sleeve and dried to ink. */
-function Caption({ id, place, words }: { id: string; place: string; words: string }) {
+/** A caption, each word written in the subject's colours and dried to ink. */
+function Caption({ id, words }: { id: string; words: string }) {
   const parts = words.split(" ");
   return (
-    <p className="wk-line" data-line={id} data-place={place} aria-hidden>
+    <p className="wk-line" data-line={id} aria-hidden>
       {parts.map((word, index) => (
-        <span key={index} data-word style={{ "--hue": index < parts.length / 2 ? "var(--wk-a)" : "var(--wk-b)" } as React.CSSProperties}>
+        <span key={index} data-word style={{ "--hue": index < parts.length / 2 ? "var(--wk-a)" : "var(--wk-b)" } as CSSProperties}>
           {word}
           {index < parts.length - 1 ? " " : ""}
         </span>
@@ -70,179 +61,125 @@ function Caption({ id, place, words }: { id: string; place: string; words: strin
   );
 }
 
+function Word({ subject }: { subject: Subject }) {
+  const paragraphs = finishedDraft(subject);
+  return (
+    <div className="wk-word">
+      <WordTop name={subject.draft.title} />
+      <div className="wk-word-desk">
+        <div className="wk-word-page">
+          <h4>{subject.draft.heading}</h4>
+          {paragraphs.map((text) => <p key={text}>{text}</p>)}
+          <p><span data-k="word-typed" /><i className="wk-word-caret" /></p>
+        </div>
+      </div>
+      <WordFoot words={paragraphs.join(" ").split(/\s+/).length} />
+    </div>
+  );
+}
+
 export function Stage({ subject, name, foot, children }: { subject: Subject; name: string; foot: ReactNode; children: ReactNode }) {
   const sectionRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
-  const redraw = useRef<() => void>(() => undefined);
-  const shown = useRef(false);
-  const lines = linesFor(subject);
+  const [desk] = useState(() => new Desk(typeof window !== "undefined" && window.innerWidth < NARROW));
+  const [head] = useState(playhead);
+  const showcase = useMemo(() => desk.showcase(), [desk]);
+  const [room, setRoom] = useState<Room | null>(null);
+  /** Where the opening's words end: the window stands under them, and they take their size once their font is in. */
+  const [opening, setOpening] = useState(0);
+  const heroRef = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const opened = useRef(false);
+
+  useIsoLayoutEffect(() => {
+    const root = stageRef.current;
+    if (!root) return;
+    const read = () => setRoom((was) => {
+      const next = roomFor(root.clientWidth, root.clientHeight);
+      return was && JSON.stringify(was) === JSON.stringify(next) ? was : next;
+    });
+    const measure = () => {
+      const hero = heroRef.current;
+      if (hero) setOpening(hero.offsetTop + hero.offsetHeight);
+    };
+    read();
+    const sized = new ResizeObserver(() => {
+      read();
+      measure();
+    });
+    sized.observe(root);
+    if (heroRef.current) sized.observe(heroRef.current);
+    return () => sized.disconnect();
+  }, []);
+
+  // Before the parts of the window look: they read the name in effects of their own.
+  useIsoLayoutEffect(() => desk.rename(name), [desk, name]);
 
   useIsoLayoutEffect(() => {
     const section = sectionRef.current;
     const root = stageRef.current;
     const world = worldRef.current;
-    if (!section || !root || !world) return;
-    const stage = { root, world, subject };
-    let score = compose(stage);
-    const still = stillness();
-    // Another subject keeps the sleeve and changes what falls into it.
-    const from = shown.current ? 0.3 : 0;
-    shown.current = true;
-    let intro = still || window.scrollY > window.innerHeight * 0.4 ? 1 : from;
-    const lean = { x: 0, y: 0 };
-    const playhead = follow(section, BEATS, RESTS, (p) => score.play(p, intro, lean));
-    // The opening, once: the sleeve arrives and its papers drop into it.
-    let opening = 0;
+    if (!section || !root || !world || !room || !opening) return;
+    const score = compose({ root, world, head, subject, windowed: room, opening });
+    let intro = opened.current || stillness() || window.scrollY > window.innerHeight * 0.4 ? 1 : 0;
+    const story = follow(section, BEATS, RESTS, (t) => score.play(t, intro));
+    // The opening, once: the window rises to its place under the words.
+    let rising = 0;
+    const done = () => {
+      opened.current = true;
+      setReady(true);
+    };
     if (intro < 1) {
       let began = 0;
       const open = (now: number) => {
         began ||= now;
-        intro = Math.min(1, from + (now - began) / 1900);
-        playhead.redraw();
-        if (intro < 1) opening = requestAnimationFrame(open);
+        intro = Math.min(1, (now - began) / 1500);
+        story.redraw();
+        if (intro < 1) rising = requestAnimationFrame(open);
+        else done();
       };
-      opening = requestAnimationFrame(open);
-    }
-    // The pointer, followed with a delay so the sleeve turns like something held.
-    const aim = { x: 0, y: 0 };
-    let turning = 0;
-    const turn = () => {
-      turning = 0;
-      lean.x += (aim.x - lean.x) * 0.09;
-      lean.y += (aim.y - lean.y) * 0.09;
-      playhead.redraw();
-      if (Math.abs(aim.x - lean.x) + Math.abs(aim.y - lean.y) > 0.004) turning = requestAnimationFrame(turn);
-    };
-    const point = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse") return;
-      aim.x = (event.clientX / window.innerWidth) * 2 - 1;
-      aim.y = (event.clientY / window.innerHeight) * 2 - 1;
-      if (!turning) turning = requestAnimationFrame(turn);
-    };
-    if (!still) window.addEventListener("pointermove", point, { passive: true });
-    let size = `${root.clientWidth}x${root.clientHeight}`;
-    let raf = 0;
-    const again = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        size = `${root.clientWidth}x${root.clientHeight}`;
-        score = compose(stage);
-        playhead.redraw();
-      });
-    };
-    redraw.current = again;
-    const observer = new ResizeObserver(() => {
-      if (size !== `${root.clientWidth}x${root.clientHeight}`) again();
-    });
-    observer.observe(root);
-    // The first measure may have been in a stand-in font.
-    let alive = true;
-    void document.fonts?.ready.then(() => alive && again());
-    // The backdrop is fixed behind the page; past the end of the shot it leaves with it.
-    const back = document.querySelector<HTMLElement>("[data-k=back]");
-    const part = () => {
-      const past = Math.min(0, section.getBoundingClientRect().bottom - window.innerHeight);
-      if (back) back.style.translate = `0 ${past}px`;
-    };
-    window.addEventListener("scroll", part, { passive: true });
-    part();
-    root.dataset.ready = "true";
+      rising = requestAnimationFrame(open);
+    } else done();
     return () => {
-      alive = false;
-      cancelAnimationFrame(raf);
-      cancelAnimationFrame(opening);
-      cancelAnimationFrame(turning);
-      window.removeEventListener("pointermove", point);
-      window.removeEventListener("scroll", part);
-      observer.disconnect();
-      playhead.stop();
-      score.leave();
+      cancelAnimationFrame(rising);
+      story.stop();
     };
-  }, [subject]);
+  }, [subject, room, opening, head]);
 
-  // A name of a different length moves what is measured from it.
-  useEffect(() => redraw.current(), [name]);
+  const fit = room ? room.width / (room.narrow ? LAPTOP.narrow : LAPTOP.wide) : 1;
+  const zoom = room ? (room.narrow ? 0.8 : Math.max(0.84, Math.min(1.12, room.width / 1140))) : 1;
+  const rail = room && !room.narrow && room.width > 1040 ? "slim" : "none";
+  const size = room
+    ? ({ "--top": `${room.top}px`, "--width": `${room.width}px`, "--height": `${room.height}px`, "--line": `${room.line}px`, "--title": `${room.title}px`, "--air": `${room.air}px`, "--fit": fit } as CSSProperties)
+    : undefined;
 
   return (
     <section ref={sectionRef} className="wk-shot" style={{ height: `${BEATS * BEAT * 100 + 100}vh` }} aria-label="One assignment, from the day you get it to the day it is finished">
-      <div ref={stageRef} className="wk-stage" data-k="stage">
-        <div key={subject.id} ref={worldRef} className="wk-world" aria-hidden>
-          <div className="wk-mb-place" data-k="mb"><ManageBac subject={subject} name={name} /></div>
-          <div className="wk-task-place" data-k="task"><SchoolTask subject={subject} name={name} /></div>
-          <div className="wx-ticket" data-k="ticket"><TaskLine task={taskOf(subject, name)} /></div>
-
-          <Calendar subject={subject} name={name} />
-
-          {keptBeside(subject.id).map((kept) => (
-            <div key={kept.title} className="wk-kept-place" data-k="kept">
-              <KeptCard kept={kept} />
-            </div>
-          ))}
-
-          {/* The assignment. */}
-          <div className="wk-sleeve-back" data-body="back" />
-          <div className="wk-sleeve-flap" data-body="flap">
-            <span>
-              <i>
-                <Icon name="check" size={30} />
-              </i>
-            </span>
-          </div>
-          <div className="wk-sheet" data-sheet="0"><Brief subject={subject} name={name} /></div>
-          <div className="wk-sheet" data-sheet="1"><Source subject={subject} /></div>
-          <div className="wk-doc" data-sheet="2">
-            <span className="wk-doc-mat" data-k="mat" />
-            <div className="wk-view" data-view="spectra">
-              <div className="wk-chrome-wrap"><StudioTop kind="document" title={name} /></div>
-              <Page><Draft subject={subject} name={name} /></Page>
-              <div className="wk-foot-wrap"><StudioFoot words={412} /></div>
-              <IslandField thread={name} />
-            </div>
-            <div className="wk-view" data-view="word">
-              <div className="wk-chrome-wrap"><WordTop name={name} /></div>
-              <Page><Draft subject={subject} name={name} /></Page>
-              <div className="wk-foot-wrap"><WordFoot words={412} /></div>
-            </div>
-            <span className="wk-seam" data-k="seam" />
-          </div>
-          <div className="wk-sheet wk-sheet-board" data-sheet="3">
-            <Board subject={subject}>
-              {[subject.board.you, subject.board.leo].map((note, index) => (
-                <span key={note.text} className="wk-board-label" data-k={index ? "label-leo" : "label-you"} style={{ left: `${note.x}%`, top: `${note.y}%`, color: note.ink }}><b /></span>
-              ))}
-            </Board>
-          </div>
-          <div className="wk-sheet" data-sheet="4"><Notes subject={subject} /></div>
-          <div className="wk-sleeve-front" data-body="front">
-            <SleeveFront subject={subject} name={name} />
-          </div>
-          <AgentNotes subject={subject} />
-          <Agents subject={subject} />
-          <AgentMaker subject={subject} />
-
-          {subject.labels.map(([title, from], index) => (
-            <p key={title} className="wk-label" data-label={index}>
-              <b>{title}</b>
-              {FROM[index]}{from}
-            </p>
-          ))}
-          <span className="wk-quote" data-k="quote">{subject.source.key}</span>
-          <Hand who="leo" name={FRIEND} />
-          <Hand who="you" name="You" />
-          <Hand who="spectra" name="Spectra" ai />
+      <div ref={stageRef} className="wk-stage" data-narrow={room?.narrow || undefined} style={size}>
+        <div ref={worldRef} className="wk-world" data-surface-shown aria-hidden inert>
+          <div className="wk-glow" data-k="glow" />
+          {room ? (
+            <>
+              <div className="wk-win" data-k="app">
+                <ShowcaseProvider world={showcase}>
+                  <WorldContext.Provider value={desk.world}>
+                    <SpectraWindow desk={desk} name={name} subject={subject} head={head} ready={ready} zoom={zoom} rail={rail} width={room.width} />
+                  </WorldContext.Provider>
+                </ShowcaseProvider>
+              </div>
+              <div className="wk-win" data-k="mb"><div className="wk-fit"><ManageBac subject={subject} name={name} /></div></div>
+              <div className="wk-win" data-k="word"><div className="wk-fit"><Word subject={subject} /></div></div>
+              <svg className="wk-pointer" data-k="pointer" viewBox="0 0 21 30"><path d="M1.500 1.500v22.300l5.300-5 3.400 8.200 3.900-1.700-3.400-8h7.300z" fill="#111" stroke="#fff" strokeWidth="1.600" strokeLinejoin="round" /></svg>
+            </>
+          ) : null}
         </div>
-
-        {lines.map((line) => (
-          <Caption key={`${subject.id}-${line.id}`} id={line.id} place={line.place} words={line.words} />
-        ))}
+        {LINES.map((line) => <Caption key={line.id} id={line.id} words={line.words} />)}
         {/* The same sentences for a screen reader, which has no use for where the scroll is. */}
         <div className="sr-only">
-          {lines.map((line) => (
-            <h2 key={line.id}>{line.words}</h2>
-          ))}
+          {LINES.map((line) => <h2 key={line.id}>{line.words}</h2>)}
         </div>
-        <div className="wk-hero" data-k="hero">{children}</div>
+        <div ref={heroRef} className="wk-hero" data-k="hero">{children}</div>
         <div className="wk-hero-foot" data-k="hero-foot">{foot}</div>
       </div>
     </section>

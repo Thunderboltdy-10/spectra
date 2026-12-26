@@ -1,63 +1,50 @@
-import type { Subject } from "./subjects";
-
 /*
  * When everything happens, and what the page says while it does. The words are
- * few on purpose: each caption is one plain sentence or two about what is on
- * screen. The story runs from OPENS to CLOSES in beats of scroll.
+ * few on purpose: each caption is one plain sentence about what is on screen.
+ * The story runs from 0 to BEATS, in beats of scroll.
  */
 
-export const OPENS = -3;
-export const CLOSES = 25;
-export const BEATS = CLOSES - OPENS;
+export const BEATS = 28;
 /** How much scroll a beat takes, in window heights. */
 export const BEAT = 0.62;
 
-export type Place = "side" | "top";
+/** Where each part of the story begins and ends. */
+export const AT = {
+  managebac: [0.3, 2.2],
+  work: [2.2, 4.5],
+  ask: [4.75, 5.75],
+  draft: [5.85, 9.2],
+  board: [9.6, 12.9],
+  sheet: [13.3, 15.6],
+  word: [15.8, 18.1],
+  calendar: [18.2, 20.2],
+  shelf: [20.4, 21.7],
+  reader: [21.8, 23.5],
+  make: [23.6, 25.4],
+  made: [25.4, 26.4],
+  end: [26.5, BEATS],
+} as const satisfies Record<string, readonly [number, number]>;
+
 export type Line = {
   id: string;
   /** Written word by word between the first two, and gone between the last two. */
   at: [from: number, to: number, out: number, gone: number];
-  place: Place;
   words: string;
 };
 
-export const linesFor = (subject: Subject): Line[] => [
-  { id: "set", at: [-2.45, -1.95, -0.1, 0.12], place: "top", words: "Your task is on ManageBac. Now it is in Spectra too." },
-  { id: "together", at: [0.5, 0.95, 2.2, 2.45], place: "top", words: "Everything you need for it stays together." },
-  { id: "next", at: [2.95, 3.3, 4.55, 4.75], place: "side", words: "It shows you what to do next." },
-  { id: "ask", at: [4.95, 5.3, 7.0, 7.2], place: "side", words: "You have a question. It finds the answer in your files." },
-  { id: "week", at: [7.4, 7.7, 8.95, 9.15], place: "side", words: "It finds time in your week for the rest." },
-  { id: "word", at: [9.5, 9.85, 11.3, 11.5], place: "side", words: "Write in Word if you like. It is the same document." },
-  { id: "friend", at: [12.2, 12.5, 14.1, 14.3], place: "side", words: subject.board.friend },
-  { id: "reader", at: [15.35, 15.8, 17.3, 17.5], place: "side", words: "An agent knows one job. This one checks your draft." },
-  { id: "others", at: [17.85, 18.25, 19.45, 19.65], place: "top", words: "Others test you, plan your revision or mark your answers." },
-  { id: "make", at: [20.0, 20.4, 22.3, 22.5], place: "side", words: "You can make your own. Tell it the job and give it your files." },
-  { id: "done", at: [22.85, 23.1, 23.8, 23.98], place: "side", words: "When you finish, it all stays in one place." },
-  { id: "all", at: [24.1, 24.4, 99, 100], place: "top", words: "All your work is kept like this." },
+export const LINES: Line[] = [
+  { id: "managebac", at: [1.0, 1.4, 2.15, 2.35], words: "Your task is on ManageBac." },
+  { id: "work", at: [2.65, 3.05, 4.4, 4.6], words: "In Spectra, everything for it is in one place." },
+  { id: "draft", at: [4.75, 5.15, 9.15, 9.35], words: "Ask for help, and it writes with you." },
+  { id: "board", at: [9.65, 10.05, 12.85, 13.05], words: "Friends can work on it too, all at the same time." },
+  { id: "sheet", at: [13.35, 13.75, 15.55, 15.75], words: "It does the sums in your spreadsheet." },
+  { id: "word", at: [16.1, 16.5, 17.75, 17.95], words: "You prefer Word? It is the same document." },
+  { id: "week", at: [18.3, 18.7, 20.15, 20.35], words: "It finds time in your week for the rest." },
+  { id: "agents", at: [20.45, 20.85, 21.6, 21.8], words: "Agents each know one job." },
+  { id: "reader", at: [21.95, 22.3, 23.4, 23.6], words: "This one checks your draft." },
+  { id: "make", at: [23.7, 24.1, 26.3, 26.5], words: "You can make your own. Tell it the job." },
+  { id: "end", at: [26.6, 27.0, 99, 100], words: "Tomorrow, open it and carry on." },
 ];
 
 /** Where each part is complete: with less motion asked for, the page goes from one to the next. */
-export const RESTS = [-3, -0.35, 1.95, 3.45, 6.92, 8.88, 10.92, 14.08, 17.1, 19.3, 21.45, 22.25, 23.75, CLOSES].map((t) => t - OPENS);
-
-/** The week, from four in the afternoon to nine at night. */
-export const WEEK = {
-  days: ["Mon", "Tue", "Wed", "Thu", "Fri"],
-  from: 16,
-  to: 21,
-  busy: [
-    { day: 0, at: 16, for: 1.5, name: "Football", ink: "#7a746b" },
-    { day: 0, at: 19, for: 1, name: "Dinner", ink: "#7a746b" },
-    { day: 1, at: 16.25, for: 1, name: "Maths homework", ink: "#6a55e0" },
-    { day: 1, at: 19, for: 1, name: "Dinner", ink: "#7a746b" },
-    { day: 2, at: 17.5, for: 1.5, name: "Football", ink: "#7a746b" },
-    { day: 2, at: 19.5, for: 1, name: "Dinner", ink: "#7a746b" },
-    { day: 3, at: 16, for: 1.5, name: "Spanish vocabulary", ink: "#c43c55" },
-    { day: 3, at: 19, for: 1, name: "Dinner", ink: "#7a746b" },
-    { day: 4, at: 17, for: 3, name: "Birthday party", ink: "#7a746b" },
-  ],
-  work: [
-    { day: 1, at: 17.5, for: 1.25 },
-    { day: 2, at: 16, for: 1.25 },
-    { day: 3, at: 17.75, for: 1 },
-  ],
-} as const;
+export const RESTS = [0, 1.9, 3.6, 5.75, 8.0, 9.12, 11.4, 12.82, 15.52, 17.5, 20.1, 21.55, 22.5, 23.3, 25.2, 26.2, BEATS];

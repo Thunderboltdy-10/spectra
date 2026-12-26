@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/icons";
-import { dim, shine } from "../spectra/light/light";
 import { useNear } from "../kit/build";
 
 /*
@@ -23,12 +22,6 @@ export function Ending({ name, typed, onName }: { name: string; typed: string; o
   const formRef = useRef<HTMLDivElement>(null);
   const near = useNear(formRef, "0px 0px -25% 0px");
   const [who, setWho] = useState<Who>("student");
-  useEffect(() => {
-    if (!near) return;
-    shine("wk-end", { el: formRef.current, hues: [0, 6], strength: 0.22, flow: 0.5, rx: 120, ry: 90, halo: { radius: 28 }, ease: 1200 });
-    return () => dim("wk-end", 200);
-  }, [near]);
-
   return (
     <>
       <section className="wk-letter" aria-label="From the person who makes Spectra">
@@ -41,9 +34,7 @@ export function Ending({ name, typed, onName }: { name: string; typed: string; o
       </section>
 
       <section className="wk-end" id="start" data-near={near || undefined}>
-        <div className="wk-end-sleeve" ref={formRef}>
-          <span className="wk-end-back" aria-hidden><i /><i /><i /></span>
-          <div className="wk-end-card">
+        <div className="wk-end-card" ref={formRef}>
             <h2>
               <label htmlFor="wk-name-end">What are you working on?</label>
             </h2>
@@ -56,7 +47,6 @@ export function Ending({ name, typed, onName }: { name: string; typed: string; o
               ))}
             </div>
             {who === "student" ? <ForStudents work={name} /> : <ForTeachers />}
-          </div>
         </div>
       </section>
 

@@ -15,6 +15,8 @@ function pinned(element: Element) {
 /** True when something other than the page's own content is on top at this point of the window. */
 export function coveredAt(surface: HTMLElement, x: number, y: number): boolean {
   if (typeof document.elementFromPoint !== "function") return false;
+  // A surface shown but not to be used (the landing's film) is inert: no point of it can be hit, so nothing covers it.
+  if (surface.closest("[data-surface-shown]")) return false;
   const hit = document.elementFromPoint(x, y);
   if (!hit) return false;
   if (!surface.contains(hit)) return true;

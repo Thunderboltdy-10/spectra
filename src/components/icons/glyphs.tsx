@@ -771,6 +771,25 @@ const clock: Glyph = () => (
   </>
 );
 
+/** Cut: scissors, open. */
+const cut: Glyph = () => (
+  <>
+    <circle cx="5.6" cy="5.6" r="2.35" />
+    <circle cx="5.6" cy="14.4" r="2.35" />
+    <path d="M7.6 6.9l8.9 6.6M7.6 13.1l3-2.2" />
+    <AccentLine d="M12.7 9.3l3.8-2.8" />
+  </>
+);
+
+/** Paste: a clipboard, what it holds in the accent. */
+const paste: Glyph = () => (
+  <>
+    <Sheet d={box(4, 4.25, 12, 12.75, 2)} />
+    <path d="M7.5 5.75v-1.5a1.25 1.25 0 0 1 1.25-1.25h2.5a1.25 1.25 0 0 1 1.25 1.25v1.5z" />
+    <AccentLine d="M7.25 9.75h5.5M7.25 12.75h3.5" />
+  </>
+);
+
 const copy: Glyph = () => (
   <>
     <path d="M12.75 5.5V4.25a1.5 1.5 0 0 0-1.5-1.5h-6.5a1.5 1.5 0 0 0-1.5 1.5v6.5a1.5 1.5 0 0 0 1.5 1.5H6" strokeOpacity={0.55} className="sg-peek" />
@@ -1349,6 +1368,8 @@ export const GLYPHS = {
   play,
   stop,
   copy,
+  cut,
+  paste,
   download,
   edit,
   eyedropper,
@@ -1438,7 +1459,7 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "done", "working", "clock", "shield", "help", "unlinked", "needsYou"] },
   {
     family: "Actions",
-    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "person", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "download", "edit", "eyedropper", "grip"],
+    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "person", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "cut", "paste", "download", "edit", "eyedropper", "grip"],
   },
   { family: "Account", names: ["theme", "keyboard", "signOut", "analytics"] },
   {

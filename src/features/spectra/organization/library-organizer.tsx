@@ -1,5 +1,6 @@
 "use client";
 
+import { Icon } from "@/components/icons";
 import { HelpButton, PageIntro } from "../onboarding/page-guide";
 import { NewForYou } from "../onboarding/first-run-cards";
 import { HiddenTypesProvider, onlyType, useHiddenTypesChoice, useHiddenTypesSetting, useShowThreadsChoice } from "./hidden-types";
@@ -2379,6 +2380,7 @@ function NodeMenu({
           <DropdownMenuSubContent className="max-h-[320px] w-[220px] overflow-y-auto">
             {destinations.map((to) => (
               <DropdownMenuItem key={to.nodeId ?? "home"} disabled={isHere(to)} onSelect={() => send(to)}>
+                <Icon name={to.nodeId ? "folder" : "library"} size={14} />
                 <span className="truncate">{to.name}</span>
                 {isHere(to) ? <span className="ml-auto text-micro text-[var(--text-tertiary)]">Here</span> : null}
               </DropdownMenuItem>

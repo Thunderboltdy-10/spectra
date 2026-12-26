@@ -138,6 +138,8 @@ export const File = glyph("document", "File");
 export const Pencil = glyph("edit", "Pencil");
 export const Save = glyph("saved", "Save");
 export const Copy = glyph("copy", "Copy");
+export const Scissors = glyph("cut", "Scissors");
+export const ClipboardPaste = glyph("paste", "ClipboardPaste");
 export const Image = glyph("image", "Image");
 
 /* The rest of the names pages use, each drawn in the house style. */

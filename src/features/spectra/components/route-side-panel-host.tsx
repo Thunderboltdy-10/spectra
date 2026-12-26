@@ -3,7 +3,7 @@
 import { ArtifactStudio } from "./artifact-studio-part";
 import { usePathname } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { showRetryToast } from "@/components/ui/retry-toast";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -33,7 +33,7 @@ import { presentArtifact } from "../artifacts/presentation";
 import { launchFrom, useLifeLanding } from "../life/use-life";
 import { threadName } from "../threads/threads-model";
 import { LiveThreadPanel } from "./live-thread-panel";
-import { useIslandEngine } from "../island/engine";
+import { useIslandExchange } from "../island/engine";
 import { rememberFullViewOrigin, requestFullView } from "./full-view-origin";
 import { createLatestStudioLoad } from "./latest-studio-load";
 import { expectLanding } from "../anchors/open-anchor";
@@ -72,6 +72,12 @@ const THREAD_SIDE_PREFIXES = ["/library", "/workspace"];
 
 type ConversationTarget = string | SpectraCommands["run.openConversation"];
 
+/** A thread beside the page streams as the island's own card does; only its panel is redrawn for each word. */
+function StreamingThreadPanel(props: Omit<ComponentProps<typeof LiveThreadPanel>, "liveExchange">) {
+  const liveExchange = useIslandExchange((exchange) => exchange.threadId === props.threadId);
+  return <LiveThreadPanel {...props} liveExchange={liveExchange} />;
+}
+
 export function RouteSidePanelHost() {
   const pathname = usePathname();
   // Going about inside one page (its tabs, its sections) leaves its Side alone.
@@ -81,8 +87,6 @@ export function RouteSidePanelHost() {
   const eligible = ROUTE_SIDE_PANEL_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
   const threadsOnly = !eligible && THREAD_SIDE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
   const tucked = usePanes((state) => state.sideTucked);
-  // What Spectra is writing now, so a thread beside streams as the island's own card does.
-  const liveExchange = useIslandEngine()?.engine.liveExchange ?? null;
   const [work, setWork] = useState<SpectraArtifact | null>(null);
   /* Side's tabs (01, "Panes and tabs") are kept with Main's, per device: the
      one in front shows, and threads stay mounted so each keeps its scroll and its
@@ -403,11 +407,10 @@ export function RouteSidePanelHost() {
         const shown = showsThread && tab.id === activeTab?.id;
         return (
           <div key={tab.ref} ref={shown ? threadSlot : undefined} data-side-slot="thread" hidden={!shown} className="flex h-full min-w-0 max-w-full shrink-0 [&[hidden]]:hidden">
-            <LiveThreadPanel
+            <StreamingThreadPanel
               tabbed
               threadId={tab.ref}
               title={tab.title}
-              liveExchange={liveExchange?.threadId === tab.ref ? liveExchange : null}
               width={threadWidth}
               onWidthChange={setThreadWidth}
               onClose={() => closeThread(tab.id)}

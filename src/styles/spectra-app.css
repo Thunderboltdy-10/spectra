@@ -12339,6 +12339,25 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   overflow-wrap: anywhere;
 }
 
+/* Every menu's marks, the Library's way: one size, one quiet grey, red where
+   the row is. A place's own colours (Word, OneDrive) stay. */
+:where([role="menu"]) [role^="menuitem"]:not([aria-label], [data-menu-heading]) > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+:where([role="menu"]) [role^="menuitem"] > svg[class*="--text-secondary"] {
+  color: var(--text-tertiary);
+}
+@layer base {
+  :where([role="menu"] [role^="menuitem"]) > svg {
+    color: var(--text-tertiary);
+  }
+  :where([role="menu"]) [role^="menuitem"][class*="--danger)"] > svg {
+    color: inherit;
+  }
+}
+
 /* The status popover reads as one of Spectra's slips: paper, a display-face
    title with its glyph, the facts as quiet rows (what, then when), and its
    actions as the underlined words used across the app. */
@@ -12432,6 +12451,9 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 }
 
 .spectra-status-actions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
   padding: 7px 8px;
   border-radius: 8px;
@@ -12443,6 +12465,11 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
+}
+
+.spectra-status-actions button > svg {
+  flex: none;
+  color: var(--text-tertiary);
 }
 
 .spectra-status-actions button:hover {
@@ -14622,6 +14649,9 @@ button.work-origin:hover {
   padding-left: 14px;
 }
 .conflict-choices button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-height: 28px;
   padding: 0 10px;
   border: 1px solid var(--border-default);

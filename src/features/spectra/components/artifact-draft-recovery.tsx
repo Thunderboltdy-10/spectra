@@ -350,7 +350,7 @@ function ArtifactDraftRecoveryView({
           tone="warning"
           actions={
             <button type="button" onClick={() => onOpenChange(true)}>
-              {choosing ? "Choose" : "Review local draft"}
+              {choosing ? "Resolve" : "Review local draft"}
             </button>
           }
         >

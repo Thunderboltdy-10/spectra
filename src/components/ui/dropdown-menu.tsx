@@ -369,7 +369,7 @@ export function OverflowMenu<T extends string>({
       <>
         {/* Fixed icon column: the label edge is identical with or without an
             icon, so a mixed list never reads ragged. */}
-        <span className="grid size-4 shrink-0 place-items-center text-[var(--text-secondary)]">
+        <span className="grid size-4 shrink-0 place-items-center text-[var(--text-tertiary)]">
           {typeof ItemIcon === "string" ? <Icon name={ItemIcon} size={14} /> : ItemIcon ? <ItemIcon className="size-3.5" /> : null}
         </span>
         <span className="min-w-0 flex-1 truncate">{item.label}</span>

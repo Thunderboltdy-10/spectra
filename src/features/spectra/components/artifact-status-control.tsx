@@ -35,6 +35,21 @@ const STATE_NAME: Record<ArtifactStatusState, string> = {
   problem: "Problem",
 };
 
+/** Each action's mark, as every menu has. */
+const ACTION_ICON: Record<ArtifactStatusActionKind, IconName> = {
+  resolve: "compare",
+  "keep-spectra": "saved",
+  "keep-office": "computer",
+  compare: "compare",
+  retry: "retry",
+  reconnect: "link",
+  "sign-in": "person",
+  "open-in-office": "external",
+  "show-in-folder": "folder",
+  "put-back": "undoSpectra",
+  history: "versions",
+};
+
 /** How long a glyph plays its change, and how long words take to slide back. */
 const CHANGE_MS = 900;
 const WORDS_OUT_MS = 200;
@@ -136,6 +151,7 @@ export function ArtifactStatusControl({
                   if (action.kind !== "compare") setOpen(false);
                 }}
               >
+                <Icon name={ACTION_ICON[action.kind]} size={14} />
                 {action.label}
               </button>
             ))}

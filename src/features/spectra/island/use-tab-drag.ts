@@ -270,15 +270,10 @@ export function useFlip<T extends HTMLElement>(elements: RefObject<Map<string, T
     for (const [id, element] of map) {
       const from = was.get(id);
       if (from === undefined) continue;
-      element.style.transition = "none";
-      element.style.transform = "";
       const to = element.getBoundingClientRect().left;
       if (Math.abs(from - to) < 0.5) continue;
-      element.style.transform = `translateX(${from - to}px)`;
-      // Read once so the inverted position is committed before easing back.
-      void element.offsetWidth;
-      element.style.transition = "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)";
-      element.style.transform = "";
+      // An animation of its own, so the tab keeps the transitions it rises and settles with.
+      element.animate?.([{ transform: `translateX(${from - to}px)` }, { transform: "none" }], { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
     }
   }, [elements, signature]);
 }

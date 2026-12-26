@@ -24,13 +24,17 @@ export function AddToWorkMenu({ artifacts, label = "Add to a work" }: { artifact
           const there = holdsAll(unit.links);
           return (
             <DropdownMenuItem key={unit.workUnitId} disabled={there} onSelect={() => void add({ id: String(unit.workUnitId), title: unit.title }, artifacts)}>
+              <Icon name="work" size={14} />
               <span className="truncate">{unit.title}</span>
               {there ? <span className="ml-auto text-micro text-[var(--text-tertiary)]">Added</span> : null}
             </DropdownMenuItem>
           );
         })}
         {active.length ? <DropdownMenuSeparator /> : null}
-        <DropdownMenuItem onSelect={() => startWork({ artifacts: [...artifacts] })}>New work</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => startWork({ artifacts: [...artifacts] })}>
+          <Icon name="add" size={14} />
+          New work
+        </DropdownMenuItem>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );

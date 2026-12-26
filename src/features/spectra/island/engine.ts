@@ -77,6 +77,63 @@ export function useProvideIslandEngine(value: IslandEngine | null, { fallback = 
   );
 }
 
+/**
+ * An answer's words arrive many times a second, and the island shows none of
+ * them itself. Two readings that differ only in those words are the same one
+ * here; what the engine does is always asked of the engine as it is now.
+ */
+let quiet: { from: IslandEngine; view: IslandEngine } | null = null;
+
+const sameExcept = (a: object, b: object, skip: (key: string, value: unknown) => boolean) => {
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)]))
+    if (left[key] !== right[key] && !skip(key, right[key])) return false;
+  return true;
+};
+
+function sameButWords(a: IslandEngine, b: IslandEngine) {
+  if (!sameExcept(a, b, (key) => key === "engine")) return false;
+  const before = a.engine.liveExchange;
+  const after = b.engine.liveExchange;
+  if (before !== after && !(before && after && sameExcept(before, after, (key) => key === "content"))) return false;
+  return sameExcept(a.engine, b.engine, (key, value) => key === "liveExchange" || typeof value === "function");
+}
+
+function quietView() {
+  const value = current();
+  if (!value) return (quiet = null);
+  if (quiet?.from === value) return quiet.view;
+  if (quiet && sameButWords(quiet.from, value)) {
+    quiet = { from: value, view: quiet.view };
+    return quiet.view;
+  }
+  const engine = Object.fromEntries(
+    Object.entries(value.engine).map(([key, member]) => [
+      key,
+      typeof member === "function"
+        ? (...args: unknown[]) => ((current() ?? value).engine as unknown as Record<string, (...args: unknown[]) => unknown>)[key]?.(...args)
+        : member,
+    ]),
+  ) as unknown as SpectraRunEngine;
+  quiet = { from: value, view: { ...value, engine } };
+  return quiet.view;
+}
+
+/** The run engine without the words of the answer being written: for what acts on runs rather than shows one. */
+export function useQuietIslandEngine() {
+  return useSyncExternalStore(subscribe, quietView, () => null);
+}
+
+/** The answer being written now, when it is one the caller shows; nothing is redrawn for any other. */
+export function useIslandExchange(shows: (exchange: NonNullable<SpectraRunEngine["liveExchange"]>) => boolean) {
+  const read = () => {
+    const exchange = current()?.engine.liveExchange;
+    return exchange && shows(exchange) ? exchange : null;
+  };
+  return useSyncExternalStore(subscribe, read, () => null);
+}
+
 /** The run engine the island talks through: the page's, else the host's. */
 export function useIslandEngine() {
   return useSyncExternalStore(subscribe, current, () => null);

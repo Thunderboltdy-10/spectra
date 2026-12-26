@@ -322,3 +322,16 @@ The island lives in `src/features/spectra/island/`.
   by the route's Side as it resizes) and glides when either changes.
 - **Safe area.** The island's resting row registers as the composer band, so pages keep their last lines clear of
   it through `--spectra-composer-safe-area`.
+
+## Cost
+
+The island is on every page, so at rest it must cost nothing: no animation runs once it has settled.
+
+- **The light** drifts for about nine seconds after it comes up, changes level or the field is taken, then holds where
+  it is. While Spectra works, only the tide moves, fifteen times a second on one shared beat. Under a page it is a plain
+  layer, never a blend mode, which would make a weak GPU read the whole page back on every frame.
+- **Movement** is `transform` and `opacity` only: the lap's lights, the rail following the bar, tabs changing places.
+- **An answer's words** never redraw the island. It reads the engine through `useQuietIslandEngine`; what shows the words
+  (the thread card, the thread beside the page) reads them with `useIslandExchange`.
+- **The rail's seat** (its height and room) is written straight onto the band, so a bar changing width draws nothing in
+  React.

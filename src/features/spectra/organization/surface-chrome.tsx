@@ -2,7 +2,7 @@
 
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { SearchField } from "@/components/ui/search-field";
-import { Loader2, Plus, SlidersHorizontal, X, ArrowDownUp, Upload, MoreHorizontal, CheckSquare, LayoutGrid } from "@/components/icons/glyph-icons";
+import { Loader2, Plus, SlidersHorizontal, X, ArrowDownUp, Upload, MoreHorizontal, CheckSquare, LayoutGrid, ArrowUp, ArrowDown } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -443,6 +443,7 @@ export function SurfaceMoreMenu({
                     onDirectionChange(direction === "asc" ? "desc" : "asc");
                   }}
                 >
+                  {direction === "asc" ? <ArrowUp /> : <ArrowDown />}
                   {direction === "asc" ? "Ascending" : "Descending"}
                 </DropdownMenuItem>
               </>

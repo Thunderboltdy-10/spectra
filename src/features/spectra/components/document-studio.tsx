@@ -61,7 +61,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { CircleSlash, MoreHorizontal } from "@/components/icons/glyph-icons";
+import { CircleSlash, MoreHorizontal, BookmarkPlus, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Square, Columns3, Trash2, Unplug, ImageIcon, Minus } from "@/components/icons/glyph-icons";
 import { FloatingMenu, useStudioContextItems, useLatest, type StudioMenuGroup, type StudioMenuItem } from "./studio-context-menu";
 import type * as Y from "yjs";
 import { createKeptWork } from "../bridge/device-works";
@@ -3592,15 +3592,15 @@ export function DocumentStudio({
             icon: MoreHorizontal,
             onSelect: () => undefined,
             items: [
-              { key: "proof-ignore-all", label: "Ignore all", onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
-              ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
+              { key: "proof-ignore-all", label: "Ignore all", icon: CircleSlash, onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
+              ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", icon: BookmarkPlus, onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
             ],
           },
         ]
       : [
-      { key: "proof-ignore", label: "Ignore", onSelect: () => ignoreProofFinding(view, finding, "once", artifactId) },
-      { key: "proof-ignore-all", label: "Ignore all", onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
-      ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
+      { key: "proof-ignore", label: "Ignore", icon: X, onSelect: () => ignoreProofFinding(view, finding, "once", artifactId) },
+      { key: "proof-ignore-all", label: "Ignore all", icon: CircleSlash, onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
+      ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", icon: BookmarkPlus, onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
     ],
   ];
   useStudioContextItems(({ target, x, y }) => {
@@ -3620,14 +3620,14 @@ export function DocumentStudio({
         icon: Table2,
         onSelect: () => undefined,
         items: [
-          { key: "row-before", label: "Insert row above", onSelect: run("document.table.row.before") },
-          { key: "row-after", label: "Insert row below", onSelect: run("document.table.row.after") },
-          { key: "column-before", label: "Insert column left", onSelect: run("document.table.column.before") },
-          { key: "column-after", label: "Insert column right", onSelect: run("document.table.column.after") },
-          { key: "merge", label: "Merge cells", disabled: !editor?.can().mergeCells(), onSelect: run("document.table.merge") },
-          { key: "split", label: "Split cell", disabled: !editor?.can().splitCell(), onSelect: run("document.table.split") },
-          { key: "row-delete", label: "Delete row", danger: true, onSelect: run("document.table.row.delete") },
-          { key: "column-delete", label: "Delete column", danger: true, onSelect: run("document.table.column.delete") },
+          { key: "row-before", label: "Insert row above", icon: ArrowUp, onSelect: run("document.table.row.before") },
+          { key: "row-after", label: "Insert row below", icon: ArrowDown, onSelect: run("document.table.row.after") },
+          { key: "column-before", label: "Insert column left", icon: ArrowLeft, onSelect: run("document.table.column.before") },
+          { key: "column-after", label: "Insert column right", icon: ArrowRight, onSelect: run("document.table.column.after") },
+          { key: "merge", label: "Merge cells", icon: Square, disabled: !editor?.can().mergeCells(), onSelect: run("document.table.merge") },
+          { key: "split", label: "Split cell", icon: Columns3, disabled: !editor?.can().splitCell(), onSelect: run("document.table.split") },
+          { key: "row-delete", label: "Delete row", icon: Trash2, danger: true, onSelect: run("document.table.row.delete") },
+          { key: "column-delete", label: "Delete column", icon: Trash2, danger: true, onSelect: run("document.table.column.delete") },
         ],
       });
     if (canEdit && target.closest("a[href]"))
@@ -3637,8 +3637,8 @@ export function DocumentStudio({
         icon: Link2,
         onSelect: () => undefined,
         items: [
-          { key: "link-edit", label: "Edit link", onSelect: run("insert.link") },
-          { key: "unlink", label: "Remove link", onSelect: run("insert.link.remove") },
+          { key: "link-edit", label: "Edit link", icon: Pencil, onSelect: run("insert.link") },
+          { key: "unlink", label: "Remove link", icon: Unplug, onSelect: run("insert.link.remove") },
         ],
       });
     if (canEdit)
@@ -3648,9 +3648,9 @@ export function DocumentStudio({
         icon: Plus,
         onSelect: () => undefined,
         items: [
-          { key: "insert-table", label: "Table", onSelect: run("insert.table") },
-          { key: "insert-image", label: "Image", onSelect: run("insert.image") },
-          { key: "insert-divider", label: "Divider", onSelect: run("insert.divider") },
+          { key: "insert-table", label: "Table", icon: Table2, onSelect: run("insert.table") },
+          { key: "insert-image", label: "Image", icon: ImageIcon, onSelect: run("insert.image") },
+          { key: "insert-divider", label: "Divider", icon: Minus, onSelect: run("insert.divider") },
         ],
       });
     if (more.length) groups.push(more);

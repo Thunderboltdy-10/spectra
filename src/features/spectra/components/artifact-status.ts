@@ -32,7 +32,7 @@ export type ArtifactStatusActionKind =
   | "compare"
   | "open-in-office"
   | "show-in-folder"
-  | "review-draft"
+  | "resolve"
   | "put-back"
   | "history";
 
@@ -280,8 +280,8 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
         return `The same words changed here and ${input.officeApplication ? `in ${input.officeApplication}` : "somewhere else"}. Nothing was overwritten: choose which to keep.`;
       if (input.nativeConflict && input.conflictParagraphs)
         return input.conflictParagraphs === 1
-          ? `One paragraph changed here and in ${app}. Nothing was overwritten: both versions are shown where it is, so choose there.`
-          : `${input.conflictParagraphs} paragraphs changed here and in ${app}. Nothing was overwritten: both versions are shown where each one is, so choose there.`;
+          ? `One paragraph changed here and in ${app}. Nothing was overwritten: choose there or with Resolve.`
+          : `${input.conflictParagraphs} paragraphs changed here and in ${app}. Nothing was overwritten: choose there or with Resolve.`;
       return input.nativeConflict
         ? `This artifact changed here and in ${app}. Nothing was overwritten: choose the version to keep.`
         : "This artifact changed in two places. Nothing was overwritten: choose the version to keep.";
@@ -305,12 +305,11 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
     if (can[kind] && !actions.some((action) => action.kind === kind)) actions.push({ kind, label });
   };
   if (state === "versions") {
+    offer("resolve", "Resolve");
     if (input.nativeConflict) {
-      offer("keep-spectra", "Keep this version");
-      offer("keep-office", `Keep the ${app} version`);
+      offer("keep-spectra", "Use Spectra's version");
+      offer("keep-office", `Use ${app}'s version`);
     }
-    if (input.draftReview) offer("review-draft", "Review the draft");
-    else offer("compare", "Compare");
   }
   if (state === "fileBehind") offer("retry", `Update the ${app} file`);
   else if (state === "problem" && input.fileProblem) offer("retry", "Try again");
@@ -318,7 +317,7 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
   if (input.presentation.action?.kind === "retry") offer("retry", input.presentation.action.label);
   if (input.presentation.action?.kind === "sign-in") offer("sign-in", input.presentation.action.label);
   if (input.presentation.action?.kind === "reconnect") offer("reconnect", input.presentation.action.label);
-  if (input.presentation.action?.kind === "review-conflict") offer("compare", "Compare");
+  if (input.presentation.action?.kind === "review-conflict" && !input.nativeConflict && !input.draftReview) offer("compare", "Compare the versions");
   if (local && input.officeApplication) offer("open-in-office", `Open in ${app}`);
   if (local) offer("show-in-folder", "Show in folder");
   offer("history", "Version history");

@@ -71,7 +71,7 @@ export function WaitingPills({ backlog, computer, single }: { backlog: FolderBac
     <span className="folder-pills" aria-label="Still to sync" role="group">
       {up ? chip("up", "arrowUp", up, `${single ? "Edits" : fileCount(up)} on the way to Spectra`, backlog.toSpectra) : null}
       {down ? chip("down", "arrowDown", down, `${single ? "Spectra's edits" : fileCount(down)} on the way to ${computer}`, backlog.toComputer) : null}
-      {both ? chip("both", "compare", both, `${single ? "Edited" : fileCount(both)} in both places, open in Spectra to combine`, backlog.conflict) : null}
+      {both ? chip("both", "compare", both, `${single ? "Edited" : fileCount(both)} in both places, open in Spectra to resolve`, backlog.conflict) : null}
       {failed ? chip("stuck", "problem", failed, single ? "Couldn't sync" : `${fileCount(failed)} couldn't sync`, backlog.problem) : null}
     </span>
   );

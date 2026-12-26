@@ -1,6 +1,6 @@
 import { internal } from "./_generated/api";
 import { onlineMayWrite } from "./sourcesShared";
-import { CONNECTION_SYNCS_PER_DAY, FLAP_LIMIT, FLAP_WINDOW_MS, PERSON_SYNCS_PER_DAY } from "../shared/sync-protocol";
+import { FLAP_LIMIT, FLAP_WINDOW_MS, paceGapMs, type Pace } from "../shared/sync-protocol";
 import { forgetPayloadBytes } from "./blobStore";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -21,14 +21,11 @@ export const SEND_STALE_MS = 10 * 60_000;
 export const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
 export const HOUR_MS = 60 * 60_000;
 export const DAY_MS = 24 * HOUR_MS;
-export const CLOUD_SENDS_PER_HOUR = 30;
-export const CLOUD_SENDS_PER_DAY = 240;
-/** Automatic syncs a day through one connection, and for one person across all of theirs (shared/sync-protocol.ts). */
-export const CONNECTION_SENDS_PER_DAY = CONNECTION_SYNCS_PER_DAY;
-export const PERSON_SENDS_PER_DAY = PERSON_SYNCS_PER_DAY;
+/** One link: a file written all day keeps syncing, only less often (shared/sync-protocol.ts). */
+export const LINK_PACE: Pace = { hour: 30, day: 240, gapsMs: [2 * 60_000, 5 * 60_000, 15 * 60_000] };
 /** A link that turns between the two sides more than this often in the window is paused. */
 export { FLAP_LIMIT, FLAP_WINDOW_MS };
-/** Waiting on a budget: automatic work carries on by itself when the window opens. */
+/** Spread out after heavy use: automatic work carries on by itself when its turn comes. */
 export const SYNC_BUDGET = "SYNC_BUDGET";
 /** Paused by the flap breaker until the person resumes it. */
 export const FLAPPING = "FLAPPING";
@@ -53,7 +50,10 @@ export const IDLE_SCAN_GAP_MS = DAY_MS;
  */
 export async function scanWanted(ctx: Pick<MutationCtx, "db">, connection: Pick<Doc<"cloudConnections">, "_id" | "changesScannedAt">, at: number) {
   if (at - (connection.changesScannedAt ?? 0) >= IDLE_SCAN_GAP_MS) return true;
-  return Boolean(await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first());
+  if (await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first()) return true;
+  // A synced folder of PDFs, or one still empty, has no link yet and still wants what is new in it.
+  const mounts = await ctx.db.query("sourceMounts").withIndex("by_connection_root", (q) => q.eq("connectionId", connection._id)).take(20);
+  return mounts.some((mount) => mount.state === "active" && mount.followsNew && mount.retiredAt === undefined);
 }
 /** After each failed scan in a row; then the next ping, an open or Sync now starts again. */
 export const SCAN_RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
@@ -148,22 +148,12 @@ export function idleFor(row: Pick<Doc<"cloudBindings">, "push">) {
   return row.push ? PUSH_IDLE_MS : PULL_IDLE_MS;
 }
 
-export function budgetOpensAt(row: Doc<"cloudBindings">, now: number) {
-  if (row.dayAt !== undefined && now - row.dayAt < DAY_MS && (row.daySends ?? 0) >= CLOUD_SENDS_PER_DAY) return row.dayAt + DAY_MS;
-  if (row.hourAt !== undefined && now - row.hourAt < HOUR_MS && (row.hourSends ?? 0) >= CLOUD_SENDS_PER_HOUR) return row.hourAt + HOUR_MS;
-  return now;
-}
-
-/** When a connection's own daily budget opens again. */
-export function connectionOpensAt(connection: Pick<Doc<"cloudConnections">, "dayAt" | "daySends">, now: number) {
-  return connection.dayAt !== undefined && now - connection.dayAt < DAY_MS && (connection.daySends ?? 0) >= CONNECTION_SENDS_PER_DAY
-    ? connection.dayAt + DAY_MS
-    : now;
-}
-
-export function spendConnection(connection: Pick<Doc<"cloudConnections">, "dayAt" | "daySends">, now: number) {
-  const newDay = connection.dayAt === undefined || now - connection.dayAt >= DAY_MS;
-  return { dayAt: newDay ? now : connection.dayAt, daySends: (newDay ? 0 : connection.daySends ?? 0) + 1 };
+/** When this file may sync by itself again: at once, or a little after its last one once it has synced a lot. */
+export function budgetOpensAt(row: Pick<Doc<"cloudBindings">, "dayAt" | "daySends" | "hourAt" | "hourSends" | "sentAt">, now: number, pace: Pace = LINK_PACE) {
+  const day = row.dayAt !== undefined && now - row.dayAt < DAY_MS ? row.daySends ?? 0 : 0;
+  const hour = row.hourAt !== undefined && now - row.hourAt < HOUR_MS ? row.hourSends ?? 0 : 0;
+  const gap = paceGapMs(pace, hour, day);
+  return gap ? Math.max(now, (row.sentAt ?? 0) + gap) : now;
 }
 
 /** The flap counter after a sync that moved content one way. */

@@ -6,7 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery, query } from "./functions";
 import { resolveActorContext } from "./identityShared";
-import { COMPUTER_UPLOAD_BYTES_PER_DAY, PERSON_SYNCS_PER_DAY } from "../shared/sync-protocol";
+import { COMPUTER_UPLOAD_BYTES_PER_DAY, COMPUTER_UPLOAD_BYTES_PER_WEEK, PERSON_SYNCS_PER_DAY } from "../shared/sync-protocol";
 import { allowanceMicros } from "./aiCost";
 
 /**
@@ -22,7 +22,7 @@ import { allowanceMicros } from "./aiCost";
  *   actually moved (Spectra for desktop 0.3.0 and later say how many); one
  *   that does not say gets a flat daily ceiling;
  * - an account is listed once its month's AI reaches its allowance, or its
- *   Notion and Google syncs reach the daily budget.
+ *   connector syncs pass an ordinary day's (PERSON_SYNCS_PER_DAY).
  *
  * The counts ride on reports that already happen (the computer's health
  * report, the AI meter, the connector budget), so measuring costs no extra
@@ -93,10 +93,19 @@ async function deviceDay(ctx: Pick<QueryCtx, "db">, deviceId: Id<"bridgeDevices"
     .unique();
 }
 
-/** Whether a computer has sent its day's bytes and the person hasn't let it carry on. */
+/**
+ * Whether a computer waits until tomorrow with newer versions: only after a
+ * heavy day in a heavy week, and never once the person let it carry on. One
+ * big day by itself (a term's videos re-saved) goes through.
+ */
 export async function uploadsHeld(ctx: Pick<QueryCtx, "db">, deviceId: Id<"bridgeDevices">, now: number) {
   const row = await deviceDay(ctx, deviceId, now);
-  return Boolean(row && !row.uploadsLifted && (row.uploadBytes ?? 0) >= COMPUTER_UPLOAD_BYTES_PER_DAY);
+  if (!row || row.uploadsLifted || (row.uploadBytes ?? 0) < COMPUTER_UPLOAD_BYTES_PER_DAY) return false;
+  const week = await ctx.db
+    .query("bridgeDailyCalls")
+    .withIndex("by_device_day", (q) => q.eq("deviceId", deviceId).gt("day", utcDay(now - 7 * DAY_MS)))
+    .take(8);
+  return week.reduce((sum, one) => sum + (one.uploadBytes ?? 0), 0) >= COMPUTER_UPLOAD_BYTES_PER_WEEK;
 }
 
 /** Counts bytes a computer is about to send up today. */
@@ -118,16 +127,16 @@ export async function liftUploads(ctx: MutationCtx, deviceId: Id<"bridgeDevices"
   if (row && !row.uploadsLifted && (row.uploadBytes ?? 0) >= COMPUTER_UPLOAD_BYTES_PER_DAY) await ctx.db.patch(row._id, { uploadsLifted: true });
 }
 
-/** One cloud connector sync made for an account, counted in its row for the day. */
-/** Connector syncs this person has had today: the person's daily budget reads it. */
-export async function connectorSendsToday(ctx: Pick<MutationCtx, "db">, accountId: Id<"accounts">, now: number) {
-  const row = await ctx.db
+/** Connector syncs this person has had in the last seven days: what decides whether automatic ones are spread out. */
+export async function connectorSendsThisWeek(ctx: Pick<MutationCtx, "db">, accountId: Id<"accounts">, now: number) {
+  const rows = await ctx.db
     .query("connectorDailySends")
-    .withIndex("by_account_day", (q) => q.eq("accountId", accountId).eq("day", utcDay(now)))
-    .unique();
-  return row?.sends ?? 0;
+    .withIndex("by_account_day", (q) => q.eq("accountId", accountId).gt("day", utcDay(now - 7 * DAY_MS)))
+    .take(8);
+  return rows.reduce((sum, row) => sum + row.sends, 0);
 }
 
+/** One cloud connector sync made for an account, counted in its row for the day. */
 export async function addConnectorSend(ctx: MutationCtx, accountId: Id<"accounts">, now: number) {
   const day = utcDay(now);
   const row = await ctx.db

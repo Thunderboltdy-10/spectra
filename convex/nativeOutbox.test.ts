@@ -4,7 +4,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { enqueueNativeOutbox, OUTBOX_IDLE_MS, OUTBOX_SENDS_PER_DAY, OUTBOX_SENDS_PER_HOUR } from "./nativeOutbox";
+import { enqueueNativeOutbox, OUTBOX_IDLE_MS, OUTBOX_PACE, OUTBOX_SENDS_PER_HOUR } from "./nativeOutbox";
 
 const modules = import.meta.glob("./**/*.ts");
 const make = () => convexTest(schema, modules);
@@ -225,7 +225,7 @@ describe("the native outbox brings Word and Spectra together with no studio open
     expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "settled" });
   });
 
-  it("no work sends more than its budget, even when every answer looks like progress", async () => {
+  it("a work that keeps sending slows down and never stops for the day, even when every answer looks like progress", async () => {
     const t = make();
     const { workId, replicaId } = await seed(t);
     let sends = 0;
@@ -243,8 +243,10 @@ describe("the native outbox brings Word and Spectra together with no studio open
       }
     }
     expect(sends).toBe(OUTBOX_SENDS_PER_HOUR);
-    expect((await row(t, workId))!.dueAt).toBeGreaterThan(Date.now() + 30 * 60_000);
-    expect(OUTBOX_SENDS_PER_DAY).toBeLessThanOrEqual(24);
+    const waiting = (await row(t, workId))!;
+    expect(waiting.dueAt).toBe(waiting.sentAt! + OUTBOX_PACE.gapsMs[0]);
+    vi.setSystemTime(waiting.dueAt);
+    expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "sending" });
   });
 
   it("nothing is sent while syncing is paused on the computer, and it goes when resumed", async () => {

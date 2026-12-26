@@ -3,13 +3,16 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
-import { mutation } from "./orgNodeMutation";
+import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
 import { createFolderNode, sourceFolderName } from "./orgTreeShared";
-import { attachOnlineRoute, freshWalk, joinableSource, rememberFingerprint, routesOf, sourceRoot } from "./sourcesShared";
+import { attachOnlineRoute, joinableSource, rememberFingerprint, routesOf, sourceRoot } from "./sourcesShared";
 import { retireOnlineRoute } from "./sourceRoutes";
 import { removeBinding } from "./cloudSyncShared";
-import { MOUNT_READ, WALK_LEASE_MS, countLink, dropMountRows, nextFollowAt, walkRetryDelay } from "./sourceMountsShared";
+import { ensureChannel } from "./cloudSync";
+import { freshWalk } from "./sourceWalkState";
+import { patchReplica } from "./replicaProjectionBase";
+import { KNOWN_READ, MOUNT_READ, WALK_HANDOFF_MS, WALK_LEASE_MS, countLink, dropMountRows, lookNow, nextFollowAt, sendWalk, walkRetryDelay } from "./sourceMountsShared";
 
 /*
  * Synced folders from cloud accounts (docs/workspace/02-sync.md, "Where the
@@ -133,6 +136,8 @@ export const begin = mutation({
       });
     }
     const mount = (await ctx.db.get(sourceMountId))!;
+    // The provider says when something changes from now on, even in a folder of PDFs alone.
+    await ensureChannel(ctx, connection);
     const sourceId = await attachOnlineRoute(ctx, mount, route);
     if (args.joinSourceId) await switchedTo(ctx, sourceId, sourceMountId);
     return { sourceMountId, rootNodeId: folder._id, reused: Boolean(joinedRoot), sourceId };
@@ -255,15 +260,17 @@ export const known = query({
     const mount = await ctx.db.get(sourceMountId);
     if (!mount || mount.accountId !== actor.accountId) return null;
     const [links, folders, resources] = await Promise.all([
-      ctx.db.query("cloudBindings").withIndex("by_source_mount", (q) => q.eq("sourceMountId", mount._id)).take(MOUNT_READ.links),
-      ctx.db.query("syncedFolders").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id)).take(MOUNT_READ.folders),
-      ctx.db.query("sourceResources").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id)).take(MOUNT_READ.links),
+      ctx.db.query("cloudBindings").withIndex("by_source_mount", (q) => q.eq("sourceMountId", mount._id)).take(KNOWN_READ.links),
+      ctx.db.query("syncedFolders").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id)).take(KNOWN_READ.folders),
+      ctx.db.query("sourceResources").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id)).take(KNOWN_READ.links),
     ]);
     return {
       state: mount.state,
       rootNodeId: mount.rootNodeId,
       rootExternalId: mount.rootExternalId,
       rootTitle: mount.rootTitle,
+      /** What each PDF or picture held when it came in, so one saved again at the source is read again. */
+      marks: Object.fromEntries(resources.flatMap((resource) => (resource.version ? [[resource.externalId, resource.version]] : []))),
       linked: [...links.map((link) => link.externalId), ...resources.map((resource) => resource.externalId)],
       folders: folders.map((folder) => ({ externalId: folder.externalId, nodeId: folder.nodeId })),
     };
@@ -305,6 +312,11 @@ export const waiting = query({
         /** A walk is still going: the next round goes at `retryAt` (now when absent). */
         walking: mount.walk !== undefined,
         retryAt: mount.walk?.retryAt ?? null,
+        /** Until then the app goes on with the walk by itself (sendWalk); an open Spectra takes over only after. */
+        handedTo: mount.walk && process.env.SPECTRA_APP_URL?.trim() ? Math.max(mount.walk.leaseUntil ?? 0, (mount.walk.retryAt ?? mount.walk.updatedAt) + WALK_HANDOFF_MS) : null,
+        /** Rounds failed in a row, and what the last walk left out. */
+        failures: mount.walk?.failures ?? 0,
+        note: mount.walk ? null : mount.walkNote ?? null,
         /** The walk is only a look for new files: followed quietly, said when something came. */
         rescan: mount.walk?.rescan === true,
         /** A OneDrive or Drive folder that follows new files: when it is next looked through (null: not now). */
@@ -363,6 +375,7 @@ export const startLook = mutation({
       walk: { state: freshWalk(mount.rootExternalId, mount.rootNodeId, mount.rootTitle, at), failures: 0, updatedAt: at, rescan: true },
       walkError: undefined, ...(args.now ? { quietScans: 0 } : {}), updatedAt: at,
     });
+    await sendWalk(ctx, mount);
     return { started: true };
   },
 });
@@ -379,10 +392,30 @@ export const claimWalk = mutation({
     const at = Date.now();
     if (!mount.walk || mount.state !== "active") return null;
     if ((mount.walk.leaseUntil ?? 0) > at || (mount.walk.retryAt ?? 0) > at) return null;
-    await ctx.db.patch(mount._id, { walk: { ...mount.walk, leaseUntil: at + WALK_LEASE_MS } });
+    await ctx.db.patch(mount._id, { walk: { ...mount.walk, from: mount.walk.from ?? mount.fileCount, leaseUntil: at + WALK_LEASE_MS } });
     return { state: mount.walk.state, rootNodeId: mount.rootNodeId, rootExternalId: mount.rootExternalId };
   },
 });
+
+/** How many files a synced folder holds while its walk goes on: those it had, and those brought in since. */
+function countedIn(mount: Doc<"sourceMounts">, state: string) {
+  if (mount.walk?.from === undefined) return undefined;
+  try {
+    const taken = Number((JSON.parse(state) as { taken?: unknown }).taken);
+    return Number.isFinite(taken) ? mount.walk.from + Math.max(0, taken) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The files a synced folder holds, counted: a walk's own number also has the ones it only read again. */
+async function countFiles(ctx: Reader, id: Id<"sourceMounts">) {
+  const [links, resources] = await Promise.all([
+    ctx.db.query("cloudBindings").withIndex("by_source_mount", (q) => q.eq("sourceMountId", id)).take(KNOWN_READ.links),
+    ctx.db.query("sourceResources").withIndex("by_mount_external", (q) => q.eq("sourceMountId", id)).take(KNOWN_READ.links),
+  ]);
+  return links.length + resources.length;
+}
 
 /**
  * A round went through: where the walk is now, or (`state` absent) that it
@@ -393,47 +426,107 @@ export const saveWalk = mutation({
     sourceMountId: v.id("sourceMounts"), state: v.optional(v.string()), note: v.optional(v.string()), startedAt: v.number(),
     /** How many files the finished walk brought in. */
     taken: v.optional(v.number()),
+    /** A step of the walk already going: a mount that stopped or was let go meanwhile is left as it is. */
+    round: v.optional(v.boolean()),
+    /** The round goes on: it keeps its hold. */
+    hold: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const actor = await actorOf(ctx);
     const mount = await ownMount(ctx, args.sourceMountId, actor.accountId);
     const at = Date.now();
+    if (args.round && (!mount.walk || mount.state !== "active" || mount.retiredAt !== undefined)) return { going: false };
     if (args.state !== undefined) {
       if (args.state.length > 600_000) throw new Error("WALK_TOO_LARGE");
+      const starting = !mount.walk;
+      const count = countedIn(mount, args.state);
       await ctx.db.patch(mount._id, {
-        walk: { state: args.state, failures: 0, updatedAt: at, ...(mount.walk?.rescan ? { rescan: true } : {}) }, walkError: undefined, updatedAt: at,
+        ...(count === undefined ? {} : { fileCount: count }),
+        walk: {
+          state: args.state, failures: 0, updatedAt: at, ...(mount.walk?.rescan ? { rescan: true } : {}),
+          ...(mount.walk?.from !== undefined ? { from: mount.walk.from } : {}),
+          ...(args.hold ? { leaseUntil: at + WALK_LEASE_MS } : {}),
+        },
+        walkError: undefined, updatedAt: at,
       });
-      return null;
+      if (starting) await sendWalk(ctx, mount);
+      return { going: true };
     }
     // Something that appeared while this walk ran keeps its mark for the next one.
     const newSeenAt = mount.newSeenAt !== undefined && mount.newSeenAt > args.startedAt ? mount.newSeenAt : undefined;
     // A look for new files that found none waits twice as long next time (sourceMountsShared.ts, "New files").
     const quietScans = mount.walk?.rescan && !args.taken ? (mount.quietScans ?? 0) + 1 : 0;
+    const fileCount = args.taken ? await countFiles(ctx, mount._id) : undefined;
     await ctx.db.patch(mount._id, {
+      ...(fileCount === undefined ? {} : { fileCount }),
       walk: undefined, walkError: undefined, walkNote: args.note?.slice(0, 600) || undefined,
-      lastScanAt: at, newSeenAt, quietScans, updatedAt: at,
+      lastScanAt: at, newSeenAt: mount.provider === "notion" ? newSeenAt : undefined, quietScans, updatedAt: at,
     });
-    return null;
+    // Something new came to the source while it was walked: once more, quietly.
+    if (newSeenAt !== undefined && mount.provider !== "notion") {
+      const now = await ctx.db.get(mount._id);
+      if (now) await lookNow(ctx, now);
+    }
+    return { going: false };
+  },
+});
+
+/** The rest of a big folder's links, after the first ones went with it (sourceRoutes.ts `retireOnlineRoute`). */
+export const cutRest = internalMutation({
+  args: { sourceMountId: v.id("sourceMounts") },
+  handler: async (ctx, { sourceMountId }) => {
+    const mount = await ctx.db.get(sourceMountId);
+    if (mount && mount.retiredAt !== undefined) await retireOnlineRoute(ctx, mount);
+  },
+});
+
+/** Whether a walk the app is on goes on, and when: asked after each of its rounds (cloudSync.send). */
+export const walkOn = internalMutation({
+  /** `lost`: the round's answer never came, so this counts as a failed one. */
+  args: { sourceMountId: v.id("sourceMounts"), lost: v.optional(v.boolean()) },
+  handler: async (ctx, { sourceMountId, lost }) => {
+    const mount = await ctx.db.get(sourceMountId);
+    if (!mount?.walk || mount.state !== "active" || mount.retiredAt !== undefined) return { nextAt: null };
+    if (lost) {
+      const at = Date.now();
+      const failures = mount.walk.failures + 1;
+      const delay = walkRetryDelay(failures);
+      if (delay === null) {
+        await ctx.db.patch(mount._id, { walk: undefined, walkError: "NO_ANSWER", updatedAt: at });
+        return { nextAt: null };
+      }
+      await ctx.db.patch(mount._id, { walk: { ...mount.walk, failures, leaseUntil: undefined, retryAt: at + delay, updatedAt: at } });
+      return { nextAt: (await sendWalk(ctx, mount, at + delay)) ? at + delay : null };
+    }
+    const nextAt = Math.max(Date.now(), mount.walk.retryAt ?? 0, mount.walk.leaseUntil ?? 0);
+    return { nextAt: (await sendWalk(ctx, mount, nextAt)) ? nextAt : null };
   },
 });
 
 /** A round failed: the walk waits longer each time, and the sixth failure in a row stops it. */
 export const walkFailed = mutation({
   /** `state`: where the failed round got to, so the next one doesn't trip over the same files first. */
-  args: { sourceMountId: v.id("sourceMounts"), code: v.string(), state: v.optional(v.string()) },
+  args: {
+    sourceMountId: v.id("sourceMounts"), code: v.string(), state: v.optional(v.string()),
+    /** The provider asked for a pause: it is waited, and doesn't count as a failure. */
+    pauseMs: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
     const actor = await actorOf(ctx);
     const mount = await ownMount(ctx, args.sourceMountId, actor.accountId);
     if (!mount.walk) return { stopped: false, retryAt: null };
     const at = Date.now();
-    const failures = mount.walk.failures + 1;
-    const delay = walkRetryDelay(failures);
+    const pause = args.pauseMs !== undefined && Number.isFinite(args.pauseMs) ? Math.min(60 * 60_000, Math.max(1_000, args.pauseMs)) : undefined;
+    const failures = mount.walk.failures + (pause === undefined ? 1 : 0);
+    const delay = pause ?? walkRetryDelay(failures);
     if (delay === null) {
       await ctx.db.patch(mount._id, { walk: undefined, walkError: args.code.slice(0, 200), updatedAt: at });
       return { stopped: true, retryAt: null };
     }
     if (args.state !== undefined && args.state.length > 600_000) throw new Error("WALK_TOO_LARGE");
+    const count = args.state === undefined ? undefined : countedIn(mount, args.state);
     await ctx.db.patch(mount._id, {
+      ...(count === undefined ? {} : { fileCount: count }),
       walk: { ...mount.walk, ...(args.state !== undefined ? { state: args.state } : {}), failures, leaseUntil: undefined, retryAt: at + delay, updatedAt: at },
     });
     return { stopped: false, retryAt: at + delay };
@@ -457,13 +550,66 @@ export const rememberResource = mutation({
     const existing = await ctx.db.query("sourceResources")
       .withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id).eq("externalId", externalId))
       .first();
-    if (existing) return existing._id;
+    if (existing) {
+      if (args.version && existing.version !== args.version) await ctx.db.patch(existing._id, { version: args.version.slice(0, 200) });
+      return existing._id;
+    }
     const id = await ctx.db.insert("sourceResources", {
       accountId: actor.accountId, sourceMountId: mount._id, externalId, workId: work._id,
       ...(args.version ? { version: args.version.slice(0, 200) } : {}), createdAt: Date.now(),
     });
     await countLink(ctx, mount._id, 1);
     return id;
+  },
+});
+
+/** The Spectra file a PDF or picture at the source is, and which version it came in as. */
+export const resourceFor = query({
+  args: { sourceMountId: v.id("sourceMounts"), externalId: v.string() },
+  handler: async (ctx, args) => {
+    const actor = await getAuthenticatedActor(ctx);
+    const mount = actor ? await ctx.db.get(args.sourceMountId) : null;
+    if (!actor || !mount || mount.accountId !== actor.accountId) return null;
+    const row = await ctx.db.query("sourceResources")
+      .withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id).eq("externalId", sourceExternalId(mount.provider, args.externalId)))
+      .first();
+    const work = row ? await ctx.db.get(row.workId) : null;
+    if (!row || !work || work.status === "deleted" || work.status === "archived") return null;
+    return { workId: work._id, version: row.version ?? null, contentHash: work.contentHash ?? null };
+  },
+});
+
+/** A PDF or picture saved again at the source: the same Spectra file now holds the new bytes. */
+export const renewResource = mutation({
+  args: {
+    sourceMountId: v.id("sourceMounts"), externalId: v.string(), payloadRef: v.string(), sha256: v.string(), size: v.number(), version: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const actor = await actorOf(ctx);
+    const mount = await ownMount(ctx, args.sourceMountId, actor.accountId);
+    const row = await ctx.db.query("sourceResources")
+      .withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id).eq("externalId", sourceExternalId(mount.provider, args.externalId)))
+      .first();
+    const work = row ? await ctx.db.get(row.workId) : null;
+    if (!row || !work || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
+    const payloadId = ctx.db.normalizeId("payloadObjects", args.payloadRef);
+    const payload = payloadId ? await ctx.db.get(payloadId) : null;
+    if (!payload || payload.accountId !== actor.accountId || payload.state !== "active" || payload.hash !== args.sha256) throw new Error("PORTABLE_PAYLOAD_INVALID");
+    const at = Date.now();
+    const cloud = await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", work._id).eq("kind", "cloud")).first();
+    if (cloud)
+      await patchReplica(ctx.db, cloud._id, {
+        payloadRef: args.payloadRef, baseRevision: cloud.revision, revision: args.sha256, contentHash: args.sha256,
+        projectionBasePayloadRef: args.payloadRef, projectionBaseRevision: args.sha256, projectionBaseContentHash: args.sha256,
+        state: "current", lastVerifiedAt: at, updatedAt: at,
+      });
+    await ctx.db.patch(work._id, {
+      contentHash: args.sha256, updatedAt: at,
+      summary: `${Math.round(args.size).toLocaleString()} bytes · ${work.nativeFormat ?? "file"}`,
+    });
+    await rememberFingerprint(ctx, { accountId: actor.accountId, workId: work._id, sha256: args.sha256, size: args.size });
+    if (args.version) await ctx.db.patch(row._id, { version: args.version.slice(0, 200) });
+    return { workId: work._id };
   },
 });
 

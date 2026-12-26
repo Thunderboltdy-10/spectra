@@ -98,7 +98,7 @@ export function cueFromBinding(
     return { state: "needs-you", why: binding.note };
   }
   if (binding.state === "waiting" && binding.lastError === "SYNC_BUDGET") {
-    return { state: "waiting", why: "A lot has synced today, so this carries on a little later by itself." };
+    return { state: "waiting", why: "A lot has synced lately, so this one is waiting its turn. It goes by itself." };
   }
   if (binding.state === "waiting" || binding.state === "sending") {
     return options.heldByBudget ? { state: "waiting", why: binding.note } : { state: "syncing" };

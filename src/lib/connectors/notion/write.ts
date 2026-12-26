@@ -22,17 +22,18 @@ type Api = {
 
 const MAX_DEPTH = 6;
 
-export async function readTree(api: Pick<Api, "children">, blockId: string, depth = 0): Promise<NotionTreeBlock[]> {
-  const blocks = (await api.children(blockId)) as NotionTreeBlock[];
-  for (const block of blocks) {
+/** `top`: the page's own blocks, when they were already read. Nested ones are asked for together: the client spaces its calls. */
+export async function readTree(api: Pick<Api, "children">, blockId: string, depth = 0, top?: NotionBlock[]): Promise<NotionTreeBlock[]> {
+  const blocks = (top ?? await api.children(blockId)) as NotionTreeBlock[];
+  await Promise.all(blocks.map(async (block) => {
     if (block.has_children && depth < MAX_DEPTH && !OPAQUE_BLOCKS.has(block.type))
       block.children = await readTree(api, block.id, depth + 1);
-  }
+  }));
   return blocks;
 }
 
-export async function readRegions(api: Pick<Api, "children">, pageId: string, options: ReadOptions) {
-  return (await readTree(api, pageId)).map((block) => blockToRegion(block, options));
+export async function readRegions(api: Pick<Api, "children">, pageId: string, options: ReadOptions, top?: NotionBlock[]) {
+  return (await readTree(api, pageId, 0, top)).map((block) => blockToRegion(block, options));
 }
 
 /** The Notion type a region read from Notion has. */

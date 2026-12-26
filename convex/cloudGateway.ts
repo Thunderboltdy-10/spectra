@@ -254,6 +254,8 @@ export const exchange = action({
             ...(typeof item.version === "string" ? { version: item.version } : {}),
             ...(item.removed === true ? { removed: true } : {}),
             ...(item.trashed === true ? { trashed: true } : {}),
+            ...(typeof item.parentId === "string" && item.parentId ? { parentId: item.parentId.slice(0, 200) } : {}),
+            ...(typeof item.mark === "string" && item.mark ? { mark: item.mark.slice(0, 200) } : {}),
           };
         }),
       });
@@ -369,6 +371,7 @@ export const exchange = action({
         bindingId: payload.bindingId as Id<"cloudBindings">,
         generation: Number(payload.generation ?? 0),
         seed: args.operation === "seed",
+        ...(args.operation === "seed" && payload.pull === true ? { pull: true } : {}),
         ...(change ? { change } : {}),
         ...(baseStorageId || baseBlobKey ? { baseStorageId, baseBlobKey, baseHash: optionalString(payload.baseHash, 120) } : {}),
         ...(typeof payload.remoteVersion === "string" ? { remoteVersion: payload.remoteVersion } : {}),

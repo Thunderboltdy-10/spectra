@@ -7,7 +7,8 @@ import { connectorGateway } from "../gateway";
 import { baseHash, type RegionBase } from "../regions";
 import { readSpectraHead, type SyncContext } from "../spectra-head";
 import { documentContent, loadBaseJson, withFreshRetries } from "../sync-shared";
-import { googleClient, googleRemoteError, liveFile, revokeGoogleToken, type DriveFile, type GoogleClient, type GoogleConnection, type GoogleKind } from "./api";
+import { skipsFolderByName, treatFile } from "../folder-walk";
+import { GOOGLE_MIME, googleClient, googleRemoteError, kindOfMime, liveFile, revokeGoogleToken, type DriveFile, type GoogleClient, type GoogleConnection, type GoogleKind } from "./api";
 import { googleMediaUrl, readDocRegions, syncGoogleDoc } from "./docs";
 import { docsPalette } from "./docs-lens";
 import { readSheets, sheetsBaseHash, syncGoogleSheet } from "./sheets";
@@ -105,6 +106,9 @@ export function emptyBase(kind: GoogleKind, title: string): { base: Base; hash: 
   return { base, hash: slidesBaseHash(base) };
 }
 
+/** What a file's bytes are, for a PDF or picture: Drive's checksum, which a rename or a share leaves alone. */
+export const driveMark = (file: Pick<DriveFile, "md5Checksum" | "version">) => file.md5Checksum ?? file.version;
+
 export async function seedGoogleLink(input: { bindingId: string; file: DriveFile; base: Base; hash: string; pull?: boolean }) {
   await connectorGateway("seed", {
     bindingId: input.bindingId,
@@ -112,7 +116,7 @@ export async function seedGoogleLink(input: { bindingId: string; file: DriveFile
     base: JSON.stringify(input.base),
     baseHash: input.hash,
     // A file made empty by Spectra: its first remote version is the one the first sync reads.
-    ...(input.pull ? {} : { remoteVersion: input.file.version }),
+    ...(input.pull ? { pull: true } : { remoteVersion: input.file.version }),
     externalTitle: input.file.name,
     ...(input.file.webViewLink ? { externalUrl: input.file.webViewLink } : {}),
   });
@@ -140,18 +144,24 @@ export async function scanGoogleChanges(connectionId: string) {
     await connectorGateway("changes", { connectionId, pageToken: await client.startPageToken(), changes: [] });
     return { state: "started" };
   }
-  const found: Array<{ fileId: string; version?: string; removed?: boolean; trashed?: boolean }> = [];
+  const found: Array<{ fileId: string; version?: string; removed?: boolean; trashed?: boolean; parentId?: string; mark?: string }> = [];
   let caughtUp = false;
   for (let page = 0; page < 20 && token; page += 1) {
     const result = await client.changes(token);
     for (const change of result.changes ?? []) {
       if (!change.fileId) continue;
+      const file = change.file;
+      const comesIn = file?.name && (file.mimeType === GOOGLE_MIME.folder
+        ? !skipsFolderByName(file.name)
+        : treatFile(file.name, () => Boolean(kindOfMime(file.mimeType ?? "")), file.mimeType) !== "skip");
       found.push({
         fileId: change.fileId,
         ...(change.file?.version ? { version: change.file.version } : {}),
         // Gone for good (or no longer shared) is not the same as in Drive's trash:
         // a trashed file goes to Spectra's Trash too, and comes back if it is restored.
         ...(change.removed ? { removed: true } : change.file?.trashed ? { trashed: true } : {}),
+        ...(comesIn && !change.removed && !file.trashed && file.parents?.[0] ? { parentId: file.parents[0] } : {}),
+        ...(file?.md5Checksum ? { mark: file.md5Checksum } : {}),
       });
     }
     if (result.newStartPageToken) {

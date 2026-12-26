@@ -1,6 +1,7 @@
 import "server-only";
 
 import { connectorGateway } from "../gateway";
+import { WAIT_HERE_MS, pacer } from "../pace";
 import { openTokens, sealTokens, type ConnectorTokens, type TokenEnvelope } from "../crypto";
 
 /*
@@ -47,15 +48,7 @@ export type NotionPage = {
   parent?: { type?: string };
 };
 
-const lastCall = new Map<string, number>();
-
-async function spaced(key: string) {
-  const now = Date.now();
-  const at = Math.max(now, (lastCall.get(key) ?? 0) + SPACING_MS);
-  lastCall.set(key, at);
-  if (lastCall.size > 2_000) lastCall.delete(lastCall.keys().next().value!);
-  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
-}
+const pace = pacer(SPACING_MS);
 
 export function notionCredentials() {
   const id = process.env.NOTION_CLIENT_ID?.trim();
@@ -131,6 +124,7 @@ export function notionClient(connection: NotionConnection) {
   let envelope: TokenEnvelope = connection.token;
   let tokens: ConnectorTokens = openTokens(envelope, connection.accountId, "notion");
   let refreshed = false;
+  let refreshing: Promise<boolean> | null = null;
 
   /** Another sync already stored a newer token: use it instead of refreshing. */
   function adopt(next: TokenEnvelope) {
@@ -143,7 +137,12 @@ export function notionClient(connection: NotionConnection) {
     return connectorGateway<Lease>("refreshLease", { connectionId: connection._id, ciphertext: envelope.ciphertext });
   }
 
-  async function refresh() {
+  /** Several pages come in at once: they share one refresh. */
+  const refresh = () => (refreshing ??= refreshNow().finally(() => {
+    refreshing = null;
+  }));
+
+  async function refreshNow() {
     if (refreshed || !tokens.refreshToken) return false;
     refreshed = true;
     let held = await lease();
@@ -174,13 +173,14 @@ export function notionClient(connection: NotionConnection) {
 
   async function request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
-      await spaced(connection._id);
+      await pace.turn(connection._id);
+      const token = tokens.accessToken;
       let response: Response;
       try {
         response = await fetch(`${API}${path}`, {
           method,
           headers: {
-            authorization: `Bearer ${tokens.accessToken}`,
+            authorization: `Bearer ${token}`,
             "notion-version": NOTION_VERSION,
             ...(body === undefined ? {} : { "content-type": "application/json" }),
           },
@@ -192,14 +192,21 @@ export function notionClient(connection: NotionConnection) {
         if (method === "GET" && attempt < 2) continue;
         throw error;
       }
-      if (response.ok) return (await response.json()) as T;
+      if (response.ok) {
+        pace.eased(connection._id);
+        return (await response.json()) as T;
+      }
       const detail = (await response.json().catch(() => ({}))) as { code?: string; message?: string };
       const code = detail.code ?? String(response.status);
       if (response.status === 429) {
-        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || 60));
+        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || (attempt < 3 ? 2 ** (attempt + 1) : 60)));
+        pace.slowed(connection._id, wait * 1_000 <= WAIT_HERE_MS ? wait * 1_000 : 0);
+        // Too many requests were turned away, not half done: a short wait is sat out here.
+        if (wait * 1_000 <= WAIT_HERE_MS && attempt < 4) continue;
         throw new Error(`RATE_LIMITED:${wait}`);
       }
       if (response.status === 401) {
+        if (token !== tokens.accessToken && attempt < 4) continue;
         if (await refresh()) continue;
         await connectorGateway("token", { connectionId: connection._id, revoked: "NOTION_UNAUTHORIZED" }).catch(() => undefined);
         throw new Error("CONNECTION_REVOKED: Notion no longer accepts this connection. Connect again.");

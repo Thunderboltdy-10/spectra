@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { connectorGateway } from "../gateway";
+import { WAIT_HERE_MS, pacer } from "../pace";
 import { openTokens, sealTokens, type ConnectorTokens, type TokenEnvelope } from "../crypto";
 
 /*
@@ -62,8 +63,11 @@ export function googleAbilitiesOfScope(scope: string | undefined): GoogleAbility
 }
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const SPACING_MS = 120;
+/** The usual gap between calls; a busy account slows it by itself (pace.ts). */
+const SPACING_MS = 25;
 const TIMEOUT_MS = 25_000;
+/** A file's bytes: a long video-heavy deck takes longer than an answer. */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 /** Refresh this long before Google's own expiry, so a long sync never runs on a dying token. */
 const REFRESH_AHEAD_MS = 5 * 60_000;
 
@@ -101,15 +105,7 @@ export type DriveFile = {
   capabilities?: { canEdit?: boolean };
 };
 
-const lastCall = new Map<string, number>();
-
-async function spaced(key: string) {
-  const now = Date.now();
-  const at = Math.max(now, (lastCall.get(key) ?? 0) + SPACING_MS);
-  lastCall.set(key, at);
-  if (lastCall.size > 2_000) lastCall.delete(lastCall.keys().next().value!);
-  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
-}
+const pace = pacer(SPACING_MS);
 
 export function googleCredentials() {
   const id = process.env.GOOGLE_CLIENT_ID?.trim();
@@ -201,8 +197,14 @@ type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 export function googleClient(connection: GoogleConnection) {
   let tokens: ConnectorTokens = openTokens(connection.token, connection.accountId, "google");
   let refreshedOnce = false;
+  let refreshing: Promise<void> | null = null;
 
-  async function refresh() {
+  /** Several files come in at once: they share one refresh. */
+  const refresh = () => (refreshing ??= refreshNow().finally(() => {
+    refreshing = null;
+  }));
+
+  async function refreshNow() {
     if (!tokens.refreshToken) {
       await connectorGateway("token", { connectionId: connection._id, revoked: "GOOGLE_NO_REFRESH" }).catch(() => undefined);
       throw new Error("CONNECTION_REVOKED: Google no longer accepts this connection. Connect again.");
@@ -228,7 +230,7 @@ export function googleClient(connection: GoogleConnection) {
 
   async function request<T>(method: Method, url: string, body?: unknown, options: { raw?: boolean } = {}): Promise<T> {
     for (let attempt = 0; ; attempt += 1) {
-      await spaced(connection._id);
+      await pace.turn(connection._id);
       const token = await accessToken();
       let response: Response;
       try {
@@ -240,23 +242,32 @@ export function googleClient(connection: GoogleConnection) {
             ...(body === undefined ? {} : { "content-type": "application/json" }),
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(options.raw ? DOWNLOAD_TIMEOUT_MS : TIMEOUT_MS),
           redirect: options.raw ? "manual" : "follow",
         });
       } catch (error) {
         if (method === "GET" && attempt < 2) continue;
         throw error;
       }
-      if (options.raw) return response as T;
-      if (response.ok) return (response.status === 204 ? {} : await response.json().catch(() => ({}))) as T;
+      if (response.ok) {
+        pace.eased(connection._id);
+        if (options.raw) return response as T;
+        return (response.status === 204 ? {} : await response.json().catch(() => ({}))) as T;
+      }
       const detail = (await response.json().catch(() => ({}))) as {
         error?: { message?: string; status?: string; errors?: Array<{ reason?: string }> };
       };
       const reason = detail.error?.errors?.[0]?.reason ?? detail.error?.status ?? String(response.status);
       if (response.status === 429 || (response.status === 403 && /rateLimit|RESOURCE_EXHAUSTED|quota/i.test(reason))) {
-        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || 60));
+        // Its own wait, or a longer one each time when it names none.
+        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || (attempt < 3 ? 2 ** (attempt + 1) : 60)));
+        pace.slowed(connection._id, wait * 1_000 <= WAIT_HERE_MS ? wait * 1_000 : 0);
+        // A short wait is sat out here: the rest of an import goes on, a little slower.
+        if (wait * 1_000 <= WAIT_HERE_MS && attempt < 4) continue;
         throw new Error(`RATE_LIMITED:${wait}`);
       }
+      // Another call refreshed the token while this one was out.
+      if (response.status === 401 && token !== tokens.accessToken && attempt < 4) continue;
       if (response.status === 401 && !refreshedOnce) {
         refreshedOnce = true;
         await refresh();
@@ -297,7 +308,7 @@ export function googleClient(connection: GoogleConnection) {
         `${DRIVE}/files?q=${encodeURIComponent(`'${folderId.replace(/'/g, "")}' in parents and trashed = false`)}&fields=${encodeURIComponent(`files(${FILE_FIELDS})`)}&pageSize=${Math.min(limit, 100)}&supportsAllDrives=true&includeItemsFromAllDrives=true`,
       )).files ?? [],
     /** Everything Spectra may see in a folder, page after page, up to `max` (a folder walk, folder-walk.ts). */
-    allChildren: async (folderId: string, max = 5_000) => {
+    allChildren: async (folderId: string, max = 10_000) => {
       const found: DriveFile[] = [];
       let pageToken: string | undefined;
       const fields = encodeURIComponent(`nextPageToken,files(${FILE_FIELDS},size,md5Checksum)`);
@@ -313,11 +324,8 @@ export function googleClient(connection: GoogleConnection) {
     },
     /** A file's own bytes (a PDF, a picture): not for Google's own files, which only export. */
     download: async (fileId: string) => {
-      const response = await request<Response>("GET", `${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, undefined, { raw: true });
-      if (!response.ok) {
-        if (response.status === 404) throw new Error("REMOTE_GONE: The Google file was deleted or Spectra lost access to it.");
-        throw new GoogleError(response.status, String(response.status), `GOOGLE_${response.status}: The file couldn't be read.`);
-      }
+      const response = await request<Response>("GET", `${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, undefined, { raw: true })
+        .catch(googleRemoteError);
       return new Uint8Array(await response.arrayBuffer());
     },
     untrashFile: (fileId: string) =>
@@ -332,11 +340,11 @@ export function googleClient(connection: GoogleConnection) {
       request<{
         nextPageToken?: string;
         newStartPageToken?: string;
-        changes: Array<{ fileId?: string; removed?: boolean; file?: { version?: string; trashed?: boolean; mimeType?: string } }>;
+        changes: Array<{ fileId?: string; removed?: boolean; file?: { name?: string; version?: string; md5Checksum?: string; trashed?: boolean; mimeType?: string; parents?: string[] } }>;
       }>(
         "GET",
         `${DRIVE}/changes?pageToken=${encodeURIComponent(pageToken)}&pageSize=1000&includeRemoved=true&supportsAllDrives=true` +
-          `&includeItemsFromAllDrives=true&fields=${encodeURIComponent("nextPageToken,newStartPageToken,changes(fileId,removed,file(version,trashed,mimeType))")}`,
+          `&includeItemsFromAllDrives=true&fields=${encodeURIComponent("nextPageToken,newStartPageToken,changes(fileId,removed,file(name,version,md5Checksum,trashed,mimeType,parents))")}`,
       ),
     watch: (pageToken: string, address: string, token: string, expiration: number) =>
       request<{ id: string; resourceId: string; expiration?: string }>(

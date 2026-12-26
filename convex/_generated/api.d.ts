@@ -194,6 +194,7 @@ import type * as sourceMounts from "../sourceMounts.js";
 import type * as sourceMountsShared from "../sourceMountsShared.js";
 import type * as sourcePlaces from "../sourcePlaces.js";
 import type * as sourceRoutes from "../sourceRoutes.js";
+import type * as sourceWalkState from "../sourceWalkState.js";
 import type * as sources from "../sources.js";
 import type * as sourcesShared from "../sourcesShared.js";
 import type * as spectraApplicationWriteScope from "../spectraApplicationWriteScope.js";
@@ -433,6 +434,7 @@ declare const fullApi: ApiFromModules<{
   sourceMountsShared: typeof sourceMountsShared;
   sourcePlaces: typeof sourcePlaces;
   sourceRoutes: typeof sourceRoutes;
+  sourceWalkState: typeof sourceWalkState;
   sources: typeof sources;
   sourcesShared: typeof sourcesShared;
   spectraApplicationWriteScope: typeof spectraApplicationWriteScope;

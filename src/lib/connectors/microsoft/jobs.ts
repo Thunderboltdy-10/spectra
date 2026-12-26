@@ -7,6 +7,7 @@ import { connectorGateway } from "../gateway";
 import { readSpectraHead, type SyncContext } from "../spectra-head";
 import { withLinkScope } from "../link-scope";
 import { loadBaseJson, withFreshRetries } from "../sync-shared";
+import { skipsFolderByName, treatFile } from "../folder-walk";
 import { GRAPH, graphClient, graphRemoteError, kindOfName, oneDriveKeys, type DriveItem, type GraphClient, type MicrosoftConnection, type OneDriveKind } from "./api";
 import { BLUEPRINT_OF, FORMAT_OF, officeBaseHash, officeContent, openOffice, syncOneDriveOffice, type OfficeBase } from "./office";
 
@@ -69,18 +70,21 @@ export async function readOneDriveFile(client: GraphClient, file: DriveItem) {
   const sha256 = createHash("sha256").update(Buffer.from(bytes)).digest("hex");
   return {
     kind, blueprintKey: BLUEPRINT_OF[format], title, content: officeContent(format, base.projection), base, hash: officeBaseHash(base),
-    sha256, size: bytes.byteLength,
+    sha256, size: bytes.byteLength, format, bytes,
   };
 }
 
+/** What a file's bytes are, for a PDF or picture: OneDrive's content tag, which a rename leaves alone. */
+export const oneDriveMark = (file: Pick<DriveItem, "cTag" | "eTag">) => file.cTag ?? file.eTag;
+
+/** The first agreed state of a link. `pull`: the work doesn't hold all the file does yet, so a first sync goes at once. */
 export async function seedMicrosoftLink(input: { bindingId: string; file: DriveItem; base: OfficeBase; hash: string; pull?: boolean }) {
   await connectorGateway("seed", {
     bindingId: input.bindingId,
     generation: 0,
     base: JSON.stringify(input.base),
     baseHash: input.hash,
-    // A first pull fills in what only the file Spectra keeps can show (pictures, slide media).
-    ...(input.pull ? {} : { remoteVersion: input.file.cTag ?? input.file.eTag }),
+    ...(input.pull ? { pull: true } : { remoteVersion: input.file.cTag ?? input.file.eTag }),
     externalTitle: input.file.name,
     ...(input.file.webUrl ? { externalUrl: input.file.webUrl } : {}),
   });
@@ -116,15 +120,20 @@ export async function scanMicrosoftChanges(connectionId: string) {
     await connectorGateway("changes", { connectionId, pageToken: latest["@odata.deltaLink"] ?? "", changes: [] });
     return { state: "started" };
   }
-  const found: Array<{ fileId: string; version?: string; removed?: boolean }> = [];
+  const found: Array<{ fileId: string; version?: string; removed?: boolean; parentId?: string }> = [];
   let link: string | null = saved;
   let cursor = saved;
   let caughtUp = false;
   for (let page = 0; page < 20 && link; page += 1) {
     const result: Awaited<ReturnType<GraphClient["delta"]>> = await client.delta(link);
     for (const item of result.value ?? []) {
-      if (item.folder) continue;
-      found.push({ fileId: item.id, ...(item.cTag ? { version: item.cTag } : {}), ...(item.deleted ? { removed: true } : {}) });
+      // A folder says something moved inside it, listed by itself; only one Spectra might not have yet is worth telling.
+      if (item.folder && (item.deleted || !item.name || skipsFolderByName(item.name))) continue;
+      const comesIn = item.folder || (item.name && treatFile(item.name, (name) => Boolean(kindOfName(name)), item.file?.mimeType) !== "skip");
+      found.push({
+        fileId: item.id, ...(item.cTag && !item.folder ? { version: item.cTag } : {}), ...(item.deleted ? { removed: true } : {}),
+        ...(comesIn && !item.deleted && item.parentReference?.id ? { parentId: item.parentReference.id } : {}),
+      });
     }
     if (result["@odata.deltaLink"]) {
       cursor = result["@odata.deltaLink"];

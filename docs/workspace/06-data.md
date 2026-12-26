@@ -383,7 +383,7 @@ automation budget (02) that slows automatic work and never blocks what the perso
 | Storage per person | 5 GB (artifacts, files, snapshots, sent copies) | Hard for new bytes: when full, new synced files come in listed only (02); nothing is deleted, everything stays editable | Superadmin |
 | One file | 100 MB; larger files are listed, not brought in (02) | Fixed | Nobody |
 | Synced folder | 10,000 items (02) | Fixed | Nobody |
-| Uploads from one computer | 2 GB of newer versions a day; first copies don't count (02) | Budget | The person, for today |
+| Uploads from one computer | 2 GB of newer versions in a day and 15 GB in a week; first copies don't count (02) | Budget | The person, for today |
 | Connections | 20 (03) | Fixed | Nobody |
 | AI runs at once | 4 at once, 120 an hour (today) | Guard against runaway loops | Superadmin |
 | Automatic syncs | 02's budgets | Budget | Superadmin |

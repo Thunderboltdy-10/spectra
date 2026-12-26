@@ -22,21 +22,21 @@ export type ManualSyncKind =
 export const MANUAL_SYNC_WINDOW_MS = 60 * 60_000;
 
 /**
- * Tries by hand allowed in one window, per kind. Everything syncs by itself,
- * so a press is only for the odd stuck item: a few an hour is plenty, and
- * Activity's Try now on many waiting files counts once for all of them.
+ * How many tries by hand can go one after another, per kind. They come back
+ * one by one over the hour rather than all at its end, so someone setting
+ * things up is never locked out, and only pressing on and on runs into it.
  */
 export const MANUAL_SYNC_CAPS: Record<ManualSyncKind, number> = {
-  computer: 5,
-  computer_all: 5,
+  computer: 40,
+  computer_all: 12,
   // Each one asks OneNote on the computer to export the section again: slow and heavy.
-  onenote: 5,
-  notion: 5,
-  google: 5,
-  microsoft: 5,
+  onenote: 12,
+  notion: 40,
+  google: 40,
+  microsoft: 40,
   // Each one runs a full sync against the school's ManageBac.
-  managebac: 3,
-  calendar: 5,
+  managebac: 6,
+  calendar: 20,
 };
 
 const KIND_WORDS: Record<ManualSyncKind, string> = {
@@ -55,21 +55,21 @@ function minutesWords(ms: number) {
   return minutes === 1 ? "a minute" : `${minutes} minutes`;
 }
 
-/** What a window holds after one more try at `now`: a new window once the last one is over. */
-export function nextManualCount(row: { windowAt: number; count: number } | null, now: number) {
-  if (!row || now - row.windowAt >= MANUAL_SYNC_WINDOW_MS) return { windowAt: now, count: 1 };
-  return { windowAt: row.windowAt, count: row.count + 1 };
+/** The count after one more try at `now`: earlier ones have been coming back since, `cap` of them an hour. */
+export function nextManualCount(row: { windowAt: number; count: number } | null, now: number, cap: number) {
+  const back = row ? ((now - row.windowAt) / MANUAL_SYNC_WINDOW_MS) * cap : 0;
+  return { windowAt: now, count: Math.max(0, (row?.count ?? 0) - back) + 1 };
 }
 
 /** The refusal for one try too many, in words the person can act on. */
-export function manualSyncRefusal(kind: ManualSyncKind, windowAt: number, now: number) {
-  const opensIn = windowAt + MANUAL_SYNC_WINDOW_MS - now;
-  return `MANUAL_SYNC_LIMIT: ${KIND_WORDS[kind]} synced by hand ${MANUAL_SYNC_CAPS[kind]} times this hour. You can try again in ${minutesWords(opensIn)}; until then it keeps syncing by itself.`;
+export function manualSyncRefusal(kind: ManualSyncKind, count: number) {
+  const cap = MANUAL_SYNC_CAPS[kind];
+  const opensIn = ((count - cap) / cap) * MANUAL_SYNC_WINDOW_MS;
+  return `MANUAL_SYNC_LIMIT: ${KIND_WORDS[kind]} synced by hand many times just now. You can try again in ${minutesWords(opensIn)}; until then it keeps syncing by itself.`;
 }
 
 /**
- * Counts one try by hand of this kind, or refuses it once the kind's cap for
- * the hour is used. `partOf`: this call is a later step of a press counted
+ * Counts one try by hand of this kind, or refuses it while too many have just gone. `partOf`: this call is a later step of a press counted
  * within that long (ManageBac's Sync now queues each kind on its own after the
  * press itself was counted), so it rides along without counting again.
  */
@@ -84,12 +84,12 @@ export async function spendManualSync(
     .query("manualSyncs")
     .withIndex("by_account_kind", (q) => q.eq("accountId", accountId).eq("kind", kind))
     .unique();
-  if (partOf !== undefined && row?.lastAt !== undefined && now - row.lastAt < partOf) return MANUAL_SYNC_CAPS[kind] - row.count;
-  const next = nextManualCount(row, now);
-  if (next.count > MANUAL_SYNC_CAPS[kind]) throw new Error(manualSyncRefusal(kind, next.windowAt, now));
+  if (partOf !== undefined && row?.lastAt !== undefined && now - row.lastAt < partOf) return Math.max(0, Math.floor(MANUAL_SYNC_CAPS[kind] - row.count));
+  const next = nextManualCount(row, now, MANUAL_SYNC_CAPS[kind]);
+  if (next.count > MANUAL_SYNC_CAPS[kind]) throw new Error(manualSyncRefusal(kind, next.count));
   if (row) await ctx.db.patch(row._id, { ...next, lastAt: now });
   else await ctx.db.insert("manualSyncs", { accountId, kind, ...next, lastAt: now });
-  return MANUAL_SYNC_CAPS[kind] - next.count;
+  return Math.floor(MANUAL_SYNC_CAPS[kind] - next.count);
 }
 
 /**

@@ -7,7 +7,9 @@ import { getAuthenticatedActor } from "./identityShared";
 import { artifactCard } from "./orgTreeShared";
 import { PROVIDER_NAME, ability as abilityValue, abilityStates, defaultNickname } from "./connectionsShared";
 import { FILES_OFF, removeBinding } from "./cloudSyncShared";
-import { FORMER_ROUTE_MS, freshWalk, routesOf, sourceRoot } from "./sourcesShared";
+import { sendWalk } from "./sourceMountsShared";
+import { FORMER_ROUTE_MS, routesOf, sourceRoot } from "./sourcesShared";
+import { freshWalk } from "./sourceWalkState";
 
 /*
  * One account, opened in Connections › Overview (docs/connectors/README.md,
@@ -331,6 +333,7 @@ export const retryWalk = mutation({
       walk: { state: freshWalk(mount.rootExternalId, mount.rootNodeId, mount.rootTitle, at), failures: 0, updatedAt: at },
       updatedAt: at,
     });
+    await sendWalk(ctx, mount);
     return { started: true };
   },
 });

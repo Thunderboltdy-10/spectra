@@ -86,13 +86,11 @@ describe("a Notion page tree", () => {
   it("comes in as folders: the top page and its subpages, a subpage with subpages as its own folder", async () => {
     const reply = await (await post({ mode: "tree", pageId: id(1) })).json();
     expect(reply).toMatchObject({ ok: true, folderNodeId: "nodeRoot0", sourceMountId: "mount1", added: 4, folders: 1, next: null });
-    expect(created).toEqual([
-      { title: "Biology", parent: "nodeRoot0" },
-      { title: "Cells", parent: "nodeCells" },
-      { title: "Genetics", parent: "nodeRoot0" },
-      { title: "Organelles", parent: "nodeCells" },
-    ]);
-    expect(links).toEqual([id(1), id(2), id(4), id(3)]);
+    // Sister pages come in together, so their order isn't fixed; a page is always in before those inside it.
+    expect(created[0]).toEqual({ title: "Biology", parent: "nodeRoot0" });
+    expect(new Set(created.slice(1).map((page) => `${page.title} in ${page.parent}`)))
+      .toEqual(new Set(["Cells in nodeCells", "Genetics in nodeRoot0", "Organelles in nodeCells"]));
+    expect([...links].sort()).toEqual([id(1), id(2), id(3), id(4)].sort());
     expect(mocks.convexMutation).toHaveBeenCalledWith("sourceMounts:finishScan", expect.objectContaining({ sourceMountId: "mount1" }));
   });
 
@@ -144,16 +142,16 @@ describe("a Notion page tree", () => {
     });
     refused = true;
     const first = await (await post({ mode: "tree", pageId: id(1), copy: true })).json();
-    expect(first).toMatchObject({ ok: true, added: 1, folders: 1, skipped: 0 });
-    expect(first.next.map((item: { title: string }) => item.title)).toEqual(["Cells", "Genetics"]);
+    expect(first).toMatchObject({ ok: true, added: 2, folders: 1, skipped: 0 });
+    expect(first.next.map((item: { title: string }) => item.title)).toEqual(["Cells"]);
     expect(mocks.convexMutation).not.toHaveBeenCalledWith("sourceMounts:finishScan", expect.anything());
     // Still refused: a round that gets nowhere is a failure, so the caller waits longer.
     const again = { mode: "tree", pageId: id(1), copy: true, rootNodeId: first.rootNodeId, queue: first.next };
     expect((await post(again)).ok).toBe(false);
     refused = false;
     const rest = await (await post(again)).json();
-    expect(rest).toMatchObject({ added: 3, folders: 0, next: null });
-    expect(created.map((page) => page.title)).toEqual(["Biology", "Cells", "Genetics", "Organelles"]);
+    expect(rest).toMatchObject({ added: 2, folders: 0, next: null });
+    expect(created.map((page) => page.title)).toEqual(["Biology", "Genetics", "Cells", "Organelles"]);
     expect(mocks.convexMutation.mock.calls.filter(([name]) => name === "orgTree:createFolder")).toHaveLength(2);
   });
 });

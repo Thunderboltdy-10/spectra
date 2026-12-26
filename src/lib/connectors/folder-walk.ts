@@ -8,8 +8,8 @@
  * whole, and a walk stops at a size a person would not pick on purpose.
  */
 
-/** Files one walk brings in at most; the rest is named in the note. */
-export const WALK_MAX_FILES = 2_000;
+/** Files one walk brings in at most, far past a person's own folder; the rest is named in the note. */
+export const WALK_MAX_FILES = 10_000;
 /** Folders deep a walk goes, the picked folder being 0. */
 export const WALK_MAX_DEPTH = 12;
 
@@ -104,12 +104,16 @@ export function leftOutNote(left: WalkLeftOut | undefined) {
 }
 
 /** Folders one walk visits at most; past this it stops as at the file limit. */
-export const WALK_MAX_FOLDERS = 1_000;
+export const WALK_MAX_FOLDERS = 2_500;
 /** A PDF or picture larger than this stays where it is. */
 export const WALK_MAX_RESOURCE_BYTES = 50 * 1024 * 1024;
 
-/** One folder still to visit: `done` files of it handled, its sub-folders queued once `listed`. */
-export type WalkFolder = { id: string; depth: number; done?: number; listed?: boolean };
+/**
+ * One folder still to visit: `done` files of it handled, its sub-folders queued
+ * once `listed`. `also`: files past `done` that came in before the round
+ * stopped, since several come in at once.
+ */
+export type WalkFolder = { id: string; depth: number; done?: number; listed?: boolean; also?: string[] };
 
 /**
  * Where a walk has got to, kept between rounds (on the synced folder's row, or
@@ -136,6 +140,8 @@ export type WalkPort = {
   /** What a folder holds, all of it. */
   list(folderId: string): Promise<WalkChild[]>;
   isWork(child: WalkChild): boolean;
+  /** A PDF or picture Spectra already has whose bytes changed at the source since: it is brought again. */
+  changed?(child: WalkChild): boolean;
   /** The Library folder for a source folder under `parentNodeId`, or null when the person deleted it. */
   makeFolder(child: { id: string; name: string; parentId: string }, parentNodeId: string): Promise<string | null>;
   bring(child: WalkChild, as: "work" | "resource", parentNodeId: string): Promise<void>;
@@ -154,7 +160,8 @@ export function walkStateOf(value: unknown): WalkState | null {
       rootId: state.rootId,
       ...(typeof state.rootName === "string" ? { rootName: state.rootName.slice(0, 200) } : {}),
       queue: state.queue.filter((item) => item && typeof item.id === "string").slice(0, WALK_MAX_FOLDERS)
-        .map((item) => ({ id: item.id.slice(0, 200), depth: Number(item.depth) || 0, ...(item.done ? { done: Number(item.done) } : {}), ...(item.listed ? { listed: true } : {}) })),
+        .map((item) => ({ id: item.id.slice(0, 200), depth: Number(item.depth) || 0, ...(item.done ? { done: Number(item.done) } : {}), ...(item.listed ? { listed: true } : {}),
+          ...(Array.isArray(item.also) ? { also: item.also.filter((id) => typeof id === "string").slice(0, WALK_LANES * 4) } : {}) })),
       made: Object.fromEntries(Object.entries(state.made ?? {}).filter(([, node]) => typeof node === "string").slice(0, WALK_MAX_FOLDERS + 1)),
       pending: Object.fromEntries(Object.entries(state.pending ?? {}).filter(([, item]) => item && typeof item.name === "string" && typeof item.parentId === "string").slice(0, WALK_MAX_FOLDERS)),
       taken: Number(state.taken) || 0,
@@ -169,96 +176,203 @@ export function walkStateOf(value: unknown): WalkState | null {
 
 const byName = (a: WalkChild, b: WalkChild) => a.name.localeCompare(b.name, "en") || a.id.localeCompare(b.id);
 
+/** Files a round brings in at once: most of a file's time is waiting for the drive and for Convex. */
+export const WALK_LANES = 6;
+/** Folders listed ahead of the one being worked through. */
+const LIST_AHEAD = 4;
+
+export type WalkBudget = {
+  ms: number;
+  files: number;
+  now?: () => number;
+  /** Files at once; one by default, which keeps to name order. */
+  lanes?: number;
+  /** Called every `saveEvery` ms while files come in, with where the walk is; false ends the round. */
+  onProgress?: (at: WalkState) => Promise<boolean>;
+  saveEvery?: number;
+};
+
+/** A folder being worked through: where its scan is, what is still coming in, what was passed over. */
+type OpenFolder = { folder: WalkFolder; files: WalkChild[]; index: number; pending: Set<number>; broken: Set<number>; skipped: number[] };
+
 /**
  * One round of a walk: folders first-in first-out, each one's files in name
- * order, until the round's budget is spent. Files already in Spectra (`known`)
- * are passed over; one that fails is skipped and tried again by the next
- * walk. Returns how many came in; the state says what's left.
+ * order, several at once, until the round's budget is spent. Files already in
+ * Spectra (`known`) are passed over; one that fails is skipped and tried again
+ * by the next walk. Returns how many came in; the state says what's left.
  */
-export async function walkRound(
-  state: WalkState,
-  port: WalkPort,
-  known: ReadonlySet<string>,
-  budget: { ms: number; files: number; now?: () => number },
-) {
+export async function walkRound(state: WalkState, port: WalkPort, known: ReadonlySet<string>, budget: WalkBudget) {
   const now = budget.now ?? Date.now;
+  const lanes = Math.max(1, budget.lanes ?? 1);
+  const saveEvery = budget.saveEvery ?? 10_000;
   const started = now();
+  let savedAt = started;
   let added = 0;
   let failed = 0;
-  const spent = () => added + failed >= budget.files || now() - started >= budget.ms;
+  let fatal: unknown;
+  let halted = false;
+  const coming = new Set<Promise<void>>();
+  const open = new Map<string, OpenFolder>();
+  const spent = () => halted || fatal !== undefined || added + failed + coming.size >= budget.files || now() - started >= budget.ms;
 
-  const nodeFor = async (id: string): Promise<string> => {
-    if (state.made[id] !== undefined) return state.made[id]!;
+  // Two files of one new folder ask for it once.
+  const making = new Map<string, Promise<string>>();
+  const nodeFor = (id: string): Promise<string> => {
+    if (state.made[id] !== undefined) return Promise.resolve(state.made[id]!);
+    const under = making.get(id);
+    if (under) return under;
     const seen = state.pending[id];
-    if (!seen) return "";
-    const parentNodeId = await nodeFor(seen.parentId);
-    const nodeId = parentNodeId ? (await port.makeFolder({ id, name: seen.name, parentId: seen.parentId }, parentNodeId)) ?? "" : "";
-    state.made[id] = nodeId;
-    delete state.pending[id];
-    if (nodeId && nodeId !== parentNodeId) state.folders += 1;
-    return nodeId;
+    if (!seen) return Promise.resolve("");
+    const made = (async () => {
+      const parentNodeId = await nodeFor(seen.parentId);
+      const nodeId = parentNodeId ? (await port.makeFolder({ id, name: seen.name, parentId: seen.parentId }, parentNodeId)) ?? "" : "";
+      state.made[id] = nodeId;
+      delete state.pending[id];
+      if (nodeId && nodeId !== parentNodeId) state.folders += 1;
+      return nodeId;
+    })().finally(() => making.delete(id));
+    making.set(id, made);
+    return made;
   };
 
-  while (state.queue.length && !spent()) {
-    const folder = state.queue[0]!;
-    const children = (await port.list(folder.id)).slice().sort(byName);
-    if (!folder.listed) {
-      if (looksLikeCodeProject(children)) {
-        state.left.projects = [...new Set([...state.left.projects, state.pending[folder.id]?.name ?? (folder.id === state.rootId ? state.rootName ?? "this folder" : folder.id)])].slice(0, 20);
-        delete state.pending[folder.id];
-        state.queue.shift();
-        continue;
-      }
-      for (const sub of children.filter((child) => child.folder)) {
-        if (skipsFolderByName(sub.name)) continue;
-        if (folder.depth + 1 > WALK_MAX_DEPTH) {
-          state.left.tooDeep += 1;
-          continue;
-        }
-        if (state.queue.length + Object.keys(state.made).length >= WALK_MAX_FOLDERS) {
-          state.left.overLimit += 1;
-          continue;
-        }
-        state.pending[sub.id] = { name: sub.name.slice(0, 200), parentId: folder.id };
-        state.queue.push({ id: sub.id, depth: folder.depth + 1 });
-      }
-      folder.listed = true;
+  const listings = new Map<string, Promise<WalkChild[]>>();
+  const listed = (id: string) => {
+    let listing = listings.get(id);
+    if (!listing) {
+      listing = port.list(id).then((children) => children.slice().sort(byName));
+      // Listed ahead: a failure is thrown where the folder is worked through.
+      listing.catch(() => undefined);
+      listings.set(id, listing);
     }
-    const files = children.filter((child) => !child.folder);
-    let index = folder.done ?? 0;
-    for (; index < files.length; index += 1) {
-      if (spent()) break;
-      const file = files[index]!;
-      const as = treatFile(file.name, () => port.isWork(file), file.mimeType);
-      if (as === "skip" || (as === "resource" && (file.size ?? 0) > WALK_MAX_RESOURCE_BYTES)) {
-        state.left.other += 1;
+    return listing;
+  };
+
+  /** Where the walk is, as it can be stored: every folder with files still coming in stays queued, from the first of them. */
+  const standing = (): WalkState => {
+    const queue: WalkFolder[] = [];
+    let recounted = 0;
+    for (const folder of state.queue) {
+      const at = open.get(folder.id);
+      if (!at) {
+        queue.push(folder);
         continue;
       }
-      if (known.has(file.id)) continue;
-      if (state.taken >= WALK_MAX_FILES) {
-        state.left.overLimit += files.slice(index).filter((rest) => treatFile(rest.name, () => port.isWork(rest), rest.mimeType) !== "skip" && !known.has(rest.id)).length;
-        state.queue = [];
-        return { added, failed, more: false };
-      }
-      const parentNodeId = await nodeFor(folder.id);
-      if (!parentNodeId) continue;
+      const left = [...at.pending, ...at.broken];
+      if (at.index >= at.files.length && !left.length) continue;
+      const done = Math.min(at.index, ...left);
+      // Files of other kinds past `done` are counted when the next round passes them.
+      recounted += at.skipped.filter((index) => index >= done).length;
+      const waiting = new Set(left);
+      const also = at.files.slice(done, at.index).filter((_, offset) => !waiting.has(done + offset) && !at.skipped.includes(done + offset)).map((file) => file.id);
+      queue.push({ id: folder.id, depth: folder.depth, done, listed: true, ...(also.length ? { also: also.slice(0, WALK_LANES * 4) } : {}) });
+    }
+    return {
+      ...state, queue, made: { ...state.made }, pending: { ...state.pending },
+      left: { ...state.left, projects: [...state.left.projects], other: Math.max(0, state.left.other - recounted) },
+    };
+  };
+
+  const bring = (at: OpenFolder, index: number, file: WalkChild, as: "work" | "resource") => {
+    at.pending.add(index);
+    const run = (async () => {
       try {
-        await port.bring(file, as, parentNodeId);
-        added += 1;
-        state.taken += 1;
+        const parentNodeId = await nodeFor(at.folder.id);
+        if (parentNodeId) {
+          await port.bring(file, as, parentNodeId);
+          added += 1;
+          state.taken += 1;
+        }
       } catch (error) {
         if (walkFatal(error)) {
-          folder.done = index;
-          throw error;
+          fatal ??= error;
+          at.broken.add(index);
+        } else failed += 1;
+      }
+      at.pending.delete(index);
+    })().finally(() => coming.delete(run));
+    coming.add(run);
+  };
+
+  /** Lets the walk's owner store where it is, now and then. */
+  const checkIn = async () => {
+    if (!budget.onProgress || now() - savedAt < saveEvery) return;
+    savedAt = now();
+    if (!(await budget.onProgress(standing()))) halted = true;
+  };
+
+  let full = false;
+  try {
+    for (let position = 0; position < state.queue.length && !spent() && !full; position += 1) {
+      const folder = state.queue[position]!;
+      if (lanes > 1) for (const next of state.queue.slice(position + 1, position + 1 + LIST_AHEAD)) void listed(next.id);
+      const children = await listed(folder.id).catch((error: unknown) => {
+        // A folder inside that was deleted or closed off meanwhile is passed over; the picked one ends the round.
+        if (folder.id !== state.rootId && /^REMOTE_(GONE|FORBIDDEN)/.test(error instanceof Error ? error.message : "")) return null;
+        throw error;
+      });
+      listings.delete(folder.id);
+      if (!children) {
+        delete state.pending[folder.id];
+        open.set(folder.id, { folder, files: [], index: 0, pending: new Set(), broken: new Set(), skipped: [] });
+        continue;
+      }
+      if (!folder.listed) {
+        if (looksLikeCodeProject(children)) {
+          state.left.projects = [...new Set([...state.left.projects, state.pending[folder.id]?.name ?? (folder.id === state.rootId ? state.rootName ?? "this folder" : folder.id)])].slice(0, 20);
+          delete state.pending[folder.id];
+          open.set(folder.id, { folder, files: [], index: 0, pending: new Set(), broken: new Set(), skipped: [] });
+          continue;
         }
-        failed += 1;
+        for (const sub of children.filter((child) => child.folder)) {
+          if (skipsFolderByName(sub.name)) continue;
+          if (folder.depth + 1 > WALK_MAX_DEPTH) {
+            state.left.tooDeep += 1;
+            continue;
+          }
+          if (state.queue.length - position + Object.keys(state.made).length >= WALK_MAX_FOLDERS) {
+            state.left.overLimit += 1;
+            continue;
+          }
+          if (state.queue.some((queued) => queued.id === sub.id)) continue;
+          if (state.made[sub.id] === undefined) state.pending[sub.id] = { name: sub.name.slice(0, 200), parentId: folder.id };
+          state.queue.push({ id: sub.id, depth: folder.depth + 1 });
+        }
+        folder.listed = true;
+      }
+      const files = children.filter((child) => !child.folder);
+      const at: OpenFolder = { folder, files, index: folder.done ?? 0, pending: new Set(), broken: new Set(), skipped: [] };
+      open.set(folder.id, at);
+      const also = new Set(folder.also ?? []);
+      for (; at.index < files.length; at.index += 1) {
+        if (spent()) break;
+        const file = files[at.index]!;
+        const as = treatFile(file.name, () => port.isWork(file), file.mimeType);
+        if (as === "skip" || (as === "resource" && (file.size ?? 0) > WALK_MAX_RESOURCE_BYTES)) {
+          state.left.other += 1;
+          at.skipped.push(at.index);
+          continue;
+        }
+        if (also.has(file.id) || (known.has(file.id) && !(as === "resource" && port.changed?.(file)))) continue;
+        // The last places wait for what is still coming in, so the limit is exact.
+        while (state.taken < WALK_MAX_FILES && state.taken + coming.size >= WALK_MAX_FILES && coming.size) await Promise.race(coming);
+        if (state.taken >= WALK_MAX_FILES) {
+          state.left.overLimit += files.slice(at.index).filter((rest) => treatFile(rest.name, () => port.isWork(rest), rest.mimeType) !== "skip" && !known.has(rest.id)).length;
+          full = true;
+          break;
+        }
+        bring(at, at.index, file, as);
+        while (coming.size >= lanes) await Promise.race(coming);
+        await checkIn();
       }
     }
-    if (index < files.length) {
-      folder.done = index;
-      break;
-    }
-    state.queue.shift();
+  } catch (error) {
+    fatal ??= error;
   }
+  await Promise.all(coming);
+
+  const end = standing();
+  Object.assign(state, end);
+  if (full) state.queue = [];
+  if (fatal !== undefined) throw fatal;
   return { added, failed, more: state.queue.length > 0 };
 }

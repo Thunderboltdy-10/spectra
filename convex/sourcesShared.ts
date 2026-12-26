@@ -224,14 +224,6 @@ export async function attachComputerRoute(ctx: Writer, mount: Doc<"bridgeMounts"
   return source._id;
 }
 
-/** The start of a walk, as src/lib/connectors/folder-walk.ts `startWalk` keeps it. */
-export function freshWalk(rootId: string, rootNodeId: string, rootName: string, at = Date.now()) {
-  return JSON.stringify({
-    rootId, rootName: rootName.slice(0, 200), queue: [{ id: rootId, depth: 0 }], made: { [rootId]: rootNodeId }, pending: {},
-    taken: 0, folders: 0, left: { projects: [], other: 0, overLimit: 0, tooDeep: 0 }, startedAt: at,
-  });
-}
-
 // ------------------------------------------------------------ the same file
 
 /** Office files online: which kind of work each becomes. */

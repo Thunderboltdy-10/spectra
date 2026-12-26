@@ -13,11 +13,14 @@ import {
 } from "./background-imports";
 
 /*
- * What comes in after the Add sheet closed, one round at a time, in whichever
- * Spectra is open:
- * - a synced OneDrive or Drive folder's walk, kept on its row (sourceMounts.walk);
+ * What comes in after the Add sheet closed:
+ * - a synced OneDrive or Drive folder's walk, kept on its row (sourceMounts.walk).
+ *   The server goes on with it by itself (src/lib/connectors/walk-job.ts); this
+ *   takes a round only where the server hasn't for a while (`handedTo`);
  * - a folder brought in as a copy, or a Notion tree's next rounds (background-imports.ts);
  * - new subpages under a synced Notion page (Notion marks the folder; 10-sequence.md).
+ * Opening Spectra, or coming back to it after a while, also asks each drive
+ * once what changed (cloudConnections.catchUp), in case a push never came.
  * One thing runs at a time. Nothing runs on a clock: one timer waits for the
  * next thing due. A round that fails waits longer each time (1m, 5m, 15m, 1h,
  * 3h) and the sixth failure in a row stops it; the server keeps the same
@@ -59,6 +62,8 @@ function writeBackoff(entries: Record<string, Backoff & { seenAt?: number }>) {
 const reasonOf = (error: unknown) => (error instanceof Error && error.message ? error.message : "It didn't answer.");
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const libraryHref = (nodeId: string) => `/library?nodeId=${encodeURIComponent(nodeId)}`;
+/** Coming back to Spectra after this long away asks the drives again; the server skips one it asked lately. */
+const CATCH_UP_AFTER_MS = 5 * 60_000;
 /** Failures no wait will fix: the job stops at once. */
 const PERMANENT = /^(CONNECTION_NOT_FOUND|CONNECTION_REVOKED|SOURCE_MOUNT_NOT_FOUND|REMOTE_GONE|REMOTE_INVALID|CONNECTOR_REQUEST_INVALID|WALK_TOO_LARGE)/;
 const permanent = (error: unknown) => error instanceof ConnectorRequestError && PERMANENT.test(error.code);
@@ -67,10 +72,12 @@ type Due = { key: string; at: number; stopped?: boolean; run: () => Promise<void
 
 export function SourceWalksMount() {
   const waiting = useWaiting();
+  const stopped = useQuery(api.sourceMounts.stoppedWalks, {});
   const jobs = useImportJobs();
   const router = useRouter();
   const retryWalk = useMutation(api.connectionDetails.retryWalk);
   const startLook = useMutation(api.sourceMounts.startLook);
+  const catchUp = useMutation(api.cloudConnections.catchUp);
   const backoff = useRef<Record<string, Backoff & { seenAt?: number }> | null>(null);
   const busy = useRef(false);
   const [tick, setTick] = useState(0);
@@ -99,46 +106,16 @@ export function SourceWalksMount() {
         const local = entries[key] ?? FRESH;
         const provider = mount.provider;
         list.push({
-          key, at: Math.max(mount.retryAt ?? 0, local.nextAt), stopped: local.stopped,
+          key, at: Math.max(mount.retryAt ?? 0, mount.handedTo ?? 0, local.nextAt), stopped: local.stopped,
           run: async () => {
             try {
               const round = await folderRound(provider, { connectionId: mount.connectionId, sourceMountId: mount.sourceMountId });
               set(key, round.busy ? "busy" : round.stuck ? "stuck" : round.more ? "more" : "done");
-              // A look for new files is quiet: said only when it brought something.
-              if (mount.rescan) {
-                const found = round.taken ?? 0;
-                if (!round.busy && !round.more && !round.stuck && found)
-                  toast.success(`${found.toLocaleString()} new ${found === 1 ? "file" : "files"} in “${mount.title}”`, { id: `done:${key}`, action: show(mount.rootNodeId) });
-                return;
-              }
-              if (!round.busy && !round.more && !round.stuck) {
-                const count = mount.fileCount + round.added;
-                toast.success(`“${mount.title}” is in your Library`, {
-                  id: `done:${key}`,
-                  description: [count ? `${count.toLocaleString()} ${count === 1 ? "file" : "files"} synced.` : "", round.note ?? ""].filter(Boolean).join(" ") || undefined,
-                  action: show(mount.rootNodeId),
-                });
-              } else if (round.stuck) sayWaiting(key, mount.title, entries[key]);
-            } catch (error) {
+              if (round.stuck && !mount.rescan) sayWaiting(key, mount.title, entries[key]);
+            } catch {
               set(key, "failed");
               const entry = entries[key];
-              if (entry?.stopped) {
-                toast.error(mount.rescan ? `Spectra can't look in “${mount.title}” for new files` : `“${mount.title}” stopped coming in`, {
-                  id: `done:${key}`,
-                  description: `${reasonOf(error)} What came in stays.`,
-                  action: {
-                    label: "Try again",
-                    onClick: () => {
-                      entries[key] = FRESH;
-                      writeBackoff(entries);
-                      void retryWalk({ sourceMountId: mount.sourceMountId as Id<"sourceMounts"> })
-                        .then(() => toast.loading(`Adding “${mount.title}” again`, { id: COMING_TOAST, description: "Files already in stay as they are." }))
-                        .catch((again) => toast.error(reasonOf(again)));
-                      setTick((value) => value + 1);
-                    },
-                  },
-                });
-              } else if (!mount.rescan) sayWaiting(key, mount.title, entry);
+              if (!entry?.stopped && !mount.rescan) sayWaiting(key, mount.title, entry);
             }
           },
         });
@@ -203,6 +180,71 @@ export function SourceWalksMount() {
     const timer = window.setTimeout(() => setTick((value) => value + 1), Math.max(1_000, wakeAt - now));
     return () => window.clearTimeout(timer);
   }, [due]);
+
+  useEffect(() => {
+    let left = 0;
+    const ask = () => void catchUp({}).catch(() => undefined);
+    const seen = () => {
+      if (document.visibilityState === "hidden") left = Date.now();
+      else if (left && Date.now() - left > CATCH_UP_AFTER_MS) ask();
+    };
+    ask();
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, [catchUp]);
+
+  /* A walk seen going and now over says how it ended, whoever ran it: this
+     page, another, or the server. A look for new files says so only when it
+     brought something. */
+  const walking = useRef(new Map<string, { title: string; rescan: boolean; from: number; nodeId: string | null }>());
+  useEffect(() => {
+    if (!waiting || !stopped) return;
+    const before = walking.current;
+    const now = new Map<string, { title: string; rescan: boolean; from: number; nodeId: string | null }>();
+    for (const mount of waiting as Waiting[]) {
+      if (!mount.walking) continue;
+      const known = before.get(mount.sourceMountId);
+      now.set(mount.sourceMountId, { title: mount.title, rescan: mount.rescan && known?.rescan !== false, from: known?.from ?? mount.fileCount, nodeId: mount.rootNodeId ?? null });
+    }
+    walking.current = now;
+    for (const [id, walk] of before) {
+      if (now.has(id)) continue;
+      const key = `walk:${id}`;
+      const entries = backoff.current ?? {};
+      if (entries[key]) {
+        delete entries[key];
+        writeBackoff(entries);
+      }
+      const failed = stopped.find((mount) => mount.sourceMountId === id);
+      if (failed) {
+        toast.error(walk.rescan ? `Spectra can't look in “${walk.title}” for new files` : `“${walk.title}” stopped coming in`, {
+          id: `done:${key}`,
+          description: "What came in stays. Activity says why.",
+          action: {
+            label: "Try again",
+            onClick: () => void retryWalk({ sourceMountId: id as Id<"sourceMounts"> })
+              .then(() => toast.loading(`Adding “${walk.title}” again`, { id: COMING_TOAST, description: "Files already in stay as they are." }))
+              .catch((again) => toast.error(reasonOf(again))),
+          },
+        });
+        continue;
+      }
+      const mount = (waiting as Waiting[]).find((entry) => entry.sourceMountId === id);
+      // Deleted or let go of meanwhile: nothing to say.
+      if (!mount) continue;
+      const found = Math.max(0, mount.fileCount - walk.from);
+      if (walk.rescan) {
+        if (found) toast.success(`${found.toLocaleString()} new ${found === 1 ? "file" : "files"} in “${walk.title}”`, { id: `done:${key}`, action: show(walk.nodeId) });
+        continue;
+      }
+      toast.success(`“${walk.title}” is in your Library`, {
+        id: `done:${key}`,
+        description: [mount.fileCount ? `${mount.fileCount.toLocaleString()} ${mount.fileCount === 1 ? "file" : "files"} synced.` : "", mount.note ?? ""].filter(Boolean).join(" ") || undefined,
+        action: show(walk.nodeId),
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, stopped]);
 
   /* What is coming in, followed by one toast until it is all in. Closed by
      hand, it stays closed until something else starts coming in. */

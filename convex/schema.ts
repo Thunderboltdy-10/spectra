@@ -3727,7 +3727,9 @@ export default defineSchema({
     scopes: v.optional(v.array(v.string())),
     /** Notion's bot for this connection: its own edits come back as webhooks and are dropped. */
     botId: v.optional(v.string()),
-    /** Automatic syncs through this connection in the current day window (docs/workspace/02-sync.md, "Budgets and breakers"). */
+    /** The last place taken in the line automatic syncs wait in after heavy use (docs/workspace/02-sync.md, "Budgets and breakers"). */
+    paceAt: v.optional(v.number()),
+    /** Unused since that line replaced the daily budget. */
     dayAt: v.optional(v.number()),
     daySends: v.optional(v.number()),
     token: v.object({
@@ -4090,6 +4092,8 @@ export default defineSchema({
       updatedAt: v.number(),
       /** A look for new files (sourceMountsShared.ts, "New files"): quiet, said only when something came. */
       rescan: v.optional(v.boolean()),
+      /** The files the folder held when its first round began: the count while it goes on is these and what came in since. */
+      from: v.optional(v.number()),
     })),
     /** Looks for new files in a row that found nothing: each doubles the wait before the next. */
     quietScans: v.optional(v.number()),
@@ -4303,6 +4307,7 @@ export default defineSchema({
   manualSyncs: defineTable({
     accountId: v.id("accounts"),
     kind: v.string(),
+    /** When `count` was worked out: it falls by itself as time passes. */
     windowAt: v.number(),
     count: v.number(),
     /** The last try counted. */

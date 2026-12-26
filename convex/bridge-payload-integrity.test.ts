@@ -64,12 +64,18 @@ describe("Bridge payload security", () => {
     expect(await t.run(ctx => ctx.db.system.get(storageId))).not.toBeNull();
   });
 
-  it("holds newer versions of files past 2 GB a day until Sync now", async () => {
+  it("holds newer versions of files past 2 GB in a day only in a heavy week, until Sync now", async () => {
     const { t, args, ids, actor } = await fixture();
     const day = new Date().toISOString().slice(0, 10);
     await t.run(ctx => ctx.db.patch(ids.replicaId, { payloadRef: "an-earlier-version" }));
     await t.run(ctx => ctx.db.insert("bridgeDailyCalls", {
       deviceId: ids.deviceId, accountId: ids.accountId, day, calls: 0, uploadBytes: 2 * 1024 * 1024 * 1024,
+    }));
+    // A big day in a quiet week goes through.
+    const before = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+    expect((await actor.query(api.bridge.overview, {}))?.devices[0]).toMatchObject({ hold: null });
+    await t.run(ctx => ctx.db.insert("bridgeDailyCalls", {
+      deviceId: ids.deviceId, accountId: ids.accountId, day: before, calls: 0, uploadBytes: 14 * 1024 * 1024 * 1024,
     }));
     await expect(t.mutation(api.bridgeSync.beginPayloadUpload, args)).rejects.toThrow("UPLOAD_BUDGET");
     expect((await actor.query(api.bridge.overview, {}))?.devices[0]).toMatchObject({ hold: "uploads" });

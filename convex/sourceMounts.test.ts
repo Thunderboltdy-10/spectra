@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
@@ -264,6 +264,98 @@ describe("a OneDrive or Drive folder's walk", () => {
     const world = await oneDrive(t);
     await t.run((ctx) => ctx.db.patch(world.connectionId, { state: "revoked" }));
     expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([]);
+  });
+});
+
+describe("new files in a synced folder", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const settled = async () => {
+    const t = setupTest();
+    const world = await oneDrive(t);
+    await world.me.mutation(api.sourceMounts.saveWalk, { sourceMountId: world.sourceMountId, startedAt: Date.now(), taken: 0 });
+    const tell = (changes: Array<{ fileId: string; version?: string; mark?: string; parentId?: string }>) =>
+      t.mutation(internal.cloudSync.flagChanges, { connectionId: world.connectionId, pageToken: "next", changes });
+    const queued = async () => {
+      const state = (await world.mount(world.sourceMountId))?.walk?.state;
+      return state ? (JSON.parse(state) as { queue: Array<{ id: string }> }).queue.map((folder) => folder.id) : null;
+    };
+    return { t, world, tell, queued };
+  };
+
+  it("a new file is looked for in its own folder, with no Spectra open; one elsewhere in the drive isn't", async () => {
+    const { world, tell, queued } = await settled();
+    await tell([{ fileId: "ROOT!ELSE", parentId: "ROOT!OTHER" }]);
+    expect(await queued()).toBeNull();
+    const sub = await world.me.mutation(api.sourceMounts.folderFor, { sourceMountId: world.sourceMountId, externalId: "ROOT!SUB", title: "Unit 1", parentExternalId: "ROOT!ITEM-1" });
+    expect(sub.nodeId).toBeTruthy();
+    // The folder itself, listed because something inside it moved, says nothing.
+    await tell([{ fileId: "ROOT!SUB", parentId: "ROOT!ITEM-1" }]);
+    expect(await queued()).toBeNull();
+    await tell([{ fileId: "ROOT!NEW", version: "c1", parentId: "ROOT!SUB" }]);
+    expect(await queued()).toEqual(["ROOT!SUB"]);
+    expect((await world.mount(world.sourceMountId))?.walk).toMatchObject({ rescan: true, failures: 0 });
+  });
+
+  it("a PDF is fetched again only when its bytes changed", async () => {
+    const { world, tell, queued } = await settled();
+    const { artifactId } = await world.me.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "Cells.pdf", parentNodeId: String(world.rootNodeId) } as never) as { artifactId: Id<"spectraArtifacts"> };
+    await world.me.mutation(api.sourceMounts.rememberResource, { sourceMountId: world.sourceMountId, externalId: "ROOT!PDF", workId: artifactId, version: "md5-1" });
+    await tell([{ fileId: "ROOT!PDF", version: "8", mark: "md5-1", parentId: "ROOT!ITEM-1" }]);
+    expect(await queued()).toBeNull();
+    await tell([{ fileId: "ROOT!PDF", version: "9", mark: "md5-2", parentId: "ROOT!ITEM-1" }]);
+    expect(await queued()).toEqual(["ROOT!ITEM-1"]);
+  });
+
+  it("something new while a walk goes on is looked for when it ends", async () => {
+    const { world, tell, queued } = await settled();
+    await tell([{ fileId: "ROOT!A", version: "1", parentId: "ROOT!ITEM-1" }]);
+    const startedAt = Date.now();
+    vi.setSystemTime(startedAt + 5_000);
+    await tell([{ fileId: "ROOT!B", version: "1", parentId: "ROOT!ITEM-1" }]);
+    await world.me.mutation(api.sourceMounts.saveWalk, { sourceMountId: world.sourceMountId, startedAt, taken: 1, round: true });
+    expect(await queued()).toEqual(["ROOT!ITEM-1"]);
+  });
+
+  it("a pause the provider asks for is waited and never counts as a failure", async () => {
+    const t = setupTest();
+    const world = await oneDrive(t);
+    for (let round = 0; round < 10; round += 1) {
+      const paused = await world.me.mutation(api.sourceMounts.walkFailed, { sourceMountId: world.sourceMountId, code: "RATE_LIMITED:90", pauseMs: 90_000 });
+      expect(paused).toEqual({ stopped: false, retryAt: Date.now() + 90_000 });
+    }
+    expect((await world.mount(world.sourceMountId))?.walk?.failures).toBe(0);
+  });
+
+  it("counts files as a round goes, and a folder let go of ends the round without coming back", async () => {
+    const t = setupTest();
+    const world = await oneDrive(t);
+    await world.claim();
+    const save = () => world.me.mutation(api.sourceMounts.saveWalk, {
+      sourceMountId: world.sourceMountId, state: JSON.stringify({ taken: 12 }), startedAt: Date.now(), round: true, hold: true,
+    });
+    expect(await save()).toEqual({ going: true });
+    expect((await world.mount(world.sourceMountId))?.fileCount).toBe(12);
+    // Still held by this round.
+    expect(await world.claim()).toBeNull();
+    await t.run((ctx) => ctx.db.patch(world.sourceMountId, { walk: undefined }));
+    expect(await save()).toEqual({ going: false });
+    expect((await world.mount(world.sourceMountId))?.walk).toBeUndefined();
+  });
+
+  it("opening Spectra asks each drive what changed, not again within minutes", async () => {
+    vi.stubEnv("SPECTRA_APP_URL", "https://spectra.example.test");
+    try {
+      const { world } = await settled();
+      expect(await world.me.mutation(api.cloudConnections.catchUp, {})).toEqual({ asked: 1 });
+      expect(await world.me.mutation(api.cloudConnections.catchUp, {})).toEqual({ asked: 0 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

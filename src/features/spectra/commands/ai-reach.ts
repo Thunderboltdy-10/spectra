@@ -400,7 +400,7 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     title: "Create or rename a workspace",
     description: "Create a workspace or change its name and details.",
     keywords: ["class", "project", "new workspace"],
-    server: ["spectraWorkspaces:create", "spectraWorkspaces:update", "spectraWorkspaces:fromFolder"],
+    server: ["spectraWorkspaces:create", "spectraWorkspaces:update", "spectraWorkspaces:fromFolder", "spectraWorkspaces:fromNodes"],
     reach: tool("organize_library", { fixed: { action: "create_workspace" }, appCommand: "organize_library", example: { name: "Physics" } }),
   },
   {
@@ -1319,6 +1319,8 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
     "Lets ChatGPT or Claude in and keeps track of what they asked for (docs/MCP.md, a local trial). Only the person connects or disconnects an assistant.",
   "workUnits:create": "Made-up works for testing the outside assistants (docs/product/WORK.md).",
   "workUnits:removeFixtures": "Takes the made-up works away again.",
+  "spectraWorkspaces:undoFromNodes": "Undo on the notice after something was made a workspace; the AI's own changes are undone with its run.",
+  "cloudConnections:catchUp": "Opening Spectra asks each connected drive once what changed; nobody chooses it.",
   "proposals:undo": "Undo of the person's answer to a proposal; the AI's own acceptance is undone with its run.",
   "proposals:setUp": "How ChatGPT or Claude draws what it already knows the first time (docs/product/PROPOSALS.md); Spectra's own AI makes the same things with their own commands.",
   "proposals:look": "Home looks once a day for artifacts that belong together; it asks no model and only offers a card.",

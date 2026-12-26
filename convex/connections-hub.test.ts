@@ -121,7 +121,7 @@ describe("Sync now for an account", () => {
     const world = await seed(setup());
     await linked(world, "Essay", "doc-00000001");
     await linked(world, "Lab", "doc-00000002");
-    expect(await world.me.mutation(api.cloudConnections.syncConnection, { connectionId: world.connectionId })).toEqual({ sent: 2 });
+    expect(await world.me.mutation(api.cloudConnections.syncConnection, { connectionId: world.connectionId })).toEqual({ sent: 2, looking: 0 });
     const rows = await setupRows(world);
     expect(rows.every((row) => row.state === "waiting" && row.pull && row.push)).toBe(true);
   });

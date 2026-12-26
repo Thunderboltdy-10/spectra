@@ -4,6 +4,7 @@ import "../../../styles/spectra-landing.css";
 import "../../../styles/spectra-landing-work.css";
 import "../../../styles/spectra-landing-work-outside.css";
 import { useState, type CSSProperties } from "react";
+import { LightField } from "../spectra/light/light-field";
 import { stillness } from "./film/engine";
 import { BEAT } from "./film/script";
 import { SUBJECTS } from "./film/subjects";
@@ -20,7 +21,7 @@ export function WorkLanding() {
   const [own, setOwn] = useState<string | null>(null);
   const typed = own ?? subject.work;
   const name = typed.trim() || "Your assignment";
-  const onward = () => window.scrollTo({ top: window.innerHeight * BEAT * 1.9, behavior: stillness() ? "auto" : "smooth" });
+  const onward = () => window.scrollTo({ top: window.innerHeight * BEAT * 2.5, behavior: stillness() ? "auto" : "smooth" });
   const subjects = (
     <div className="wk-subjects" role="group" aria-label="See it for another subject">
       {SUBJECTS.map((each) => (
@@ -33,9 +34,10 @@ export function WorkLanding() {
 
   return (
     <div className={`sp-root wk-root ${outsideFonts}`} style={{ "--wk-a": subject.colours[0], "--wk-b": subject.colours[1] } as CSSProperties}>
-      <div className="wk-light" aria-hidden />
+      <div className="wk-light" aria-hidden><span data-k="light-other" /></div>
+      <LightField />
       <Header />
-      <main className="wk-main">
+      <main className="sp-main">
         <Stage subject={subject} name={name} foot={subjects}>
           <h1>
             {TITLE.map((word, index) => (

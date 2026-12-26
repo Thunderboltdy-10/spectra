@@ -36,7 +36,7 @@ export function Header() {
   const go = (place: (typeof PLACES)[number]) => {
     if (place !== "How it works") return setSoon(place);
     setOpen(false);
-    window.scrollTo({ top: window.innerHeight * BEAT * 1.9, behavior: stillness() ? "auto" : "smooth" });
+    window.scrollTo({ top: window.innerHeight * BEAT * 2.5, behavior: stillness() ? "auto" : "smooth" });
   };
   return (
     <header className="wk-header">

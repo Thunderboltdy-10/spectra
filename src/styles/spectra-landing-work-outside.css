@@ -92,7 +92,8 @@
 .wx-mb-select { display: flex; height: 36px; align-items: center; gap: 8px; padding: 0 8px 0 15px; border: 1px solid #ced3da; border-radius: 6px; font-size: 14px; }
 .wx-mb-list { height: 100%; padding: 6px 25px; border-top: 1px solid #e5e8ec; background: #f8f9fb; }
 .wx-mb-list p { margin: 18px 0 14px; color: #3f4d5f; font-size: 14px; }
-.wx-mb-task { display: flex; min-height: 76px; align-items: center; gap: 16px; padding: 0 0 0 16px; border: 1px solid #e3e6eb; border-radius: 5px; background: #fff; }
+.wx-mb-task, .wx-ticket { display: flex; min-height: 76px; align-items: center; gap: 16px; padding: 0 0 0 16px; border: 1px solid #e3e6eb; border-radius: 5px; background: #fff; }
+.wx-mb-task[data-ours] > * { opacity: calc(1 - 0.7 * var(--taken, 0)); }
 .wx-mb-kind { display: grid; width: 44px; height: 44px; flex: none; place-items: center; border-radius: 5px; background: #fcd2d2; color: #e5202b; }
 .wx-mb-kind[data-hue="navy"] { background: #ccd1de; color: #14255c; }
 .wx-mb-kind[data-hue="amber"] { background: #ffeacb; color: #f5a524; }
@@ -172,9 +173,3 @@
 [data-narrow="true"] :is(.wx-word-act, .wx-word-search, .wx-word-title > svg) { display: none; }
 [data-narrow="true"] .wx-word-name { left: 78%; }
 [data-narrow="true"] .wx-word-title { overflow: hidden; }
-[data-narrow="true"] .wx-chrome { grid-template-columns: minmax(0, 1fr); }
-[data-narrow="true"] :is(.wx-mb-select, .wx-mb-side, .wx-mb-meta em, .wx-mb-tabs b:last-child, .wx-mb-search, .wx-mb-crest) { display: none; }
-[data-narrow="true"] .wx-mb header > b { flex: 1; }
-[data-narrow="true"] .wx-mb main { margin-right: 0; padding-right: 14px; }
-[data-narrow="true"] .wx-mb-state { width: auto; padding: 0 12px; font-size: 13px; }
-[data-narrow="true"] .wx-mb h5 { font-size: 17px; }

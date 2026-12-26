@@ -1,15 +1,17 @@
+import type { PresentedWorkType } from "@/features/spectra/artifacts/presentation";
+import type { WorkPreview } from "@/features/spectra/artifacts/work-preview";
+
 /*
  * One story, told with a different piece of schoolwork in each subject. A
- * subject brings its own work, edits, words and colours; the beats and the
+ * subject brings its own papers, figure, words and colours; the beats and the
  * staging are the same for all of them.
  */
 
-type Color = "mint" | "gold" | "violet" | "cyan" | "coral" | "orange" | "plain";
-type Box = { key: string; text: string; x: number; y: number; color: Color };
-type Link = [from: string, to: string, label?: string];
-type Cell = string | number;
-
+type Note = { said: string; from: string };
+type Paper = { type: PresentedWorkType; title: string; nativeFormat?: string; preview: WorkPreview };
+export type Kept = { title: string; due: string; soon?: boolean; last: string; next: string; papers: [Paper, Paper] };
 export type SubjectId = "economics" | "biology" | "history";
+export type BoardNote = { text: string; x: number; y: number; ink: string };
 
 export type Subject = {
   id: SubjectId;
@@ -18,50 +20,36 @@ export type Subject = {
   work: string;
   course: string;
   colours: [a: string, b: string];
-  task: string;
-  criteria: string[];
-  /** The student's own draft, and what happens to it. */
+  brief: { task: string; list: [name: string, marks?: number][] };
+  source: { from: string; title: string; address: string; before: string; key: string; after: string; more: string };
+  notes: { title: string; lines: [string, string, string]; last: string };
   draft: {
-    title: string;
     heading: string;
     opening: string;
     /** A few words of the opening that Spectra makes clearer. */
     clearer: [was: string, now: string];
-    point: string;
-    /** What Spectra adds to the point, with the number that was asked for. */
-    adds: string;
-    /** What the student is writing under it meanwhile. */
-    own: [had: string, writes: string];
+    before: string;
+    typed: string;
+    found: string;
+    /** What the student goes on with in Spectra, and then in Word. */
+    own: string;
     word: string;
   };
-  ask: string;
-  source: { title: string; lines: string[] };
-  notes: { title: string; lines: string[] };
-  board: {
-    title: string;
-    boxes: Box[];
-    /** How many of the boxes are there before Spectra comes. */
-    had: number;
-    links: Link[];
-    /** The friend's note: where it was, where they take it, and what they make it say. */
-    note: { was: string; says: string; from: [number, number]; to: [number, number] };
-  };
-  sheet: {
-    title: string;
-    tab: string;
-    head: [string, string, string];
-    rows: [Cell | null, Cell | null, Cell | null][];
-    /** What Spectra writes in it, cell by cell. */
-    writes: [cell: string, value: Cell][];
-    chart: { type: "line" | "column"; title: string; range: string };
-  };
+  question: string;
+  answer: string;
+  labels: [string, string][];
+  board: { title: string; friend: string; you: BoardNote; leo: BoardNote };
   plan: [string, string, string];
-  next: { step: string; why: string; other: string };
+  says: { start: string; next: string };
   agents: {
-    reader: { name: string; line: string; notes: { on: string; says: string }[] };
+    reader: { name: string; line: string; notes: [Note, Note] };
+    quiz: { asks: string; answers: [string, string, string]; right: number };
+    exam: { asks: string; score: number; of: number };
     made: { name: string; line: string; told: string; files: [string, string] };
   };
 };
+
+export const FRIEND = "Leo";
 
 export const SUBJECTS: Subject[] = [
   {
@@ -70,54 +58,62 @@ export const SUBJECTS: Subject[] = [
     work: "Economics IA",
     course: "Economics HL",
     colours: ["#4f9fe6", "#ff8a5c"],
-    task: "Choose a news article from the last year. Use economics to explain what happened and who it affects.",
-    criteria: ["Diagram", "Terminology", "Application and analysis", "Key concept", "Evaluation"],
+    brief: {
+      task: "Choose a news article from the last year. Use economics to explain what happened and who it affects.",
+      list: [["Diagram", 3], ["Terminology", 2], ["Application and analysis", 3], ["Key concept", 3], ["Evaluation", 3]],
+    },
+    source: {
+      from: "The Harbour Post",
+      address: "https://www.harbourpost.example/business/sugar-tax-one-year",
+      title: "One year of the sugar tax",
+      before: "Shops expected people to stop buying. Most of them did not.",
+      key: "Sales fell by only 2% in the first year, while prices rose by 9%.",
+      after: "Shop owners say customers complained in the first weeks and then went back to what they always bought. A few smaller brands changed their recipes to avoid the tax.",
+      more: "The town says it will use the money for sports grounds and will look at the tax again in two years.",
+    },
+    notes: {
+      title: "Elasticity",
+      lines: ["How much sales change when the price changes", "Few other choices: sales change a little", "Many other choices: sales change a lot"],
+      last: "A steep line means people keep buying.",
+    },
     draft: {
-      title: "Commentary",
       heading: "Who pays the sugar tax?",
       opening: "In January the town put a tax of 20 cents on every litre of sugary drink. This commentary looks at who really pays it.",
-      clearer: ["looks at who really pays it", "uses elasticity to explain who really pays it"],
-      point: "When the price goes up, most people keep buying. They are used to these drinks and few others taste the same. Demand is inelastic,",
-      adds: " so in the short run buyers pay most of the tax. In the first year prices rose by 9%, but sales fell by only 2%.",
-      own: ["Over time this can change.", " Shops begin to sell more drinks without sugar, and people get used to them."],
-      word: "So the tax works slowly, but it does work.",
+      before: "When the price goes up, most people keep buying. They are used to these drinks and few others taste the same. Demand is inelastic,",
+      typed: " so in the short run the buyers pay most of the tax. ",
+      found: "In the first year sales fell by only 2%, while prices rose by 9%.",
+      clearer: ["looks at who really pays it", "uses elasticity to show who pays it"],
+      own: "Over time this can change.",
+      word: " Shops begin to sell more drinks without sugar, and people get used to them.",
     },
-    ask: "Finish my second point and add a number from the article",
-    source: {
-      title: "One year of the sugar tax",
-      lines: ["Shops expected people to stop buying. Most of them did not.", "Sales fell by only 2% in the first year, while prices rose by 9%.", "A few smaller brands changed their recipes to avoid the tax."],
-    },
-    notes: { title: "Elasticity", lines: ["How much sales change when the price changes.", "Few other choices: sales change a little.", "Many other choices: sales change a lot."] },
+    question: "Does the article have a number for this?",
+    answer: "Yes. It is in the article.",
+    labels: [["Instructions", "from ManageBac"], ["Article", "a PDF from the web"], ["Your draft", "in Spectra"], ["Diagram", "on a whiteboard"], ["Class notes", "from OneNote"]],
     board: {
-      title: "Who pays the tax",
-      boxes: [
-        { key: "tax", text: "Tax of 20 cents on every litre", x: 0, y: 0, color: "gold" },
-        { key: "price", text: "The price goes up by 9%", x: 300, y: 0, color: "coral" },
-        { key: "sales", text: "Sales fall by only 2%", x: 600, y: 0, color: "cyan" },
-        { key: "buyers", text: "Buyers pay most of the tax", x: 450, y: 210, color: "mint" },
-        { key: "sellers", text: "Sellers pay a small part", x: 750, y: 210, color: "violet" },
-      ],
-      had: 2,
-      links: [["tax", "price"], ["price", "sales"], ["sales", "buyers"], ["sales", "sellers"]],
-      note: { was: "Who pays?", says: "Say this in the text too!", from: [20, 250], to: [150, 205] },
+      title: "Sugar tax diagram",
+      friend: "A friend helps you with the diagram.",
+      you: { text: "Paid by buyers", x: 13, y: 40, ink: "#a8371f" },
+      leo: { text: "Paid by sellers", x: 13, y: 53.6, ink: "#15694d" },
     },
-    sheet: {
-      title: "Prices and sales",
-      tab: "Sugar tax",
-      head: ["Month", "Price (Jan = 100)", "Litres sold (Jan = 100)"],
-      rows: [["Jan", 100, 100], ["Apr", 104, 99.4], ["Jul", 107, 98.9], ["Oct", 109, 98.3], ["Dec", 109, 98]],
-      writes: [["A8", "Change in price"], ["B8", "=B6-B2"], ["A9", "Change in sales"], ["B9", "=C6-C2"], ["A10", "Elasticity"], ["B10", "=ROUND(B9/B8,2)"]],
-      chart: { type: "line", title: "Price and sales after the tax", range: "A1:C6" },
-    },
-    plan: ["Finish the commentary", "Check the diagram", "Write the evaluation"],
-    next: { step: "Explain who pays most of the tax", why: "Your draft stops in the middle of this point.", other: "Finish the diagram" },
+    plan: ["Find evidence", "Write the last part", "Finish the diagram"],
+    says: { start: "5 things in here. You finished the first part on Sunday.", next: "explain who pays most of the tax." },
     agents: {
       reader: {
         name: "Essay reader",
         line: "Reads a draft against its criteria and says what to fix first.",
-        notes: [{ on: "sales fell by only 2%", says: "Good number. Say it is from the article." }, { on: "this can change", says: "Say how long. A year?" }],
+        notes: [
+          { said: "Your diagram shows who pays more. Say it in the text too.", from: "Commentary criteria" },
+          { said: "Good number. Add the date of the article.", from: "The article" },
+        ],
       },
-      made: { name: "Commentary coach", line: "Checks that every point comes back to the article.", told: "Read my commentary and check that every point comes back to the article. Ask me one question at a time.", files: ["Commentary criteria.pdf", "My last commentary.docx"] },
+      quiz: { asks: "The price goes up 9% and sales fall 2%. Demand is", answers: ["elastic", "inelastic", "unitary"], right: 1 },
+      exam: { asks: "Explain two effects of a tax on sugary drinks.", score: 8, of: 10 },
+      made: {
+        name: "Commentary coach",
+        line: "Checks that every point comes back to the article.",
+        told: "Read my commentary and check that every point comes back to the article. Ask me one question at a time.",
+        files: ["Commentary criteria.pdf", "My last commentary.docx"],
+      },
     },
   },
   {
@@ -126,54 +122,62 @@ export const SUBJECTS: Subject[] = [
     work: "Biology IA",
     course: "Biology SL",
     colours: ["#36a67d", "#e8b931"],
-    task: "Choose a question you can test in the lab. Plan the experiment, collect your data and explain what it shows.",
-    criteria: ["Research design", "Data analysis", "Conclusion", "Evaluation"],
+    brief: {
+      task: "Choose a question you can test in the lab. Plan the experiment, collect your data and explain what it shows.",
+      list: [["Research design", 6], ["Data analysis", 6], ["Conclusion", 6], ["Evaluation", 6]],
+    },
+    source: {
+      from: "Chapter 3   Enzymes",
+      address: "41",
+      title: "Enzymes and temperature",
+      before: "In a warmer liquid the molecules move faster, so they meet the enzyme more often.",
+      key: "Most enzymes in the human body work best at about 37 °C.",
+      after: "If it gets much hotter, the enzyme begins to lose its shape. The starch no longer fits into it, and the reaction slows down and stops.",
+      more: "This is called denaturation. Cooling the enzyme down again does not usually bring its shape back.",
+    },
+    notes: {
+      title: "Enzymes",
+      lines: ["They make a reaction faster", "Each one fits only its own substrate", "Too hot: the shape changes for good"],
+      last: "Like a lock that only takes one key.",
+    },
     draft: {
-      title: "Lab report",
       heading: "How warm does amylase like it?",
       opening: "Amylase is the enzyme in saliva that breaks down starch. I timed how long it needed at six temperatures, from 10 to 60 °C.",
+      before: "The starch was gone fastest at 40 °C. In the colder tubes the molecules move slowly and meet the enzyme less often,",
+      typed: " so the reaction gets faster as the water gets warmer. ",
+      found: "The textbook gives about 37 °C as the best temperature, close to my result.",
       clearer: ["I timed how long it needed", "I used iodine to time how long it needed"],
-      point: "The starch was gone fastest at 40 °C. In the colder tubes the molecules move slowly and meet the enzyme less often,",
-      adds: " so the reaction gets faster as the water gets warmer. The textbook gives about 37 °C as the best temperature, close to my result.",
-      own: ["At 60 °C the starch never disappeared.", " The enzyme had lost its shape, so the starch no longer fitted into it."],
-      word: "Next time I would test every 5 °C between 30 and 50.",
+      own: "At 60 °C the starch never disappeared.",
+      word: " The enzyme had lost its shape, so the starch no longer fitted into it.",
     },
-    ask: "Finish my second point and compare it with the textbook",
-    source: {
-      title: "Enzymes and temperature",
-      lines: ["In a warmer liquid the molecules move faster, so they meet the enzyme more often.", "Most enzymes in the human body work best at about 37 °C.", "If it gets much hotter, the enzyme loses its shape and the reaction stops."],
-    },
-    notes: { title: "Enzymes", lines: ["They make a reaction faster.", "Each one fits only its own substrate.", "Too hot: the shape changes for good."] },
+    question: "What does the textbook say is the best temperature?",
+    answer: "About 37 °C. It is on this page.",
+    labels: [["Instructions", "from ManageBac"], ["Textbook page", "a PDF"], ["Your draft", "in Spectra"], ["Graph", "on a whiteboard"], ["Class notes", "from OneNote"]],
     board: {
-      title: "Why the rate changes",
-      boxes: [
-        { key: "cold", text: "Cold: molecules move slowly", x: 0, y: 0, color: "cyan" },
-        { key: "warm", text: "Warmer: they move faster", x: 300, y: 0, color: "gold" },
-        { key: "meet", text: "They meet the enzyme more often", x: 600, y: 0, color: "mint" },
-        { key: "best", text: "Fastest at about 40 °C", x: 450, y: 210, color: "violet" },
-        { key: "hot", text: "Too hot: the enzyme loses its shape", x: 750, y: 210, color: "coral" },
-      ],
-      had: 2,
-      links: [["cold", "warm"], ["warm", "meet"], ["meet", "best"], ["best", "hot"]],
-      note: { was: "Why?", says: "The textbook says 37 °C. Close!", from: [20, 250], to: [150, 205] },
+      title: "Amylase graph",
+      friend: "A friend helps you with the graph.",
+      you: { text: "Molecules move faster", x: 13.5, y: 14, ink: "#15694d" },
+      leo: { text: "It loses its shape", x: 68, y: 14, ink: "#a8371f" },
     },
-    sheet: {
-      title: "Results",
-      tab: "Amylase",
-      head: ["Temperature (°C)", "Rate (1000 / time)", "Time (s)"],
-      rows: [[10, null, 300], [20, null, 160], [30, null, 90], [40, null, 55], [50, null, 140]],
-      writes: [["B2", "=ROUND(1000/C2,1)"], ["B3", "=ROUND(1000/C3,1)"], ["B4", "=ROUND(1000/C4,1)"], ["B5", "=ROUND(1000/C5,1)"], ["B6", "=ROUND(1000/C6,1)"], ["A8", "Fastest at"], ["B8", "=INDEX(A2:A6,MATCH(MAX(B2:B6),B2:B6,0))"]],
-      chart: { type: "line", title: "Rate at each temperature", range: "A1:B6" },
-    },
-    plan: ["Finish the results", "Write the conclusion", "Check the method"],
-    next: { step: "Explain why it gets faster", why: "Your draft stops in the middle of this point.", other: "Finish the diagram" },
+    plan: ["Check the textbook", "Write the conclusion", "Finish the graph"],
+    says: { start: "5 things in here. You wrote up the method on Sunday.", next: "explain why it gets faster." },
     agents: {
       reader: {
         name: "Report reader",
         line: "Reads a report against its criteria and says what to fix first.",
-        notes: [{ on: "about 37 °C", says: "Good link. Add the page number." }, { on: "never disappeared", says: "How long did you wait?" }],
+        notes: [
+          { said: "Your graph has a clear peak. Say how sure you are of it.", from: "IA criteria" },
+          { said: "Good link to the textbook. Add the page number.", from: "Textbook page" },
+        ],
       },
-      made: { name: "Lab helper", line: "Asks what you expect before each experiment.", told: "Before each experiment, ask me what I think will happen and why. Then help me plan it.", files: ["Practical guide.pdf", "My last lab report.docx"] },
+      quiz: { asks: "What happens to amylase at 60 °C?", answers: ["It works faster", "It loses its shape", "Nothing changes"], right: 1 },
+      exam: { asks: "Explain how temperature changes the rate of an enzyme.", score: 5, of: 6 },
+      made: {
+        name: "Lab helper",
+        line: "Asks what you expect before each experiment.",
+        told: "Before each experiment, ask me what I think will happen and why. Then help me plan it.",
+        files: ["Practical guide.pdf", "My last lab report.docx"],
+      },
     },
   },
   {
@@ -182,54 +186,110 @@ export const SUBJECTS: Subject[] = [
     work: "History essay",
     course: "History HL",
     colours: ["#c65a43", "#6273bd"],
-    task: "Why did money lose its value in Germany in 1923? Write about 1,000 words and use the class reader.",
-    criteria: ["At least two causes", "Evidence for each one", "What historians say", "Your own judgement"],
+    brief: {
+      task: "Why did money lose its value in Germany in 1923? Write about 1,000 words and use the class reader.",
+      list: [["At least two causes"], ["Evidence for each one"], ["What historians say"], ["Your own judgement"]],
+    },
+    source: {
+      from: "History HL   Class reader",
+      address: "12",
+      title: "Germany in 1923",
+      before: "In January 1923 France and Belgium sent troops into the Ruhr because Germany was behind with its payments.",
+      key: "In late 1922 a loaf of bread in Berlin cost about 160 marks. In November 1923 it cost about 200 billion.",
+      after: "The government told workers in the Ruhr to stop working and kept paying their wages. To do this it printed more money.",
+      more: "In November a new currency, the Rentenmark, took the place of the old one, and prices settled.",
+    },
+    notes: {
+      title: "The Ruhr, 1923",
+      lines: ["January: French and Belgian troops arrive", "Workers strike, the government pays them", "More money printed, prices rise"],
+      last: "Ask: was it already too late in 1922?",
+    },
     draft: {
-      title: "Essay",
       heading: "Why did money lose its value?",
       opening: "By the end of 1923 German savings were worth nothing. This essay asks how much of that began in the Ruhr.",
+      before: "French and Belgian troops entered the Ruhr in January. Workers went on strike, and the government paid them with newly printed money,",
+      typed: " so prices rose faster than ever before. ",
+      found: "A loaf of bread went from about 160 marks to about 200 billion in a year.",
       clearer: ["asks how much of that began in the Ruhr", "argues that the Ruhr made an older problem much worse"],
-      point: "French and Belgian troops entered the Ruhr in January. Workers went on strike, and the government paid them with newly printed money,",
-      adds: " so prices rose faster than ever before. A loaf of bread went from about 160 marks to about 200 billion in a year.",
-      own: ["But the problem was older than the Ruhr.", " Germany had paid for the war with loans and printed money since 1914."],
-      word: "The Ruhr did not start the crisis, but it made it impossible to stop.",
+      own: "But the problem was older than the Ruhr.",
+      word: " Germany had paid for the war with loans and printed money since 1914.",
     },
-    ask: "Finish my second point and add the price of bread",
-    source: {
-      title: "Germany in 1923",
-      lines: ["In January 1923 France and Belgium sent troops into the Ruhr because Germany was behind with its payments.", "In late 1922 a loaf of bread in Berlin cost about 160 marks. In November 1923 it cost about 200 billion.", "In November a new currency, the Rentenmark, took the place of the old one."],
-    },
-    notes: { title: "The Ruhr, 1923", lines: ["January: French and Belgian troops arrive.", "Workers strike, the government pays them.", "More money printed, prices rise."] },
+    question: "Is there a number for the price of bread?",
+    answer: "Yes. It is in the class reader.",
+    labels: [["Instructions", "from ManageBac"], ["Class reader", "a PDF"], ["Your draft", "in Spectra"], ["Causes", "on a whiteboard"], ["Class notes", "from OneNote"]],
     board: {
-      title: "Causes of the crisis",
-      boxes: [
-        { key: "war", text: "The war was paid for with loans", x: 0, y: 0, color: "gold" },
-        { key: "print", text: "The government prints money", x: 300, y: 0, color: "coral" },
-        { key: "prices", text: "Prices rise every day", x: 600, y: 0, color: "violet" },
-        { key: "ruhr", text: "1923: troops enter the Ruhr", x: 450, y: 210, color: "cyan" },
-        { key: "strike", text: "Workers strike and are still paid", x: 750, y: 210, color: "mint" },
-      ],
-      had: 2,
-      links: [["war", "print"], ["print", "prices"], ["ruhr", "strike"], ["ruhr", "print"]],
-      note: { was: "Which came first?", says: "This part starts before 1923!", from: [20, 250], to: [150, 205] },
+      title: "Causes of the 1923 crisis",
+      friend: "A friend helps you sort the causes.",
+      you: { text: "Before 1923", x: 7, y: 10.5, ink: "#a8371f" },
+      leo: { text: "In 1923", x: 66, y: 10.5, ink: "#3f4f9c" },
     },
-    sheet: {
-      title: "The price of bread",
-      tab: "Bread",
-      head: ["Month", "Digits in the price", "One loaf (marks)"],
-      rows: [["Dec 1922", null, 163], ["Jan 1923", null, 250], ["Jul 1923", null, 3465], ["Sep 1923", null, 1512000], ["Nov 1923", null, 201000000000]],
-      writes: [["B2", "=LEN(C2)"], ["B3", "=LEN(C3)"], ["B4", "=LEN(C4)"], ["B5", "=LEN(C5)"], ["B6", "=LEN(C6)"], ["A8", "Times the old price"], ["B8", "=ROUND(C6/C2,0)"]],
-      chart: { type: "column", title: "Digits in the price of a loaf", range: "A1:B6" },
-    },
-    plan: ["Finish the essay", "Check the causes", "Write the ending"],
-    next: { step: "Explain what happened in the Ruhr", why: "Your draft stops in the middle of this point.", other: "Finish the causes" },
+    plan: ["Find evidence", "Write the older causes", "Put the causes in order"],
+    says: { start: "5 things in here. You wrote the opening on Sunday.", next: "explain what happened in the Ruhr." },
     agents: {
       reader: {
         name: "Essay reader",
         line: "Reads a draft against its criteria and says what to fix first.",
-        notes: [{ on: "about 200 billion", says: "Strong. Say which page it is from." }, { on: "older than the Ruhr", says: "This is your best idea. Say it earlier." }],
+        notes: [
+          { said: "You have both causes. Say which one mattered more.", from: "Essay criteria" },
+          { said: "Strong number. Say which page of the reader it is from.", from: "Class reader" },
+        ],
       },
-      made: { name: "Source checker", line: "Asks who wrote a source, when and why.", told: "When I show you a source, ask me who wrote it, when and why, before you say what you think.", files: ["Class reader.pdf", "Source questions.docx"] },
+      quiz: { asks: "What replaced the old money in November 1923?", answers: ["The Rentenmark", "The Reichsmark", "The gold mark"], right: 0 },
+      exam: { asks: "How far was the Ruhr to blame for the crisis of 1923?", score: 12, of: 15 },
+      made: {
+        name: "Source checker",
+        line: "Asks who wrote a source, when and why.",
+        told: "When I show you a source, ask me who wrote it, when and why, before you say what you think.",
+        files: ["Class reader.pdf", "Source questions.docx"],
+      },
     },
   },
 ];
+
+const KEPT: Record<SubjectId | "spanish", Kept> = {
+  economics: {
+    title: "Economics IA",
+    due: "Due in 12 days",
+    last: "You found an article.",
+    next: "draw the diagram.",
+    papers: [
+      { type: "document", title: "Commentary", preview: { kind: "text", lines: ["Who pays the sugar tax?", "In January the town put a tax on sugary drinks."] } },
+      { type: "sheets", title: "Prices", preview: { kind: "grid", rows: [["Month", "Price", "Sales"], ["Jan", "1.10", "98"], ["Feb", "1.18", "97"], ["Mar", "1.20", "96"]] } },
+    ],
+  },
+  history: {
+    title: "History essay",
+    due: "Due Monday",
+    soon: true,
+    last: "The plan is done.",
+    next: "write the first paragraph.",
+    papers: [
+      { type: "document", title: "Plan", preview: { kind: "text", lines: ["How far was the Treaty of Versailles to blame for the crisis of 1923?", "1. What Germany had to pay", "2. The Ruhr"] } },
+      { type: "flashcard_deck", title: "Weimar, 1919 to 1923", preview: { kind: "cards", count: 24, fronts: ["Why did France send troops into the Ruhr?"] } },
+    ],
+  },
+  biology: {
+    title: "Biology lab report",
+    due: "Due in 9 days",
+    last: "Your results are in the table.",
+    next: "explain the drop after 40 °C.",
+    papers: [
+      { type: "sheets", title: "Results", preview: { kind: "grid", rows: [["°C", "Rate", "Error"], ["20", "1.8", "0.1"], ["30", "3.4", "0.2"], ["40", "4.9", "0.2"], ["50", "1.2", "0.1"]] } },
+      { type: "document", title: "Enzymes report", preview: { kind: "text", lines: ["We measured how fast the enzyme works at five temperatures.", "The rate went up until 40 °C."] } },
+    ],
+  },
+  spanish: {
+    title: "Spanish oral",
+    due: "Due on 14 May",
+    last: "You practised twice this week.",
+    next: "learn the last six words.",
+    papers: [
+      { type: "quiz", title: "Practice questions", preview: { kind: "questions", count: 8, first: "¿Qué se ve en la foto?", options: ["Una fiesta en la calle", "Un mercado"] } },
+      { type: "document", title: "Mis notas", preview: { kind: "text", lines: ["En la foto se ve una plaza llena de gente.", "Creo que es una fiesta del barrio."] } },
+    ],
+  },
+};
+
+/** The rest of the shelf: three other pieces of work the same student has open. */
+export const keptBeside = (id: SubjectId): Kept[] =>
+  (["history", "biology", "economics"] as const).filter((other) => other !== id).slice(0, 2).map((other) => KEPT[other]).concat(KEPT.spanish);

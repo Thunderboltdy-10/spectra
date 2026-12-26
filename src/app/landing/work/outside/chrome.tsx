@@ -1,0 +1,53 @@
+import type { ReactNode } from "react";
+import { Web } from "./marks";
+
+export const Lights = () => <span className="wx-lights" aria-hidden><i /><i /><i /></span>;
+
+/** ManageBac's own icon, as it stands in a browser tab. */
+export const ManageBacMark = ({ size = 16 }: { size?: number }) => (
+  <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden>
+    <defs>
+      <linearGradient id="wx-mb" x1="0" x2="1" y1="0" y2="1">
+        <stop offset="0" stopColor="#fbc75d" />
+        <stop offset="0.5" stopColor="#f79a72" />
+        <stop offset="1" stopColor="#e84fa0" />
+      </linearGradient>
+    </defs>
+    <circle cx="16" cy="16" r="16" fill="#2b0a30" />
+    <path d="M7.4 21.2V11.4l3.9 5.4 3.9-5.4v9.8M18.9 11.6v9.4h3.3a2.6 2.6 0 0 0 .5-5.1 2.3 2.3 0 0 0-.7-4.3z M18.9 16h3" fill="none" stroke="url(#wx-mb)" strokeWidth="2.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/** A window of Google Chrome on a Mac. */
+export function Chrome({ tab, mark, host, path, children }: { tab: string; mark: ReactNode; host: string; path: string; children: ReactNode }) {
+  return (
+    <div className="wx-chrome">
+      <div className="wx-chrome-strip">
+        <Lights />
+        <span className="wx-chrome-tab">
+          <svg className="wx-chrome-foot" viewBox="0 0 10 10" aria-hidden><path d="M10 0v10H0A10 10 0 0 0 10 0z" /></svg>
+          {mark}
+          <b>{tab}</b>
+          <Web icon="close" size={15} />
+          <svg className="wx-chrome-foot" data-right="" viewBox="0 0 10 10" aria-hidden><path d="M0 0v10h10A10 10 0 0 1 0 0z" /></svg>
+        </span>
+        <span className="wx-chrome-add"><Web icon="plus" size={18} /></span>
+        <span className="wx-chrome-find"><Web icon="tabs" size={18} /></span>
+      </div>
+      <div className="wx-chrome-bar">
+        <Web icon="back" />
+        <span className="wx-chrome-off"><Web icon="forward" /></span>
+        <Web icon="reload" />
+        <span className="wx-chrome-address">
+          <i><Web icon="tune" size={15} /></i>
+          <span><b>{host}</b>{path}</span>
+          <Web icon="star" size={18} />
+        </span>
+        <Web icon="puzzle" size={19} />
+        <span className="wx-chrome-me">Y</span>
+        <Web icon="dots" />
+      </div>
+      <div className="wx-chrome-page">{children}</div>
+    </div>
+  );
+}

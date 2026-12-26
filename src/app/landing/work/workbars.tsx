@@ -1,5 +1,5 @@
 import {
-  AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, ClipboardCheck, Eraser, Hand, Highlighter, Italic, ListTree,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Eraser, Hand, Highlighter, Italic, ListTree,
   MessageSquare, MoreHorizontal, MousePointer2, Pencil, Redo2, Search, Square, StickyNote, TextCursorInput, Underline, Undo2, type LucideIcon,
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
@@ -85,45 +85,6 @@ export function StudioTop({ kind, title }: { kind: "document" | "whiteboard"; ti
             {doc ? null : <span className="wk-studio-zoom">70%</span>}
           </div>
         </div>
-      </div>
-    </div>
-  );
-}
-
-/** Word's title bar, tabs and ribbon. */
-export function WordChrome({ name }: { name: string }) {
-  return (
-    <div className="wk-word">
-      <div className="wk-word-title">
-        <span className="wk-lights" aria-hidden><i /><i /><i /></span>
-        <span className="wk-word-quick"><Undo2 className="size-4" /><Redo2 className="size-4" /></span>
-        <span className="wk-word-name">
-          <i aria-hidden>W</i>
-          {name}.docx <small data-k="word-state">Saved</small>
-        </span>
-        <span className="wk-word-find"><Search className="size-4" /></span>
-      </div>
-      <div className="wk-word-tabs">
-        {["Home", "Insert", "Draw", "Design", "Layout", "References", "Review", "View"].map((tab, index) => (
-          <span key={tab} data-on={index === 0 ? "" : undefined}>{tab}</span>
-        ))}
-        <b>Share</b>
-      </div>
-      <div className="wk-word-ribbon">
-        <span className="wk-word-paste"><ClipboardCheck className="size-6" />Paste</span>
-        <span className="wk-word-set">
-          <span><em data-wide="">Newsreader</em><em>12</em></span>
-          <span><b>B</b><i>I</i><u>U</u><s>ab</s><strong>A</strong></span>
-        </span>
-        <span className="wk-word-set">
-          <span><ListTree className="size-4" /><AlignLeft className="size-4" /><AlignCenter className="size-4" /><AlignRight className="size-4" /></span>
-          <span><AlignJustify className="size-4" /><ChevronDown className="size-3" /></span>
-        </span>
-        <span className="wk-word-styles">
-          {["Normal", "Heading 1", "Heading 2", "Title"].map((style, index) => (
-            <span key={style} data-style={index} data-on={index === 0 ? "" : undefined}><b>AaBbCc</b>{style}</span>
-          ))}
-        </span>
       </div>
     </div>
   );

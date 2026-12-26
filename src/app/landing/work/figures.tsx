@@ -1,4 +1,5 @@
 import type { SubjectId } from "./film/subjects";
+import trolleys from "./outside/trolleys.jpg";
 import { AXIS, E0, E1, LINE, SELLERS } from "./film/diagram";
 
 /*
@@ -160,25 +161,22 @@ export function Figure({ of, done = false }: { of: SubjectId; done?: boolean }) 
 
 /* ---- The small pictures on the papers ----------------------------------- */
 
-const CANS = [60, 142, 224, 306, 388, 470, 552];
+const BREAD = [["December 1922", "163"], ["January 1923", "250"], ["July 1923", "3,465"], ["September 1923", "1,512,000"], ["November 1923", "201,000,000,000"]] as const;
 
-/** The photograph or drawing on the source. */
+/** The photograph, drawing or table on the source. */
 export function SourcePicture({ of }: { of: SubjectId }) {
-  if (of === "economics")
+  // A photograph in the public domain (CC0), from pixnio.com/media/shopping-trolley-cart-supermarket-stacks
+  // eslint-disable-next-line @next/next/no-img-element
+  if (of === "economics") return <img className="wk-photo" src={trolleys.src} alt="" width={trolleys.width} height={trolleys.height} />;
+  if (of === "history")
     return (
-      <svg viewBox="0 0 640 250" preserveAspectRatio="xMidYMax slice">
-        <rect width="640" height="250" className="wk-photo-wall" />
-        <rect y="196" width="640" height="54" className="wk-photo-shelf" />
-        {CANS.map((x, index) => (
-          <g key={x} transform={`translate(${x} ${index % 2 ? 62 : 48})`} data-can={index % 4}>
-            <path d="M-12 0h24v26c0 10 12 14 12 32v78a12 12 0 0 1-12 12h-24a12 12 0 0 1-12-12V58c0-18 12-22 12-32z" />
-            <rect x="-24" y="74" width="48" height="34" className="wk-photo-label" />
-          </g>
-        ))}
-      </svg>
+      <table className="wk-bread">
+        <caption>Price of a loaf of bread in Berlin, in marks</caption>
+        <tbody>{BREAD.map(([month, price]) => <tr key={month}><th scope="row">{month}</th><td>{price}</td></tr>)}</tbody>
+      </table>
     );
-  if (of === "biology")
-    return (
+  return (
+    <figure className="wk-plate">
       <svg viewBox="0 0 640 250" preserveAspectRatio="xMidYMid slice" className="wk-lockkey">
         <rect width="640" height="250" />
         <path data-part="enzyme" d="M60 128C52 64 112 40 160 48c18 3 18 28 8 40-8 10-2 24 12 24s20-14 12-24c-10-12-10-37 8-40 48-8 96 26 86 82-10 60-66 84-118 80S66 184 60 128z" />
@@ -189,20 +187,8 @@ export function SourcePicture({ of }: { of: SubjectId }) {
         <text x="172" y="236" textAnchor="middle">37 °C: it fits</text>
         <text x="506" y="236" textAnchor="middle">60 °C: it does not</text>
       </svg>
-    );
-  return (
-    <svg viewBox="0 0 640 250" preserveAspectRatio="xMidYMax slice" className="wk-banknotes">
-      <rect width="640" height="250" />
-      <path data-part="floor" d="M0 204h640v46H0z" />
-      {[0, 1, 2, 3, 4].map((column) =>
-        Array.from({ length: [4, 7, 9, 6, 3][column]! }, (_, row) => (
-          <g key={`${column}-${row}`} transform={`translate(${54 + column * 108 + ((row * 7) % 5) - 2} ${186 - row * 18}) rotate(${((row * 13 + column * 5) % 5) - 2})`}>
-            <rect width="96" height="17" rx="2" data-part="note" data-tone={(row + column) % 3} />
-            <path data-part="band" d="M40 0h15v17H40z" />
-          </g>
-        )),
-      )}
-    </svg>
+      <figcaption><b>Figure 3.4</b> Amylase and starch at two temperatures</figcaption>
+    </figure>
   );
 }
 

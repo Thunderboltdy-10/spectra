@@ -1,6 +1,7 @@
 import { shine, dim, HUE } from "../../spectra/light/light";
 import { arrive, clamp, glide, leave, level, linear, mix, pose, seg, settle, track, writer, type Write } from "./engine";
-import { CLASSMATES, clock, DAYS, linesFor, OPENS, WAITING } from "./script";
+import { panelPath, type Cut } from "./panel";
+import { linesFor, OPENS } from "./script";
 import type { Subject } from "./subjects";
 
 /*
@@ -8,7 +9,7 @@ import type { Subject } from "./subjects";
  * the first beat to the last; its papers leave it, become the thing being
  * worked on, and go back. `compose` reads the stage once per size and returns
  * `play(p)`, which places everything for that point of the scroll. Times in
- * here are the story's own (script.ts, `clock`).
+ * here are the story's own, in beats (script.ts).
  */
 
 type Pose = { x: number; y: number; s: number; r: number; rx: number; ry: number };
@@ -46,23 +47,22 @@ const WIDE = {
   away: { x: 0, y: 610, s: 0.95 },
   near: { x: 300, y: 40, s: 1.08 },
   corner: { x: -551, y: 262, s: 0.34 },
-  fan: { gap: 264, y: 40, s: 0.32, board: 0.24, label: 218 },
+  fan: { gap: 264, y: 54, s: 0.325, board: 0.24, label: 218 },
   window: { x: 184, y: 88, s: 0.8 },
   aside: -150,
   article: { x: 506, y: 66, s: 0.42, r: 2.5 },
   diagram: { x: 200, y: 30, s: 0.76 },
-  sheet: { x: 96, y: 66, s: 0.72 },
-  read: { x: 144, y: 66, s: 0.56 },
-  mb: { x: -300, y: 62, s: 1 },
-  task: { x: 406, y: 58, s: 1 },
-  ticket: { x: -221, y: 7 },
-  pop: { x: 330, y: 20, s: 1.12 },
-  desk: { x: 183, y: 56, s: 1 },
-  week: { x: 176, y: 54 },
-  edge: -300,
-  wall: { cols: 6, rows: 4, cx: 222, cy: 152, y: 100, ours: 8, s: 0.324 },
-  shelf: { ours: { x: -434, y: 70, s: 0.68 }, first: -52, gap: 286 },
-  notes: { x: 506, y: [-150, 60] as [number, number] },
+  sheet: { x: 72, y: 44, s: 0.76 },
+  mb: { x: 0, y: 152, s: 0.82 },
+  mbAside: { x: -256, y: 152, s: 0.67 },
+  task: { x: 424, y: 90, s: 1 },
+  week: { x: 176, y: 44 },
+  reader: { x: 512, y: -206, s: 0.96 },
+  row: { cols: 4, x: 294, y: 0, top: 128, s: 1.02 },
+  maker: { x: 184, y: 30, s: 1.12 },
+  made: { x: 184, y: 20, s: 1.3 },
+  shelf: { ours: { x: -434, y: 112, s: 0.68 }, first: -52, gap: 286 },
+  notes: { x: 512, y: [22, 186] as [number, number] },
 };
 type Plan = typeof WIDE;
 const NARROW: Plan = {
@@ -87,15 +87,14 @@ const NARROW: Plan = {
   article: { x: 12, y: 300, s: 0.86, r: 1.6 },
   diagram: { x: 0, y: 84, s: 1 },
   sheet: { x: 0, y: 84, s: 0.76 },
-  read: { x: 0, y: 112, s: 0.56 },
-  mb: { x: 0, y: -70, s: 0.53 },
+  mb: { x: 203, y: 69, s: 0.62 },
+  mbAside: { x: 203, y: 69, s: 0.62 },
   task: { x: 0, y: 150, s: 0.8 },
-  ticket: { x: -82, y: 3 },
-  pop: { x: 0, y: 30, s: 1 },
-  desk: { x: 0, y: 96, s: 1 },
   week: { x: 0, y: 66 },
-  edge: 0,
-  wall: { cols: 4, rows: 6, cx: 91, cy: 86, y: 40, ours: 9, s: 0.24 },
+  reader: { x: 0, y: 700, s: 0.6 },
+  row: { cols: 2, x: 180, y: 262, top: 0, s: 0.64 },
+  maker: { x: 0, y: 60, s: 1 },
+  made: { x: 0, y: 40, s: 1.05 },
   shelf: { ours: { x: 0, y: -14, s: 0.86 }, first: 246, gap: 290 },
   notes: { x: 30, y: [140, 250] },
 };
@@ -104,16 +103,20 @@ const NARROW: Plan = {
 function fitted(tall: number): Plan {
   const up = -tall / 2;
   const foot = tall / 2;
+  const rows = clamp(tall - 496, 176, 258);
   const sleeve = clamp((tall - 380) / 410, 0.74, 0.98);
   return {
     ...NARROW,
     hero: { ...NARROW.hero, s: sleeve, y: Math.min(208, foot - 58 - 129 * sleeve) },
     fan: { ...NARROW.fan, y: Math.min(up + 472, foot - 262) },
-    sheet: { ...NARROW.sheet, y: up + 458 },
-    mb: { ...NARROW.mb, y: up + 352 },
+    sheet: { ...NARROW.sheet, y: up + 488 },
+    mb: { ...NARROW.mb, y: up + 474 },
+    mbAside: { ...NARROW.mb, y: up + 474 },
     task: { ...NARROW.task, y: Math.min(up + 572, foot - 176) },
     week: { ...NARROW.week, y: Math.min(up + 488, foot - 240) },
-    wall: { ...NARROW.wall, y: up + 220 + Math.min(86, (tall - 236) / 6) * 2.85, cy: Math.min(86, (tall - 236) / 6) },
+    row: { ...NARROW.row, top: up + 404 + rows / 2, y: rows },
+    maker: { ...NARROW.maker, y: up + 436 },
+    made: { ...NARROW.made, y: up + 420 },
   };
 }
 
@@ -174,34 +177,28 @@ export function compose({ root, world, subject }: Stage) {
   const carets = { a: mark("caret-a", doc), b: mark("caret-b", doc) };
   const figures = mark("figure", doc);
   const says = all("[data-says]", sleeve.front);
-  const ours = one("[data-k=ours]", sleeve.front)!;
   const words = all(".wk-sleeve-words, .wk-sleeve-says, .wk-sleeve-foot", sleeve.front);
   const due = mark("due", sleeve.front)[0]!;
-  const press = { go: mark("press-continue")[0]!, hand: mark("press-hand")[0]!, from: mark("from")[0]! };
+  const press = { go: mark("press-continue")[0]! };
   const lines = linesFor(subject);
   const captions = lines.map((line) => one(`[data-line="${line.id}"]`)!);
   const captionWords = captions.map((caption) => all("span[data-word]", caption));
   const hero = one("[data-k=hero]")!;
   const heroFoot = one("[data-k=hero-foot]")!;
-  const planes = Object.fromEntries([...(page?.querySelectorAll<HTMLElement>("[data-plane]") ?? [])].map((node) => [node.dataset.plane!, node]));
+  const panel = page?.querySelector<HTMLElement>("[data-k=panel]");
+  const panelOther = page?.querySelector<HTMLElement>("[data-k=panel-other]");
+  const shapes = [...(page?.querySelectorAll<SVGElement>("[data-shape]") ?? [])];
   const managebac = one("[data-k=mb]")!;
   const task = one("[data-k=task]")!;
   const ticket = one("[data-k=ticket]")!;
-  const pop = one("[data-k=pop]")!;
-  const popSwitch = one("[data-k=switch]", pop)!;
-  const popYes = one("[data-k=pop-yes]", pop)!;
-  const desk = one("[data-k=desk]")!;
-  const marking = { score: one("[data-k=score]", desk)!, words: one("[data-k=feedback]", desk)!, back: one("[data-k=return]", desk)!, said: one("[data-k=return-words]", desk)!, ai: one("[data-k=ai]", desk)!, line: one("[data-k=ai-line]", desk)!, ours: one("[data-k=our-state]", desk)! };
+  const row = one("[data-k=mb-row]", managebac)!;
   const boardTop = one(".wk-board-top")!;
   const feet = all(".wk-foot-wrap", doc);
-  const night = document.querySelector<HTMLElement>("[data-k=night]");
-  const header = page?.querySelector<HTMLElement>(".wk-header");
+  const night = page?.querySelector<HTMLElement>("[data-k=night]");
   const week = one("[data-k=week]")!;
   const weekDays = all("[data-week-row]", week);
   const weekWork = all("[data-week-work]", week);
   const weekBusy = all("[data-week-busy]", week);
-  const wall = one("[data-k=wall]")!;
-  const cells = all("[data-class]", wall);
   const shelf = all("[data-k=kept]");
   const island = one("[data-k=island]")!;
   const islandText = one("[data-k=island-text]")!;
@@ -209,6 +206,15 @@ export function compose({ root, world, subject }: Stage) {
   const key = mark("key")[0]!;
   const hands = Object.fromEntries(all("[data-hand]").map((node) => [node.dataset.hand!, node]));
   const reviews = all("[data-k=review]");
+  const scans = mark("scan", doc);
+  const agents = ["reader", "quiz", "planner", "examiner"].map((name) => one(`[data-agent=${name}]`)!);
+  const made = one("[data-agent=made]")!;
+  const maker = one("[data-k=maker]")!;
+  const makerTold = one("[data-k=made-told]", maker)!;
+  const makerGo = one("[data-k=made-go]", maker)!;
+  const makerCaret = mark("caret-m", maker);
+  const chips = all("[data-k=made-chip]", maker);
+  const files = all("[data-k=made-file]");
   const drawn = (name: string) => mark(`fill-${name}`)[0]!;
   const figureParts = {
     names: drawn("names"), dotA: drawn("dot-a"), arrives: drawn("arrives"), arrived: drawn("arrived"),
@@ -217,11 +223,14 @@ export function compose({ root, world, subject }: Stage) {
   const arrivesBy = drawn("arrives").dataset.how;
   const notes = { you: one("[data-k=label-you]")!, leo: one("[data-k=label-leo]")! };
 
+  ticket.style.width = `${row.offsetWidth}px`;
+  ticket.style.marginLeft = `${row.offsetWidth / -2}px`;
+
   // Everything below is in stage units; `u` turns them into pixels as they are written.
   const top = -H / 2 / u;
   const bottom = H / 2 / u;
   const corner = narrow ? { ...P.corner, y: bottom + 190 } : { ...P.corner, y: Math.min(P.corner.y, bottom - 150) };
-  const away = { ...P.away, y: bottom + (narrow ? 130 : 178) };
+  const away = { ...P.away, y: bottom + (narrow ? 250 : 330) };
   const windowTop = narrow ? top + 228 : 0;
   const win = narrow ? { ...P.window, y: windowTop + (P.doc.h / 2) * P.window.s } : P.window;
   const D = P.doc;
@@ -237,28 +246,19 @@ export function compose({ root, world, subject }: Stage) {
     [3.0, { ...P.near }],
     [3.72, { ...P.near }],
     [4.4, corner],
-    [15.36, corner],
-    [15.96, { ...P.near }],
-    [16.45, { ...P.near }, linear],
-    [17.15, { ...P.near, y: P.near.y - 8 }],
-    // Out to the class: its place in the wall.
-    [18.0, wallSpot()],
-    [18.95, wallSpot()],
-    [19.6, corner],
-    [22.35, corner],
-    [23.05, { ...P.near }],
-    [23.8, { ...P.near }],
-    [24.5, P.shelf.ours],
+    [17.4, corner],
+    [18.0, away],
+    [19.55, away],
+    [20.1, corner],
+    [22.3, corner],
+    [23.0, { ...P.near }],
+    [23.85, { ...P.near }],
+    [24.55, P.shelf.ours],
   ]);
 
-  function wallSpot() {
-    const { cols, cx, cy, y, ours: cell, s, rows } = P.wall;
-    return { x: ((cell % cols) - (cols - 1) / 2) * cx, y: (Math.floor(cell / cols) - (rows - 1) / 2) * cy + y, s };
-  }
-
-  const flap = level([[16.35, 0], [16.98, 1, glide], [19.05, 1], [19.5, 0, glide]]);
-  const halo = level([[-3, 0.24], [-2.7, 0.24], [-2.2, 0], [16.4, 0], [16.95, 0.42, arrive], [17.7, 0.3], [18.6, 0], [22.6, 0], [23.1, 0.36], [23.8, 0.3], [24.5, 0.2]]);
-  const heldUp = level([[-3, 1], [-2.5, 0], [2.6, 0], [3.0, 1], [3.7, 1], [4.0, 0], [15.4, 0], [15.8, 1], [17.0, 1], [17.4, 0], [22.7, 0], [23.1, 1], [23.8, 1], [24.2, 0.4]]);
+  const flap = level([[23.1, 0], [23.66, 1, glide]]);
+  const halo = level([[-3, 0.24], [-2.7, 0.24], [-2.2, 0], [23.1, 0], [23.66, 0.42, arrive], [24.4, 0.16]]);
+  const heldUp = level([[-3, 1], [-2.5, 0], [2.6, 0], [3.0, 1], [3.7, 1], [4.0, 0], [22.6, 0], [23.05, 1], [23.9, 1], [24.3, 0.4]]);
   const nightAt = level([[11.45, 0], [12.15, 1], [14.35, 1], [15.0, 0]]);
   const open = level([[3.98, 0], [4.55, 1], [7.0, 1], [7.38, 0], [9.28, 0], [9.8, 1], [11.38, 1], [11.7, 0]]);
   const wipe = level([[9.95, 0], [10.4, 1, glide], [10.98, 1], [11.34, 0, glide]]);
@@ -270,7 +270,7 @@ export function compose({ root, world, subject }: Stage) {
     level([[-0.02, 0], [-0.01, 1], [2.24, 1], [2.86, 0]]),
     // On a narrow stage it covers the page, so it leaves as soon as the answer is found.
     level([[0.27, 0], [0.97, 1], [2.28, 1], [2.9, 0], [5.45, 0], [6.0, 1], ...(narrow ? [[6.28, 1], [6.62, 0]] : [[6.8, 1], [7.25, 0]]) as [number, number][]]),
-    level([[0.32, 0], [1.02, 1], [2.32, 1], [2.94, 0], [3.7, 0], [4.4, 1], [7.05, 1], [7.65, 0], [9.0, 0], [9.6, 1], [11.4, 1], [11.95, 0], [14.3, 0], [14.9, 1], [15.35, 1], [15.95, 0], [19.3, 0], [19.95, 1], [22.4, 1], [22.95, 0]]),
+    level([[0.32, 0], [1.02, 1], [2.32, 1], [2.94, 0], [3.7, 0], [4.4, 1], [7.05, 1], [7.65, 0], [9.0, 0], [9.6, 1], [11.4, 1], [11.95, 0], [14.3, 0], [14.9, 1], [17.4, 1], [18.0, 0]]),
     level([[0.37, 0], [1.07, 1], [2.36, 1], [2.98, 0], [11.55, 0], [12.2, 1]]),
     level([[0.42, 0], [1.12, 1], [2.4, 1], [3.02, 0]]),
   ];
@@ -287,28 +287,22 @@ export function compose({ root, world, subject }: Stage) {
       return { ...spot, x: mix(P.task.x, spot.x, k), y: mix(P.task.y, spot.y, k) - Math.sin(k * Math.PI) * 26, s: mix(cardScale, spot.s, k), r: spot.r * k };
     };
     const later = track<Pose>(REST, index === DOC
-      ? [[3, { ...win }], [12, { ...win }], [12.01, { ...P.sheet }], [17, { ...P.sheet }], [17.01, readAt()]]
+      ? [[3, { ...win }], [12, { ...win }], [12.01, { ...P.sheet }]]
       : index === ARTICLE
         ? [[3, narrow ? { ...P.article, y: bottom - 118 } : { ...P.article }]]
         : [[3, { ...P.diagram }]]);
     return (t) => (t < 3 ? fanned(t) : later(t));
   });
-  function readAt() {
-    if (!narrow) return P.read;
-    // On a phone it lies between the class at the top and the marking at the foot.
-    const room = desk.offsetHeight - 62 - 196;
-    return { x: 0, y: top + 200 + 62 + room / 2, s: (room - 18) / D.h };
-  }
   const landing = level([[14.62, 0], [15.12, 1]]);
 
   const figure = middle(figures[0] ?? null, doc);
   const answer = middle(found[0] ?? null, doc);
   const keyAt = middle(key, sheets[ARTICLE]!);
   const goAt = middle(press.go, sleeve.front);
-  const handAt = middle(press.hand, sleeve.front);
   const boardLabel = { you: middle(notes.you, sheets[BOARD]!), leo: middle(notes.leo, sheets[BOARD]!) };
-  const popAt = { throw: middle(popSwitch, pop), yes: middle(popYes, pop) };
-  const markAt = { back: middle(marking.back, desk), score: middle(marking.score, desk) };
+  const rowAt = middle(row, managebac);
+  const chipsAt = chips.map((chip) => middle(chip, maker));
+  const continueAt = middle(makerGo, maker);
   const workSpots = weekWork.map((block) => middle(block, week));
   const frontDrop = P.sleeve.front / 2;
 
@@ -323,27 +317,20 @@ export function compose({ root, world, subject }: Stage) {
   type Hand = Point & { o: number; p: number };
   const still: Hand = { x: 0, y: 0, o: 0, p: 0 };
   const go = onNear(goAt);
-  const give = onNear(handAt);
   const buyers = diagramAt(boardLabel.you);
   const sellers = diagramAt(boardLabel.leo);
   // Each writes from the side of the board that is nearer.
   const leoSide = sellers.x > P.diagram.x ? -1 : 1;
   const aside2 = narrow ? 62 : 104;
-  const backBy = narrow ? -34 : 16;
-  const popSpot = { x: P.pop.x, y: P.pop.y };
-  const onPop = (local: Point) => ({ x: popSpot.x + local.x * P.pop.s, y: popSpot.y + local.y * P.pop.s });
-  const thrown = onPop(popAt.throw);
-  const agreed = onPop(popAt.yes);
-  const deskY = narrow ? top + 200 + (desk.offsetHeight / 2) * P.desk.s : P.desk.y;
-  const giveBack = { x: P.desk.x + markAt.back.x * P.desk.s, y: deskY + markAt.back.y * P.desk.s };
-  const givenMark = { x: P.desk.x + markAt.score.x * P.desk.s, y: deskY + markAt.score.y * P.desk.s };
+  const onMaker = (local: Point) => on({ ...REST, ...P.maker }, local);
+  const confirm = onMaker(continueAt);
   const foundAt = on({ ...REST, ...win }, { x: (narrow ? -40 : answer.x - 40) + P.aside, y: answer.y + D.chrome + D.desk });
   const keyOut = on(free[ARTICLE]!(6), keyAt);
   const handTracks: Record<string, (t: number) => Hand> = {
     you: track<Hand>(still, [
       [3.12, { x: go.x + 220, y: go.y + 190, o: 0 }], [3.2, { o: 1 }], [3.52, { x: go.x + 34, y: go.y + 8 }], [3.6, { p: 1 }, linear], [3.68, { p: 0 }, linear], [3.8, { o: 1 }], [3.95, { o: 0 }],
       [13.3, { x: buyers.x + 260, y: buyers.y - 210, o: 0 }], [13.42, { o: 1 }], [13.75, { x: buyers.x + aside2, y: buyers.y + 12 }], [14.25, { x: buyers.x + aside2 + 40, y: buyers.y - 6 }], [14.4, { o: 0 }],
-      [15.85, { x: give.x + 210, y: give.y + 190, o: 0 }], [15.92, { o: 1 }], [16.2, { x: give.x + 34, y: give.y + 8 }], [16.27, { p: 1 }, linear], [16.34, { p: 0 }, linear], [16.45, { o: 1 }], [16.6, { o: 0 }],
+      [21.05, { x: confirm.x + 210, y: confirm.y + 190, o: 0 }], [21.15, { o: 1 }], [21.46, { x: confirm.x + 24, y: confirm.y + 8 }], [21.54, { p: 1 }, linear], [21.62, { p: 0 }, linear], [21.75, { o: 1 }], [21.9, { o: 0 }],
     ]),
     leo: track<Hand>(still, [
       [12.5, { x: sellers.x + leoSide * (narrow ? 90 : 380), y: sellers.y + 240, o: 0 }], [12.62, { o: 1 }], [13.2, { x: sellers.x + leoSide * (narrow ? 60 : 290), y: sellers.y + 120 }], [13.92, { x: sellers.x + leoSide * aside2, y: sellers.y + 16 }], [14.25, { x: sellers.x + leoSide * (aside2 + 60), y: sellers.y + 46 }], [14.4, { o: 0 }],
@@ -351,50 +338,40 @@ export function compose({ root, world, subject }: Stage) {
     spectra: track<Hand>(still, [
       [5.9, { x: keyOut.x + 120, y: keyOut.y + 150, o: 0 }], [6.0, { o: 1 }], [6.2, { x: keyOut.x + 30, y: keyOut.y + 14 }], [6.55, { x: foundAt.x + (narrow ? 0 : 60), y: foundAt.y + 22 }], [6.85, { x: foundAt.x + (narrow ? 40 : 150), y: foundAt.y + 40 }], [7.0, { o: 0 }],
     ]),
-    teacher: track<Hand>(still, [
-      [21.0, { x: givenMark.x + (narrow ? 100 : 160), y: givenMark.y + 210, o: 0 }], [21.1, { o: 1 }], [21.3, { x: givenMark.x + 26, y: givenMark.y + 16 }], [21.75, { x: givenMark.x + 40, y: givenMark.y + 40 }],
-      [21.95, { x: giveBack.x + backBy, y: giveBack.y + 8 }], [22.0, { p: 1 }, linear], [22.06, { p: 0 }, linear], [22.3, { x: giveBack.x + backBy + 24, y: giveBack.y + 40 }], [22.42, { o: 0 }],
-    ]),
   };
-  /** The student's hand while the hand-in question is open. */
-  const answering = track<Hand>({ ...still, o: 1 }, [
-    [0, { x: give.x + 34, y: give.y + 8, o: 1 }], [0.3, { x: give.x + 34, y: give.y + 8 }], [0.68, { x: thrown.x + 8, y: thrown.y + 6 }], [0.74, { p: 1 }, linear], [0.8, { p: 0 }, linear],
-    [1.0, { x: thrown.x + 8, y: thrown.y + 6 }], [1.26, { x: agreed.x + 10, y: agreed.y + 6 }], [1.32, { p: 1 }, linear], [1.38, { p: 0 }, linear], [1.5, { o: 0 }],
-  ]);
 
-  // The sheets of card everything stands on: how far each is above the foot of the window.
-  const wide = Math.max(1700, W / u + 240);
-  for (const plane of Object.values(planes)) if (plane.classList.contains("wk-plane-wide")) plane.style.setProperty("--wide", `${wide}`);
-  const edge = narrow ? top + 98 : P.edge;
-  const down = bottom + 70;
-  const cardUnder = track<Pose>(REST, [
-    [-3, narrow ? { x: 70, y: 560, r: -7 } : { x: 758, y: 128, r: -11 }], [-2.9, {}],
-    [-2.1, narrow ? { x: 0, y: 1000, r: 0 } : { x: 900, y: 1160, r: 4 }],
+  // The panel, in pixels of the window: its edges and the two corners cut out of it.
+  const edgeX = Math.max(narrow ? 20 : 28, W / 2 - 656 * u);
+  const nav = page?.querySelector<HTMLElement>(".wk-header nav")?.offsetWidth ?? 200;
+  const m = narrow ? 8 : clamp(16 * u, 12, 22);
+  const side: Partial<Cut> = { lw: edgeX - m + 352 * u, lh: H / 2 + 138 * u - m };
+  const over: Partial<Cut> = { lw: edgeX - m + 738 * u, lh: H / 2 - 184 * u - m };
+  const held: Partial<Cut> = { lw: W * 0.45, lh: H / 2 + 168 * u - m };
+  const base: Cut = { x0: m, y0: m, x1: W - m, y1: H - m, lw: W * 0.52, lh: H - 2 * m - 84 * u, rw: Math.max(edgeX - m + nav + 26, 190), rh: 76 - m };
+  const cut = narrow
+    ? track<Cut>({ ...base, lw: 0, lh: 0, rw: 0, rh: 0 }, [
+        [-3, { y0: H / 2 + 6 * u }], [-2.9, {}],
+        [-2.2, { y0: 214 * u }], [2.4, {}], [2.9, { y0: 214 * u }], [4.2, {}],
+        [4.8, { y0: 214 * u }], [17.6, {}], [18.2, { y0: 214 * u }], [19.6, {}], [20.1, { y0: 214 * u }],
+      ])
+    : track<Cut>(base, [
+        [-3, {}], [-2.95, {}],
+        [-2.15, over], [2.35, {}],
+        [3.0, held], [3.75, {}],
+        [4.45, side], [17.35, {}],
+        [18.05, over], [19.5, {}],
+        [20.1, side], [22.35, {}],
+        [23.0, held], [23.85, {}],
+        [24.5, over],
+      ]);
+  const radius = narrow ? 24 : 38 * clamp(u, 0.7, 1.3);
+  // Its two colours take turns, and the shapes in it drift as the story goes on.
+  const other = level([[-2.9, 0], [-2.1, 1], [2.3, 1], [3.0, 0], [7.0, 0], [7.8, 1], [9.1, 1], [9.8, 0], [17.4, 0], [18.1, 1], [19.5, 1], [20.2, 0], [22.4, 0], [23.1, 1]]);
+  const drift = track<Pose>(REST, [
+    [-3, {}], [-2, { x: -150, y: 90 }], [2.4, { x: -170, y: 70 }], [3.1, { x: 40, y: -30 }], [7, { x: 60, y: -60 }], [7.9, { x: -190, y: 40 }],
+    [9.1, { x: -210, y: 30 }], [9.9, { x: 120, y: -50 }], [15, { x: 100, y: -20 }], [17.4, { x: 90, y: -20 }], [18.1, { x: -140, y: 110 }], [19.5, { x: -170, y: 100 }],
+    [20.2, { x: 80, y: -70 }], [22.3, { x: 70, y: -70 }], [23, { x: -60, y: 20 }], [24.5, { x: 60, y: 60 }],
   ]);
-  const cardOver = track<Pose>(REST, [
-    [-3, narrow ? { x: 30, y: 720, r: 5 } : { x: 640, y: 700, r: 5 }], [-2.9, {}],
-    [-2.0, narrow ? { x: 569, y: P.mb.y + 714, r: 0 } : { x: 906, y: 270, r: 0 }], [-0.2, {}],
-    [0.7, narrow ? { x: 0, y: 610, r: 0 } : { x: 0, y: 620, r: 0 }], [2.35, {}],
-    [3.0, { y: down + 600 }],
-  ]);
-  const rises: Record<string, (t: number) => number> = Object.fromEntries(
-    DAYS.map((day) => [day.short, level([[day.from, down], [day.from + 0.62, edge], [16.95, edge], [17.55, down]])]),
-  );
-  const wallEdge = narrow ? top + 98 : -212;
-  rises.desk = level([[17.35, down], [18.05, wallEdge], [18.95, wallEdge], [19.6, edge], [22.35, edge], [22.95, down]]);
-  rises.shelf = level([[22.75, down], [23.35, narrow ? 330 : 236], [23.85, narrow ? 330 : 236], [24.6, narrow ? -40 : 96]]);
-
-  const cellAt = (cell: number) => ({ x: ((cell % P.wall.cols) - (P.wall.cols - 1) / 2) * P.wall.cx, y: (Math.floor(cell / P.wall.cols) - (P.wall.rows - 1) / 2) * P.wall.cy });
-  const ourCell = cellAt(P.wall.ours);
-  const cellOf = (index: number) => (index < P.wall.ours ? index : index + 1);
-  cells.forEach((cell, index) => {
-    const spot = cellAt(cellOf(index));
-    cell.style.translate = `${spot.x * u}px ${spot.y * u}px`;
-  });
-  const reach = CLASSMATES.map((_, index) => {
-    const spot = cellAt(cellOf(index));
-    return Math.hypot(spot.x - ourCell.x, spot.y - ourCell.y) / P.wall.cx;
-  });
 
   const lit = new Map<string, number>();
   const light = (id: string, strength: number, source: Parameters<typeof shine>[1]) => {
@@ -410,15 +387,15 @@ export function compose({ root, world, subject }: Stage) {
   const upTo = (text: string, k: number) => text.slice(0, Math.round(text.length * clamp(k)));
 
   function play(p: number, intro = 1, lean: Point = { x: 0, y: 0 }) {
-    const { t, coach, hand: agreeing } = clock(p);
+    const t = p + OPENS;
     const s = { ...S(t) };
     // It arrives once, as the page opens; and while it is held up it turns a little toward the pointer.
     const come = seg(intro, 0, 0.5, arrive);
     s.y += (1 - come) * 260;
     s.rx += (1 - come) * 18;
-    const held = heldUp(t);
-    s.ry += lean.x * 7 * held;
-    s.rx -= lean.y * 5 * held;
+    const holding = heldUp(t);
+    s.ry += lean.x * 7 * holding;
+    s.rx -= lean.y * 5 * holding;
     write(world, "opacity", seg(intro, 0, 0.18, linear).toFixed(3));
 
     // The sleeve: its back, its front, the flap that closes it.
@@ -430,31 +407,21 @@ export function compose({ root, world, subject }: Stage) {
     write(sleeve.flap, "opacity", f > 0.02 ? "1" : "0");
     // Behind the papers until it comes over the top.
     write(sleeve.flap, "z-index", f > 0.72 ? "24" : "8");
-    write(sleeve.flap, "--seal", seg(t, 16.9, 17.12, settle).toFixed(3));
-    write(sleeve.flap, "--seal-out", (1 - seg(t, 19.0, 19.2)).toFixed(3));
+    write(sleeve.flap, "--seal", seg(t, 23.6, 23.82, settle).toFixed(3));
     light("wk-sleeve", halo(t) * seg(intro, 0.35, 0.9, linear), { el: sleeve.front, hues: SLEEVE_HUES[subject.id], flow: 0.5, rx: (narrow ? 60 : 130) * u, ry: (narrow ? 60 : 120) * u, halo: { radius: 22 } });
 
     // Its words.
-    const speaking = t < 2.7 ? "start" : t < 15.45 ? "next" : t < 16.7 ? "handed" : t < 22.35 ? "sent" : "returned";
+    const speaking = t < 2.7 ? "start" : t < 22.4 ? "next" : "done";
     for (const line of says) write(line, "opacity", line.dataset.says === speaking ? "1" : "0");
-    write(press.go, "opacity", t < 15.45 ? "1" : "0");
-    write(press.hand, "opacity", t >= 15.45 && t < 17 ? "1" : "0");
-    write(press.from, "opacity", t >= 22.3 ? "1" : "0");
+    write(press.go, "opacity", t < 22.4 ? "1" : "0");
     write(press.go, "scale", String(1 - 0.05 * bump(t, 3.62, 0.08)));
-    write(press.hand, "scale", String(1 - 0.05 * bump(t, 16.29, 0.08)));
     write(press.go, "--ring", bumpOut(t, 3.6, 4.0).toFixed(3));
-    write(press.hand, "--ring", bumpOut(t, 16.302, 16.7).toFixed(3));
-    write(due, "opacity", t < 16.7 ? "1" : "0");
-    const inWall = seg(t, 17.42, 17.66) * (1 - seg(t, 19.0, 19.14));
-    const wordsOut = 1 - seg(t, 17.12, 17.4) * (1 - seg(t, 19.14, 19.3));
+    write(due, "opacity", t < 22.4 ? "1" : "0");
     // As the flap comes down the name makes room for it.
-    const room = seg(t, 16.56, 16.94) * (1 - seg(t, 19.1, 19.45));
+    const room = seg(t, 23.2, 23.6);
     words.forEach((part) => {
-      const foot = part.classList.contains("wk-sleeve-foot");
-      write(part, "opacity", (wordsOut * (foot ? 1 - room : 1)).toFixed(3));
-      if (!foot) write(part, "translate", `0 ${(room * P.sleeve.h * 0.3).toFixed(1)}px`);
+      if (!part.classList.contains("wk-sleeve-foot")) write(part, "translate", `0 ${(room * P.sleeve.h * 0.3).toFixed(1)}px`);
     });
-    write(ours, "opacity", inWall.toFixed(3));
 
     // Its papers.
     const night01 = nightAt(t);
@@ -462,11 +429,11 @@ export function compose({ root, world, subject }: Stage) {
       const sheet = sheets[index]!;
       const slot = P.slots[index]!;
       // As the pointer comes near, they stand a little further out.
-      const reachOut = (index === BOARD ? 10 : 16) * held * clamp(lean.x * 1.4) * (1 - f);
+      const reachOut = (index === BOARD ? 10 : 16) * holding * clamp(lean.x * 1.4) * (1 - f);
       const down = f * P.sleeve.h * 0.34;
       const drop = seg(intro, 0.3 + DROP[index]! * 0.09, 0.62 + DROP[index]! * 0.09, settle);
       // The papers stand behind the front, so they shift against it as it turns.
-      const depth = (index === DOC ? 7 : 13) * held;
+      const depth = (index === DOC ? 7 : 13) * holding;
       const spot = on(s, { x: slot.x - lean.x * depth, y: slot.y + down - reachOut - lean.y * depth * 0.5 - (1 - drop) * P.sleeve.h * 1.7 });
       const inside: Pose = { ...REST, x: spot.x, y: spot.y, s: slot.s * s.s, r: slot.r + s.r, rx: s.rx, ry: s.ry };
       const o = outs[index]!(t);
@@ -602,56 +569,57 @@ export function compose({ root, world, subject }: Stage) {
     label(notes.you, subject.board.you.text, (t - 13.76) / 0.18);
     label(notes.leo, subject.board.leo.text, (t - 13.93) / 0.18);
 
-    // The class.
-    const out = seg(t, 17.15, 18.0);
-    const past = seg(t, 18.95, 19.45);
-    const inside = out > 0 && past < 1;
-    write(wall, "visibility", inside ? "visible" : "hidden");
-    if (inside) {
-      const k = s.s / P.wall.s;
-      const grown = past > 0 ? 1 + past * 0.12 : k;
-      const centre = past > 0 ? wallSpot() : s;
-      write(wall, "transform", `translate3d(${((centre.x - ourCell.x * grown) * u).toFixed(2)}px, ${((centre.y - ourCell.y * grown) * u).toFixed(2)}px, 0) scale(${grown.toFixed(4)})`);
-      write(wall, "opacity", (clamp(out * 4) * (1 - past)).toFixed(3));
-      cells.forEach((cell, index) => {
-        if (WAITING.includes(index)) return;
-        const at = 17.72 + reach[index]! * 0.12;
-        write(cell, "--shut", seg(t, at, at + 0.22).toFixed(3));
-        write(cell, "--glow", bump(t, at + 0.2, 0.2).toFixed(3));
-      });
+    // An agent comes to the draft, reads down it, and says what to fix.
+    const reading = seg(t, 15.75, 16.55, (k) => k);
+    for (const scan of scans) {
+      write(scan, "transform", `translateY(${(reading * D.h).toFixed(1)}px)`);
+      write(scan, "opacity", (Math.min(1, reading * 8) * (1 - seg(t, 16.45, 16.6))).toFixed(3));
     }
-
-    // The teacher's agent reads the draft with them before it is handed in.
+    const read = 1 - seg(t, 17.35, 17.6);
+    for (const node of figures) write(node, "--read", (seg(t, 16.5, 16.75) * read).toFixed(3));
+    for (const node of found) write(node, "--read", (seg(t, 16.75, 17.0) * read).toFixed(3));
     reviews.forEach((review, index) => {
-      const k = seg(coach, 0.45 + index * 0.55, 0.95 + index * 0.55) * (1 - seg(t, 15.36, 15.55));
+      const k = seg(t, 16.35 + index * 0.25, 16.75 + index * 0.25) * (1 - seg(t, 17.35, 17.6));
       write(review, "transform", pose((P.notes.x + (1 - k) * 50) * u, (narrow ? bottom - (index ? 126 : 256) : P.notes.y[index]!) * u, u, (1 - k) * 3));
       write(review, "opacity", k.toFixed(3));
     });
 
-    // Are you sure? The question before a hand-in.
-    const openPop = seg(agreeing, 0.02, 0.26, settle) * (1 - seg(agreeing, 1.36, 1.48));
-    write(pop, "transform", pose(popSpot.x * u, (popSpot.y + (1 - openPop) * 26) * u, P.pop.s * u * mix(0.94, 1, openPop)));
-    write(pop, "opacity", clamp(openPop * 1.4).toFixed(3));
-    write(pop, "visibility", openPop > 0.001 ? "visible" : "hidden");
-    write(popSwitch, "--on", seg(agreeing, 0.72, 0.86).toFixed(3));
-    write(popYes, "scale", String(1 - 0.05 * bump(agreeing, 1.32, 0.06)));
+    // It takes its place beside the others, each with a piece of its work.
+    const leaving = seg(t, 19.45, 19.95);
+    agents.forEach((agent, index) => {
+      const { cols, x, y, top: rowTop, s: size } = P.row;
+      const rows = agents.length / cols;
+      const place = { x: ((index % cols) - (cols - 1) / 2) * x, y: rowTop + (Math.floor(index / cols) - (rows - 1) / 2) * y };
+      const k = index ? seg(t, 17.72 + index * 0.12, 18.32 + index * 0.12, settle) : seg(t, 17.5, 18.15);
+      const from = index || narrow ? { x: place.x + (narrow ? 0 : 160), y: bottom + 260, s: size } : P.reader;
+      const first = index || narrow ? 1 : seg(t, 15.2, 15.75, settle);
+      const out = leaving * (index % 2 ? 1 : 1.16);
+      write(agent, "transform", pose((mix(from.x, place.x, k) + (1 - first) * 380) * u, (mix(from.y, place.y, k) - Math.sin(clamp(k) * Math.PI) * (index ? 0 : 36) - out * (H / u) * 0.95) * u, mix(from.s, size, clamp(k)) * u, (1 - k) * (index ? 7 : 0) + (1 - first) * 9 - leaving * 4));
+      write(agent, "visibility", (index || narrow ? k > 0 : first > 0) && leaving < 1 ? "visible" : "hidden");
+      write(agent, "--slip", seg(t, 18.2 + index * 0.13, 18.65 + index * 0.13, settle).toFixed(3));
+      write(agent, "--answer", seg(t, 18.75 + index * 0.13, 19.0 + index * 0.13).toFixed(3));
+    });
 
-    // The teacher's side: the list, the draft, a mark and a few words.
-    const desked = seg(t, 19.05, 19.7) * (1 - seg(t, 22.3, 22.75));
-    write(desk, "visibility", desked > 0.001 ? "visible" : "hidden");
-    if (desked > 0.001) {
-      const leaving = seg(t, 22.3, 22.75);
-      write(desk, "transform", pose(P.desk.x * u, (deskY + (1 - seg(t, 19.05, 19.7)) * 560 + leaving * 60) * u, P.desk.s * u));
-      write(desk, "opacity", (1 - leaving).toFixed(3));
-      write(marking.ai, "--open", seg(t, 20.15, 20.45).toFixed(3));
-      write(marking.line, "opacity", seg(t, 20.3, 20.5).toFixed(3));
-      write(marking.score, "text", upTo(String(subject.mark.score), (t - 21.3) / 0.1));
-      write(marking.words, "text", upTo(subject.feedback, (t - 21.44) / 0.42));
-      write(marking.back, "scale", String(1 - 0.05 * bump(t, 22.02, 0.06)));
-      write(marking.said, "text", t < 22.04 ? "Return" : "Returned");
-      write(marking.ours, "text", t < 22.04 ? "Handed in" : `${subject.mark.score} / ${subject.mark.of}`);
-      write(marking.ours, "data-state", t < 22.04 ? "handed_in" : "returned");
-    }
+    // Making one: say the job, hand over two files, and there it is.
+    const makerIn = seg(t, 19.75, 20.3, arrive);
+    const flip = seg(t, 21.7, 21.98, (k) => k * k);
+    const flop = seg(t, 21.98, 22.3, arrive);
+    write(maker, "visibility", makerIn > 0 && flip < 1 ? "visible" : "hidden");
+    write(maker, "transform", pose(P.maker.x * u, (P.maker.y + (1 - makerIn) * 520) * u, P.maker.s * u, (1 - makerIn) * 3, 0, flip * 90));
+    write(makerTold, "text", upTo(subject.agents.made.told, (t - 20.3) / 0.55));
+    write(makerCaret[0]!, "opacity", t > 20.2 && t < 20.95 ? "1" : "0");
+    write(makerGo, "scale", String(1 - 0.05 * bump(t, 21.58, 0.08)));
+    files.forEach((file, index) => {
+      const k = seg(t, 20.75 + index * 0.18, 21.2 + index * 0.18);
+      const from = narrow ? { x: index ? 70 : -70, y: bottom + 50 } : { x: corner.x, y: corner.y - 70 };
+      const to = onMaker(chipsAt[index] ?? continueAt);
+      write(file, "transform", pose(mix(from.x, to.x, k) * u, (mix(from.y, to.y, k) - Math.sin(k * Math.PI) * 130) * u, mix(narrow ? 0.9 : 1.1, 0.72, k) * u, Math.sin(k * Math.PI) * 7));
+      write(file, "opacity", (clamp(k * 12) * (1 - seg(k, 0.94, 1, linear))).toFixed(3));
+      write(chips[index]!, "opacity", seg(k, 0.94, 1, linear).toFixed(3));
+    });
+    const madeOut = seg(t, 22.4, 22.85);
+    write(made, "visibility", flop > 0 && madeOut < 1 ? "visible" : "hidden");
+    write(made, "transform", pose(P.made.x * u, (P.made.y - madeOut * (H / u)) * u, P.made.s * u, -madeOut * 4, 0, -90 * (1 - flop)));
 
     // Every piece of work has a sleeve of its own.
     shelf.forEach((card, index) => {
@@ -667,23 +635,26 @@ export function compose({ root, world, subject }: Stage) {
     for (const [name, run] of Object.entries(handTracks)) {
       const hand = hands[name];
       if (!hand) continue;
-      const at = name === "you" && agreeing > 0 && t <= 16.3 ? answering(agreeing) : run(t);
+      const at = run(t);
       write(hand, "transform", `translate3d(${(at.x * u).toFixed(1)}px, ${(at.y * u).toFixed(1)}px, 0) scale(${(mix(1, 0.86, at.p) * (narrow ? 1 : clamp(u, 0.9, 1.3))).toFixed(3)})`);
       write(hand, "opacity", at.o.toFixed(3));
     }
 
     // The task is set on ManageBac, and is in Spectra a moment later.
-    const mbIn = seg(t, -2.5, -1.85, arrive);
+    const mbIn = seg(t, -2.6, -1.95, arrive);
     const mbOut = seg(t, -0.15, 0.45);
-    write(managebac, "visibility", t > -2.6 && mbOut < 1 ? "visible" : "hidden");
-    write(managebac, "transform", pose((P.mb.x - mbOut * 520) * u, (P.mb.y + (1 - mbIn) * (H / u) * 0.9) * u, P.mb.s * u, mix(-3, 0, mbIn) - mbOut * 4));
+    const beside = seg(t, -1.6, -0.95);
+    const mb = { x: mix(P.mb.x, P.mbAside.x, beside), y: mix(P.mb.y, P.mbAside.y, beside), s: mix(P.mb.s, P.mbAside.s, beside) };
+    write(managebac, "visibility", t > -2.7 && mbOut < 1 ? "visible" : "hidden");
+    write(managebac, "transform", pose((mb.x - mbOut * (narrow ? 0 : 640)) * u, (mb.y + (1 - mbIn) * (H / u) * 0.95 + (narrow ? mbOut * 300 : 0)) * u, mb.s * u, mix(-2, 0, mbIn) - mbOut * (narrow ? 0 : 4)));
     write(managebac, "opacity", (1 - seg(t, 0.1, 0.45)).toFixed(3));
-    write(managebac, "--taken", seg(t, -1.55, -1.35).toFixed(3));
-    const fly = seg(t, -1.55, -0.95);
+    write(managebac, "--taken", seg(t, -1.6, -1.4).toFixed(3));
+    const fly = seg(t, -1.6, -0.95);
     const unfold = seg(t, -1.05, -0.55, arrive);
     const lifted = Math.sin(fly * Math.PI);
-    write(ticket, "transform", pose(mix(P.mb.x + P.ticket.x + 296 * P.mb.s, P.task.x, fly) * u, (mix(P.mb.y + P.ticket.y, P.task.y - (narrow ? 130 : 196), fly) - lifted * 60) * u, u * P.mb.s * mix(1, narrow ? 1.1 : 0.96, fly), lifted * 3));
-    write(ticket, "opacity", (seg(t, -1.6, -1.52, linear) * (1 - seg(t, -0.98, -0.8))).toFixed(3));
+    const cardWidth = (task.offsetWidth || 430) * P.task.s;
+    write(ticket, "transform", pose(mix(mb.x + rowAt.x * mb.s, P.task.x, fly) * u, (mix(mb.y + rowAt.y * mb.s, P.task.y - (narrow ? 130 : 190), fly) - lifted * 70) * u, u * mix(P.mb.s, cardWidth / rowAt.w, fly), lifted * 3));
+    write(ticket, "opacity", (seg(t, -1.64, -1.58, linear) * (1 - seg(t, -0.98, -0.8))).toFixed(3));
     write(ticket, "--lift", lifted.toFixed(3));
     const toFan = seg(t, 0.02, 0.8);
     const fanned = free[0]!(clamp(t, 0, 2));
@@ -692,50 +663,33 @@ export function compose({ root, world, subject }: Stage) {
     write(task, "--shown", unfold.toFixed(3));
     write(task, "opacity", seg(t, -1.02, -0.85).toFixed(3));
 
-    // The sheets of card behind it all.
-    const pull = 1 - seg(t, -2.9, -2.3);
-    for (const [name, run, near2] of [["under", cardUnder, 14], ["over", cardOver, 26]] as const) {
-      const spot = run(t);
-      const rise = (1 - seg(intro, 0, 0.55, arrive)) * 220;
-      write(planes[name], "transform", pose((spot.x - lean.x * near2 * pull) * u, (spot.y + rise - lean.y * near2 * 0.6 * pull) * u, u, spot.r));
-      write(planes[name], "visibility", spot.y > down + 560 ? "hidden" : "visible");
-    }
-    write(planes.over, "--tab", (seg(t, -2.2, -1.9) * (1 - seg(t, -0.2, 0.1))).toFixed(3));
-    for (const [name, run] of Object.entries(rises)) {
-      const y = run(t);
-      write(planes[name], "transform", `translate3d(0, ${((y - top) * u).toFixed(1)}px, 0)`);
-      write(planes[name], "visibility", y >= down - 0.5 ? "hidden" : "visible");
-    }
-    // Only the front one casts a shadow, or five of them would add up to a dark band.
-    DAYS.forEach((day, index) => {
-      const next = DAYS[index + 1];
-      write(planes[day.short], "--cast", next ? (1 - seg(t, next.from + 0.4, next.from + 0.62)).toFixed(2) : "1");
+    // The panel behind it all, and the evening in it.
+    write(panel, "clip-path", `path("${panelPath(cut(t), radius)}")`);
+    write(panel, "translate", `0 ${((1 - seg(intro, 0, 0.5, arrive)) * 90 * u).toFixed(1)}px`);
+    write(panelOther, "opacity", other(t).toFixed(3));
+    const moved = drift(t);
+    shapes.forEach((shape, index) => {
+      const near2 = 0.6 + index * 0.45;
+      write(shape, "transform", `translate3d(${((moved.x - lean.x * 16 * holding) * near2 * u).toFixed(1)}px, ${((moved.y - lean.y * 10 * holding) * near2 * u).toFixed(1)}px, 0)`);
     });
-
-    // The evening comes up from below, sunset first, and goes back down as morning.
-    write(night, "transform", `translate3d(0, ${((1 - night01) * 100).toFixed(2)}%, 0)`);
+    write(night, "opacity", night01.toFixed(3));
     write(night, "visibility", night01 > 0 ? "visible" : "hidden");
-    write(page, "data-night", night01 > 0.84 ? "true" : "");
-    write(page, "--night", clamp((night01 - 0.6) / 0.25).toFixed(3));
-
-    // The header steps aside while the class goes past it.
-    write(header, "opacity", (1 - seg(t, 17.2, 17.35) * (1 - seg(t, 17.85, 18.0))).toFixed(3));
 
     // The words of the page.
     lines.forEach((line, index) => {
       const caption = captions[index]!;
       const [from, to, end, gone] = line.at;
-      const visible = p > from && p < gone;
+      const visible = t > from && t < gone;
       write(caption, "visibility", visible ? "visible" : "hidden");
       if (!visible) return;
-      const k = clamp((p - from) / (to - from));
+      const k = clamp((t - from) / (to - from));
       const spans = captionWords[index]!;
       const count = spans.length;
       spans.forEach((span, place) => {
         const mine = clamp(k * (count + 4) - place, 0, 4) / 4;
         write(span, "--w", mine.toFixed(3));
       });
-      write(caption, "opacity", (1 - seg(p, end, gone, linear)).toFixed(3));
+      write(caption, "opacity", (1 - seg(t, end, gone, linear)).toFixed(3));
     });
     const heroGone = seg(t, OPENS + 0.12, OPENS + 0.6);
     write(hero, "opacity", (1 - heroGone).toFixed(3));

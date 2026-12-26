@@ -4,16 +4,16 @@ import { Figure, NotesInk, SourcePicture } from "./figures";
 import { StudioTop } from "./workbars";
 
 /*
- * The five papers of the assignment, each a real sheet with its own words, at
- * reading size. In the sleeve, on a teacher's desk and open in an editor it is
- * the same sheet, only nearer or further away.
+ * The five papers of the assignment, each looking like what it is: a task, a
+ * PDF, a Word document, a whiteboard and a page of OneNote. In the sleeve and
+ * open in an editor it is the same sheet, only nearer or further away.
  */
 
 /** The student's draft. The stage types into it through its `data-k` marks. */
 export function Draft({ subject, name }: { subject: Subject; name: string }) {
   const { draft } = subject;
   return (
-    <div className="wk-words">
+    <div className="wk-words wk-draft">
       <p className="wk-words-name">{name}</p>
       <h3>{draft.heading}</h3>
       <p>{draft.opening}</p>
@@ -37,7 +37,7 @@ export function Draft({ subject, name }: { subject: Subject; name: string }) {
 export function Brief({ subject, name }: { subject: Subject; name: string }) {
   return (
     <div className="wk-words wk-brief">
-      <p className="wk-words-name">{subject.teacher}, {subject.course}</p>
+      <p className="wk-words-name">{subject.course}</p>
       <h3>{name}</h3>
       <p>{subject.brief.task}</p>
       <ul>
@@ -50,28 +50,37 @@ export function Brief({ subject, name }: { subject: Subject; name: string }) {
   );
 }
 
+/**
+ * What the student found. The article is a web page saved as a PDF, with the
+ * line a browser prints above and below it; the others are pages of a book.
+ */
 export function Source({ subject }: { subject: Subject }) {
   const { source } = subject;
+  const web = subject.id === "economics";
   return (
-    <div className="wk-words wk-article" data-source={subject.id}>
-      <p className="wk-article-paper">{source.from}</p>
+    <div className="wk-words wk-source" data-source={subject.id}>
+      <p className="wk-print">{web ? <><span>05/03/2027, 17:04</span><span>{source.title} | {source.from}</span></> : <span>{source.from}</span>}</p>
+      {web ? <p className="wk-masthead">{source.from}</p> : null}
       <h3>{source.title}</h3>
-      <div className="wk-article-photo" aria-hidden><SourcePicture of={subject.id} /></div>
+      {web ? <p className="wk-byline">Business<span>4 March 2027</span></p> : null}
+      <SourcePicture of={subject.id} />
       <p>{source.before}</p>
       <p><mark className="wk-key" data-k="key">{source.key}</mark></p>
       <p>{source.after}</p>
       <p>{source.more}</p>
+      <p className="wk-print" data-foot=""><span>{source.address}</span>{web ? <span>1/2</span> : null}</p>
     </div>
   );
 }
 
+/** A page of OneNote: its title, the line and date under it, typing and ink. */
 export function Notes({ subject }: { subject: Subject }) {
   const { notes } = subject;
   return (
     <div className="wk-words wk-notes">
-      <p className="wk-words-name">Class notes, Tuesday</p>
       <h3>{notes.title}</h3>
-      <ul>{notes.lines.map((line) => <li key={line}>{line}</li>)}</ul>
+      <p className="wk-notes-date"><span>Tuesday, March 2, 2027</span><span>10:42 AM</span></p>
+      <ul>{notes.lines.map((line, index) => <li key={line}><span data-marked={index === 1 || undefined}>{line}</span></li>)}</ul>
       <NotesInk of={subject.id} />
       <p>{notes.last}</p>
     </div>

@@ -1,7 +1,6 @@
 import type { CSSProperties } from "react";
 import { Icon } from "@/components/icons";
 import { WorkCardBody, workCardStyle } from "@/features/spectra/components/work-card";
-import { CLASSMATES, WAITING } from "./film/script";
 import type { Kept, Subject } from "./film/subjects";
 
 /** The front of the sleeve, with what it says at each point; the stage shows one at a time. */
@@ -18,14 +17,8 @@ export function SleeveFront({ subject, name }: { subject: Subject; name: string 
         <p data-says="next">
           The opening is done. <strong>Next: {subject.says.next}</strong>
         </p>
-        <p data-says="handed">
-          <strong>Ready to hand in.</strong> Everything in it is finished.
-        </p>
-        <p data-says="sent">
-          <strong>Handed in</strong> on Friday at 8:12.
-        </p>
-        <p data-says="returned">
-          <strong>{subject.mark.score} out of {subject.mark.of}.</strong> {subject.feedback}
+        <p data-says="done">
+          <strong>Finished.</strong> The draft, the diagram and your notes are in here.
         </p>
       </div>
       <div className="wk-sleeve-foot">
@@ -33,30 +26,8 @@ export function SleeveFront({ subject, name }: { subject: Subject; name: string 
           <Icon name="play" size={19} />
           Continue
         </span>
-        <span className="wk-press" data-k="press-hand">
-          <Icon name="send" size={19} />
-          Hand in
-        </span>
-        <span className="wk-sleeve-from" data-k="from">From {subject.teacher}</span>
       </div>
     </>
-  );
-}
-
-/** One of the class's sleeves, small: a name, and a seal once it is in. */
-export function ClassSleeve({ index }: { index: number }) {
-  const waiting = WAITING.includes(index);
-  return (
-    <div className="wk-class-one" data-class={index} data-waiting={waiting || undefined}>
-      <span className="wk-class-back" />
-      <span className="wk-class-paper" />
-      <span className="wk-class-front">
-        <b>{CLASSMATES[index]}</b>
-        <small>{waiting ? <>Not <span>handed in </span>yet</> : "Handed in"}</small>
-      </span>
-      <span className="wk-class-flap" />
-      <span className="wk-class-seal" />
-    </div>
   );
 }
 

@@ -7,6 +7,7 @@ import type { WorkPreview } from "@/features/spectra/artifacts/work-preview";
  * staging are the same for all of them.
  */
 
+type Note = { said: string; from: string };
 type Paper = { type: PresentedWorkType; title: string; nativeFormat?: string; preview: WorkPreview };
 export type Kept = { title: string; due: string; soon?: boolean; last: string; next: string; papers: [Paper, Paper] };
 export type SubjectId = "economics" | "biology" | "history";
@@ -18,10 +19,9 @@ export type Subject = {
   /** What the piece of work is called until the visitor names it. */
   work: string;
   course: string;
-  teacher: string;
   colours: [a: string, b: string];
   brief: { task: string; list: [name: string, marks?: number][] };
-  source: { from: string; title: string; before: string; key: string; after: string; more: string };
+  source: { from: string; title: string; address: string; before: string; key: string; after: string; more: string };
   notes: { title: string; lines: [string, string, string]; last: string };
   draft: { heading: string; opening: string; before: string; typed: string; found: string; word: string };
   question: string;
@@ -30,9 +30,12 @@ export type Subject = {
   board: { title: string; friend: string; you: BoardNote; leo: BoardNote };
   plan: [string, string, string];
   says: { start: string; next: string };
-  coach: { said: string; cites: string }[];
-  mark: { score: number; of: number };
-  feedback: string;
+  agents: {
+    reader: { name: string; line: string; notes: [Note, Note] };
+    quiz: { asks: string; answers: [string, string, string]; right: number };
+    exam: { asks: string; score: number; of: number };
+    made: { name: string; line: string; told: string; files: [string, string] };
+  };
 };
 
 export const FRIEND = "Leo";
@@ -43,7 +46,6 @@ export const SUBJECTS: Subject[] = [
     label: "Economics",
     work: "Economics IA",
     course: "Economics HL",
-    teacher: "Ms Gonzalez",
     colours: ["#4f9fe6", "#ff8a5c"],
     brief: {
       task: "Choose a news article from the last year. Use economics to explain what happened and who it affects.",
@@ -51,6 +53,7 @@ export const SUBJECTS: Subject[] = [
     },
     source: {
       from: "The Harbour Post",
+      address: "https://www.harbourpost.example/business/sugar-tax-one-year",
       title: "One year of the sugar tax",
       before: "Shops expected people to stop buying. Most of them did not.",
       key: "Sales fell by only 2% in the first year, while prices rose by 9%.",
@@ -75,32 +78,44 @@ export const SUBJECTS: Subject[] = [
     labels: [["Instructions", "from ManageBac"], ["Article", "a PDF from the web"], ["Your draft", "a Word document"], ["Diagram", "on a whiteboard"], ["Class notes", "from OneNote"]],
     board: {
       title: "Sugar tax diagram",
-      friend: "On Thursday a friend helps you with the diagram.",
+      friend: "A friend helps you with the diagram.",
       you: { text: "Paid by buyers", x: 13, y: 40, ink: "#a8371f" },
       leo: { text: "Paid by sellers", x: 13, y: 53.6, ink: "#15694d" },
     },
     plan: ["Find evidence", "Write the last part", "Finish the diagram"],
     says: { start: "5 things in here. You finished the first part on Sunday.", next: "explain who pays most of the tax." },
-    coach: [
-      { said: "Your diagram shows who pays more. Say it in the text too.", cites: "Commentary criteria" },
-      { said: "Good number. Add the date of the article.", cites: "How I mark commentaries" },
-    ],
-    mark: { score: 12, of: 14 },
-    feedback: "Good use of the article. Next time, say more about the long run.",
+    agents: {
+      reader: {
+        name: "Essay reader",
+        line: "Reads a draft against its criteria and says what to fix first.",
+        notes: [
+          { said: "Your diagram shows who pays more. Say it in the text too.", from: "Commentary criteria" },
+          { said: "Good number. Add the date of the article.", from: "The article" },
+        ],
+      },
+      quiz: { asks: "The price goes up 9% and sales fall 2%. Demand is", answers: ["elastic", "inelastic", "unitary"], right: 1 },
+      exam: { asks: "Explain two effects of a tax on sugary drinks.", score: 8, of: 10 },
+      made: {
+        name: "Commentary coach",
+        line: "Checks that every point comes back to the article.",
+        told: "Read my commentary and check that every point comes back to the article. Ask me one question at a time.",
+        files: ["Commentary criteria.pdf", "My last commentary.docx"],
+      },
+    },
   },
   {
     id: "biology",
     label: "Biology",
     work: "Biology IA",
     course: "Biology SL",
-    teacher: "Mr Weber",
     colours: ["#36a67d", "#e8b931"],
     brief: {
       task: "Choose a question you can test in the lab. Plan the experiment, collect your data and explain what it shows.",
       list: [["Research design", 6], ["Data analysis", 6], ["Conclusion", 6], ["Evaluation", 6]],
     },
     source: {
-      from: "Biology, chapter 3",
+      from: "Chapter 3   Enzymes",
+      address: "41",
       title: "Enzymes and temperature",
       before: "In a warmer liquid the molecules move faster, so they meet the enzyme more often.",
       key: "Most enzymes in the human body work best at about 37 °C.",
@@ -125,32 +140,44 @@ export const SUBJECTS: Subject[] = [
     labels: [["Instructions", "from ManageBac"], ["Textbook page", "a PDF"], ["Your draft", "a Word document"], ["Graph", "on a whiteboard"], ["Class notes", "from OneNote"]],
     board: {
       title: "Amylase graph",
-      friend: "On Thursday a friend helps you with the graph.",
+      friend: "A friend helps you with the graph.",
       you: { text: "Molecules move faster", x: 13.5, y: 14, ink: "#15694d" },
       leo: { text: "It loses its shape", x: 68, y: 14, ink: "#a8371f" },
     },
     plan: ["Check the textbook", "Write the conclusion", "Finish the graph"],
     says: { start: "5 things in here. You wrote up the method on Sunday.", next: "explain why it gets faster." },
-    coach: [
-      { said: "Your graph has a clear peak. Say how sure you are of it.", cites: "IA criteria" },
-      { said: "Good link to the textbook. Add the page number.", cites: "How I mark lab reports" },
-    ],
-    mark: { score: 20, of: 24 },
-    feedback: "Clear graph and a good explanation. Next time, repeat each temperature once more.",
+    agents: {
+      reader: {
+        name: "Report reader",
+        line: "Reads a report against its criteria and says what to fix first.",
+        notes: [
+          { said: "Your graph has a clear peak. Say how sure you are of it.", from: "IA criteria" },
+          { said: "Good link to the textbook. Add the page number.", from: "Textbook page" },
+        ],
+      },
+      quiz: { asks: "What happens to amylase at 60 °C?", answers: ["It works faster", "It loses its shape", "Nothing changes"], right: 1 },
+      exam: { asks: "Explain how temperature changes the rate of an enzyme.", score: 5, of: 6 },
+      made: {
+        name: "Lab helper",
+        line: "Asks what you expect before each experiment.",
+        told: "Before each experiment, ask me what I think will happen and why. Then help me plan it.",
+        files: ["Practical guide.pdf", "My last lab report.docx"],
+      },
+    },
   },
   {
     id: "history",
     label: "History",
     work: "History essay",
     course: "History HL",
-    teacher: "Mrs Okafor",
     colours: ["#c65a43", "#6273bd"],
     brief: {
       task: "Why did money lose its value in Germany in 1923? Write about 1,000 words and use the class reader.",
       list: [["At least two causes"], ["Evidence for each one"], ["What historians say"], ["Your own judgement"]],
     },
     source: {
-      from: "Class reader, page 12",
+      from: "History HL   Class reader",
+      address: "12",
       title: "Germany in 1923",
       before: "In January 1923 France and Belgium sent troops into the Ruhr because Germany was behind with its payments.",
       key: "In late 1922 a loaf of bread in Berlin cost about 160 marks. In November 1923 it cost about 200 billion.",
@@ -175,18 +202,30 @@ export const SUBJECTS: Subject[] = [
     labels: [["Instructions", "from ManageBac"], ["Class reader", "a PDF"], ["Your draft", "a Word document"], ["Causes", "on a whiteboard"], ["Class notes", "from OneNote"]],
     board: {
       title: "Causes of the 1923 crisis",
-      friend: "On Thursday a friend helps you sort the causes.",
+      friend: "A friend helps you sort the causes.",
       you: { text: "Before 1923", x: 7, y: 10.5, ink: "#a8371f" },
       leo: { text: "In 1923", x: 66, y: 10.5, ink: "#3f4f9c" },
     },
     plan: ["Find evidence", "Write the older causes", "Put the causes in order"],
     says: { start: "5 things in here. You wrote the opening on Sunday.", next: "explain what happened in the Ruhr." },
-    coach: [
-      { said: "You have both causes. Say which one mattered more.", cites: "Essay criteria" },
-      { said: "Strong number. Say which page of the reader it is from.", cites: "How I mark essays" },
-    ],
-    mark: { score: 12, of: 15 },
-    feedback: "Good evidence and a clear order. Next time, tell me which historian you agree with.",
+    agents: {
+      reader: {
+        name: "Essay reader",
+        line: "Reads a draft against its criteria and says what to fix first.",
+        notes: [
+          { said: "You have both causes. Say which one mattered more.", from: "Essay criteria" },
+          { said: "Strong number. Say which page of the reader it is from.", from: "Class reader" },
+        ],
+      },
+      quiz: { asks: "What replaced the old money in November 1923?", answers: ["The Rentenmark", "The Reichsmark", "The gold mark"], right: 0 },
+      exam: { asks: "How far was the Ruhr to blame for the crisis of 1923?", score: 12, of: 15 },
+      made: {
+        name: "Source checker",
+        line: "Asks who wrote a source, when and why.",
+        told: "When I show you a source, ask me who wrote it, when and why, before you say what you think.",
+        files: ["Class reader.pdf", "Source questions.docx"],
+      },
+    },
   },
 ];
 

@@ -1,14 +1,14 @@
-import { ArrowLeft, ArrowRight, ArrowUp, Check, ChevronLeft, ChevronRight, ClipboardCheck, Lock, MessagesSquare, Paperclip, Plus, RotateCw, Undo2, X } from "@/components/icons/glyph-icons";
+import { ArrowUp, Check, ChevronLeft, ChevronRight, MessagesSquare, Paperclip, Plus } from "@/components/icons/glyph-icons";
 import type { CSSProperties } from "react";
 import { Icon } from "@/components/icons";
 import { LivePrism } from "../spectra/prism/live-prism";
-import { CLASSMATES, DAYS, WAITING, WEEK } from "./film/script";
+import { WEEK } from "./film/script";
 import type { Subject } from "./film/subjects";
 
 /*
- * The windows of the story, as they look in use. Spectra's own are the app's
- * markup and classes with nothing behind them, so they change when it does;
- * ManageBac's and Word's are drawn to be recognised by someone who uses them.
+ * Spectra's own windows in the story: the app's markup and classes with
+ * nothing behind them, so they change when it does. The programs outside it
+ * are copies of the real ones, in outside/.
  */
 
 /* ---- Spectra's editor --------------------------------------------------- */
@@ -48,71 +48,7 @@ export function IslandField({ thread }: { thread: string }) {
   );
 }
 
-/* ---- Word --------------------------------------------------------------- */
-
-export const WordFoot = ({ words }: { words: number }) => (
-  <div className="wk-word-foot">
-    <span>Page 1 of 2</span>
-    <span>{words} words</span>
-    <span>English</span>
-    <span data-end="">100%</span>
-  </div>
-);
-
-/* ---- ManageBac, and the same task in Spectra ---------------------------- */
-
-const DEADLINES = [
-  { month: "Mar", day: 15, title: "Maths AA unit test", kind: "Test" },
-  { month: "Mar", day: 18, title: "TOK exhibition draft", kind: "Draft" },
-] as const;
-
-export function ManageBac({ subject, name }: { subject: Subject; name: string }) {
-  return (
-    <div className="wk-mb">
-      <div className="wk-browser">
-        <span className="wk-lights" aria-hidden><i /><i /><i /></span>
-        <ArrowLeft className="size-4" /><ArrowRight className="size-4" data-off="" /><RotateCw className="size-4" />
-        <span className="wk-browser-address"><Lock className="size-3" />yourschool.managebac.com</span>
-        <Icon name="share" size={16} />
-      </div>
-      <div className="wk-mb-body">
-        <nav>
-          <b>ManageBac</b>
-          <span>Home</span>
-          <span data-on="">Classes</span>
-          <span>Calendar</span>
-          <span>Messages</span>
-          <span>Portfolio</span>
-        </nav>
-        <main>
-          <h4>{subject.course}</h4>
-          <p className="wk-mb-tabs"><span>Overview</span><span>Units</span><span data-on="">Tasks and deadlines</span><span>Files</span></p>
-          <p className="wk-mb-head">Upcoming</p>
-          <div className="wk-mb-task" data-new="">
-            <TaskRow day={12} month="Mar" title={name} kind="Summative" time="Friday, 23:59" />
-          </div>
-          {DEADLINES.map((task) => (
-            <div key={task.title} className="wk-mb-task">
-              <TaskRow {...task} time="09:00" />
-            </div>
-          ))}
-        </main>
-      </div>
-    </div>
-  );
-}
-
-export function TaskRow({ day, month, title, kind, time }: { day: number; month: string; title: string; kind: string; time: string }) {
-  return (
-    <>
-      <span className="wk-mb-date"><small>{month}</small>{day}</span>
-      <span className="wk-mb-words">
-        <b>{title}</b>
-        <span><i>{kind}</i>{time}</span>
-      </span>
-    </>
-  );
-}
+/* ---- The task from ManageBac, in Spectra -------------------------------- */
 
 /** The task as Spectra shows it: the app's school task card. */
 export function SchoolTask({ subject, name }: { subject: Subject; name: string }) {
@@ -160,9 +96,9 @@ export function Calendar({ subject, name }: { subject: Subject; name: string }) 
       <div className="wk-week-hours">
         {hours.map((hour, index) => (index ? <span key={hour} style={{ top: `${(index / hours.length) * 100}%` }}>{hour - 12} PM</span> : null))}
       </div>
-      {DAYS.map((day, index) => (
-        <div key={day.name} className="wk-week-day" data-week-row data-today={index === 1 || undefined}>
-          <p>{day.short}<b>{8 + index}</b></p>
+      {WEEK.days.map((day, index) => (
+        <div key={day} className="wk-week-day" data-week-row data-today={index === 1 || undefined}>
+          <p>{day}<b>{8 + index}</b></p>
           <div className="wk-week-lane">
             {WEEK.busy.filter((each) => each.day === index).map((each) => (
               <span key={each.name} className="wk-week-busy" data-week-busy style={{ ...span(each.at, each.for), "--ink": each.ink } as CSSProperties}>
@@ -182,100 +118,6 @@ export function Calendar({ subject, name }: { subject: Subject; name: string }) 
           </span>
         ))}
       </div>
-    </div>
-  );
-}
-
-/* ---- Handing in, and marking -------------------------------------------- */
-
-/** The app's question before a hand-in. The switch is `data-k="switch"`, thrown by the score. */
-export function HandInQuestion({ subject, name }: { subject: Subject; name: string }) {
-  return (
-    <div className="wk-pop handin-pop" data-k="pop">
-      <p className="handin-pop-title">Hand in {name}?</p>
-      <p className="share-quiet">{subject.teacher} gets it as it is now. You can take it back until it is returned.</p>
-      <div className="share-switch-row">
-        <span>
-          Include AI changes
-          <span className="share-quiet">Shows which parts the AI wrote or changed.</span>
-        </span>
-        <span className="wk-switch" data-k="switch"><i /></span>
-      </div>
-      <div className="handin-pop-foot">
-        <span className="wk-pop-no">Not yet</span>
-        <span className="wk-pop-yes" data-k="pop-yes"><ClipboardCheck className="size-3.5" />Hand in</span>
-      </div>
-    </div>
-  );
-}
-
-const hueOf = (index: number) => (index * 67 + 24) % 360;
-const handed = CLASSMATES.length + 1 - WAITING.length;
-const everyone = CLASSMATES.length + 1;
-const RING = 2 * Math.PI * 38;
-
-/** The teacher's side of an assignment: who has handed in, and the one that is open. */
-export function MarkingDesk({ subject, name }: { subject: Subject; name: string }) {
-  const rows = [{ name: "You", index: 23, waiting: false }, ...CLASSMATES.slice(0, 8).map((each, index) => ({ name: each, index, waiting: WAITING.includes(index) }))];
-  return (
-    <div className="wk-desk" data-k="desk" style={{ "--place-ink": subject.colours[0] } as CSSProperties}>
-      <div className="wk-desk-side">
-        <div className="wk-desk-count">
-          <div className="handed-ring">
-            <svg viewBox="0 0 84 84">
-              <circle className="handed-ring-track" cx="42" cy="42" r="38" />
-              <circle className="handed-ring-fill" cx="42" cy="42" r="38" strokeDasharray={RING} strokeDashoffset={RING * (1 - handed / everyone)} />
-            </svg>
-            <span className="handed-ring-count"><strong>{handed}</strong><span>of {everyone}</span></span>
-          </div>
-          <p><b>{name}</b>Due Friday 12 March</p>
-        </div>
-        <p className="assignment-section-title">Hand-ins</p>
-        <div className="wk-desk-rows">
-          {rows.map((row) => (
-            <div key={row.name} className="roster-row" data-active={row.name === "You" || undefined} data-waiting={row.waiting || undefined}>
-              <span className="roster-face" style={{ "--face-hue": hueOf(row.index) } as CSSProperties}>{row.name.slice(0, 1)}</span>
-              <span className="roster-name">{row.name}</span>
-              <span className="roster-state" data-state={row.waiting ? "waiting" : "handed_in"} data-k={row.name === "You" ? "our-state" : undefined}>{row.waiting ? "Not yet" : "Handed in"}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="wk-desk-paper" />
-      <div className="wk-desk-mark">
-        <div className="handin-pane-head">
-          <span className="roster-face" style={{ "--face-hue": hueOf(23) } as CSSProperties}>Y</span>
-          <div>
-            <p className="handin-pane-name">You</p>
-            <p className="handin-pane-when">Handed in Friday, 8:12</p>
-          </div>
-          <X className="size-4" />
-        </div>
-        <div className="handin-ai" data-k="ai">
-          <p><ChevronRight className="size-3.5" />What Spectra wrote or changed (1)</p>
-          <div data-k="ai-line"><p>{subject.draft.found}</p></div>
-        </div>
-        <div className="handin-return">
-          <div className="wk-desk-score">
-            <span className="wk-field"><span data-k="score" /></span>
-            /
-            <span className="wk-field">{subject.mark.of}</span>
-          </div>
-          <span className="wk-field" data-tall=""><span data-k="feedback" /></span>
-          <span className="wk-desk-return" data-k="return"><Undo2 className="size-4" /><span data-k="return-words">Return</span></span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** What the teacher's own agent says about a draft. */
-export function CoachNote({ teacher, said, cites }: { teacher: string; said: string; cites: string }) {
-  return (
-    <div className="wk-review" data-k="review">
-      <p className="wk-review-who"><Icon name="agent" size={17} />{teacher}&rsquo;s agent</p>
-      <p>{said}</p>
-      <span className="wk-review-from"><Icon name="document" size={14} />{cites}</span>
     </div>
   );
 }

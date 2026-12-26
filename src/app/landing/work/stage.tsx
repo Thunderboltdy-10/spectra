@@ -4,12 +4,16 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { follow, stillness } from "./film/engine";
 import { compose } from "./film/score";
-import { BEAT, BEATS, CLASSMATES, linesFor, RESTS } from "./film/script";
+import { BEAT, BEATS, linesFor, RESTS } from "./film/script";
 import { FRIEND, keptBeside, type Subject } from "./film/subjects";
+import { AgentMaker, AgentNotes, Agents } from "./agents";
+import { ManageBacMark } from "./outside/chrome";
+import { ManageBac, TaskLine, taskOf } from "./outside/managebac";
+import { WordFoot, WordTop } from "./outside/word";
 import { Board, Brief, Draft, Notes, Source } from "./sheets";
-import { ClassSleeve, KeptCard, SleeveFront } from "./sleeve";
-import { Calendar, CoachNote, HandInQuestion, IslandField, ManageBac, MarkingDesk, SchoolTask, StudioFoot, TaskRow, WordFoot } from "./windows";
-import { StudioTop, WordChrome } from "./workbars";
+import { KeptCard, SleeveFront } from "./sleeve";
+import { Calendar, IslandField, SchoolTask, StudioFoot } from "./windows";
+import { StudioTop } from "./workbars";
 
 /*
  * The stage: one window that stays while the reader scrolls, with everything
@@ -33,10 +37,20 @@ function Hand({ who, name, ai = false }: { who: string; name: string; ai?: boole
   );
 }
 
+/** Where each paper comes from, by the mark its program is known by. */
+const FROM = [
+  <ManageBacMark key="0" />,
+  <svg key="1" viewBox="0 0 16 16" width="16" height="16"><path d="M3 .5h7l3.5 3.5v11.5H3z" fill="#fff" stroke="#b9b4ac" /><rect y="6.5" width="13" height="6.5" rx="1.2" fill="#d93025" /><path d="M2 11.5V8h1a1 1 0 0 1 0 2H2m3.5-2v3.5h.6a1.7 1.7 0 0 0 0-3.5zM11 8H9.300v3.5m0-1.7h1.400" fill="none" stroke="#fff" strokeWidth="0.9" /></svg>,
+  <Icon key="2" name="word" size={18} />,
+  <Icon key="3" name="whiteboard" size={18} />,
+  <Icon key="4" name="onenote" size={18} />,
+];
+
 function Page({ children }: { children: ReactNode }) {
   return (
     <div className="wk-page" data-k="page">
       {children}
+      <i className="wk-scan" data-k="scan" />
     </div>
   );
 }
@@ -151,28 +165,20 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
   useEffect(() => redraw.current(), [name]);
 
   return (
-    <section ref={sectionRef} className="wk-shot" style={{ height: `${BEATS * BEAT * 100 + 100}vh` }} aria-label="One assignment, from the day you get it to the day it comes back">
+    <section ref={sectionRef} className="wk-shot" style={{ height: `${BEATS * BEAT * 100 + 100}vh` }} aria-label="One assignment, from the day you get it to the day it is finished">
       <div ref={stageRef} className="wk-stage" data-k="stage">
         <div key={subject.id} ref={worldRef} className="wk-world" aria-hidden>
           <div className="wk-mb-place" data-k="mb"><ManageBac subject={subject} name={name} /></div>
           <div className="wk-task-place" data-k="task"><SchoolTask subject={subject} name={name} /></div>
-          <div className="wk-ticket" data-k="ticket"><TaskRow day={12} month="Mar" title={name} kind="Summative" time="Friday, 23:59" /></div>
+          <div className="wx-ticket" data-k="ticket"><TaskLine task={taskOf(subject, name)} /></div>
 
           <Calendar subject={subject} name={name} />
-
-          <div className="wk-wall" data-k="wall">
-            {CLASSMATES.map((_, index) => (
-              <ClassSleeve key={index} index={index} />
-            ))}
-          </div>
 
           {keptBeside(subject.id).map((kept) => (
             <div key={kept.title} className="wk-kept-place" data-k="kept">
               <KeptCard kept={kept} />
             </div>
           ))}
-
-          <MarkingDesk subject={subject} name={name} />
 
           {/* The assignment. */}
           <div className="wk-sleeve-back" data-body="back" />
@@ -194,7 +200,7 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
               <IslandField thread={name} />
             </div>
             <div className="wk-view" data-view="word">
-              <div className="wk-chrome-wrap"><WordChrome name={name} /></div>
+              <div className="wk-chrome-wrap"><WordTop name={name} /></div>
               <Page><Draft subject={subject} name={name} /></Page>
               <div className="wk-foot-wrap"><WordFoot words={412} /></div>
             </div>
@@ -210,25 +216,21 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
           <div className="wk-sheet" data-sheet="4"><Notes subject={subject} /></div>
           <div className="wk-sleeve-front" data-body="front">
             <SleeveFront subject={subject} name={name} />
-            <div className="wk-sleeve-ours" data-k="ours">
-              <b>You</b>
-              <small>Handed in</small>
-            </div>
           </div>
-          <HandInQuestion subject={subject} name={name} />
+          <AgentNotes subject={subject} />
+          <Agents subject={subject} />
+          <AgentMaker subject={subject} />
 
           {subject.labels.map(([title, from], index) => (
             <p key={title} className="wk-label" data-label={index}>
               <b>{title}</b>
-              {from}
+              {FROM[index]}{from}
             </p>
           ))}
           <span className="wk-quote" data-k="quote">{subject.source.key}</span>
-          {subject.coach.map((note) => <CoachNote key={note.said} teacher={subject.teacher} {...note} />)}
           <Hand who="leo" name={FRIEND} />
           <Hand who="you" name="You" />
           <Hand who="spectra" name="Spectra" ai />
-          <Hand who="teacher" name={subject.teacher} />
         </div>
 
         {lines.map((line) => (

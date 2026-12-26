@@ -2,6 +2,7 @@
 
 import "../../../styles/spectra-landing.css";
 import "../../../styles/spectra-landing-work.css";
+import "../../../styles/spectra-landing-work-outside.css";
 import Link from "next/link";
 import { useState, type CSSProperties } from "react";
 import { PrismLoader } from "@/components/spectra-prism-optic";
@@ -11,6 +12,7 @@ import { Backdrop } from "./backdrop";
 import { BEAT } from "./film/script";
 import { SUBJECTS } from "./film/subjects";
 import { Ending } from "./ending";
+import { outsideFonts } from "./outside/fonts";
 import { Stage } from "./stage";
 
 const TITLE = "Open your assignment and everything is there.".split(" ");
@@ -33,7 +35,7 @@ export function WorkLanding() {
   );
 
   return (
-    <div className="sp-root wk-root" style={{ "--wk-a": subject.colours[0], "--wk-b": subject.colours[1] } as CSSProperties}>
+    <div className={`sp-root wk-root ${outsideFonts}`} style={{ "--wk-a": subject.colours[0], "--wk-b": subject.colours[1] } as CSSProperties}>
       <Backdrop subject={subject} />
       <LightField />
       <header className="wk-header">

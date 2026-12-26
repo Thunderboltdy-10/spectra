@@ -40,7 +40,7 @@ export function Ending({ name, typed, onName }: { name: string; typed: string; o
         </div>
       </section>
 
-      <section className="wk-end" id="start">
+      <section className="wk-end" id="start" data-near={near || undefined}>
         <div className="wk-end-sleeve" ref={formRef}>
           <span className="wk-end-back" aria-hidden><i /><i /><i /></span>
           <div className="wk-end-card">

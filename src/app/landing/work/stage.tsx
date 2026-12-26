@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Icon } from "@/components/icons";
 import type { InteractionState } from "@/features/spectra/collaboration/interaction-model";
 import { Surface } from "../kit/presence";
 import { follow, stillness } from "./film/engine";
-import { compose } from "./film/score";
-import { BEAT, BEATS, linesFor, RESTS } from "./film/script";
-import { FRIEND, keptBeside, type Subject } from "./film/subjects";
+import { compose, type Shift } from "./film/score";
+import { BEAT, BEATS, FINISHED, linesFor, OPENS, RESTS, storyAt } from "./film/script";
+import { FRIEND, type Subject } from "./film/subjects";
 import { AgentMaker, AgentNotes, Agents } from "./agents";
 import { Desk, draftId } from "./live/draft";
 import { LiveDraft } from "./live/live-draft";
@@ -16,8 +17,9 @@ import { ManageBacMark } from "./outside/chrome";
 import { ManageBac, TaskLine, taskOf } from "./outside/managebac";
 import { WordFoot, WordTop } from "./outside/word";
 import { Board, Brief, Draft, Notes, Source } from "./sheets";
-import { KeptCard, SleeveFront } from "./sleeve";
+import { SleeveFlap, SleeveFront } from "./sleeve";
 import { Calendar, IslandField, SchoolTask } from "./windows";
+import { DocumentTop } from "./workbars";
 
 /*
  * The stage: one window that stays while the reader scrolls, with everything
@@ -54,7 +56,6 @@ function Page({ children }: { children: ReactNode }) {
   return (
     <div className="wk-page" data-k="page">
       {children}
-      <i className="wk-scan" data-k="scan" />
     </div>
   );
 }
@@ -76,21 +77,69 @@ function Caption({ id, place, words }: { id: string; place: string; words: strin
   );
 }
 
-export function Stage({ subject, name, foot, children }: { subject: Subject; name: string; foot: ReactNode; children: ReactNode }) {
+/** The draft as Spectra shows it, with its header, at any size. */
+function DraftSheet({ subject, name }: { subject: Subject; name: string }) {
+  return (
+    <>
+      <div className="wk-doc-top" data-k="doc-top"><DocumentTop title={name} /></div>
+      <Page><Draft subject={subject} look="spectra" /></Page>
+    </>
+  );
+}
+
+/** Another piece of work, in a sleeve like the first one's, waiting to be taken. */
+function Waiting({ subject, name, done, at, onTake }: { subject: Subject; name: string; done: boolean; at: number; onTake: (at: number) => void }) {
+  return (
+    <div className="wk-other" data-other={at} style={{ "--wk-a": subject.colours[0], "--wk-b": subject.colours[1] } as CSSProperties}>
+      <div aria-hidden>
+        <div className="wk-sleeve-back" data-body="back" />
+        <div className="wk-sleeve-flap" data-body="flap"><SleeveFlap /></div>
+        <div className="wk-sheet" data-sheet="0"><Brief subject={subject} name={name} /></div>
+        <div className="wk-sheet" data-sheet="1"><Source subject={subject} /></div>
+        <div className="wk-doc" data-sheet="2">
+          <span className="wk-doc-mat" />
+          <div className="wk-view" data-view="spectra"><DraftSheet subject={subject} name={name} /></div>
+        </div>
+        <div className="wk-sheet wk-sheet-board" data-sheet="3"><Board subject={subject} /></div>
+        <div className="wk-sheet" data-sheet="4"><Notes subject={subject} /></div>
+        <div className="wk-sleeve-front" data-body="front"><SleeveFront subject={subject} name={name} /></div>
+      </div>
+      <button type="button" className="wk-take" onClick={() => onTake(at)} aria-label={done ? `${name}, finished. Open it again` : `Open ${name}`} />
+    </div>
+  );
+}
+
+export type Piece = { subject: Subject; name: string; done: boolean };
+/** How long taking another one to the front is, in milliseconds. */
+const TAKING = 1150;
+
+export function Stage({ piece, others, onTaking, onTaken, children }: { piece: Piece; others: Piece[]; onTaking: (at: number) => void; onTaken: (at: number, finished: boolean) => void; children: ReactNode }) {
+  const { subject, name } = piece;
   const sectionRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const redraw = useRef<() => void>(() => undefined);
+  const draw = useRef<() => void>(() => undefined);
+  const place = useRef(0);
   const shown = useRef(false);
-  const lines = linesFor(subject);
+  const shift = useRef<Shift | null>(null);
+  const lines = linesFor(subject, others.every((other) => other.done));
   // The draft in the app's own editor, how far its edits are, and who is in it.
   const [desk] = useState(() => new Desk());
   const [head] = useState(playhead);
   const [pages, setPages] = useState<boolean | null>(null);
+  // The editor opens once the sleeves have settled: nobody sees it before the scroll begins.
+  const [opened, setOpened] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setOpened(subject.id), 700);
+    return () => window.clearTimeout(timer);
+  }, [subject]);
   const [people, setPeople] = useState<InteractionState[]>([]);
   const measured = useRef<string | null>(null);
+  const waiting = others.map((other) => `${other.subject.id}${other.done ? "+" : ""}`).join();
   const settled = useCallback(() => {
-    if (measured.current === subject.id) return;
+    // The place for the diagram in the text may have come just now.
+    if (measured.current === subject.id) return draw.current();
     measured.current = subject.id;
     redraw.current();
   }, [subject]);
@@ -100,24 +149,30 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
     const root = stageRef.current;
     const world = worldRef.current;
     if (!section || !root || !world) return;
-    const stage = { root, world, subject, head };
+    const nodes = [...root.querySelectorAll<HTMLElement>("[data-other]")];
+    const stage = { root, world, subject, head, others: waiting.split(",").map((id, index) => ({ node: nodes[index]!, done: id.endsWith("+"), id: id.replace("+", "") as Subject["id"] })) };
     let score = compose(stage);
     setPages(root.dataset.narrow !== "true");
     measured.current = null;
     const still = stillness();
-    // Another subject keeps the sleeve and changes what falls into it.
-    const from = shown.current ? 0.3 : 0;
+    // One that was taken from the others is in its place already.
+    let intro = still || shown.current || window.scrollY > window.innerHeight * 0.4 ? 1 : 0;
     shown.current = true;
-    let intro = still || window.scrollY > window.innerHeight * 0.4 ? 1 : from;
     const lean = { x: 0, y: 0 };
-    const film = follow(section, BEATS, RESTS, (p) => score.play(p, intro, lean));
+    const film = follow(section, BEATS, RESTS, (p) => {
+      if (!shift.current) place.current = p;
+      score.play(place.current, intro, lean, shift.current);
+    });
+    // At once: this may be the frame after another one was taken.
+    if (intro === 1) film.redraw();
+    draw.current = () => film.redraw();
     // The opening, once: the sleeve arrives and its papers drop into it.
     let opening = 0;
     if (intro < 1) {
       let began = 0;
       const open = (now: number) => {
         began ||= now;
-        intro = Math.min(1, from + (now - began) / 1900);
+        intro = Math.min(1, (now - began) / 1900);
         film.redraw();
         if (intro < 1) opening = requestAnimationFrame(open);
       };
@@ -169,46 +224,65 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
       film.stop();
       score.leave();
     };
-  }, [subject, head]);
+  }, [subject, waiting, head]);
+
+  /** Brings one of the others to the front, and the top of the page with it when this one is finished. */
+  const take = (at: number) => {
+    const section = sectionRef.current;
+    if (shift.current || !section) return;
+    const t = storyAt(place.current);
+    const end = t > FINISHED - 0.6;
+    if (!end && t > OPENS + 0.6) return;
+    // The stage may have begun to leave the window.
+    if (end) window.scrollTo({ top: section.offsetTop + section.offsetHeight - window.innerHeight, behavior: stillness() ? "auto" : "smooth" });
+    onTaking(at);
+    const now: Shift = { at, k: 0, end };
+    shift.current = now;
+    let began = 0;
+    const long = stillness() ? 1 : TAKING;
+    const move = (time: number) => {
+      began ||= time;
+      now.k = Math.min(1, (time - began) / long);
+      if (now.k < 1) {
+        draw.current();
+        requestAnimationFrame(move);
+        return;
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+      shift.current = null;
+      place.current = 0;
+      flushSync(() => onTaken(at, end));
+    };
+    requestAnimationFrame(move);
+  };
 
   // A name of a different length moves what is measured from it.
   useEffect(() => redraw.current(), [name]);
 
   return (
-    <section ref={sectionRef} className="wk-shot" style={{ height: `${BEATS * BEAT * 100 + 100}vh` }} aria-label="One assignment, from the day you get it to the day it is finished">
+    <section ref={sectionRef} className="wk-shot" style={{ height: `${BEATS * BEAT * 100 + 100}vh` }} aria-label="One piece of work, from the day you get it to the day it is finished">
       <div ref={stageRef} className="wk-stage" data-surface-shown data-k="stage">
         <Surface id={draftId(subject.id)} states={people} className="wk-people">
-        <div key={subject.id} ref={worldRef} className="wk-world" aria-hidden>
+        <div key={subject.id} ref={worldRef} className="wk-world" aria-hidden style={{ "--wk-a": subject.colours[0], "--wk-b": subject.colours[1] } as CSSProperties}>
           <div className="wk-mb-place" data-k="mb"><ManageBac subject={subject} name={name} /></div>
           <div className="wk-task-place" data-k="task"><SchoolTask subject={subject} name={name} /></div>
           <div className="wx-ticket" data-k="ticket"><TaskLine task={taskOf(subject, name)} /></div>
 
           <Calendar subject={subject} name={name} />
 
-          {keptBeside(subject.id).map((kept) => (
-            <div key={kept.title} className="wk-kept-place" data-k="kept">
-              <KeptCard kept={kept} />
-            </div>
-          ))}
-
-          {/* The assignment. */}
+          {/* The piece of work. */}
           <div className="wk-sleeve-back" data-body="back" />
-          <div className="wk-sleeve-flap" data-body="flap">
-            <span>
-              <i>
-                <Icon name="check" size={30} />
-              </i>
-            </span>
-          </div>
+          <div className="wk-sleeve-flap" data-body="flap"><SleeveFlap /></div>
           <div className="wk-sheet" data-sheet="0"><Brief subject={subject} name={name} /></div>
           <div className="wk-sheet" data-sheet="1"><Source subject={subject} /></div>
           <div className="wk-doc" data-sheet="2">
             <span className="wk-doc-mat" data-k="mat" />
             <div className="wk-view" data-view="spectra">
-              <Page><Draft subject={subject} look="spectra" /></Page>
+              <DraftSheet subject={subject} name={name} />
               <div className="wk-live" data-k="live">
-                {pages === null ? null : <LiveDraft key={subject.id} desk={desk} subject={subject} name={name} head={head} pages={pages} onStates={setPeople} onReady={settled} />}
+                {pages === null || opened !== subject.id ? null : <LiveDraft key={subject.id} desk={desk} subject={subject} name={name} head={head} pages={pages} onStates={setPeople} onReady={settled} />}
               </div>
+              <i className="wk-scan" data-k="scan" />
               <IslandField thread={name} />
             </div>
             <div className="wk-view" data-view="word">
@@ -229,6 +303,10 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
           <div className="wk-sleeve-front" data-body="front">
             <SleeveFront subject={subject} name={name} />
           </div>
+          <span className="wk-burst" data-k="burst">
+            {Array.from({ length: 32 }, (_, index) => <i key={index} style={{ "--turn": `${index * 11.25}deg`, "--far": 0.7 + ((index * 7) % 11) / 11 } as CSSProperties} />)}
+          </span>
+          <IslandField thread={subject.agents.reader.name} agent />
           <AgentNotes subject={subject} />
           <Agents subject={subject} />
           <AgentMaker subject={subject} />
@@ -245,6 +323,11 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
           <Hand who="spectra" name="Spectra" ai />
         </div>
         </Surface>
+        <div className="wk-others">
+          {others.map((other, at) => (
+            <Waiting key={other.subject.id} {...other} at={at} onTake={take} />
+          ))}
+        </div>
 
         {lines.map((line) => (
           <Caption key={`${subject.id}-${line.id}`} id={line.id} place={line.place} words={line.words} />
@@ -256,7 +339,14 @@ export function Stage({ subject, name, foot, children }: { subject: Subject; nam
           ))}
         </div>
         <div className="wk-hero" data-k="hero">{children}</div>
-        <div className="wk-hero-foot" data-k="hero-foot">{foot}</div>
+        {/* The same choice for a window with no room for the other two. */}
+        <div className="wk-hero-foot" data-k="hero-foot">
+          <div className="wk-subjects" role="group" aria-label="See it for another piece of work">
+            {[piece, ...others].map((each, index) => (
+              <button key={index} type="button" aria-pressed={index === 0} onClick={() => index && take(index - 1)}>{each.subject.label}</button>
+            ))}
+          </div>
+        </div>
       </div>
     </section>
   );

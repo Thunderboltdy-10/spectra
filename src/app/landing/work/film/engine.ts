@@ -126,8 +126,8 @@ export function follow(section: HTMLElement, beats: number, rests: readonly numb
   return {
     /** The same instant again: something other than the scroll changed. */
     redraw() {
-      if (at >= 0) draw(at, performance.now());
-      else wake();
+      if (at < 0) at = target();
+      draw(at, performance.now());
     },
     stop() {
       cancelAnimationFrame(raf);

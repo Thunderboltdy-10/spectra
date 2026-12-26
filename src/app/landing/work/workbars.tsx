@@ -1,5 +1,6 @@
 import {
-  Eraser, Hand, Highlighter, MessageSquare, MoreHorizontal, MousePointer2, Pencil, Redo2, Square, StickyNote, TextCursorInput, Undo2, type LucideIcon,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowLeft, Bold, Eraser, Hand, Highlighter, Info, Italic, ListTree, MessageSquare, MessagesSquare, MoreHorizontal, MousePointer2,
+  Pencil, Redo2, Search, Square, StickyNote, Strikethrough, TextCursorInput, Underline, Undo2, X, type LucideIcon,
 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "@/components/icons";
@@ -61,6 +62,56 @@ export function StudioTop({ title }: { title: string }) {
               <Group slim><Tool icon={Pencil} /><Tool icon={Highlighter} /><Tool icon={Eraser} /></Group>
             </div>
             <span className="wk-studio-zoom">70%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The document editor's header and workbar, as wide as the sheet they are on. */
+export function DocumentTop({ title }: { title: string }) {
+  return (
+    <div className="wk-doc-top-fit">
+      <div className="spectra-artifact-studio" data-blueprint="document" data-studio-mode="tab" data-studio-density="compact" style={{ "--studio-accent": "var(--type-document)" } as CSSProperties}>
+        <header className="spectra-artifact-header">
+          <div className="spectra-artifact-header-topline flex min-w-0 items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="wk-studio-icon"><ArrowLeft className="size-4" /></span>
+              <span className="spectra-artifact-kind" style={{ color: "var(--type-document)" }}><Icon name="document" size={20} /></span>
+              <span className="wk-studio-title">{title}</span>
+            </div>
+            <div className="spectra-artifact-header-actions flex shrink-0 items-center gap-1">
+              <span className="wk-studio-icon"><MessageSquare className="size-4" /></span>
+              <span className="wk-studio-icon" data-slim=""><MessagesSquare className="size-4" /></span>
+              <span className="wk-studio-icon" data-slim=""><Info className="size-4" /></span>
+              <span className="wk-studio-icon" data-ok=""><Icon name="saved" size={17} /></span>
+              <span className="wk-studio-icon"><MoreHorizontal className="size-4" /></span>
+              <span className="wk-studio-icon"><X className="size-4" /></span>
+            </div>
+          </div>
+        </header>
+        <div className="spectra-editor-workbar spectra-artifact-workbar" data-workbar-density="compact">
+          <div className="spectra-workbar-rail-tabs">
+            <div className="spectra-command-tabs">
+              {["General", "Insert", "Format", "Layout", "References"].map((tab, index) => (
+                <button key={tab} type="button" tabIndex={-1} aria-selected={index === 0} role="tab" className="spectra-command-tab">{tab}</button>
+              ))}
+            </div>
+          </div>
+          <div className="spectra-workbar-rail-commands">
+            <div className="spectra-workbar-commands relative flex items-center">
+              <Group><Tool icon={Undo2} /><Tool icon={Redo2} off /></Group>
+              <Group slim><Tool icon={Bold} /><Tool icon={Italic} /><Tool icon={Underline} /><Tool icon={Strikethrough} /></Group>
+              <Group>
+                <div className="spectra-workbar-control spectra-workbar-control-segmented">
+                  {[AlignLeft, AlignCenter, AlignRight, AlignJustify].map((Glyph, index) => (
+                    <button key={index} type="button" tabIndex={-1} data-active={index === 0 || undefined} className="spectra-workbar-segment"><Glyph className="size-4" /></button>
+                  ))}
+                </div>
+              </Group>
+              <Group slim><Tool icon={Search} /><Tool icon={ListTree} /></Group>
+            </div>
           </div>
         </div>
       </div>

@@ -7,9 +7,11 @@ import type { Subject } from "./subjects";
  */
 
 export const OPENS = -3;
-export const CLOSES = 25;
+/** The end: the first is finished, and all three wait side by side. */
+export const FINISHED = 25.4;
+export const CLOSES = 26;
 /** Where the story slows down so that the writing can be watched: from, to, and the beats of scroll it takes. */
-const SLOW: [from: number, to: number, beats: number][] = [[4.5, 4.94, 1.1], [6.52, 6.82, 3.2]];
+const SLOW: [from: number, to: number, beats: number][] = [[4.5, 4.94, 1.1], [6.52, 6.82, 3.2], [15.3, 17.4, 4.4], [18.1, 19.4, 2.2], [20.2, 21.7, 2.2], [23.0, 24.7, 2.4]];
 export const BEATS = SLOW.reduce((all, [from, to, beats]) => all + beats - (to - from), CLOSES - OPENS);
 
 /** The story's own time after so many beats of scroll. */
@@ -39,7 +41,7 @@ export type Line = {
   words: string;
 };
 
-export const linesFor = (subject: Subject): Line[] => [
+export const linesFor = (subject: Subject, last = false): Line[] => [
   { id: "set", at: [-2.45, -1.95, -0.1, 0.12], place: "top", words: "Your task is on ManageBac. Now it is in Spectra too." },
   { id: "together", at: [0.5, 0.95, 2.2, 2.45], place: "top", words: "Everything you need for it stays together." },
   { id: "next", at: [2.95, 3.3, 4.55, 4.75], place: "side", words: "It shows you what to do next." },
@@ -47,15 +49,15 @@ export const linesFor = (subject: Subject): Line[] => [
   { id: "week", at: [7.4, 7.7, 8.95, 9.15], place: "side", words: "It finds time in your week for the rest." },
   { id: "word", at: [9.5, 9.85, 11.3, 11.5], place: "side", words: "Write in Word if you like. It is the same document." },
   { id: "friend", at: [12.2, 12.5, 14.1, 14.3], place: "side", words: subject.board.friend },
-  { id: "reader", at: [15.35, 15.8, 17.3, 17.5], place: "side", words: "An agent knows one job. This one checks your draft." },
-  { id: "others", at: [17.85, 18.25, 19.45, 19.65], place: "top", words: "Others test you, plan your revision or mark your answers." },
-  { id: "make", at: [20.0, 20.4, 22.3, 22.5], place: "side", words: "You can make your own. Tell it the job and give it your files." },
-  { id: "done", at: [22.85, 23.1, 23.8, 23.98], place: "side", words: "When you finish, it all stays in one place." },
-  { id: "all", at: [24.1, 24.4, 99, 100], place: "top", words: "All your work is kept like this." },
+  { id: "reader", at: [15.0, 15.4, 17.3, 17.5], place: "side", words: "Agents each do one job. This one checks your draft." },
+  { id: "others", at: [17.85, 18.25, 19.45, 19.65], place: "top", words: "Other agents test you, plan your revision or mark your answers." },
+  { id: "make", at: [20.0, 20.4, 22.3, 22.5], place: "side", words: "You can make your own agent. Say what it should do and give it your files." },
+  { id: "done", at: [22.95, 23.25, 24.6, 24.8], place: "top", words: "When you finish, it all stays together." },
+  { id: "all", at: [24.95, 25.3, 99, 100], place: "top", words: last ? "All three are done. Open one again?" : "That one is done. What do you want to do next?" },
 ];
 
 /** Where each part is complete: with less motion asked for, the page goes from one to the next. */
-export const RESTS = [-3, -0.35, 1.95, 3.45, 6.84, 8.88, 10.92, 14.08, 17.1, 19.3, 21.45, 22.25, 23.75, CLOSES].map(scrollTo);
+export const RESTS = [-3, -0.35, 1.95, 3.45, 6.84, 8.88, 10.92, 14.08, 17.2, 19.3, 21.45, 22.38, 24.5, CLOSES].map(scrollTo);
 
 /** The week, from four in the afternoon to nine at night. */
 export const WEEK = {

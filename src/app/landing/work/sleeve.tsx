@@ -1,13 +1,20 @@
-import type { CSSProperties } from "react";
 import { Icon } from "@/components/icons";
-import { WorkCardBody, workCardStyle } from "@/features/spectra/components/work-card";
-import type { Kept, Subject } from "./film/subjects";
+import type { Subject } from "./film/subjects";
+
+export const SleeveFlap = () => (
+  <span>
+    <i>
+      <Icon name="check" size={30} />
+    </i>
+  </span>
+);
 
 /** The front of the sleeve, with what it says at each point; the stage shows one at a time. */
 export function SleeveFront({ subject, name }: { subject: Subject; name: string }) {
   return (
     <>
       <span className="wk-sleeve-paper" aria-hidden />
+      <span className="wk-sleeve-shine" aria-hidden />
       <div className="wk-sleeve-words">
         <p className="wk-sleeve-title">{name}</p>
         <span className="wk-sleeve-due" data-k="due">Due Friday</span>
@@ -28,32 +35,5 @@ export function SleeveFront({ subject, name }: { subject: Subject; name: string 
         </span>
       </div>
     </>
-  );
-}
-
-/** A piece of work on the shelf: the app's own work card, as Home and the Library show it. */
-type Paper = Kept["papers"][number];
-
-export function KeptCard({ kept }: { kept: Kept }) {
-  const hue = (paper: Paper) => (workCardStyle(paper.type, null, paper.title, paper.nativeFormat) as Record<string, string>)["--work-hue"];
-  return (
-    <article className="unit-card wk-kept" style={{ "--sleeve-a": hue(kept.papers[0]), "--sleeve-b": hue(kept.papers[1]) } as CSSProperties}>
-      <div className="unit-card-papers" data-count={2}>
-        {kept.papers.map((paper) => (
-          <span key={paper.title} className="unit-card-paper" style={workCardStyle(paper.type, null, paper.title, paper.nativeFormat)}>
-            <WorkCardBody bare type={paper.type} title={paper.title} nativeFormat={paper.nativeFormat} preview={paper.preview} />
-          </span>
-        ))}
-      </div>
-      <span aria-hidden className="unit-card-sleeve" />
-      <div className="unit-card-words">
-        <h3 className="unit-card-title">{kept.title}</h3>
-        <span className="unit-card-due" data-soon={kept.soon || undefined}>{kept.due}</span>
-        <p className="unit-card-line">
-          <span>{kept.last} </span>
-          <strong>Next: {kept.next}</strong>
-        </p>
-      </div>
-    </article>
   );
 }

@@ -21,7 +21,10 @@ function AgentCard({ mark, name, line, hue, glyph: Glyph, children }: { mark: st
           <span className="as-band"><Glyph className="as-glyph" strokeWidth={1.6} /></span>
           <span className="as-name">{name}</span>
           <span className="as-line">{line}</span>
-          <span className="as-meta"><span className="as-state" data-ready=""><i />Ready</span></span>
+          <span className="as-meta">
+            <span className="as-state" data-ready=""><i />Ready</span>
+            <span className="as-state wk-agent-works"><i />Reading your draft</span>
+          </span>
         </div>
         <span className="as-actions">
           <span className="as-action">Try it</span>
@@ -84,7 +87,9 @@ export function AgentMaker({ subject }: { subject: Subject }) {
         </div>
         <div className="ap-question-foot"><span /><b data-k="made-go">Continue</b></div>
       </div>
-      <AgentCard mark="made" name={made.name} line={made.line} hue="green" glyph={FlaskConical} />
+      <AgentCard mark="made" name={made.name} line={made.line} hue="green" glyph={FlaskConical}>
+        <p>{made.asks}</p>
+      </AgentCard>
       {made.files.map((file) => (
         <span key={file} className="wk-file" data-k="made-file"><Icon name={file.endsWith("docx") ? "word" : "document"} size={26} />{file}</span>
       ))}

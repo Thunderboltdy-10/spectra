@@ -7,38 +7,41 @@ import { useState, type CSSProperties } from "react";
 import { LightField } from "../spectra/light/light-field";
 import { stillness } from "./film/engine";
 import { BEAT } from "./film/script";
-import { SUBJECTS } from "./film/subjects";
+import { SUBJECTS, type Subject, type SubjectId } from "./film/subjects";
 import { Ending } from "./ending";
 import { Header } from "./header";
 import { outsideFonts } from "./outside/fonts";
-import { Stage } from "./stage";
+import { Stage, type Piece } from "./stage";
 
-const TITLE = "Open your assignment and everything is there.".split(" ");
+const TITLE = "Open your work and everything is there.".split(" ");
 
 export function WorkLanding() {
-  const [subject, setSubject] = useState(SUBJECTS[0]!);
-  // Until the visitor writes a name of their own, it is the subject's.
-  const [own, setOwn] = useState<string | null>(null);
-  const typed = own ?? subject.work;
-  const name = typed.trim() || "Your assignment";
+  // The one at the front, and the two that wait; taking one of those puts the first in its place.
+  const [order, setOrder] = useState<Subject[]>(SUBJECTS);
+  const [taking, setTaking] = useState<Subject | null>(null);
+  const [finished, setFinished] = useState<SubjectId[]>([]);
+  // Until the visitor writes a name of their own, each has its subject's.
+  const [named, setNamed] = useState<Partial<Record<SubjectId, string>>>({});
+  const front = taking ?? order[0]!;
+  const typed = named[front.id] ?? front.work;
+  const pieceOf = (subject: Subject): Piece => ({ subject, name: (named[subject.id] ?? subject.work).trim() || "Your work", done: finished.includes(subject.id) });
+  const rename = (name: string) => setNamed((names) => ({ ...names, [front.id]: name }));
   const onward = () => window.scrollTo({ top: window.innerHeight * BEAT * 2.5, behavior: stillness() ? "auto" : "smooth" });
-  const subjects = (
-    <div className="wk-subjects" role="group" aria-label="See it for another subject">
-      {SUBJECTS.map((each) => (
-        <button key={each.id} type="button" aria-pressed={each === subject} onClick={() => setSubject(each)}>
-          {each.label}
-        </button>
-      ))}
-    </div>
-  );
+
+  const onTaken = (at: number, end: boolean) => {
+    const was = order[0]!;
+    setOrder(order.map((subject, index) => (index === 0 ? order[at + 1]! : index === at + 1 ? was : subject)));
+    setTaking(null);
+    setFinished((all) => all.filter((id) => id !== order[at + 1]!.id && id !== was.id).concat(end || all.includes(was.id) ? was.id : []));
+  };
 
   return (
-    <div className={`sp-root wk-root ${outsideFonts}`} style={{ "--wk-a": subject.colours[0], "--wk-b": subject.colours[1] } as CSSProperties}>
+    <div className={`sp-root wk-root ${outsideFonts}`} style={{ "--wk-a": front.colours[0], "--wk-b": front.colours[1] } as CSSProperties}>
       <div className="wk-light" aria-hidden><span data-k="light-other" /></div>
       <LightField />
       <Header />
       <main className="sp-main">
-        <Stage subject={subject} name={name} foot={subjects}>
+        <Stage piece={pieceOf(order[0]!)} others={order.slice(1).map(pieceOf)} onTaking={(at) => setTaking(order[at + 1]!)} onTaken={onTaken}>
           <h1>
             {TITLE.map((word, index) => (
               <span key={index} style={{ "--i": index, "--hue": index < 4 ? "var(--wk-a)" : "var(--wk-b)" } as CSSProperties}>
@@ -56,12 +59,12 @@ export function WorkLanding() {
           >
             <label htmlFor="wk-name">What are you working on?</label>
             <div>
-              <input id="wk-name" value={typed} maxLength={34} autoComplete="off" spellCheck={false} onChange={(event) => setOwn(event.target.value)} onFocus={(event) => event.target.select()} />
+              <input id="wk-name" value={typed} maxLength={34} autoComplete="off" spellCheck={false} onChange={(event) => rename(event.target.value)} onFocus={(event) => event.target.select()} />
               <button type="submit" className="wk-button">Show me</button>
             </div>
           </form>
         </Stage>
-        <Ending name={name} onName={setOwn} typed={typed} />
+        <Ending name={pieceOf(order[0]!).name} onName={rename} typed={typed} />
       </main>
     </div>
   );

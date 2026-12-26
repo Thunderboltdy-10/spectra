@@ -17,7 +17,7 @@ type Who = "student" | "teacher";
 type Sending = { state: "idle" } | { state: "sending" } | { state: "sent"; email: string } | { state: "failed"; message: string };
 
 const messageFor = (work: string, origin: string) =>
-  `Hi! I found Spectra. It keeps everything for an assignment in one place: the instructions, my files, my draft and what to do next. I'd like to use it for my ${work}. Could our class try it? ${origin}/landing/work`;
+  `Hi! I found Spectra. It keeps everything for a piece of work in one place: the instructions, my files, my draft and what to do next. I'd like to use it for my ${work}. Could our class try it? ${origin}/landing/work`;
 
 export function Ending({ name, typed, onName }: { name: string; typed: string; onName: (name: string) => void }) {
   const formRef = useRef<HTMLDivElement>(null);
@@ -34,7 +34,7 @@ export function Ending({ name, typed, onName }: { name: string; typed: string; o
       <section className="wk-letter" aria-label="From the person who makes Spectra">
         <div>
           <p>Hi, I&rsquo;m Pablo. I&rsquo;m a student, and I make Spectra.</p>
-          <p>Schoolwork ends up in too many places. I wanted to open an assignment and just carry on.</p>
+          <p>Schoolwork ends up in too many places. I wanted to open my work and just carry on.</p>
           <p>If you try it and something is wrong or missing, tell me and I&rsquo;ll fix it.</p>
           <p className="wk-letter-name">Pablo</p>
         </div>

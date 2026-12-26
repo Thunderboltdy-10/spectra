@@ -1,15 +1,11 @@
-import type { PresentedWorkType } from "@/features/spectra/artifacts/presentation";
-import type { WorkPreview } from "@/features/spectra/artifacts/work-preview";
-
 /*
  * One story, told with a different piece of schoolwork in each subject. A
  * subject brings its own papers, figure, words and colours; the beats and the
  * staging are the same for all of them.
  */
 
-type Note = { said: string; from: string };
-type Paper = { type: PresentedWorkType; title: string; nativeFormat?: string; preview: WorkPreview };
-export type Kept = { title: string; due: string; soon?: boolean; last: string; next: string; papers: [Paper, Paper] };
+/** What an agent says, the words of the draft it says it about, and what it read to say it. */
+type Note = { on: string; said: string; from: string };
 export type SubjectId = "economics" | "biology" | "history";
 export type BoardNote = { text: string; x: number; y: number; ink: string };
 
@@ -45,7 +41,7 @@ export type Subject = {
     reader: { name: string; line: string; notes: [Note, Note] };
     quiz: { asks: string; answers: [string, string, string]; right: number };
     exam: { asks: string; score: number; of: number };
-    made: { name: string; line: string; told: string; files: [string, string] };
+    made: { name: string; line: string; told: string; files: [string, string]; asks: string };
   };
 };
 
@@ -102,8 +98,8 @@ export const SUBJECTS: Subject[] = [
         name: "Essay reader",
         line: "Reads a draft against its criteria and says what to fix first.",
         notes: [
-          { said: "Your diagram shows who pays more. Say it in the text too.", from: "Commentary criteria" },
-          { said: "Good number. Add the date of the article.", from: "The article" },
+          { on: "the buyers pay most of the tax", said: "This is your main point. Say how the diagram shows it.", from: "Commentary criteria" },
+          { on: "sales fell by only 2%", said: "Good number. Add the date of the article.", from: "The article" },
         ],
       },
       quiz: { asks: "The price goes up 9% and sales fall 2%. Demand is", answers: ["elastic", "inelastic", "unitary"], right: 1 },
@@ -113,6 +109,7 @@ export const SUBJECTS: Subject[] = [
         line: "Checks that every point comes back to the article.",
         told: "Read my commentary and check that every point comes back to the article. Ask me one question at a time.",
         files: ["Commentary criteria.pdf", "My last commentary.docx"],
+        asks: "You say demand is inelastic. Which line of the article shows it?",
       },
     },
   },
@@ -166,8 +163,8 @@ export const SUBJECTS: Subject[] = [
         name: "Report reader",
         line: "Reads a report against its criteria and says what to fix first.",
         notes: [
-          { said: "Your graph has a clear peak. Say how sure you are of it.", from: "IA criteria" },
-          { said: "Good link to the textbook. Add the page number.", from: "Textbook page" },
+          { on: "the reaction gets faster", said: "Your graph has a clear peak. Say how sure you are of it.", from: "IA criteria" },
+          { on: "about 37 °C as the best temperature", said: "Good link to the textbook. Add the page number.", from: "Textbook page" },
         ],
       },
       quiz: { asks: "What happens to amylase at 60 °C?", answers: ["It works faster", "It loses its shape", "Nothing changes"], right: 1 },
@@ -177,6 +174,7 @@ export const SUBJECTS: Subject[] = [
         line: "Asks what you expect before each experiment.",
         told: "Before each experiment, ask me what I think will happen and why. Then help me plan it.",
         files: ["Practical guide.pdf", "My last lab report.docx"],
+        asks: "Before you heat the last tube, what do you think will happen?",
       },
     },
   },
@@ -230,8 +228,8 @@ export const SUBJECTS: Subject[] = [
         name: "Essay reader",
         line: "Reads a draft against its criteria and says what to fix first.",
         notes: [
-          { said: "You have both causes. Say which one mattered more.", from: "Essay criteria" },
-          { said: "Strong number. Say which page of the reader it is from.", from: "Class reader" },
+          { on: "newly printed money", said: "You have both causes. Say which one mattered more.", from: "Essay criteria" },
+          { on: "from about 160 marks to about 200 billion", said: "Strong number. Say which page of the reader it is from.", from: "Class reader" },
         ],
       },
       quiz: { asks: "What replaced the old money in November 1923?", answers: ["The Rentenmark", "The Reichsmark", "The gold mark"], right: 0 },
@@ -241,55 +239,8 @@ export const SUBJECTS: Subject[] = [
         line: "Asks who wrote a source, when and why.",
         told: "When I show you a source, ask me who wrote it, when and why, before you say what you think.",
         files: ["Class reader.pdf", "Source questions.docx"],
+        asks: "Who wrote this page of the reader, and when?",
       },
     },
   },
 ];
-
-const KEPT: Record<SubjectId | "spanish", Kept> = {
-  economics: {
-    title: "Economics IA",
-    due: "Due in 12 days",
-    last: "You found an article.",
-    next: "draw the diagram.",
-    papers: [
-      { type: "document", title: "Commentary", preview: { kind: "text", lines: ["Who pays the sugar tax?", "In January the town put a tax on sugary drinks."] } },
-      { type: "sheets", title: "Prices", preview: { kind: "grid", rows: [["Month", "Price", "Sales"], ["Jan", "1.10", "98"], ["Feb", "1.18", "97"], ["Mar", "1.20", "96"]] } },
-    ],
-  },
-  history: {
-    title: "History essay",
-    due: "Due Monday",
-    soon: true,
-    last: "The plan is done.",
-    next: "write the first paragraph.",
-    papers: [
-      { type: "document", title: "Plan", preview: { kind: "text", lines: ["How far was the Treaty of Versailles to blame for the crisis of 1923?", "1. What Germany had to pay", "2. The Ruhr"] } },
-      { type: "flashcard_deck", title: "Weimar, 1919 to 1923", preview: { kind: "cards", count: 24, fronts: ["Why did France send troops into the Ruhr?"] } },
-    ],
-  },
-  biology: {
-    title: "Biology lab report",
-    due: "Due in 9 days",
-    last: "Your results are in the table.",
-    next: "explain the drop after 40 °C.",
-    papers: [
-      { type: "sheets", title: "Results", preview: { kind: "grid", rows: [["°C", "Rate", "Error"], ["20", "1.8", "0.1"], ["30", "3.4", "0.2"], ["40", "4.9", "0.2"], ["50", "1.2", "0.1"]] } },
-      { type: "document", title: "Enzymes report", preview: { kind: "text", lines: ["We measured how fast the enzyme works at five temperatures.", "The rate went up until 40 °C."] } },
-    ],
-  },
-  spanish: {
-    title: "Spanish oral",
-    due: "Due on 14 May",
-    last: "You practised twice this week.",
-    next: "learn the last six words.",
-    papers: [
-      { type: "quiz", title: "Practice questions", preview: { kind: "questions", count: 8, first: "¿Qué se ve en la foto?", options: ["Una fiesta en la calle", "Un mercado"] } },
-      { type: "document", title: "Mis notas", preview: { kind: "text", lines: ["En la foto se ve una plaza llena de gente.", "Creo que es una fiesta del barrio."] } },
-    ],
-  },
-};
-
-/** The rest of the shelf: three other pieces of work the same student has open. */
-export const keptBeside = (id: SubjectId): Kept[] =>
-  (["history", "biology", "economics"] as const).filter((other) => other !== id).slice(0, 2).map((other) => KEPT[other]).concat(KEPT.spanish);

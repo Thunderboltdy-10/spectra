@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronLeft, ChevronRight, MessagesSquare, Paperclip, Plus } from "@/components/icons/glyph-icons";
+import { ArrowUp, Check, ChevronLeft, ChevronRight, FilePenLine, MessagesSquare, Paperclip, Plus } from "@/components/icons/glyph-icons";
 import type { CSSProperties } from "react";
 import { Icon } from "@/components/icons";
 import { LivePrism } from "../spectra/prism/live-prism";
@@ -11,18 +11,18 @@ import type { Subject } from "./film/subjects";
  * are copies of the real ones, in outside/.
  */
 
-/** The app's island: its threads over the field that asks. */
-export function IslandField({ thread }: { thread: string }) {
+/** The app's island: its threads over the field that asks. With an agent, the thread is the agent's. */
+export function IslandField({ thread, agent = false }: { thread: string; agent?: boolean }) {
   return (
-    <div className="wk-island" data-k="island">
+    <div className="wk-island" data-k={agent ? "call" : "island"} data-agent={agent || undefined}>
       <div className="wk-island-tabs">
         <span><Plus className="size-4" /></span>
-        <span data-named="">{thread}</span>
+        <span data-named="">{agent ? <FilePenLine className="size-4" /> : null}{thread}</span>
         <span><MessagesSquare className="size-4" /></span>
       </div>
       <div className="wk-island-field">
         <LivePrism width="46px" />
-        <span data-k="island-text" />
+        <span data-k={agent ? "call-text" : "island-text"} />
         <Paperclip className="size-5" />
         <Icon name="mic" size={20} />
         <b><ArrowUp className="size-5" /></b>

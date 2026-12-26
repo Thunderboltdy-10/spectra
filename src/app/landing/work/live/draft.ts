@@ -1,4 +1,4 @@
-import type { ActorIdentity } from "@/features/spectra/collaboration/interaction-model";
+import type { ActorIdentity, InteractionState } from "@/features/spectra/collaboration/interaction-model";
 import type { SpectraArtifact } from "@/features/spectra/data/api";
 import { fn, type ShowcaseWorld } from "@/features/spectra/showcase/showcase-provider";
 import { TODAY } from "../../world/story";
@@ -60,6 +60,26 @@ function storyOf(subject: Subject): DraftStory {
       take(SPECTRA, "found", "opening", page({ point: found }), page({ opening: clearer(subject), point: found }), [0.5, 1]),
     ],
   };
+}
+
+/** The agent that checks the draft, as somebody in the document; its account gives it the orange of its card. */
+export const agentOf = ({ id, agents }: Subject): ActorIdentity => ({ clientId: `${id}-reader`, kind: "ai", name: agents.reader.name, accountId: "reader-3" });
+
+/** It has the words its first or second comment is about. */
+export function agentAt(subject: Subject, content: unknown, which: number): InteractionState | null {
+  const note = subject.agents.reader.notes[which - 1];
+  const block = note && (content as { blocks: { id: string; text: string }[] }).blocks.find(({ text }) => text.includes(note.on));
+  if (!block) return null;
+  const from = block.text.indexOf(note.on);
+  return {
+    v: 2,
+    actor: agentOf(subject),
+    act: { kind: "select", span: { anchor: { offset: from }, head: { offset: from + note.on.length } } },
+    lifecycle: "active",
+    target: { artifactId: draftId(subject.id), path: `/blocks/id:${block.id}/text`, primitive: "richtext" },
+    note: "Reading",
+    at: 0,
+  } as InteractionState;
 }
 
 /** The stand-in student's Spectra, with the draft of each subject in it. */

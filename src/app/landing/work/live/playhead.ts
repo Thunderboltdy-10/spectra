@@ -14,9 +14,14 @@ export type Now = {
   word: boolean;
   /** The window is open and still: the people in it can be seen. */
   live: boolean;
+  /** The agent's scene: the comments are open and the diagram has a place in the text. */
+  review: boolean;
+  /** How many comments the agent has left, and which words it is at. */
+  remarks: number;
+  reading: number;
 };
 
-const START: Now = { typed: 0, found: 0, word: false, live: false };
+const START: Now = { typed: 0, found: 0, word: false, live: false, review: false, remarks: 0, reading: 0 };
 
 export type Playhead = ReturnType<typeof playhead>;
 

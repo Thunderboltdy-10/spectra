@@ -137,6 +137,10 @@
 }
 .wk-button[data-tone="plain"]:hover { background: rgb(29 27 33 / 0.05); }
 
+@property --wk-a { syntax: "<color>"; inherits: true; initial-value: #4f9fe6; }
+@property --wk-b { syntax: "<color>"; inherits: true; initial-value: #ff8a5c; }
+.wk-root { transition: --wk-a 1.1s ease, --wk-b 1.1s ease; }
+
 /* ---- The stage ---------------------------------------------------------- */
 
 .wk-shot { position: relative; }
@@ -147,8 +151,21 @@
   height: 100svh;
   overflow: clip;
 }
-.wk-people { position: absolute !important; inset: 0; }
-.wk-people > .spectra-presence-layer[data-anchor] { position: absolute; z-index: 80; width: 100%; }
+.wk-people { position: absolute !important; inset: 0; z-index: 2; pointer-events: none; }
+/* The two that wait: under the story, and over it once one of them comes to the front. */
+.wk-others { position: absolute; top: 50%; left: 50%; z-index: var(--front, 1); width: 0; height: 0; }
+.wk-other { position: absolute; inset: 0; visibility: hidden; }
+.wk-other > div > *, .wk-take { position: absolute; }
+.wk-other > div > * { transition: translate 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.wk-other:has(.wk-take:hover) > div > * { translate: 0 -12px; }
+.wk-other > div > .wk-sheet, .wk-other > div > .wk-doc { z-index: 12; }
+.wk-other > div > [data-sheet="1"], .wk-other > div > [data-sheet="3"] { z-index: 13; }
+.wk-other > div > [data-sheet="2"] { z-index: 14; }
+.wk-other :is([data-k^="fill-"], .wk-words figure) { opacity: 0; }
+.wk-other .wk-words .wk-plate { opacity: 1; }
+.wk-take { z-index: 30; padding: 0; border: 0; border-radius: 26px; background: none; cursor: pointer; outline-offset: 6px; }
+.wk-people > .spectra-presence-layer[data-anchor] { position: absolute; z-index: 80; width: 100%; transition: opacity 0.2s ease; }
+.wk-stage:not([data-live]) .spectra-presence-layer { opacity: 0; }
 .wk-world {
   position: absolute;
   top: 50%;
@@ -184,7 +201,7 @@
 }
 .wk-line[data-place="top"] {
   top: calc(50% - 326px * var(--u));
-  width: calc(720px * var(--u));
+  width: calc(860px * var(--u));
   font-size: calc(54px * var(--u));
 }
 .wk-line span {
@@ -244,17 +261,14 @@
   outline: none !important;
 }
 
-/* The same story in another subject: at the foot of the window, for who looks for it. */
+/* On a phone the choice is also at the foot of the window, where a thumb is. */
 .wk-hero-foot {
   position: absolute;
   bottom: calc(26px * var(--u));
   left: var(--edge);
   z-index: 62;
 }
-/* The cookie notice opens in this corner: the switch waits beside it. */
-@media (min-width: 900px) {
-  body:has(section[aria-label="Cookies"]) .wk-hero-foot { left: 380px; }
-}
+.wk-stage:not([data-narrow="true"]) .wk-hero-foot { display: none; }
 .wk-subjects { display: flex; gap: 4px; margin-left: -12px; animation: wk-appear 0.9s 1.4s ease both; }
 .wk-subjects button {
   position: relative;
@@ -285,7 +299,8 @@
 
 .wk-sleeve-back,
 .wk-sleeve-front,
-.wk-sleeve-flap {
+.wk-sleeve-flap,
+.wk-take {
   width: 620px;
   height: 400px;
   margin: -200px 0 0 -310px;
@@ -320,6 +335,36 @@
   -webkit-mask-image: radial-gradient(ellipse 46px 20px at 50% 0, transparent 97%, #000 100%);
   mask-image: radial-gradient(ellipse 46px 20px at 50% 0, transparent 97%, #000 100%);
 }
+/* Finished: a shine goes across the front once. */
+.wk-sleeve-shine {
+  position: absolute;
+  inset: 104px 0 0;
+  border-radius: 20px 20px 26px 26px;
+  background: linear-gradient(105deg, transparent 38%, rgb(255 255 255 / 0.95) 49%, color-mix(in oklab, var(--wk-b) 30%, #fff) 54%, transparent 64%) calc(130% - var(--shine, 0) * 260%) 0 / 240% 100% no-repeat;
+  opacity: calc(4 * var(--shine, 0) * (1 - var(--shine, 0)));
+}
+.wk-burst { z-index: 9; width: 0; height: 0; visibility: hidden; }
+.wk-burst::before {
+  content: "";
+  position: absolute;
+  inset: calc(-180px - var(--out, 0) * 280px);
+  border: calc(7px * (1 - var(--gone, 0))) solid color-mix(in oklab, var(--wk-a) 60%, #fff);
+  border-radius: 50%;
+  opacity: calc(0.7 * (1 - var(--gone, 0)));
+}
+.wk-burst i {
+  position: absolute;
+  top: -4px;
+  left: -5px;
+  width: 10px;
+  height: 34px;
+  border-radius: 6px;
+  background: var(--wk-a);
+  opacity: calc(1 - var(--gone, 0));
+  transform: rotate(var(--turn)) translateY(calc(-130px - var(--out, 0) * var(--far) * 310px)) rotate(calc(var(--out, 0) * var(--far) * 130deg)) scale(calc(1.15 - 0.7 * var(--gone, 0)));
+}
+.wk-burst i:nth-child(even) { background: var(--wk-b); }
+.wk-burst i:nth-child(5n) { background: color-mix(in oklab, var(--wk-a) 45%, #fff); }
 .wk-sleeve-words {
   position: absolute;
   inset: 134px 36px auto;
@@ -486,7 +531,7 @@
 .wk-draft { font: 400 22px/1.6 Calibri, var(--font-word), sans-serif; } /* spectra-token-allow: laid out large, shown scaled */
 .wk-words.wk-draft h3 { margin-bottom: 18px; color: #2f5496; font: 400 34px/1.2 "Calibri Light", Calibri, var(--font-word), sans-serif; letter-spacing: 0; } /* spectra-token-allow: laid out large, shown scaled */
 /* As the editor sets it, at the size the editor is shown. */
-.wk-draft[data-look="spectra"] { padding: 62px 63.2px; color: var(--text-primary); font: 400 21.75px/1.65 var(--font-sans); } /* spectra-token-allow: laid out large, shown scaled */
+.wk-draft[data-look="spectra"] { background: none; padding: 62px 63.2px; color: var(--text-primary); font: 400 21.75px/1.65 var(--font-sans); } /* spectra-token-allow: laid out large, shown scaled */
 .wk-words.wk-draft[data-look="spectra"] h3 { margin-bottom: 28px; color: inherit; font: 600 34.8px/1.25 var(--font-display); letter-spacing: -0.03em; } /* spectra-token-allow: laid out large, shown scaled */
 .wk-draft[data-look="spectra"] p { margin: 0 0 16px; }
 
@@ -626,9 +671,10 @@
 .wk-doc-mat {
   position: absolute;
   top: 0;
-  right: 210px;
+  right: 160px;
   bottom: 0;
-  left: 210px;
+  left: 160px;
+  border-radius: 16px;
   box-shadow:
     0 0 0 1.5px rgb(52 40 28 / 0.13),
     0 14px 26px -14px rgb(52 40 28 / 0.4),
@@ -640,6 +686,7 @@
   overflow: hidden;
   background: #f3f1ec;
 }
+.wk-view[data-view="spectra"] { clip-path: inset(0 160px 0 160px round 16px); }
 .wk-view[data-view="word"] { background: #ebebeb; }
 .wk-page {
   position: absolute;
@@ -651,9 +698,27 @@
   background: var(--wk-sheet);
   box-shadow: 0 0 0 1.5px rgb(52 40 28 / 0.1), 0 24px 40px -30px rgb(52 40 28 / 0.4);
 }
+/* The sheet as the app lays it on its desk, its corner turned down. */
+.wk-view[data-view="spectra"] > .wk-page { border: 1.36px solid var(--card-border); border-radius: 0; background: var(--card-paper); box-shadow: none; transform: translateY(236px); }
+.wk-view[data-view="spectra"] > .wk-page::before {
+  content: "";
+  position: absolute;
+  top: -1.4px;
+  right: -1.4px;
+  z-index: 1;
+  width: 38px;
+  height: 38px;
+  border-bottom-left-radius: 8px;
+  background: linear-gradient(225deg, #f3f1ec 0 50%, color-mix(in oklab, var(--type-document) 14%, var(--card-paper)) 50% 100%);
+  box-shadow: -3px 3px 5px -3px rgb(52 40 28 / 0.3);
+}
+.wk-doc-top { position: absolute; top: 0; right: 160px; left: 160px; z-index: 1; height: 180px; }
+.wk-doc-top-fit { width: calc(100% / 1.3595); transform: scale(1.3595); transform-origin: 0 0; }
+.wk-doc-top-fit button { cursor: default; }
 /* Spectra's own editor, at a size its page is as wide as the paper. */
 .wk-live { --grown: 1.3595; position: absolute; top: 0; left: 0; z-index: 2; width: 1180px; height: 860px; opacity: 0; }
 .wk-live-studio { width: calc(100% / var(--grown)); height: calc(100% / var(--grown)); background: var(--bg-primary); transform: scale(var(--grown)); transform-origin: 0 0; }
+.wk-live-studio[data-opening] { transform: scale(0.2); }
 .wk-live-studio > * { height: 100%; }
 .wk-live .document-page { translate: calc(var(--aside, 0) * 1px / var(--grown)) calc(var(--down, 0) * 1px / var(--grown)); animation: none; }
 .wk-live .document-desk { scrollbar-width: none; }
@@ -679,7 +744,7 @@
 .wk-board-top .wk-studio-top { height: 131px; }
 .wk-board-top .wk-studio-top { height: 123px; background: none; }
 .wk-studio-top button { cursor: default; }
-.wk-studio-top .spectra-artifact-studio { padding: 0; background: none; }
+:is(.wk-studio-top, .wk-doc-top) .spectra-artifact-studio { padding: 0; background: none; }
 .wk-studio-top .spectra-artifact-studio .spectra-artifact-header { padding: 6px 2px 4px; border: 0; background: none; }
 .wk-studio-title { overflow: hidden; font: 400 21px/1.3 var(--font-display); letter-spacing: -0.012em; text-overflow: ellipsis; white-space: nowrap; } /* spectra-token-allow: the size the app sets its titles at */
 .wk-studio-icon { display: grid; width: 32px; height: 32px; place-items: center; color: #58524b; }
@@ -766,6 +831,8 @@
   color: var(--wk-ink);
   text-overflow: ellipsis;
 }
+.wk-island[data-agent] { top: 0; left: 0; z-index: 46; margin: -60px 0 0 -320px; }
+.wk-island[data-agent] .wk-island-tabs [data-named] { display: flex; align-items: center; gap: 9px; border-top-color: var(--ink-orange); color: var(--ink-orange); font-weight: 600; }
 .wk-island-field {
   display: flex;
   height: 80px;
@@ -825,9 +892,8 @@
 .wk-review-from { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 7px; border-radius: 99px; background: #eeebe4; color: #58524b; font-size: 13px; }
 
 /* The line of light that goes down the page as it is read. */
-.wk-scan { position: absolute; top: -150px; right: 0; left: 0; height: 150px; border-bottom: 3px solid var(--hue-orange); background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--hue-orange) 26%, transparent)); opacity: 0; }
-.wk-page .wk-found { box-shadow: 0 3px 0 color-mix(in oklab, var(--hue-orange) calc(var(--read, 0) * 100%), transparent); }
-.wk-page figure[data-k] { border-radius: 10px; box-shadow: 0 0 0 calc(var(--read, 0) * 3.5px) color-mix(in oklab, var(--hue-orange) calc(var(--read, 0) * 100%), transparent); }
+.wk-scan { position: absolute; z-index: 3; top: 0; right: 0; left: 0; height: 150px; border-bottom: 3px solid var(--hue-orange); background: linear-gradient(180deg, transparent, color-mix(in oklab, var(--hue-orange) 24%, transparent)); opacity: 0; }
+.wk-sheet-board .wk-board { box-shadow: 0 0 0 calc(var(--read, 0) * 6px) color-mix(in oklab, var(--ink-orange) calc(var(--read, 0) * 90%), transparent); border-radius: 14px; }
 
 /* An agent: the app's card, with a piece of its work standing behind it. */
 .wk-agent { z-index: 48; width: 270px; margin: -122px 0 0 -135px; visibility: hidden; }
@@ -835,6 +901,11 @@
 .wk-agent .as-band { height: 82px; }
 .wk-agent .as-line { font-size: 14px; }
 .wk-agent p { margin: 0; }
+.wk-agent-works { display: none; color: var(--ink-orange); }
+.wk-agent-works i { background: var(--hue-orange); animation: wk-works 1s ease-in-out infinite alternate; }
+@keyframes wk-works { to { opacity: 0.3; } }
+.wk-agent[data-working] .as-state { display: none; }
+.wk-agent[data-working] .wk-agent-works { display: inline-flex; }
 .wk-agent-slip {
   position: absolute;
   right: 16px;
@@ -1000,11 +1071,6 @@
 .wk-week-work b { font-size: 15px; font-weight: 650; }
 .wk-week-work i { overflow: hidden; color: #58524b; font-size: 13px; font-style: normal; text-overflow: ellipsis; white-space: nowrap; }
 
-/* The rest of the shelf: the app's own work cards. */
-.wk-kept-place { z-index: 7; width: 264px; margin: -128px 0 0 -132px; visibility: hidden; }
-.wk-kept.unit-card { min-height: 262px; cursor: default; pointer-events: auto; }
-.wk-kept .unit-card-words { padding-bottom: 18px; }
-
 /* ---- After the shot ----------------------------------------------------- */
 
 .wk-letter {
@@ -1153,9 +1219,9 @@
 
 .wk-stage[data-narrow="true"] .wk-sleeve-back,
 .wk-stage[data-narrow="true"] .wk-sleeve-front,
-.wk-stage[data-narrow="true"] .wk-sleeve-flap { width: 330px; height: 258px; margin: -129px 0 0 -165px; }
+.wk-stage[data-narrow="true"] :is(.wk-sleeve-flap, .wk-take) { width: 330px; height: 258px; margin: -129px 0 0 -165px; }
 .wk-stage[data-narrow="true"] .wk-sleeve-back { border-radius: 9px 9px 18px 18px; }
-.wk-stage[data-narrow="true"] .wk-sleeve-paper { inset: 66px 0 0; }
+.wk-stage[data-narrow="true"] :is(.wk-sleeve-paper, .wk-sleeve-shine) { inset: 66px 0 0; }
 .wk-stage[data-narrow="true"] .wk-sleeve-paper::before {
   border-radius: 14px 14px 18px 18px;
   -webkit-mask-image: radial-gradient(ellipse 28px 12px at 50% 0, transparent 97%, #000 100%);
@@ -1209,6 +1275,13 @@
 
 .wk-stage[data-narrow="true"] .wk-doc { width: 366px; height: 690px; margin: -345px 0 0 -183px; }
 .wk-stage[data-narrow="true"] .wk-page { left: 0; width: 366px; height: 690px; box-shadow: none; }
+.wk-stage[data-narrow="true"] .wk-view[data-view="spectra"] { clip-path: inset(0 round 16px); }
+.wk-stage[data-narrow="true"] .wk-view[data-view="spectra"] > .wk-page { border: 0; transform: translateY(126px); }
+.wk-stage[data-narrow="true"] .wk-view[data-view="spectra"] > .wk-page::before { content: none; }
+.wk-stage[data-narrow="true"] :is(.wk-doc-mat, .wk-doc-top) { right: 0; left: 0; }
+.wk-stage[data-narrow="true"] .wk-doc-top { height: 126px; }
+.wk-stage[data-narrow="true"] .wk-doc-top-fit { width: 100%; transform: none; }
+.wk-stage[data-narrow="true"] .wk-doc-top [data-slim] { display: none; }
 .wk-stage[data-narrow="true"] .wk-quote { width: 230px; margin-left: -115px; font-size: 14px; }
 .wk-stage[data-narrow="true"] .wk-review { padding: 11px 16px 11px; font-size: 14px; }
 .wk-stage[data-narrow="true"] .wk-review p { margin-bottom: 6px; }
@@ -1219,6 +1292,7 @@
 .wk-stage[data-narrow="true"] .wk-board::before { background-size: 18px 18px; }
 .wk-stage[data-narrow="true"] .wk-board-top { height: 86px; }
 .wk-stage[data-narrow="true"] .wk-board-label { font-size: 12px; }
+.wk-stage[data-narrow="true"] .wk-sheet-board .wk-board { box-shadow: none; }
 .wk-stage[data-narrow="true"] .wk-studio-top { width: 100%; height: 92px !important; padding: 0 8px; transform: none; }
 .wk-stage[data-narrow="true"] .wk-studio-top :is(.spectra-workbar-rail-tabs, [data-slim]) { display: none; }
 .wk-stage[data-narrow="true"] .wk-studio-title { font-size: 17px; }
@@ -1227,6 +1301,7 @@
 .wk-stage[data-narrow="true"] .wx-word { width: 636px; height: 160px; transform: scale(0.575); transform-origin: 0 0; }
 .wk-stage[data-narrow="true"] .wx-word-foot { height: 28px; gap: 14px; padding: 0 12px; overflow: hidden; font-size: 11px; }
 .wk-stage[data-narrow="true"] .wk-island { top: 398px; width: 336px; }
+.wk-stage[data-narrow="true"] .wk-island[data-agent] { top: 0; margin: -42px 0 0 -168px; }
 .wk-stage[data-narrow="true"] .wk-island-tabs span { height: 27px; min-width: 32px; font-size: 12px; }
 .wk-stage[data-narrow="true"] .wk-island-tabs [data-named] { max-width: 170px; padding: 0 14px; }
 .wk-stage[data-narrow="true"] .wk-island-field { height: 56px; gap: 10px; padding: 0 8px 0 4px; border-radius: 15px; font-size: 14px; }
@@ -1255,8 +1330,6 @@
 .wk-stage[data-narrow="true"] .wk-week-work { width: calc(20% - 4px); margin-left: 2px; }
 .wk-stage[data-narrow="true"] .wk-week-work b { font-size: 11px; }
 .wk-stage[data-narrow="true"] .wk-week-work i { display: none; }
-
-.wk-stage[data-narrow="true"] .wk-kept-place { width: 300px; margin-left: -150px; }
 
 .wk-stage[data-narrow="true"] .wk-line {
   top: calc(88px * var(--u));

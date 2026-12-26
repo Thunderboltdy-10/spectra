@@ -2,13 +2,14 @@ import { shine, dim, HUE } from "../../spectra/light/light";
 import { arrive, clamp, glide, leave, level, linear, mix, pose, seg, settle, track, writer, type Write } from "./engine";
 import { clearer } from "../live/draft";
 import type { Playhead } from "../live/playhead";
-import { linesFor, OPENS, storyAt } from "./script";
+import { FINISHED, linesFor, OPENS, storyAt } from "./script";
 import type { Subject } from "./subjects";
 
 /*
- * The choreography. One object, the assignment's sleeve, is on the stage from
- * the first beat to the last; its papers leave it, become the thing being
- * worked on, and go back. `compose` reads the stage once per size and returns
+ * The choreography. One object, the sleeve that holds a piece of work, is on the
+ * stage from the first beat to the last; its papers leave it, become the thing
+ * being worked on, and go back. Two more sleeves wait beside it at the start
+ * and the end, and any of them can be taken to the front. `compose` reads the stage once per size and returns
  * `play(p)`, which places everything for that point of the scroll. Times in
  * here are the story's own, in beats (script.ts).
  */
@@ -35,41 +36,45 @@ const SLEEVE_HUES: Record<Subject["id"], [number, number]> = {
 const WIDE = {
   design: [1440, 860] as const,
   sleeve: { w: 620, h: 400, front: 104 },
-  doc: { w: 1180, h: 980, page: 760, window: 860, chrome: 160, desk: 30 },
+  doc: { w: 1180, h: 980, page: 760, card: 860, window: 860, lead: 236, word: 190 },
   board: { w: 1040, h: 890, top: 150 },
   slots: [
     { x: -178, y: -112, s: 0.28, r: -2.6 },
     { x: -92, y: -134, s: 0.28, r: -1.2 },
-    { x: 2, y: -152, s: 0.29, r: 0.7 },
+    { x: 2, y: -160, s: 0.268, r: 0.7 },
     { x: 100, y: -158, s: 0.2, r: -1 },
     { x: 180, y: -118, s: 0.28, r: 2.2 },
   ],
-  hero: { x: 336, y: 86, s: 1.06, r: -3, rx: 5, ry: -11 },
+  hero: { x: 346, y: 142, s: 0.92, r: -2, rx: 5, ry: -9 },
+  others: [{ x: 172, y: -196, s: 0.5, r: -4 }, { x: 522, y: -208, s: 0.5, r: 3.5 }] as Partial<Pose>[],
   away: { x: 0, y: 610, s: 0.95 },
   near: { x: 300, y: 40, s: 1.08 },
   corner: { x: -551, y: 262, s: 0.34 },
-  fan: { gap: 264, y: 54, s: 0.325, board: 0.24, label: 218 },
+  fan: { gap: 264, y: 54, s: 0.325, doc: 0.298, board: 0.24, label: 218 },
   window: { x: 184, y: 88, s: 0.8 },
   aside: -150,
+  /** And beside the comments. */
+  byComments: -203,
   article: { x: 506, y: 66, s: 0.42, r: 2.5 },
   diagram: { x: 200, y: 30, s: 0.76 },
-  sheet: { x: 72, y: 44, s: 0.76 },
   mb: { x: 0, y: 152, s: 0.82 },
   mbAside: { x: -256, y: 152, s: 0.67 },
   task: { x: 424, y: 90, s: 1 },
   week: { x: 176, y: 44 },
-  reader: { x: 512, y: -206, s: 0.96 },
+  reader: { x: -522, y: 232, s: 1 },
   row: { cols: 4, x: 294, y: 0, top: 128, s: 1.02 },
   maker: { x: 184, y: 30, s: 1.12 },
-  made: { x: 184, y: 20, s: 1.3 },
-  shelf: { ours: { x: -434, y: 112, s: 0.68 }, first: -52, gap: 286 },
+  made: { x: 184, y: 96, s: 1.34 },
+  finish: { x: 0, y: 132, s: 0.9 },
+  beside: [{ x: -520, y: 96, s: 0.5, r: -2 }, { x: 520, y: 96, s: 0.5, r: 2 }] as Partial<Pose>[],
+  shelf: { ours: { x: 0, y: 128, s: 0.56 }, others: [{ x: -424, y: 120, s: 0.68, r: -1 }, { x: 424, y: 120, s: 0.68, r: 1 }] as Partial<Pose>[] },
   notes: { x: 512, y: [22, 186] as [number, number] },
 };
 type Plan = typeof WIDE;
 const NARROW: Plan = {
   design: [390, 760] as unknown as Plan["design"],
   sleeve: { w: 330, h: 258, front: 66 },
-  doc: { w: 366, h: 690, page: 366, window: 520, chrome: 92, desk: 0 },
+  doc: { w: 366, h: 690, page: 366, card: 366, window: 520, lead: 126, word: 92 },
   board: { w: 360, h: 416, top: 86 },
   slots: [
     { x: -92, y: -78, s: 0.3, r: -2.6 },
@@ -78,52 +83,73 @@ const NARROW: Plan = {
     { x: 53, y: -104, s: 0.3, r: -1 },
     { x: 93, y: -82, s: 0.3, r: 2.2 },
   ],
-  hero: { x: 0, y: 208, s: 0.98, r: -2, rx: 4, ry: -7 },
+  hero: { x: 0, y: 208, s: 0.8, r: -2, rx: 4, ry: -7 },
+  others: [],
   away: { x: 0, y: 560, s: 0.95 },
   near: { x: 0, y: 92, s: 1.04 },
   corner: { x: 0, y: 590, s: 0.8 },
-  fan: { gap: 236, y: 50, s: 0.6, board: 0.6, label: 226 },
+  fan: { gap: 236, y: 50, s: 0.6, doc: 0.6, board: 0.6, label: 226 },
   window: { x: 0, y: 160, s: 0.98 },
   aside: 0,
+  byComments: 0,
   article: { x: 12, y: 300, s: 0.86, r: 1.6 },
   diagram: { x: 0, y: 84, s: 1 },
-  sheet: { x: 0, y: 84, s: 0.76 },
   mb: { x: 203, y: 69, s: 0.62 },
   mbAside: { x: 203, y: 69, s: 0.62 },
   task: { x: 0, y: 150, s: 0.8 },
   week: { x: 0, y: 66 },
-  reader: { x: 0, y: 700, s: 0.6 },
+  reader: { x: 0, y: 130, s: 1 },
   row: { cols: 2, x: 180, y: 262, top: 0, s: 0.64 },
   maker: { x: 0, y: 60, s: 1 },
   made: { x: 0, y: 40, s: 1.05 },
-  shelf: { ours: { x: 0, y: -14, s: 0.86 }, first: 246, gap: 290 },
+  finish: { x: 0, y: 80, s: 0.98 },
+  beside: [],
+  shelf: { ours: { x: 0, y: 0, s: 0.4 }, others: [] },
   notes: { x: 30, y: [140, 250] },
 };
 
 /** A phone's plan for its own height: the words are at the top, so the scenes hang from there. */
-function fitted(tall: number): Plan {
+function fitted(tall: number, across: number): Plan {
   const up = -tall / 2;
   const foot = tall / 2;
   const rows = clamp(tall - 496, 176, 258);
-  const sleeve = clamp((tall - 380) / 410, 0.74, 0.98);
+  // The other two wait behind the first where there is room for them; the switch at the foot does the same.
+  const room = tall >= 760;
+  const sleeve = room ? clamp((tall - 500) / 420, 0.7, 0.86) : clamp((tall - 380) / 410, 0.7, 0.98);
+  const front = foot - 58 - 129 * sleeve;
+  const behind = front - 129 * sleeve - 46;
+  const pair = clamp((tall - 190) / 1000, 0.5, 0.68);
+  const low = foot - 24 - 129 * pair;
   return {
     ...NARROW,
-    hero: { ...NARROW.hero, s: sleeve, y: Math.min(208, foot - 58 - 129 * sleeve) },
+    hero: { ...NARROW.hero, s: sleeve, y: front },
+    others: [-1, 1].map((side) => (across > 500 ? { x: side * (across / 2 - 92), y: behind + 26, s: 0.5, r: side * 4 } : room ? { x: side * 92, y: behind, s: 0.46, r: side * 4 } : { x: side * 120, y: foot + 260, s: 0.46 })),
+    finish: { ...NARROW.finish, y: up + 430 },
+    beside: [-1, 1].map((side) => ({ x: side * 330, y: up + 430, s: 0.5 })),
+    shelf: {
+      ours: { x: 0, y: up + 232, s: 0.4 },
+      others: [{ x: -54, y: low - 258 * pair - 58, s: pair, r: -1.5 }, { x: 54, y: low, s: pair, r: 1.5 }],
+    },
     fan: { ...NARROW.fan, y: Math.min(up + 472, foot - 262) },
-    sheet: { ...NARROW.sheet, y: up + 488 },
     mb: { ...NARROW.mb, y: up + 474 },
     mbAside: { ...NARROW.mb, y: up + 474 },
     task: { ...NARROW.task, y: Math.min(up + 572, foot - 176) },
     week: { ...NARROW.week, y: Math.min(up + 488, foot - 240) },
     row: { ...NARROW.row, top: up + 404 + rows / 2, y: rows },
     maker: { ...NARROW.maker, y: up + 436 },
-    made: { ...NARROW.made, y: up + 420 },
+    made: { ...NARROW.made, y: up + 545 },
   };
 }
+
+/** Taking one of the others to the front: which, how far, and whether the first is finished. */
+export type Shift = { at: number; k: number; end: boolean };
 
 export type Stage = {
   root: HTMLElement;
   world: HTMLElement;
+  /** The two works that wait, and whether each has been finished. */
+  others: { node: HTMLElement; done: boolean; id: Subject["id"] }[];
+
   subject: Subject;
   /** How far the draft's edits are, for the editor it is open in. */
   head: Playhead;
@@ -159,12 +185,29 @@ function from(node: HTMLElement, body: HTMLElement) {
   return y;
 }
 
-export function compose({ root, world, subject, head }: Stage) {
+/** The parts of a sleeve, the one worked on and the ones that wait. */
+const partsOf = (body: ParentNode) => {
+  const one = <T extends HTMLElement>(selector: string) => body.querySelector<T>(selector)!;
+  const front = one("[data-body=front]");
+  return {
+    back: one("[data-body=back]"),
+    front,
+    flap: one("[data-body=flap]"),
+    sheets: [0, 1, 2, 3, 4].map((index) => one(`[data-sheet="${index}"]`)),
+    says: [...front.querySelectorAll<HTMLElement>("[data-says]")],
+    words: [...front.querySelectorAll<HTMLElement>(".wk-sleeve-words, .wk-sleeve-says")],
+    due: front.querySelector<HTMLElement>('[data-k="due"]')!,
+    go: front.querySelector<HTMLElement>('[data-k="press-continue"]')!,
+  };
+};
+type Parts = ReturnType<typeof partsOf>;
+
+export function compose({ root, world, subject, others, head }: Stage) {
   const W = root.clientWidth;
   const H = root.clientHeight;
   const narrow = W < 900 && W / H < 1.05;
   const u = narrow ? Math.min(W / 390, H / 700, 1.5) : clamp(Math.min(W / WIDE.design[0], H / WIDE.design[1]), 0.5, 1.5);
-  const P: Plan = narrow ? fitted(H / u) : WIDE;
+  const P: Plan = narrow ? fitted(H / u, W / u) : WIDE;
   root.dataset.narrow = narrow ? "true" : "false";
   root.style.setProperty("--u", String(u));
   const page = root.closest<HTMLElement>(".wk-root");
@@ -172,12 +215,13 @@ export function compose({ root, world, subject, head }: Stage) {
   page?.style.setProperty("--edge", `${Math.max(narrow ? 20 : 28, W / 2 - 656 * u)}px`);
 
   const write: Write = writer();
-  const one = <T extends HTMLElement>(selector: string, from: ParentNode = root) => from.querySelector<T>(selector);
-  const all = <T extends HTMLElement>(selector: string, from: ParentNode = root) => [...from.querySelectorAll<T>(selector)];
-  const mark = (name: string, from: ParentNode = root) => all(`[data-k="${name}"]`, from);
+  const one = <T extends HTMLElement>(selector: string, from: ParentNode = world) => from.querySelector<T>(selector);
+  const all = <T extends HTMLElement>(selector: string, from: ParentNode = world) => [...from.querySelectorAll<T>(selector)];
+  const mark = (name: string, from: ParentNode = world) => all(`[data-k="${name}"]`, from);
 
-  const sleeve = { back: one("[data-body=back]")!, front: one("[data-body=front]")!, flap: one("[data-body=flap]")! };
-  const sheets = [0, 1, 2, 3, 4].map((index) => one(`[data-sheet="${index}"]`)!);
+  const sleeve = partsOf(world);
+  const { sheets } = sleeve;
+  const waiting = others.map((other) => ({ ...other, parts: partsOf(other.node), press: other.node.querySelector<HTMLElement>(".wk-take")! }));
   const labels = all("[data-label]");
   const doc = sheets[DOC]!;
   const mat = one("[data-k=mat]", doc)!;
@@ -192,15 +236,13 @@ export function compose({ root, world, subject, head }: Stage) {
   const live = one("[data-k=live]", doc)!;
   const caret = mark("caret-b", doc);
   const figures = mark("figure", doc);
-  const says = all("[data-says]", sleeve.front);
-  const words = all(".wk-sleeve-words, .wk-sleeve-says, .wk-sleeve-foot", sleeve.front);
-  const due = mark("due", sleeve.front)[0]!;
-  const press = { go: mark("press-continue")[0]! };
+  const burst = one("[data-k=burst]")!;
+  const topDoc = one("[data-k=doc-top]", doc)!;
   const lines = linesFor(subject);
-  const captions = lines.map((line) => one(`[data-line="${line.id}"]`)!);
+  const captions = lines.map((line) => one(`[data-line="${line.id}"]`, root)!);
   const captionWords = captions.map((caption) => all("span[data-word]", caption));
-  const hero = one("[data-k=hero]")!;
-  const heroFoot = one("[data-k=hero-foot]")!;
+  const hero = one("[data-k=hero]", root)!;
+  const heroFoot = one("[data-k=hero-foot]", root)!;
   const lightOther = page?.querySelector<HTMLElement>("[data-k=light-other]");
   const managebac = one("[data-k=mb]")!;
   const task = one("[data-k=task]")!;
@@ -212,14 +254,15 @@ export function compose({ root, world, subject, head }: Stage) {
   const weekDays = all("[data-week-row]", week);
   const weekWork = all("[data-week-work]", week);
   const weekBusy = all("[data-week-busy]", week);
-  const shelf = all("[data-k=kept]");
   const island = one("[data-k=island]")!;
   const islandText = one("[data-k=island-text]")!;
+  const call = one("[data-k=call]")!;
+  const callText = one("[data-k=call-text]")!;
   const quote = one("[data-k=quote]")!;
   const key = mark("key")[0]!;
   const hands = Object.fromEntries(all("[data-hand]").map((node) => [node.dataset.hand!, node]));
   const reviews = all("[data-k=review]");
-  const scans = mark("scan", doc);
+  const scan = mark("scan", doc)[0]!;
   const agents = ["reader", "quiz", "planner", "examiner"].map((name) => one(`[data-agent=${name}]`)!);
   const made = one("[data-agent=made]")!;
   const maker = one("[data-k=maker]")!;
@@ -247,12 +290,12 @@ export function compose({ root, world, subject, head }: Stage) {
   const windowTop = narrow ? top + 228 : 0;
   const win = narrow ? { ...P.window, y: windowTop + (P.doc.h / 2) * P.window.s } : P.window;
   const D = P.doc;
-  const halfPage = (D.w - D.page) / 2;
+  const halfCard = (D.w - D.card) / 2;
   // The editor's page is where the paper is: how far down its window that is, is the app's to say.
   const sheetIn = one(".document-page", live);
   const editable = Boolean(sheetIn);
   const studio = one(".wk-live-studio", live);
-  const lead = sheetIn && studio ? from(sheetIn, studio) * (D.w / (studio.offsetWidth || D.w)) : D.chrome + D.desk;
+  const lead = sheetIn && studio ? from(sheetIn, studio) * (D.w / (studio.offsetWidth || D.w)) : D.lead;
 
   const S = track<Pose>(REST, [
     [-3, P.hero],
@@ -264,21 +307,35 @@ export function compose({ root, world, subject, head }: Stage) {
     [3.0, { ...P.near }],
     [3.72, { ...P.near }],
     [4.4, corner],
-    [17.4, corner],
-    [18.0, away],
+    [14.9, corner],
+    [15.35, away],
     [19.55, away],
     [20.1, corner],
-    [22.3, corner],
-    [23.0, { ...P.near }],
-    [23.85, { ...P.near }],
-    [24.55, P.shelf.ours],
+    [22.35, corner],
+    [23.0, { ...P.finish }],
+    [24.85, { ...P.finish }],
+    [FINISHED, P.shelf.ours],
   ]);
 
-  const flap = level([[23.1, 0], [23.66, 1, glide]]);
-  const halo = level([[-3, 0.24], [-2.7, 0.24], [-2.2, 0], [23.1, 0], [23.66, 0.42, arrive], [24.4, 0.16]]);
-  const heldUp = level([[-3, 1], [-2.5, 0], [2.6, 0], [3.0, 1], [3.7, 1], [4.0, 0], [22.6, 0], [23.05, 1], [23.9, 1], [24.3, 0.4]]);
+  // Where the other two are: beside the first, away while it is worked on, in for the end.
+  const waits = [0, 1].map((index) => {
+    const hero = P.others[index]!;
+    return track<Pose>({ ...REST, ...hero }, [
+      [-2.94 + index * 0.05, {}],
+      [-2.3 + index * 0.05, { y: away.y + 340, r: 0 }],
+      [22.3, { ...P.beside[index]!, y: away.y + 340 }],
+      [22.5 + index * 0.1, {}],
+      [23.1 + index * 0.1, { ...REST, ...P.beside[index]! }],
+      [24.85, {}],
+      [FINISHED, { ...P.shelf.others[index]! }],
+    ]);
+  });
+
+  const flap = level([[23.62, 0], [24.06, 1, glide]]);
+  const halo = level([[-3, 0.24], [-2.7, 0.24], [-2.2, 0], [23.9, 0], [24.2, 0.55, arrive], [24.8, 0.2], [FINISHED, 0]]);
+  const heldUp = level([[-3, 1], [-2.5, 0], [2.6, 0], [3.0, 1], [3.7, 1], [4.0, 0], [22.6, 0], [23.05, 1], [24.7, 1], [25.1, 0]]);
   const boardLit = level([[11.8, 0], [12.3, 0.4], [14.35, 0.4], [14.8, 0]]);
-  const open = level([[3.98, 0], [4.55, 1], [7.0, 1], [7.38, 0], [9.28, 0], [9.8, 1], [11.38, 1], [11.7, 0]]);
+  const open = level([[3.98, 0], [4.5, 1], [7.0, 1], [7.38, 0], [9.28, 0], [9.8, 1], [11.38, 1], [11.7, 0], [14.32, 0], [14.5, 1], [17.42, 1], [17.75, 0]]);
   const wipe = level([[9.95, 0], [10.4, 1, glide], [10.98, 1], [11.34, 0, glide]]);
   const aside = level([[5.35, 0], [5.85, 1], [6.85, 1], [7.2, 0]]);
 
@@ -299,13 +356,13 @@ export function compose({ root, world, subject, head }: Stage) {
       const pan = narrow ? mix(0, 4, seg(t, 1.12, 2.2, (k) => k)) : 2;
       const focus = Math.max(0, 1 - Math.abs(mix(-0.4, 4.4, clamp((t - 1.1) / 1.1)) - index) / 0.9);
       const lift = narrow ? 0 : glide(clamp(focus)) * 16;
-      const spot = { ...REST, x: (index - pan) * P.fan.gap, y: P.fan.y - lift, s: (index === BOARD ? P.fan.board : P.fan.s) * (1 + (narrow ? 0 : 0.05 * glide(clamp(focus)))), r: (index - 2) * 0.7 };
+      const spot = { ...REST, x: (index - pan) * P.fan.gap, y: P.fan.y - lift, s: (index === BOARD ? P.fan.board : index === DOC ? P.fan.doc : P.fan.s) * (1 + (narrow ? 0 : 0.05 * glide(clamp(focus)))), r: (index - 2) * 0.7 };
       if (index) return spot;
       const k = seg(t, 0.02, 0.8);
       return { ...spot, x: mix(P.task.x, spot.x, k), y: mix(P.task.y, spot.y, k) - Math.sin(k * Math.PI) * 26, s: mix(cardScale, spot.s, k), r: spot.r * k };
     };
     const later = track<Pose>(REST, index === DOC
-      ? [[3, { ...win }], [12, { ...win }], [12.01, { ...P.sheet }]]
+      ? [[3, { ...win }]]
       : index === ARTICLE
         ? [[3, narrow ? { ...P.article, y: bottom - 118 } : { ...P.article }]]
         : [[3, { ...P.diagram }]]);
@@ -313,16 +370,29 @@ export function compose({ root, world, subject, head }: Stage) {
   });
   const landing = level([[14.62, 0], [15.12, 1]]);
 
-  const figure = middle(figures[0] ?? null, doc);
   const answer = middle(found[0] ?? null, doc);
   const keyAt = middle(key, sheets[ARTICLE]!);
-  const goAt = middle(press.go, sleeve.front);
+  const goAt = middle(sleeve.go, sleeve.front);
   const boardLabel = { you: middle(notes.you, sheets[BOARD]!), leo: middle(notes.leo, sheets[BOARD]!) };
   const rowAt = middle(row, managebac);
   const chipsAt = chips.map((chip) => middle(chip, maker));
   const continueAt = middle(makerGo, maker);
   const workSpots = weekWork.map((block) => middle(block, week));
   const frontDrop = P.sleeve.front / 2;
+  /** Where the place left for the diagram is in the open window, once the editor has made it. */
+  let plate: { x: number; y: number; w: number; down: number } | null = null;
+  let slid = 0;
+  const findPlate = () => {
+    const picture = live.querySelector<HTMLElement>(".ProseMirror img");
+    const page = live.querySelector<HTMLElement>(".document-page");
+    if (!picture || !page || !picture.offsetWidth) return;
+    const window = live.getBoundingClientRect();
+    const box = picture.getBoundingClientRect();
+    const k = D.w / window.width;
+    const y = (box.top + box.height / 2 - window.top) * k - slid;
+    const down = Math.min(0, (narrow ? 528 : 806) - y - (box.height * k) / 2);
+    plate = { x: (box.left + box.width / 2 - window.left) * k - D.w / 2, y: y - D.h / 2, w: box.width * k, down };
+  };
 
   const on = (body: Pose, local: Point): Point => {
     const turned = rotate(local.x * body.s, local.y * body.s, body.r);
@@ -373,55 +443,107 @@ export function compose({ root, world, subject, head }: Stage) {
   /** A stretch of text, as far as it has been written. */
   const upTo = (text: string, k: number) => text.slice(0, Math.round(text.length * clamp(k)));
 
-  function play(p: number, intro = 1, lean: Point = { x: 0, y: 0 }) {
+  /** Where a sleeve's paper stands in it. */
+  const slotted = (s: Pose, index: number, { f = 0, holding = 0, lean = { x: 0, y: 0 }, high = 0 }): Pose => {
+    const slot = P.slots[index]!;
+    // As the pointer comes near, they stand a little further out.
+    const reachOut = (index === BOARD ? 10 : 16) * holding * clamp(lean.x * 1.4) * (1 - f);
+    // The papers stand behind the front, so they shift against it as it turns.
+    const depth = (index === DOC ? 7 : 13) * holding;
+    const spot = on(s, { x: slot.x - lean.x * depth, y: slot.y + f * P.sleeve.h * 0.34 - reachOut - lean.y * depth * 0.5 - high });
+    return { ...REST, x: spot.x, y: spot.y, s: slot.s * s.s, r: slot.r + s.r, rx: s.rx, ry: s.ry };
+  };
+
+  /** A sleeve itself: its back, its front, the flap that closes it, and what it says. */
+  function dress(body: Parts, s: Pose, { f, seal, speaking, room }: { f: number; seal: number; speaking: "start" | "next" | "done"; room: number }) {
+    const at = pose(s.x * u, s.y * u, s.s * u, s.r, s.rx, s.ry);
+    write(body.back, "transform", at);
+    write(body.front, "transform", at);
+    write(body.flap, "transform", at);
+    write(body.flap, "--fold", `${(-360 * (1 - f)).toFixed(2)}deg`);
+    write(body.flap, "opacity", f > 0.02 ? "1" : "0");
+    // Behind the papers until it comes over the top.
+    write(body.flap, "z-index", f > 0.72 ? "24" : "8");
+    write(body.flap, "--seal", seal.toFixed(3));
+    for (const line of body.says) write(line, "opacity", line.dataset.says === speaking ? "1" : "0");
+    write(body.go, "opacity", speaking === "done" ? "0" : "1");
+    write(body.due, "opacity", speaking === "done" ? "0" : "1");
+    // As the flap comes down the name makes room for it.
+    for (const part of body.words) write(part, "translate", `0 ${(room * P.sleeve.h * 0.3).toFixed(1)}px`);
+  }
+
+  const between = (from: Pose, to: Pose, k: number, rise: number): Pose => ({
+    x: mix(from.x, to.x, k), y: mix(from.y, to.y, k) - Math.sin(k * Math.PI) * rise, s: mix(from.s, to.s, k) + Math.sin(k * Math.PI) * rise * 0.0009,
+    r: mix(from.r, to.r, k), rx: mix(from.rx, to.rx, k), ry: mix(from.ry, to.ry, k),
+  });
+
+  function play(p: number, intro = 1, lean: Point = { x: 0, y: 0 }, shift: Shift | null = null) {
     const t = storyAt(p);
-    const s = { ...S(t) };
+    let s = { ...S(t) };
+    const swap = shift ? glide(clamp(shift.k)) : 0;
     // It arrives once, as the page opens; and while it is held up it turns a little toward the pointer.
     const come = seg(intro, 0, 0.5, arrive);
     s.y += (1 - come) * 260;
     s.rx += (1 - come) * 18;
-    const holding = heldUp(t);
+    const holding = heldUp(t) * (1 - swap);
+    if (shift) s = between(s, { ...REST, ...P.others[shift.at]! }, swap, narrow ? -30 : -70);
     s.ry += lean.x * 7 * holding;
     s.rx -= lean.y * 5 * holding;
     write(world, "opacity", seg(intro, 0, 0.18, linear).toFixed(3));
 
-    // The sleeve: its back, its front, the flap that closes it.
-    write(sleeve.back, "transform", pose(s.x * u, s.y * u, s.s * u, s.r, s.rx, s.ry));
-    write(sleeve.front, "transform", pose(s.x * u, s.y * u, s.s * u, s.r, s.rx, s.ry));
-    const f = flap(t);
-    write(sleeve.flap, "transform", `${pose(s.x * u, s.y * u, s.s * u, s.r, s.rx, s.ry)}`);
-    write(sleeve.flap, "--fold", `${(-360 * (1 - f)).toFixed(2)}deg`);
-    write(sleeve.flap, "opacity", f > 0.02 ? "1" : "0");
-    // Behind the papers until it comes over the top.
-    write(sleeve.flap, "z-index", f > 0.72 ? "24" : "8");
-    write(sleeve.flap, "--seal", seg(t, 23.6, 23.82, settle).toFixed(3));
-    light("wk-sleeve", halo(t) * seg(intro, 0.35, 0.9, linear), { el: sleeve.front, hues: SLEEVE_HUES[subject.id], flow: 0.5, rx: (narrow ? 60 : 130) * u, ry: (narrow ? 60 : 120) * u, halo: { radius: 22 } });
-
-    // Its words.
-    const speaking = t < 2.7 ? "start" : t < 22.4 ? "next" : "done";
-    for (const line of says) write(line, "opacity", line.dataset.says === speaking ? "1" : "0");
-    write(press.go, "opacity", t < 22.4 ? "1" : "0");
-    write(press.go, "scale", String(1 - 0.05 * bump(t, 3.62, 0.08)));
-    write(press.go, "--ring", bumpOut(t, 3.6, 4.0).toFixed(3));
-    write(due, "opacity", t < 22.4 ? "1" : "0");
-    // As the flap comes down the name makes room for it.
-    const room = seg(t, 23.2, 23.6);
-    words.forEach((part) => {
-      if (!part.classList.contains("wk-sleeve-foot")) write(part, "translate", `0 ${(room * P.sleeve.h * 0.3).toFixed(1)}px`);
+    // The two that wait. One of them can be taken to the front, and the first goes to where it was.
+    waiting.forEach((other, index) => {
+      const chosen = shift?.at === index;
+      const here = waits[index]!(t);
+      const late = seg(intro, 0.42 + index * 0.1, 0.8 + index * 0.1, settle);
+      let at: Pose = { ...here, y: here.y + (1 - late) * 700 };
+      if (shift) at = between(at, chosen ? (P.hero as Pose) : { ...REST, ...P.others[index]! }, swap, chosen ? 70 : 0);
+      const held = chosen ? swap : 0;
+      at.ry += lean.x * 7 * held;
+      at.rx -= lean.y * 5 * held;
+      const seen = shift !== null || t < -2.1 || t > 22.32;
+      write(other.node, "visibility", seen ? "visible" : "hidden");
+      if (!seen) return;
+      write(other.node, "opacity", seg(intro, 0.36, 0.5, linear).toFixed(3));
+      write(other.node, "z-index", chosen && swap > 0.04 ? "2" : "1");
+      const closed = other.done ? (chosen ? 1 - seg(swap, 0.1, 0.7) : 1) : 0;
+      dress(other.parts, at, { f: closed, seal: closed > 0.98 ? 1 : 0, speaking: closed > 0.5 ? "done" : "start", room: closed });
+      other.parts.sheets.forEach((sheet, place) => {
+        const paper = slotted(at, place, { f: closed, holding: held, lean });
+        write(sheet, "transform", pose(paper.x * u, paper.y * u, paper.s * u, paper.r, paper.rx, paper.ry));
+      });
+      write(other.press, "transform", pose(at.x * u, at.y * u, at.s * u, at.r));
+      write(other.press, "visibility", shift || (t > -2.6 && t < 24.9) ? "hidden" : "visible");
     });
+    write(root, "--front", swap > 0.04 ? "3" : "1");
+
+    // The sleeve that is worked on.
+    const f = flap(t);
+    // Pressed shut: it gives under the seal and comes back.
+    s.s *= 1 - 0.045 * bump(t, 24.16, 0.12);
+    dress(sleeve, s, { f, seal: seg(t, 24.02, 24.2, settle), speaking: t < 2.7 ? "start" : t < 23.9 ? "next" : "done", room: seg(t, 23.7, 24.0) });
+    light("wk-sleeve", halo(t) * (1 - swap) * seg(intro, 0.35, 0.9, linear), { el: sleeve.front, hues: SLEEVE_HUES[subject.id], flow: 0.5, rx: (narrow ? 60 : 130) * u, ry: (narrow ? 60 : 120) * u, halo: { radius: 22 } });
+
+    write(sleeve.go, "scale", String(1 - 0.05 * bump(t, 3.62, 0.08)));
+    write(sleeve.go, "--ring", bumpOut(t, 3.6, 4.0).toFixed(3));
+    // Done: rings and strokes go out from the seal, and a shine crosses the front.
+    const out = clamp((t - 24.12) / 0.66);
+    const sealAt = on(s, { x: 0, y: (narrow ? -7 : -12) });
+    write(burst, "transform", pose(sealAt.x * u, sealAt.y * u, s.s * u * (narrow ? 0.62 : 1)));
+    write(burst, "--out", arrive(out).toFixed(3));
+    write(burst, "--gone", clamp((out - 0.35) / 0.65).toFixed(3));
+    write(burst, "visibility", out > 0 && out < 1 ? "visible" : "hidden");
+    write(sleeve.front, "--shine", seg(t, 24.2, 24.75).toFixed(3));
 
     // Its papers.
+    let drafted: Pose = REST;
     for (let index = 0; index < 5; index += 1) {
       const sheet = sheets[index]!;
       const slot = P.slots[index]!;
-      // As the pointer comes near, they stand a little further out.
-      const reachOut = (index === BOARD ? 10 : 16) * holding * clamp(lean.x * 1.4) * (1 - f);
-      const down = f * P.sleeve.h * 0.34;
       const drop = seg(intro, 0.3 + DROP[index]! * 0.09, 0.62 + DROP[index]! * 0.09, settle);
-      // The papers stand behind the front, so they shift against it as it turns.
-      const depth = (index === DOC ? 7 : 13) * holding;
-      const spot = on(s, { x: slot.x - lean.x * depth, y: slot.y + down - reachOut - lean.y * depth * 0.5 - (1 - drop) * P.sleeve.h * 1.7 });
-      const inside: Pose = { ...REST, x: spot.x, y: spot.y, s: slot.s * s.s, r: slot.r + s.r, rx: s.rx, ry: s.ry };
+      // At the end each one jumps up once and goes in for good.
+      const jump = clamp((t - 22.98 - index * 0.07) / 0.42);
+      const inside = slotted(s, index, { f, holding, lean, high: (1 - drop) * P.sleeve.h * 1.7 + Math.sin(jump * Math.PI) * P.sleeve.h * 0.3 });
       const o = outs[index]!(t);
       let at = inside;
       if (o > 0) {
@@ -438,15 +560,19 @@ export function compose({ root, world, subject, head }: Stage) {
           ry: mix(inside.ry, goal.ry, turn),
         };
       }
+      if (index === DOC) drafted = at;
       if (index === BOARD) {
         const l = landing(t);
         if (l > 0) {
           // The finished diagram goes into the essay, at the place left for it.
-          const small = (free[DOC]!(15).s * figure.w) / P.board.w;
-          const home = on(free[DOC]!(15), { x: figure.x, y: figure.y - (P.board.top / 2) * (figure.w / P.board.w) });
+          if (t < 17.42) findPlate();
+          const page = drafted;
+          const fit = plate ?? { x: P.aside, y: 200, w: D.page * 0.7, down: 0 };
+          const small = (page.s * fit.w) / P.board.w;
+          const home = on(page, { x: fit.x, y: fit.y + fit.down - (P.board.top / 2) * (fit.w / P.board.w) });
           at = { ...REST, x: mix(at.x, home.x, l), y: mix(at.y, home.y, l) - Math.sin(l * Math.PI) * 30, s: mix(at.s, small, l), r: Math.sin(l * Math.PI) * -2 };
         }
-        write(sheet, "opacity", t < 15.12 ? "1" : "0");
+        write(sheet, "opacity", (1 - seg(t, 17.42, 17.6)).toFixed(3));
         write(sheet, "--sheet-edge", (1 - seg(t, 14.72, 15.02)).toFixed(3));
         write(boardTop, "opacity", (1 - seg(t, 14.6, 14.85)).toFixed(3));
       }
@@ -456,7 +582,7 @@ export function compose({ root, world, subject, head }: Stage) {
         if (t > 0 && t < TURN[2]) at.ry = -90 * (1 - seg(t, TURN[1], TURN[2]));
       }
       write(sheet, "transform", pose(at.x * u, at.y * u, at.s * u, at.r, at.rx, at.ry));
-      write(sheet, "z-index", String(o > 0.3 ? (index === ARTICLE && t > 5 ? 36 : index === BOARD && t > 14 ? 34 : 30 + (2 - Math.abs(index - 2))) : 12 + (2 - Math.abs(index - 2))));
+      write(sheet, "z-index", String(o > 0.3 ? (index === ARTICLE && t > 5 ? 36 : index === BOARD && t > 14 ? 38 : 30 + (2 - Math.abs(index - 2))) : 12 + (2 - Math.abs(index - 2))));
       write(sheet, "--lift", o.toFixed(3));
       const label = labels[index];
       if (label) {
@@ -470,9 +596,9 @@ export function compose({ root, world, subject, head }: Stage) {
 
     // The page opens into an editor: the sheet stays, the window appears around it.
     const w = open(t);
-    const across = halfPage * (1 - w);
+    const across = halfCard * (1 - w);
     const under = (D.h - D.window) * w;
-    const round = mix(6, 16, w);
+    const round = 16;
     const seamAt = wipe(t);
     write(mat, "left", `${across}px`);
     write(mat, "right", `${across}px`);
@@ -484,19 +610,23 @@ export function compose({ root, world, subject, head }: Stage) {
     write(seam, "transform", `translateX(${mix(D.w, 0, seamAt).toFixed(1)}px)`);
     write(seam, "opacity", (Math.sin(clamp(seamAt) * Math.PI) > 0.02 ? 1 : 0).toFixed(0));
     write(seam, "height", `${D.h - under}px`);
+    // Spectra's own header is always on it; Word's comes down as its window opens.
+    write(topDoc, "left", `${across}px`);
+    write(topDoc, "right", `${across}px`);
     for (const chrome of chromes) write(chrome, "transform", `translateY(${(-(1 - w) * 105).toFixed(2)}%)`);
     for (const foot of feet) write(foot, "transform", `translateY(${((1 - w) * 150).toFixed(2)}%)`);
     for (const foot of feet) write(foot, "opacity", w > 0.2 ? "1" : "0");
     const slide = narrow ? seg(t, 5.3, 5.8) * (1 - seg(t, 6.85, 7.05)) * -92 : 0;
     const lower = narrow ? seg(t, 9.6, 10) * (1 - seg(t, 11.4, 11.7)) * -44 : 0;
-    for (const sheet of pages) write(sheet, "transform", `translate3d(${(aside(t) * P.aside).toFixed(2)}px, ${((sheet === pages[0] ? lead : D.chrome + D.desk) * w + slide + lower).toFixed(2)}px, 0)`);
-    // The editor itself comes with its page, and is what is seen once the window opens.
-    write(live, "transform", `translate3d(0, ${(lead * (w - 1)).toFixed(2)}px, 0)`);
-    write(live, "height", `${(D.h - under + lead * (1 - w)).toFixed(1)}px`);
-    write(live, "--down", (slide + lower).toFixed(2));
-    write(live, "--aside", (aside(t) * P.aside).toFixed(2));
-    write(live, "opacity", (editable ? seg(w, 0.02, 0.3, linear) : 0).toFixed(3));
-    write(live, "visibility", w > 0.01 ? "visible" : "hidden");
+    // The agent's scene is lower down the page, where the diagram goes.
+    slid = (plate?.down ?? 0) * seg(t, 14.3, 14.75) * Number(t < 18);
+    const down = slide + lower;
+    for (const sheet of pages) write(sheet, "transform", `translate3d(${(aside(t) * P.aside).toFixed(2)}px, ${((sheet === pages[0] ? lead : D.word) + down).toFixed(2)}px, 0)`);
+    // The editor itself takes over from its picture once the window is nearly open.
+    write(live, "--down", (down + slid).toFixed(2));
+    write(live, "--aside", (aside(t) * P.aside + P.byComments * seg(t, 14.3, 14.75) * Number(t < 18)).toFixed(2));
+    write(live, "opacity", (editable ? seg(w, 0.62, 0.94, linear) : 0).toFixed(3));
+    write(live, "visibility", w > 0.6 ? "visible" : "hidden");
 
     // What is written in it.
     const firstTyped = upTo(subject.draft.typed, (t - 4.5) / 0.42);
@@ -504,7 +634,9 @@ export function compose({ root, world, subject, head }: Stage) {
     const wordTyped = t < 6.6 ? "" : subject.draft.own + upTo(subject.draft.word, (t - 10.4) / 0.5);
     const opening = t < 6.8 ? subject.draft.opening : clearer(subject);
     for (const node of openings) write(node, "text", opening);
-    head.set({ typed: clamp((t - 4.52) / 0.4), found: clamp((t - 6.53) / 0.27), word: t > 10.95, live: (t > 4.5 && t < 6.86) });
+    const seen = (t > 4.5 && t < 6.86) || (t > 16.05 && t < 17.4);
+    write(root, "data-live", seen ? "true" : "");
+    head.set({ typed: clamp((t - 4.52) / 0.4), found: clamp((t - 6.53) / 0.27), word: t > 10.95, live: seen, review: t > 12.3 && t < 18.2, remarks: t < 16.42 ? 0 : t < 16.95 ? 1 : 2, reading: t < 16.1 ? 0 : t < 16.68 ? 1 : 2 });
     for (const node of typed) write(node, "text", firstTyped);
     for (const node of found) write(node, "text", foundText);
     for (const node of wordText) write(node, "text", wordTyped);
@@ -518,6 +650,11 @@ export function compose({ root, world, subject, head }: Stage) {
     write(island, "opacity", clamp(asked * 1.6).toFixed(3));
     write(islandText, "text", t < 5.56 ? upTo(subject.question, (t - 5.12) / 0.34) : t < 6.2 ? "Looking in your files…" : subject.answer);
     write(island, "data-busy", t > 5.56 && t < 6.2 ? "true" : "");
+    // Later the same field calls the agent.
+    const called = seg(t, 15.4, 15.56, settle) * (1 - seg(t, 15.98, 16.12, leave));
+    write(call, "transform", pose(win.x * u, (win.y + ((narrow ? 440 : 748) - D.h / 2 + (1 - called) * 160) * win.s) * u, win.s * u * mix(0.9, 1, clamp(called))));
+    write(call, "opacity", clamp(called * 1.6).toFixed(3));
+    write(callText, "text", upTo("Check my draft before I hand it in.", (t - 15.55) / 0.27));
     write(key, "--on", seg(t, 6.0, 6.22).toFixed(3));
     const carry = seg(t, 6.24, 6.46);
     const carried = Math.min(seg(t, 6.2, 6.26), 1 - seg(t, 6.44, 6.52));
@@ -548,10 +685,10 @@ export function compose({ root, world, subject, head }: Stage) {
     // The figure: what is there, the line that arrives, and the two areas they name.
     write(figureParts.names, "opacity", seg(t, 12.5, 12.8).toFixed(3));
     write(figureParts.dotA, "scale", seg(t, 12.75, 12.92, settle).toFixed(3));
-    const shift = seg(t, 13.02, 13.42);
-    if (arrivesBy === "draw") write(figureParts.arrives, "--left", (1 - shift).toFixed(3));
-    else write(figureParts.arrives, "transform", `translateY(${(180 * (1 - shift)).toFixed(1)}px)`);
-    write(figureParts.arrives, "opacity", clamp(shift * 5).toFixed(3));
+    const arriving = seg(t, 13.02, 13.42);
+    if (arrivesBy === "draw") write(figureParts.arrives, "--left", (1 - arriving).toFixed(3));
+    else write(figureParts.arrives, "transform", `translateY(${(180 * (1 - arriving)).toFixed(1)}px)`);
+    write(figureParts.arrives, "opacity", clamp(arriving * 5).toFixed(3));
     write(figureParts.arrived, "opacity", seg(t, 13.34, 13.5).toFixed(3));
     write(figureParts.dotB, "scale", seg(t, 13.36, 13.5, settle).toFixed(3));
     write(figureParts.guides, "opacity", seg(t, 13.4, 13.56).toFixed(3));
@@ -561,17 +698,15 @@ export function compose({ root, world, subject, head }: Stage) {
     label(notes.leo, subject.board.leo.text, (t - 13.93) / 0.18);
 
     // An agent comes to the draft, reads down it, and says what to fix.
-    const reading = seg(t, 15.75, 16.55, (k) => k);
-    for (const scan of scans) {
-      write(scan, "transform", `translateY(${(reading * D.h).toFixed(1)}px)`);
-      write(scan, "opacity", (Math.min(1, reading * 8) * (1 - seg(t, 16.45, 16.6))).toFixed(3));
-    }
-    const read = 1 - seg(t, 17.35, 17.6);
-    for (const node of figures) write(node, "--read", (seg(t, 16.5, 16.75) * read).toFixed(3));
-    for (const node of found) write(node, "--read", (seg(t, 16.75, 17.0) * read).toFixed(3));
+    const reading = seg(t, 16.05, 16.5, (k) => k);
+    write(scan, "transform", `translateY(${(reading * (D.window - 150)).toFixed(1)}px)`);
+    write(scan, "opacity", (Math.min(1, reading * 8) * (1 - seg(t, 16.44, 16.56))).toFixed(3));
+    write(sheets[BOARD]!, "--read", (seg(t, 16.95, 17.1) * (1 - seg(t, 17.35, 17.5))).toFixed(3));
+    write(agents[0]!, "data-working", t > 15.85 && t < 17.4 ? "true" : "");
+    // On a phone there is no room for the comments pane, so they come up from below.
     reviews.forEach((review, index) => {
-      const k = seg(t, 16.35 + index * 0.25, 16.75 + index * 0.25) * (1 - seg(t, 17.35, 17.6));
-      write(review, "transform", pose((P.notes.x + (1 - k) * 50) * u, (narrow ? bottom - (index ? 126 : 256) : P.notes.y[index]!) * u, u, (1 - k) * 3));
+      const k = narrow ? seg(t, 16.38 + index * 0.52, 16.62 + index * 0.52) * (1 - seg(t, 17.35, 17.6)) : 0;
+      write(review, "transform", pose((P.notes.x + (1 - k) * 50) * u, (bottom - (index ? 126 : 256)) * u, u, (1 - k) * 3));
       write(review, "opacity", k.toFixed(3));
     });
 
@@ -582,11 +717,11 @@ export function compose({ root, world, subject, head }: Stage) {
       const rows = agents.length / cols;
       const place = { x: ((index % cols) - (cols - 1) / 2) * x, y: rowTop + (Math.floor(index / cols) - (rows - 1) / 2) * y };
       const k = index ? seg(t, 17.72 + index * 0.12, 18.32 + index * 0.12, settle) : seg(t, 17.5, 18.15);
-      const from = index || narrow ? { x: place.x + (narrow ? 0 : 160), y: bottom + 260, s: size } : P.reader;
-      const first = index || narrow ? 1 : seg(t, 15.2, 15.75, settle);
+      const from = index ? { x: place.x + (narrow ? 0 : 160), y: bottom + 260, s: size } : { ...P.reader, y: P.reader.y + (narrow ? seg(t, 15.42, 15.66) * 900 : 0) };
+      const first = index ? 1 : seg(t, 14.95, 15.4, settle);
       const out = leaving * (index % 2 ? 1 : 1.16);
-      write(agent, "transform", pose((mix(from.x, place.x, k) + (1 - first) * 380) * u, (mix(from.y, place.y, k) - Math.sin(clamp(k) * Math.PI) * (index ? 0 : 36) - out * (H / u) * 0.95) * u, mix(from.s, size, clamp(k)) * u, (1 - k) * (index ? 7 : 0) + (1 - first) * 9 - leaving * 4));
-      write(agent, "visibility", (index || narrow ? k > 0 : first > 0) && leaving < 1 ? "visible" : "hidden");
+      write(agent, "transform", pose((mix(from.x, place.x, k) + (1 - first) * (narrow ? 420 : -420)) * u, (mix(from.y, place.y, k) - Math.sin(clamp(k) * Math.PI) * (index ? 0 : 36) - out * (H / u) * 0.95) * u, mix(from.s, size, clamp(k)) * u, (1 - k) * (index ? 7 : 0) + (1 - first) * -9 - leaving * 4));
+      write(agent, "visibility", (index ? k > 0 : first > 0) && leaving < 1 ? "visible" : "hidden");
       write(agent, "--slip", seg(t, 18.2 + index * 0.13, 18.65 + index * 0.13, settle).toFixed(3));
       write(agent, "--answer", seg(t, 18.75 + index * 0.13, 19.0 + index * 0.13).toFixed(3));
     });
@@ -608,19 +743,10 @@ export function compose({ root, world, subject, head }: Stage) {
       write(file, "opacity", (clamp(k * 12) * (1 - seg(k, 0.94, 1, linear))).toFixed(3));
       write(chips[index]!, "opacity", seg(k, 0.94, 1, linear).toFixed(3));
     });
-    const madeOut = seg(t, 22.4, 22.85);
+    const madeOut = seg(t, 22.42, 22.85);
+    write(made, "--slip", seg(t, 22.0, 22.3, settle).toFixed(3));
     write(made, "visibility", flop > 0 && madeOut < 1 ? "visible" : "hidden");
     write(made, "transform", pose(P.made.x * u, (P.made.y - madeOut * (H / u)) * u, P.made.s * u, -madeOut * 4, 0, -90 * (1 - flop)));
-
-    // Every piece of work has a sleeve of its own.
-    shelf.forEach((card, index) => {
-      const k = seg(t, 23.95 + index * 0.12, 24.5 + index * 0.12);
-      const x = narrow ? 0 : P.shelf.first + index * P.shelf.gap;
-      const y = narrow ? P.shelf.first + index * P.shelf.gap : P.shelf.ours.y - 2;
-      write(card, "transform", pose((x + (narrow ? 0 : (1 - k) * 420)) * u, (y + (narrow ? (1 - k) * 300 : 0)) * u, u, (1 - k) * 5));
-      write(card, "opacity", clamp(k * 3).toFixed(3));
-      write(card, "visibility", k > 0.001 ? "visible" : "hidden");
-    });
 
     // Hands.
     for (const [name, run] of Object.entries(handTracks)) {
@@ -654,7 +780,7 @@ export function compose({ root, world, subject, head }: Stage) {
     write(task, "--shown", unfold.toFixed(3));
     write(task, "opacity", seg(t, -1.02, -0.85).toFixed(3));
 
-    write(lightOther, "opacity", other(t).toFixed(3));
+    write(lightOther, "opacity", (other(t) * (1 - swap)).toFixed(3));
 
     // The words of the page.
     lines.forEach((line, index) => {
@@ -670,9 +796,10 @@ export function compose({ root, world, subject, head }: Stage) {
         const mine = clamp(k * (count + 4) - place, 0, 4) / 4;
         write(span, "--w", mine.toFixed(3));
       });
-      write(caption, "opacity", (1 - seg(t, end, gone, linear)).toFixed(3));
+      write(caption, "opacity", ((1 - seg(t, end, gone, linear)) * (1 - seg(shift?.k ?? 0, 0, 0.3, linear))).toFixed(3));
     });
-    const heroGone = seg(t, OPENS + 0.12, OPENS + 0.6);
+    // Taken from the end, the next one brings the top of the page with it.
+    const heroGone = shift?.end ? 1 - seg(shift.k, 0.55, 1) : seg(t, OPENS + 0.12, OPENS + 0.6);
     write(hero, "opacity", (1 - heroGone).toFixed(3));
     write(hero, "transform", `translate3d(0, ${(-heroGone * 70 * u).toFixed(1)}px, 0)`);
     write(hero, "visibility", heroGone >= 1 ? "hidden" : "visible");

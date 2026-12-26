@@ -4,7 +4,7 @@ import { Figure, NotesInk, SourcePicture } from "./figures";
 import { StudioTop } from "./workbars";
 
 /*
- * The five papers of the assignment, each looking like what it is: a task, a
+ * The five papers of a piece of work, each looking like what it is: a task, a
  * PDF, a Word document, a whiteboard and a page of OneNote. In the sleeve and
  * open in an editor it is the same sheet, only nearer or further away.
  */

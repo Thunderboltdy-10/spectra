@@ -95,6 +95,7 @@
     color var(--motion-fast) var(--ease-standard);
 }
 
+[data-gather-over] > .library-shelf-new--cover,
 .library-shelf-new:hover {
   background: var(--card-paper);
   color: var(--text-primary);
@@ -1226,6 +1227,12 @@ button[data-shelf-place][data-gather-over]:not(.folder-card, .workspace-cover) {
 .library-shelf-new--cover {
   min-height: 84px;
   border-radius: 12px;
+}
+
+/* Something dragged over it, or over the room between the covers, becomes a workspace. */
+[data-gather-over] > .library-shelf-new--cover {
+  border-color: var(--brand-primary);
+  border-style: solid;
 }
 
 /* A workspace: a small cover, all of it in the workspace's own colour with its

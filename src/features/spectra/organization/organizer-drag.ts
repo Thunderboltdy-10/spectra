@@ -47,7 +47,9 @@ export type DropTarget =
   /** Over the tray: what is dragged is gathered there and stays where it lives. */
   | { type: "tray"; parentId?: undefined }
   /** Over a work's card: the dragged artifacts join it and stay where they live. */
-  | { type: "work"; parentId?: undefined; unitId: string; title: string };
+  | { type: "work"; parentId?: undefined; unitId: string; title: string }
+  /** Over "New workspace": what is dragged becomes one (make-workspace.ts). */
+  | { type: "workspace"; parentId?: undefined };
 
 export type DragState = {
   nodeIds: string[];
@@ -80,6 +82,7 @@ export type DragContext = {
   onBeside?: (nodeIds: string[], hostId: string, side: SnapSide) => void;
   onTray: (nodeIds: string[]) => void;
   onWork: (nodeIds: string[], unit: { id: string; title: string }) => void;
+  onWorkspace: (nodeIds: string[]) => void;
 };
 
 const START_THRESHOLD = 5;
@@ -137,6 +140,12 @@ export function useOrganizerDrag(context: DragContext) {
       if (under?.closest("[data-tray-drop]")) return { target: { type: "tray" }, reason: null };
       const unit = under?.closest<HTMLElement>("[data-work-unit-drop]");
       if (unit) return { target: { type: "work", unitId: unit.dataset.workUnitDrop!, title: unit.dataset.workUnitName ?? "" }, reason: null };
+      // A cover standing in that room takes what is dropped on it, as any place does.
+      if (under?.closest("[data-workspace-drop],[data-drop-kind='container']")?.hasAttribute("data-workspace-drop")) {
+        return dragged.some((node) => node.kind === "workspace")
+          ? { target: null, reason: "Already a workspace." }
+          : { target: { type: "workspace" }, reason: null };
+      }
       /* The work open beside the Library takes works dropped on it as a
          desktop takes a window: on the side the pointer is nearest. */
       const host = contextRef.current.onBeside ? under?.closest<HTMLElement>("[data-snap-host]") : null;
@@ -307,6 +316,7 @@ export function useOrganizerDrag(context: DragContext) {
       showBeside(target);
       markTray(target?.type === "tray");
       markWork(target?.type === "work" ? target.unitId : null);
+      markWorkspace(target?.type === "workspace");
       // Resting on a folder that can take these opens it.
       springRef.current?.rest(
         target?.type === "into" && target.highlightNodeId
@@ -333,6 +343,7 @@ export function useOrganizerDrag(context: DragContext) {
       showBeside(null);
       markTray(false);
       markWork(null);
+      markWorkspace(false);
       springRef.current?.stop();
       springRef.current = null;
       if (dragRef.current) useTray.setState({ dragging: false });
@@ -346,7 +357,7 @@ export function useOrganizerDrag(context: DragContext) {
       setDrag(null);
       if (!state) return;
       suppressClickRef.current = true;
-      const { onMove, onReference, onRejected, onBeside, onTray, onWork } = contextRef.current;
+      const { onMove, onReference, onRejected, onBeside, onTray, onWork, onWorkspace } = contextRef.current;
       if (!state.target) {
         if (state.reason && state.reason !== "Already here.")
           onRejected(state.reason);
@@ -358,6 +369,10 @@ export function useOrganizerDrag(context: DragContext) {
       }
       if (state.target.type === "work") {
         onWork(state.nodeIds, { id: state.target.unitId, title: state.target.title });
+        return;
+      }
+      if (state.target.type === "workspace") {
+        onWorkspace(state.nodeIds);
         return;
       }
       if (state.target.type === "beside") {
@@ -410,6 +425,11 @@ export function useOrganizerDrag(context: DragContext) {
   }, [markTray, resolveTarget, showBeside, stopAutoscroll, updateAutoscroll]);
 
   return { drag, beginDrag, cancelPending, consumeSuppressedClick };
+}
+
+/** Lights up the places that make a workspace of what is dragged. */
+function markWorkspace(over: boolean) {
+  for (const spot of document.querySelectorAll<HTMLElement>("[data-workspace-drop]")) spot.toggleAttribute("data-gather-over", over);
 }
 
 /** Lights up the work's card under the pointer, and only that one. */

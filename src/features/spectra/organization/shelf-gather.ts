@@ -9,13 +9,14 @@ import { useShelfSelection } from "./shelf-selection";
 import { treeFailureMessage, useTreeActions } from "./tree-client";
 import { useWorkUnitActions } from "../work-units/use-work-units";
 import { undoMove } from "./workspace-transfer";
+import { useWorkspaceFrom } from "./make-workspace";
 
 /*
  * Dragging cards on a shelf (LIBRARY.md, "Folders"). The card itself follows
  * the hand. Let go on another card, the two go into a new folder; let go on a
  * workspace, a folder or a step of the path, it moves there; let go anywhere
  * else, nothing happens, unless a folder opened under the hand on the way:
- * then its own page takes it. A picked card brings everything picked along,
+ * then its own page takes it. Let go on "New workspace", it becomes one. A picked card brings everything picked along,
  * and the tray takes what is let go on it. Pointer events, like the rest of the organiser's
  * dragging (organizer-drag.ts), so every frame is ordinary DOM.
  */
@@ -30,9 +31,10 @@ export function useShelfGather(): ShelfGather {
   const moveInto = useShelfMoveInto();
   const folderOf = useFolderOf();
   const { add: join } = useWorkUnitActions();
-  const drop = useRef({ moveInto, folderOf, join });
+  const workspaceFrom = useWorkspaceFrom();
+  const drop = useRef({ moveInto, folderOf, join, workspaceFrom });
   useEffect(() => {
-    drop.current = { moveInto, folderOf, join };
+    drop.current = { moveInto, folderOf, join, workspaceFrom };
   });
 
   return function beginGather(event, nodeId, placesOnly = false) {
@@ -42,7 +44,7 @@ export function useShelfGather(): ShelfGather {
     const node = shelf?.known.get(nodeId);
     const held = useTray.getState().items;
     const carried = node && trayHolds(held)(node) ? [...new Set([nodeId, ...held.flatMap((item) => (item.nodeId ? [item.nodeId] : []))])] : [nodeId];
-    const targets = placesOnly || (carried.length > 1 && held.some((item) => item.kind !== "artifact")) ? "[data-tray-drop],[data-work-unit-drop],[data-shelf-place]" : "[data-tray-drop],[data-work-unit-drop],[data-shelf-item],[data-shelf-place]";
+    const targets = placesOnly || (carried.length > 1 && held.some((item) => item.kind !== "artifact")) ? "[data-tray-drop],[data-work-unit-drop],[data-workspace-drop],[data-shelf-place]" : "[data-tray-drop],[data-work-unit-drop],[data-workspace-drop],[data-shelf-item],[data-shelf-place]";
     const spring = folderSpring();
     const start = { x: event.clientX, y: event.clientY };
     let dragging = false;
@@ -108,6 +110,10 @@ export function useShelfGather(): ShelfGather {
           return item?.kind === "artifact" ? [{ id: item.id, title: item.title, ...(item.type ? { type: item.type } : {}) }] : [];
         });
         void drop.current.join({ id: unitId, title: over?.dataset.workUnitName ?? "" }, [...new Map(works.map((work) => [work.id, work])).values()]);
+        return;
+      }
+      if (over?.dataset.workspaceDrop !== undefined) {
+        void drop.current.workspaceFrom(carried);
         return;
       }
       const placeId = over?.dataset.shelfPlace ?? over?.dataset.shelfHere;

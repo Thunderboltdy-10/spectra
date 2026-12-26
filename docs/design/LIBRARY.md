@@ -12,6 +12,11 @@ came. There is no separate workspace page.
   this is, so a place opens straight onto what is in it, as a file explorer does. Screen readers still get a heading.
 - What only this place offers sits in the bar (`pages/library-place.tsx`): the people in a workspace beside its path,
   and the rest first in the bar's menu (Threads, workspace settings, export, delete, or Open in School for a class).
+- What is already there becomes a workspace in one gesture (`organization/make-workspace.ts`): dragged onto "New
+  workspace" (in the strip of places that rises during a drag, or among the workspaces' covers), or with "Make it a
+  workspace" in its menu. One folder turns into it where it is; artifacts, several things or a synced folder go inside
+  a new one. The notice offers Undo.
+- Syncing is said on the folder it is about, never on a line over the contents.
 - The tab names the place it shows. Moving to another place retargets the tab rather than opening a new one, unless
   that place is already open in another tab, which is then brought forward.
 - Folders never change the view. A workspace opened from the list opens as a list, and from Cards as cards.

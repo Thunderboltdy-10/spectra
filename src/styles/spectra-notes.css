@@ -154,58 +154,6 @@
   transform: translateX(-50%);
 }
 
-.library-sync-strip {
-  position: relative;
-  display: flex;
-  min-height: 32px;
-  flex: none;
-  align-items: center;
-  align-self: flex-start;
-  gap: 2px;
-  max-width: calc(100% - 24px);
-  margin: 8px 12px 4px;
-  border: 1px solid var(--card-border);
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--card-paper);
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-.library-sync-strip a {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 2px 5px 12px;
-}
-.library-sync-strip[data-tone="warning"] a > svg {
-  color: var(--warning);
-}
-.library-sync-strip a:hover,
-.library-sync-strip button:hover {
-  color: var(--text-primary);
-}
-.library-sync-strip button {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--text-tertiary);
-}
-.library-sync-progress {
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  background: var(--border-subtle);
-}
-.library-sync-progress > span {
-  display: block;
-  height: 100%;
-  background: var(--brand-primary);
-}
-
 .version-previews {
   display: grid;
   gap: 10px;

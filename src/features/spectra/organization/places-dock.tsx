@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { spectraBus } from "../events";
 import { useTreeContainers, useTreePath, type TreeNode } from "./tree-client";
 import { nodeIdentity } from "./node-identity";
+import { WORKSPACE_DROP } from "./make-workspace";
 
 /**
  * While something is being dragged, the places it can go rise in a strip
@@ -19,6 +20,9 @@ import { nodeIdentity } from "./node-identity";
  * own folders take the places' room, with Back to go up one level. The strip
  * scrolls sideways with the wheel, and on its own while the hand rests near
  * either end.
+ *
+ * "New workspace" at the end makes one of what is let go on it: a folder turns
+ * into it, anything else goes inside (make-workspace.ts).
  *
  * Each place is a drop target for both ways of dragging: the organiser's
  * (`data-drop-node`) and the shelf's (`data-shelf-place`). The strip follows
@@ -138,7 +142,6 @@ export function PlacesDock({
   const places = (browsing ? inside.nodes : top.nodes).filter(
     (node) => node.nodeId !== hereId && !routeIds.has(node.nodeId) && node.workspace?.status !== "archived",
   );
-  if (!places.length && !route.length && !browsing) return null;
 
   const place = (node: TreeNode, up = false) => {
     const identity = nodeIdentity(node);
@@ -210,6 +213,17 @@ export function PlacesDock({
           <span className="places-dock-empty">No folders inside</span>
         ) : null}
       </div>
+      {browsing ? null : (
+        <>
+          <span aria-hidden className="places-dock-rule" />
+          <span className="places-dock-place" {...WORKSPACE_DROP} title="Make it a workspace">
+            <span aria-hidden className="places-dock-glyph">
+              <UiIcon name="add" size={14} />
+            </span>
+            <span className="whitespace-nowrap">New workspace</span>
+          </span>
+        </>
+      )}
     </div>
     </>,
     document.body,

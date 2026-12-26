@@ -4,17 +4,17 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Rows3, X } from "@/components/icons/glyph-icons";
 import { PrismLoader } from "@/components/spectra-prism-optic";
-import { stillness } from "./film/engine";
-import { BEAT } from "./film/script";
 
-/*
- * The page's own bar. The four places are pages still to be made: until they
- * are, "How it works" plays this page's story and the others say so.
- */
+/* The pages' own bar. The places without an address are still to be made, and say so. */
 
-const PLACES = ["How it works", "I already use ChatGPT or Claude", "Desktop app", "Connectors"] as const;
+const PLACES: { name: string; href?: string }[] = [
+  { name: "How it works", href: "/landing/work/how-it-works" },
+  { name: "I already use ChatGPT or Claude" },
+  { name: "Desktop app" },
+  { name: "Connectors" },
+];
 
-export function Header() {
+export function Header({ at }: { at?: string }) {
   const [open, setOpen] = useState(false);
   const [soon, setSoon] = useState<string | null>(null);
   useEffect(() => {
@@ -33,23 +33,18 @@ export function Header() {
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
-  const go = (place: (typeof PLACES)[number]) => {
-    if (place !== "How it works") return setSoon(place);
-    setOpen(false);
-    window.scrollTo({ top: window.innerHeight * BEAT * 2.5, behavior: stillness() ? "auto" : "smooth" });
-  };
   return (
     <header className="wk-header">
-      <Link href="/" className="wk-brand" aria-label="Spectra home">
+      <Link href="/landing/work" className="wk-brand" aria-label="Spectra home">
         <PrismLoader size={24} optics="dormant" interactive />
         <span>Spectra</span>
       </Link>
       <nav aria-label="Spectra">
         <ul id="wk-places" className="wk-places" data-open={open || undefined}>
-          {PLACES.map((place) => (
-            <li key={place}>
-              <button type="button" onClick={() => go(place)}>{place}</button>
-              {soon === place ? <span className="wk-soon" role="status">This page is coming soon</span> : null}
+          {PLACES.map(({ name, href }) => (
+            <li key={name}>
+              {href ? <Link href={href} aria-current={at === name ? "page" : undefined}>{name}</Link> : <button type="button" onClick={() => setSoon(name)}>{name}</button>}
+              {soon === name ? <span className="wk-soon" role="status">This page is coming soon</span> : null}
             </li>
           ))}
         </ul>

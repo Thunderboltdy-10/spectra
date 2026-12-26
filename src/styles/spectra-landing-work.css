@@ -71,13 +71,15 @@
   transition: translate 0.45s cubic-bezier(0.3, 0, 0.1, 1);
 }
 /* At the end its two links stand on the page itself. */
-.wk-root:has(.wk-end[data-near]) .wk-header:not(:focus-within) { translate: 0 -110%; }
+.wk-header[data-away]:not(:focus-within) { translate: 0 -110%; }
 .wk-header :is(a, button) { color: inherit; font-size: 15px; font-weight: 500; text-decoration: none; }
 .wk-brand { display: inline-flex; align-items: center; gap: 9px; justify-self: start; }
 .wk-header .wk-brand { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
 .wk-places { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .wk-places li { position: relative; }
-.wk-places button {
+.wk-places :is(a, button) {
+  display: inline-flex;
+  align-items: center;
   min-height: 40px;
   padding: 0 13px;
   border: 0;
@@ -86,7 +88,7 @@
   cursor: pointer;
   transition: background-color 0.2s ease;
 }
-.wk-places button:hover { background: rgb(29 27 33 / 0.06); }
+.wk-places :is(a, button):hover, .wk-places [aria-current] { background: rgb(29 27 33 / 0.06); }
 .wk-soon {
   position: absolute;
   top: 46px;
@@ -1101,8 +1103,8 @@
   border-radius: clamp(24px, 2.7vw, 48px);
   background: linear-gradient(118deg, color-mix(in oklab, var(--wk-a) 34%, #f4efe6), color-mix(in oklab, var(--wk-a) 17%, #f4eee4) 52%, color-mix(in oklab, var(--wk-b) 32%, #f6eee4));
 }
-/* The same sleeve, new: its papers are still blank. */
-.wk-end-sleeve { position: relative; width: min(760px, 100%); margin-top: 90px; }
+/* The same sleeve, with the work in it. */
+.wk-end-sleeve { position: relative; width: min(760px, 100%); margin-top: 116px; }
 .wk-end-back {
   position: absolute;
   inset: -58px 0 0;
@@ -1110,19 +1112,26 @@
   background: linear-gradient(100deg, color-mix(in oklab, var(--wk-a) 30%, #fbf9f4), color-mix(in oklab, var(--wk-b) 30%, #fbf9f4));
   box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--wk-a) 24%, rgb(52 40 28 / 0.14)), 0 60px 80px -50px rgb(52 40 28 / 0.55);
 }
-.wk-end-back i {
+.wk-end-back > span {
   position: absolute;
-  top: -66px;
-  left: 12%;
+  top: -86px;
+  left: 6%;
   width: 36%;
   height: 220px;
   border-radius: 5px;
   background: var(--wk-sheet);
   box-shadow: 0 0 0 1.5px rgb(52 40 28 / 0.1), 0 14px 26px -14px rgb(52 40 28 / 0.4);
+  padding: 17px 18px;
+  overflow: hidden;
+  color: var(--wk-soft);
+  font-size: 12px;
+  line-height: 1.5;
   rotate: -2.4deg;
 }
-.wk-end-back i:nth-child(2) { top: -84px; left: 33%; rotate: 0.6deg; }
-.wk-end-back i:nth-child(3) { top: -60px; left: 53%; rotate: 2.6deg; }
+.wk-end-back b { display: block; margin-bottom: 7px; color: var(--wk-ink); font: 500 17px/1.15 var(--font-display); }
+.wk-end-back span span { display: block; }
+.wk-end-back > span:nth-child(2) { top: -112px; left: 32%; rotate: 0.6deg; }
+.wk-end-back > span:nth-child(3) { top: -82px; left: 58%; rotate: 2.6deg; }
 .wk-end-card {
   position: relative;
   padding: clamp(40px, 5.4vw, 64px) clamp(22px, 5vw, 60px) clamp(28px, 5vw, 52px);
@@ -1366,7 +1375,7 @@
   .wk-menu { display: grid; width: 40px; height: 40px; place-items: center; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
   .wk-account { gap: 14px; }
   .wk-places[data-open] { position: absolute; top: 62px; right: 12px; left: 12px; display: grid; gap: 2px; padding: 8px; border-radius: 18px; background: var(--wk-sheet); box-shadow: 0 0 0 1px var(--wk-hair), 0 30px 60px -30px rgb(52 40 28 / 0.5); }
-  .wk-places[data-open] button { width: 100%; min-height: 48px; font-size: 17px; text-align: left; }
+  .wk-places[data-open] :is(a, button) { width: 100%; min-height: 48px; font-size: 17px; text-align: left; }
   .wk-soon { top: 50%; right: 12px; left: auto; padding: 6px 10px; translate: 0 -50%; }
 }
 @media (max-width: 640px) {

@@ -8,11 +8,16 @@ import { LightField } from "../spectra/light/light-field";
 import { stillness } from "./film/engine";
 import { BEAT } from "./film/script";
 import { SUBJECTS, type Subject, type SubjectId } from "./film/subjects";
-import { Ending } from "./ending";
+import { Ending, type Paper } from "./ending";
 import { Header } from "./header";
 import { outsideFonts } from "./outside/fonts";
 import { Stage, type Piece } from "./stage";
 
+const papersOf = ({ notes, draft, brief, course }: Subject): [Paper, Paper, Paper] => [
+  { title: notes.title, lines: notes.lines },
+  { title: draft.heading, lines: [draft.opening] },
+  { title: course, lines: [brief.task] },
+];
 const TITLE = "Open your work and everything is there.".split(" ");
 
 export function WorkLanding() {
@@ -64,7 +69,7 @@ export function WorkLanding() {
             </div>
           </form>
         </Stage>
-        <Ending name={pieceOf(order[0]!).name} onName={rename} typed={typed} />
+        <Ending name={pieceOf(order[0]!).name} papers={papersOf(order[0]!)} onName={rename} typed={typed} />
       </main>
     </div>
   );

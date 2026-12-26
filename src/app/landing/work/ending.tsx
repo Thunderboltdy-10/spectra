@@ -19,16 +19,11 @@ type Sending = { state: "idle" } | { state: "sending" } | { state: "sent"; email
 const messageFor = (work: string, origin: string) =>
   `Hi! I found Spectra. It keeps everything for a piece of work in one place: the instructions, my files, my draft and what to do next. I'd like to use it for my ${work}. Could our class try it? ${origin}/landing/work`;
 
-export function Ending({ name, typed, onName }: { name: string; typed: string; onName: (name: string) => void }) {
-  const formRef = useRef<HTMLDivElement>(null);
-  const near = useNear(formRef, "0px 0px -25% 0px");
-  const [who, setWho] = useState<Who>("student");
-  useEffect(() => {
-    if (!near) return;
-    shine("wk-end", { el: formRef.current, hues: [0, 6], strength: 0.22, flow: 0.5, rx: 120, ry: 90, halo: { radius: 28 }, ease: 1200 });
-    return () => dim("wk-end", 200);
-  }, [near]);
+/** A piece of the work, showing out of its sleeve. */
+export type Paper = { title: string; lines: string[] };
+type StartProps = { name: string; typed: string; papers: [Paper, Paper, Paper]; onName: (name: string) => void };
 
+export function Ending(props: StartProps) {
   return (
     <>
       <section className="wk-letter" aria-label="From the person who makes Spectra">
@@ -39,10 +34,38 @@ export function Ending({ name, typed, onName }: { name: string; typed: string; o
           <p className="wk-letter-name">Pablo</p>
         </div>
       </section>
+      <Start {...props} />
+    </>
+  );
+}
 
-      <section className="wk-end" id="start" data-near={near || undefined}>
+/** The way in, and the foot of the page: every page of the landing ends on it. */
+export function Start({ name, typed, papers, onName }: StartProps) {
+  const formRef = useRef<HTMLDivElement>(null);
+  const near = useNear(formRef, "0px 0px -25% 0px");
+  const [who, setWho] = useState<Who>("student");
+  // Said to the bar itself: a rule on the page that looks for this section restyles every open editor.
+  useEffect(() => {
+    document.querySelector(".wk-header")?.toggleAttribute("data-away", near);
+  }, [near]);
+  useEffect(() => {
+    if (!near) return;
+    shine("wk-end", { el: formRef.current, hues: [0, 6], strength: 0.22, flow: 0.5, rx: 120, ry: 90, halo: { radius: 28 }, ease: 1200 });
+    return () => dim("wk-end", 200);
+  }, [near]);
+
+  return (
+    <>
+      <section className="wk-end" id="start">
         <div className="wk-end-sleeve" ref={formRef}>
-          <span className="wk-end-back" aria-hidden><i /><i /><i /></span>
+          <span className="wk-end-back" aria-hidden>
+            {papers.map(({ title, lines }) => (
+              <span key={title}>
+                <b>{title}</b>
+                {lines.map((line) => <span key={line}>{line}</span>)}
+              </span>
+            ))}
+          </span>
           <div className="wk-end-card">
             <h2>
               <label htmlFor="wk-name-end">What are you working on?</label>

@@ -1,0 +1,415 @@
+/*
+ * "How it works" (src/app/landing/work/how-it-works). Every selector starts
+ * with .hw-, so nothing leaks into the app or the other landing pages.
+ *
+ * Each scene is a thought, one line, and a piece of Spectra to use. The words
+ * keep the page's line; the pieces are placed around it, never boxed in.
+ */
+
+.hw-root { --hw-edge: max(clamp(20px, 4vw, 48px), calc(50vw - 656px)); --edge: var(--hw-edge); }
+.hw-root { transition: none; }
+.hw-root > .wk-light { transition: --wk-a 1.1s ease, --wk-b 1.1s ease; }
+.hw-main { padding-top: 64px; }
+
+/* ---- The top ------------------------------------------------------------ */
+
+.hw-hero { padding: clamp(56px, 9vh, 104px) var(--hw-edge) 0; }
+.hw-hero-copy { max-width: 960px; margin: 0 auto; text-align: center; }
+.hw-hero h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(46px, 6.1vw, 88px); /* spectra-token-allow: landing headline */
+  font-weight: 500;
+  letter-spacing: -0.034em;
+  line-height: 1;
+  text-wrap: balance;
+}
+.hw-hero h1 span { animation: wk-written 1.1s calc(0.1s + var(--i) * 0.09s) cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.hw-hero p {
+  margin: 24px 0 0;
+  color: var(--wk-soft);
+  font-size: 20px;
+  line-height: 1.45;
+  animation: wk-appear 0.9s 0.9s ease both;
+}
+
+/* Five cards dealt from one pile. */
+.hw-desk {
+  --pull: 1;
+  position: relative;
+  height: 440px;
+  margin-top: 64px;
+}
+.hw-card {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  z-index: var(--z);
+  width: 312px;
+  margin-left: -156px;
+  translate: 0 60px;
+  scale: 0.86;
+  opacity: 0;
+  transition:
+    translate 0.9s calc(var(--i) * 0.06s) cubic-bezier(0.2, 0.9, 0.25, 1.06),
+    rotate 0.9s calc(var(--i) * 0.06s) cubic-bezier(0.2, 0.9, 0.25, 1.06),
+    scale 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.35s ease;
+}
+.hw-card.spectra-artifact-studio { background: transparent !important; }
+.hw-desk[data-dealt] .hw-card {
+  translate: calc(var(--x) * var(--pull)) var(--y);
+  rotate: var(--turn);
+  scale: 1;
+  opacity: 1;
+}
+.hw-desk[data-dealt] .hw-card[data-top] {
+  translate: calc(var(--x) * var(--pull)) calc(var(--y) - 16px);
+  rotate: calc(var(--turn) / 4);
+  scale: 1.035;
+  transition-delay: 0s;
+  transition-duration: 0.45s;
+}
+.hw-card > .work-embed {
+  width: 100%;
+  margin: 0;
+  filter: drop-shadow(0 22px 30px rgb(52 40 28 / 0.18)) drop-shadow(0 1px 1px rgb(52 40 28 / 0.1));
+}
+.hw-card > .work-embed[data-mode] .work-embed-face {
+  flex: none;
+  min-height: 0;
+  max-height: none;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+/* ---- A scene ------------------------------------------------------------ */
+
+.hw-scene {
+  position: relative;
+  padding: clamp(96px, 15vh, 168px) var(--hw-edge) 0;
+}
+.hw-stage { position: relative; min-width: 0; }
+
+.hw-thought h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(38px, 4.3vw, 62px); /* spectra-token-allow: landing headline */
+  font-weight: 500;
+  letter-spacing: -0.026em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+.hw-thought p {
+  max-width: 500px;
+  margin: 20px 0 0;
+  color: var(--wk-soft);
+  font-size: 20px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+/* Typed the way it is thought: letter after letter, still coloured as it lands. */
+.hw-word { display: inline-block; white-space: nowrap; }
+.hw-word i { font-style: normal; opacity: 0; }
+.hw-thought[data-seen] .hw-word i { animation: hw-typed 0.5s calc(var(--i) * 34ms) ease-out both; }
+.hw-thought > p { opacity: 0; }
+.hw-thought[data-seen] > p { opacity: 1; transition: opacity 0.7s calc(var(--letters) * 34ms + 120ms) ease; }
+@keyframes hw-typed {
+  0% { color: var(--wk-a); opacity: 0; }
+  12% { color: var(--wk-a); opacity: 1; }
+  100% { opacity: 1; }
+}
+
+.hw-scene[data-lay="middle"] .hw-thought { max-width: 900px; margin: 0 auto; text-align: center; }
+.hw-scene[data-lay="middle"] .hw-thought p { max-width: 620px; margin-inline: auto; }
+.hw-scene[data-lay="middle"] .hw-stage { margin-top: 64px; }
+
+.hw-scene:is([data-lay="left"], [data-lay="right"]) {
+  display: grid;
+  grid-template-columns: minmax(280px, 344px) minmax(0, 1fr);
+  gap: 56px;
+  align-items: center;
+}
+.hw-scene[data-lay="left"] { padding-right: max(20px, calc(50vw - 780px)); }
+.hw-scene[data-lay="right"] {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 344px);
+  padding-left: max(20px, calc(50vw - 780px));
+}
+.hw-scene[data-lay="right"] .hw-copy { order: 2; }
+.hw-scene:is([data-lay="left"], [data-lay="right"]) .hw-thought h2 { font-size: clamp(38px, 3.7vw, 54px); /* spectra-token-allow: landing headline */ }
+
+.hw-scene[data-lay="top"] .hw-thought {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 470px);
+  gap: 48px;
+  align-items: end;
+}
+.hw-scene[data-lay="top"] .hw-thought p { margin: 0 0 6px; }
+
+/* Each piece tips up from the page as it is reached. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .hw-window, .hw-together, .hw-check-room {
+      transform-origin: 50% 0;
+      animation: hw-tip linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 34%;
+    }
+  }
+}
+@keyframes hw-tip {
+  from { transform: perspective(1600px) translateY(70px) rotateX(13deg) scale(0.93); }
+  to { transform: none; }
+}
+
+.hw-window .sp-window-app { box-shadow: 0 0 0 1px var(--wk-hair), 0 50px 90px -50px rgb(52 40 28 / 0.55); }
+
+/* ---- What do I have to do? ---------------------------------------------- */
+
+.hw-due { max-width: 1160px; margin-inline: auto; }
+.hw-due .sp-drift[data-side="left"] { left: -92px; }
+.hw-due .sp-drift[data-side="right"] { right: -92px; }
+.hw-managebac { box-shadow: 0 0 0 1px rgb(52 40 28 / 0.08), 0 18px 40px -22px rgb(52 40 28 / 0.45); }
+
+/* ---- Where did I put that? ---------------------------------------------- */
+
+.hw-try { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+.hw-try button, .hw-kinds button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--wk-sheet);
+  box-shadow: inset 0 0 0 1px var(--wk-hair);
+  color: var(--wk-ink);
+  font: 500 16px/1 var(--font-sans);
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+.hw-try svg { color: var(--wk-soft); }
+.hw-try button:hover, .hw-kinds button:hover { box-shadow: inset 0 0 0 1px #b9b1a3; }
+.hw-try button[aria-pressed="true"] { background: var(--wk-ink); color: #fffefb; }
+.hw-try button[aria-pressed="true"] svg { color: inherit; }
+
+.hw-library { position: relative; display: flex; height: 100%; flex-direction: column; background: var(--bg-primary); }
+.hw-library > header { display: flex; min-height: 76px; align-items: center; gap: 14px; padding: 14px 30px 0; }
+.hw-library h3 { flex: 1; margin: 0; font-family: var(--font-display); font-size: 30px; font-weight: 500; letter-spacing: -0.02em; }
+.hw-library-page { flex: 1; min-height: 0; overflow: auto; padding: 22px 30px 30px; container: library-body / inline-size; }
+.hw-back {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 11px 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text-secondary);
+  font: 500 14px/1 var(--font-sans);
+  cursor: pointer;
+}
+.hw-back:hover { background: rgb(29 27 33 / 0.06); color: var(--text-primary); }
+.hw-none { margin: 60px 0; color: var(--text-secondary); font-size: 16px; text-align: center; }
+.hw-opened {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  animation: hw-opened 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.hw-opened > .hw-back { align-self: flex-start; margin: 10px 14px 4px; }
+.hw-opened > .sp-studio { flex: 1; min-height: 0; }
+@keyframes hw-opened { from { clip-path: inset(24% 30% 34% 12% round 18px); opacity: 0; } to { clip-path: inset(0 0 0 0 round 0); } }
+
+/* ---- I have a test this week -------------------------------------------- */
+
+.hw-kinds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 40px; }
+.hw-kinds button::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--kind);
+}
+.hw-kinds button[aria-selected="true"] { background: color-mix(in oklab, var(--kind) 17%, var(--wk-sheet)); box-shadow: inset 0 0 0 1.5px var(--kind); }
+.hw-study {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  gap: 26px;
+  margin-top: 22px;
+  align-items: start;
+}
+.hw-notes { margin-top: 22px; rotate: -1.2deg; transition: rotate 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.hw-notes:is(:hover, :focus-within) { rotate: 0deg; }
+.hw-paper {
+  height: 100%;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--bg-primary);
+  box-shadow: 0 0 0 1px var(--wk-hair), 0 40px 70px -44px rgb(52 40 28 / 0.6);
+}
+.hw-paper > .sp-studio { height: 100%; min-width: 0; }
+.hw-made .sp-scaled-inner > * { position: absolute; inset: 0; }
+.hw-made .hw-paper { visibility: hidden; opacity: 0; transition: opacity 0.4s ease, visibility 0s 0.4s; }
+.hw-made .hw-paper[data-on] { visibility: visible; opacity: 1; transition: opacity 0.45s ease; }
+.hw-place {
+  display: grid;
+  align-content: center;
+  gap: 18px;
+  padding: 0 110px;
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--kind) 9%, var(--wk-sheet));
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--kind) 42%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+.hw-place[data-on] { opacity: 1; }
+.hw-place > i {
+  display: block;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--kind) 26%, transparent) 30%, color-mix(in oklab, var(--kind) 58%, transparent) 50%, color-mix(in oklab, var(--kind) 26%, transparent) 70%) 0 0 / 300% 100%;
+}
+.hw-study[data-making] .hw-place > i { animation: hw-sheen 1.5s linear infinite; }
+.hw-place > i:nth-child(1) { width: 52%; height: 26px; margin-bottom: 8px; }
+.hw-place > i:nth-child(3) { width: 88%; }
+.hw-place > i:nth-child(4) { width: 94%; }
+.hw-place > i:nth-child(6) { width: 60%; }
+.hw-place p { display: flex; min-height: 24px; align-items: center; gap: 10px; margin: 14px 0 0; font-size: 17px; font-weight: 500; }
+@keyframes hw-sheen { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.hw-slip {
+  position: absolute;
+  z-index: 40;
+  overflow: hidden;
+  max-height: 46px;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--wk-sheet);
+  box-shadow: inset 3px 0 var(--kind), 0 0 0 1px var(--wk-hair), 0 20px 34px -20px rgb(52 40 28 / 0.6);
+  font-size: 14px;
+  line-height: 1.4;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+/* ---- When am I going to do all this? ------------------------------------ */
+
+.hw-scene[data-lay="right"] .wk-button { margin-top: 28px; }
+.hw-plan .spectra-calendar-page > .page-title-lane { display: none; }
+.hw-tasks {
+  display: grid;
+  gap: 8px;
+  margin-top: 26px;
+}
+.hw-task { background: transparent !important; transition: opacity 0.5s ease; }
+.hw-task[data-taken] { opacity: 0.4; }
+.hw-task > .work-embed { width: 100%; margin: 0; filter: drop-shadow(0 20px 26px rgb(52 40 28 / 0.18)) drop-shadow(0 1px 1px rgb(52 40 28 / 0.1)); }
+.hw-task > .work-embed[data-mode] .work-embed-face { flex: none; min-height: 0; box-shadow: none; }
+
+/* ---- We have to do this one together ------------------------------------ */
+
+.hw-together { max-width: 1160px; margin-inline: auto; }
+.hw-deck { height: 100%; border-radius: 18px; background: var(--bg-primary); box-shadow: 0 0 0 1px var(--wk-hair), 0 50px 90px -50px rgb(52 40 28 / 0.55); }
+.hw-deck-studio, .hw-deck-studio > .sp-studio { height: 100%; min-width: 0; }
+.hw-deck-studio { overflow: hidden; border-radius: inherit; }
+.hw-deck > .spectra-presence-layer { position: absolute; z-index: 80; }
+
+/* ---- Is this good enough? ----------------------------------------------- */
+
+.hw-check-room .sp-scaled-inner { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; }
+.hw-shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: center; gap: 16px; }
+.hw-agent { border-radius: var(--surface-radius); transition: translate 0.4s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s ease; }
+.hw-agent[data-on] { translate: 8px 0; box-shadow: 0 0 0 2px var(--wk-ink), 0 26px 40px -28px rgb(52 40 28 / 0.7); }
+.hw-agent > * { height: 100%; }
+.hw-talk {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  flex-direction: column;
+  border-radius: 20px;
+  background: var(--bg-primary);
+  box-shadow: 0 0 0 1px var(--wk-hair), 0 50px 90px -50px rgb(52 40 28 / 0.55);
+}
+.hw-talk > h3 { margin: 0; padding: 18px 22px 14px; border-bottom: 1px solid var(--border-subtle); font-family: var(--font-display); font-size: 20px; font-weight: 500; }
+.hw-talk > .ap-try { flex: 1; }
+.hw-talk .ap-try-head { display: none; }
+
+/* ---- Smaller rooms ------------------------------------------------------ */
+
+@media (max-width: 1320px) {
+  .hw-desk { --pull: 0.86; }
+  .hw-due .sp-drift[data-side="left"] { left: -14px; }
+  .hw-due .sp-drift[data-side="right"] { right: -14px; }
+}
+@media (max-width: 1100px) {
+  .hw-desk { --pull: 0.68; }
+  .hw-scene:is([data-lay="left"], [data-lay="right"]) { display: block; padding-inline: var(--hw-edge); }
+  .hw-scene:is([data-lay="left"], [data-lay="right"]) .hw-stage { margin-top: 48px; }
+  .hw-thought p { max-width: 620px; }
+  .hw-tasks { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+}
+@media (max-width: 900px) { .hw-desk { --pull: 0.52; } }
+@media (max-width: 760px) {
+  .hw-hero h1 { font-size: 48px; /* spectra-token-allow: landing headline */ }
+  .hw-hero p, .hw-thought p { font-size: 17px; }
+  .hw-hero-copy { text-align: left; }
+  .hw-scene { padding-top: 104px; }
+  .hw-scene[data-lay="middle"] .hw-thought { text-align: left; }
+  .hw-scene[data-lay="middle"] .hw-stage { margin-top: 40px; }
+  .hw-scene[data-lay="top"] .hw-thought { display: block; }
+  .hw-scene[data-lay="top"] .hw-thought p { margin: 18px 0 0; }
+
+  /* One card at a time, to swipe. */
+  .hw-desk {
+    display: flex;
+    height: auto;
+    gap: 14px;
+    margin-top: 32px;
+    padding: 18px var(--hw-edge) 44px;
+    overflow: auto hidden;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .hw-card, .hw-desk[data-dealt] .hw-card, .hw-desk[data-dealt] .hw-card[data-top] {
+    position: relative;
+    top: 0;
+    left: 0;
+    flex: none;
+    width: min(300px, 80vw);
+    margin: 0;
+    rotate: none;
+    scale: 1;
+    translate: none;
+    scroll-snap-align: center;
+  }
+
+  .hw-kinds { flex-wrap: nowrap; margin: 28px calc(var(--hw-edge) * -1) 0; padding: 0 var(--hw-edge) 4px; overflow-x: auto; scrollbar-width: none; }
+  .hw-kinds button { flex: none; }
+  .hw-study { display: block; }
+  .hw-notes { height: 230px; margin: 14px 0 -26px; overflow: hidden; border-radius: 18px 18px 0 0; rotate: none; }
+  .hw-made { position: relative; z-index: 2; }
+  .hw-place { padding: 0 34px; }
+  .hw-library > header { flex-wrap: wrap; padding: 14px 16px 0; }
+  .hw-library-page { padding: 16px; }
+  .hw-tasks { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  /* On a phone Home shows the week first: it is what the scene fills. */
+  .hw-due [data-home-block]:not([data-home-block="week"]) { display: none; }
+  .hw-check-room .sp-scaled-inner { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 14px; }
+  .hw-shelf { display: flex; gap: 12px; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; }
+  .hw-agent { width: 230px; flex: none; }
+  .hw-agent[data-on] { translate: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hw-card, .hw-notes, .hw-agent, .hw-task { transition: none; }
+  .hw-word i, .hw-thought > p { opacity: 1; animation: none !important; transition: none; }
+  .hw-place > i { animation: none !important; }
+}

@@ -1,34 +1,31 @@
-import type { CSSProperties, ReactNode, Ref } from "react";
+import type { CSSProperties } from "react";
 import { Icon } from "@/components/icons";
 import { WorkCardBody, workCardStyle } from "@/features/spectra/components/work-card";
-import type { PresentedWorkType } from "@/features/spectra/artifacts/presentation";
-import type { WorkPreview } from "@/features/spectra/artifacts/work-preview";
 import { CLASSMATES, WAITING } from "./film/script";
+import type { Kept, Subject } from "./film/subjects";
 
 /** The front of the sleeve, with what it says at each point; the stage shows one at a time. */
-export function SleeveFront({ name, titleRef }: { name: string; titleRef?: Ref<HTMLParagraphElement> }) {
+export function SleeveFront({ subject, name }: { subject: Subject; name: string }) {
   return (
     <>
       <span className="wk-sleeve-paper" aria-hidden />
       <div className="wk-sleeve-words">
-        <p className="wk-sleeve-title" ref={titleRef}>
-          {name}
-        </p>
+        <p className="wk-sleeve-title">{name}</p>
         <span className="wk-sleeve-due" data-k="due">Due Friday</span>
       </div>
       <div className="wk-sleeve-says">
-        <p data-says="start">5 things in here. You finished the first part on Sunday.</p>
+        <p data-says="start">{subject.says.start}</p>
         <p data-says="next">
-          You finished the first part on Sunday. <strong>Next: explain who pays most of the tax.</strong>
+          The opening is done. <strong>Next: {subject.says.next}</strong>
         </p>
         <p data-says="handed">
-          <strong>Ready to hand in.</strong> The text and the diagram are finished.
+          <strong>Ready to hand in.</strong> Everything in it is finished.
         </p>
         <p data-says="sent">
           <strong>Handed in</strong> on Friday at 8:12.
         </p>
         <p data-says="returned">
-          <strong>12 out of 14.</strong> Good use of the article. Next time, say more about the long run.
+          <strong>{subject.mark.score} out of {subject.mark.of}.</strong> {subject.feedback}
         </p>
       </div>
       <div className="wk-sleeve-foot">
@@ -40,7 +37,7 @@ export function SleeveFront({ name, titleRef }: { name: string; titleRef?: Ref<H
           <Icon name="send" size={19} />
           Hand in
         </span>
-        <span className="wk-sleeve-from" data-k="from">From Ms Gonzalez</span>
+        <span className="wk-sleeve-from" data-k="from">From {subject.teacher}</span>
       </div>
     </>
   );
@@ -63,45 +60,10 @@ export function ClassSleeve({ index }: { index: number }) {
   );
 }
 
-type Paper = { type: PresentedWorkType; title: string; nativeFormat?: string; preview: WorkPreview };
-export type Kept = { title: string; due: string; soon?: boolean; last: string; next: string; papers: [Paper, Paper] };
-
-export const KEPT: Kept[] = [
-  {
-    title: "History essay",
-    due: "Due Monday",
-    soon: true,
-    last: "The plan is done.",
-    next: "write the first paragraph.",
-    papers: [
-      { type: "document", title: "Plan", preview: { kind: "text", lines: ["How far was the Treaty of Versailles to blame for the crisis of 1923?", "1. What Germany had to pay", "2. The Ruhr"] } },
-      { type: "flashcard_deck", title: "Weimar, 1919 to 1923", preview: { kind: "cards", count: 24, fronts: ["Why did France send troops into the Ruhr?"] } },
-    ],
-  },
-  {
-    title: "Biology lab report",
-    due: "Due in 9 days",
-    last: "Your results are in the table.",
-    next: "explain the drop after 40 °C.",
-    papers: [
-      { type: "sheets", title: "Results", preview: { kind: "grid", rows: [["°C", "Rate", "Error"], ["20", "1.8", "0.1"], ["30", "3.4", "0.2"], ["40", "4.9", "0.2"], ["50", "1.2", "0.1"]] } },
-      { type: "document", title: "Enzymes report", preview: { kind: "text", lines: ["We measured how fast the enzyme works at five temperatures.", "The rate went up until 40 °C."] } },
-    ],
-  },
-  {
-    title: "Spanish oral",
-    due: "Due on 14 May",
-    last: "You practised twice this week.",
-    next: "learn the last six words.",
-    papers: [
-      { type: "quiz", title: "Practice questions", preview: { kind: "questions", count: 8, first: "¿Qué se ve en la foto?", options: ["Una fiesta en la calle", "Un mercado"] } },
-      { type: "document", title: "Mis notas", preview: { kind: "text", lines: ["En la foto se ve una plaza llena de gente.", "Creo que es una fiesta del barrio."] } },
-    ],
-  },
-];
-
 /** A piece of work on the shelf: the app's own work card, as Home and the Library show it. */
-export function KeptCard({ kept, children }: { kept: Kept; children?: ReactNode }) {
+type Paper = Kept["papers"][number];
+
+export function KeptCard({ kept }: { kept: Kept }) {
   const hue = (paper: Paper) => (workCardStyle(paper.type, null, paper.title, paper.nativeFormat) as Record<string, string>)["--work-hue"];
   return (
     <article className="unit-card wk-kept" style={{ "--sleeve-a": hue(kept.papers[0]), "--sleeve-b": hue(kept.papers[1]) } as CSSProperties}>
@@ -121,7 +83,6 @@ export function KeptCard({ kept, children }: { kept: Kept; children?: ReactNode 
           <strong>Next: {kept.next}</strong>
         </p>
       </div>
-      {children}
     </article>
   );
 }

@@ -116,6 +116,7 @@ const WORKBAR_ICON_PATHS = [
   /^src\/features\/spectra\/editor\//,
   /^src\/features\/spectra\/components\/[a-z-]*-studio\.tsx$/,
   /^src\/features\/spectra\/components\/(artifact-workbar|workbar-controls)\.tsx$/,
+  /^src\/app\/landing\/work\/workbars\.tsx$/, // the same workbars, shown on the landing page
   /(^|\/)__tests__\//,
   /\.test\.tsx?$/,
 ];

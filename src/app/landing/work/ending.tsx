@@ -25,7 +25,7 @@ export function Ending({ name, typed, onName }: { name: string; typed: string; o
   const [who, setWho] = useState<Who>("student");
   useEffect(() => {
     if (!near) return;
-    shine("wk-end", { el: formRef.current, hues: [0, 6], strength: 0.55, flow: 0.5, rx: 120, ry: 90, halo: { radius: 28 }, ease: 1200 });
+    shine("wk-end", { el: formRef.current, hues: [0, 6], strength: 0.22, flow: 0.5, rx: 120, ry: 90, halo: { radius: 28 }, ease: 1200 });
     return () => dim("wk-end", 200);
   }, [near]);
 

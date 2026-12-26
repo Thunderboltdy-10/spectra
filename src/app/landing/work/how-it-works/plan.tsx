@@ -1,6 +1,5 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { useEffect, useRef, type CSSProperties } from "react";
 import { ArtifactEmbed } from "@/features/spectra/components/artifact-embed";
 import type { SpectraArtifactEmbed } from "@/features/spectra/data/api";
@@ -12,6 +11,8 @@ import { useLoop } from "../../spectra/loop";
 import { Window } from "../../spectra/window";
 import { REVISION_BLOCKS, type WireItem } from "../../world/school";
 import { TODAY, dayAt } from "../../world/story";
+import { CalendarApplication, blocksIn } from "./calendar";
+import { useTheirs } from "./theirs";
 import { Thought, tone } from "./thought";
 
 /*
@@ -19,10 +20,6 @@ import { Thought, tone } from "./thought";
  * hour of the real calendar; from there the visitor can move them.
  */
 
-const CalendarApplication = dynamic(() => import("@/features/spectra/calendar/ui/calendar-application").then((module) => module.CalendarApplication), {
-  ssr: false,
-  loading: () => <div className="sp-calendar-ghost" />,
-});
 const HOUR = 60;
 
 const timed = (item: WireItem, id: string, title: string, day: number, hour: number, minutes: number, minute = 0): WireItem => {
@@ -54,7 +51,7 @@ const EMBEDS = TASKS.map(({ item }): SpectraArtifactEmbed => ({
   },
 }));
 
-const blockIn = (root: HTMLElement | null, title: string) => [...(root?.querySelectorAll<HTMLElement>("button[title]") ?? [])].find((button) => button.title.includes(title)) ?? null;
+const blockIn = (root: HTMLElement | null, title: string) => blocksIn(root, title)[0] ?? null;
 
 export function Plan() {
   const world = useWorld();
@@ -65,7 +62,7 @@ export function Plan() {
   const coming = useRef(new Set<string>());
   const { layer, hand } = useHands();
   /** The visitor is moving things in it: it stays as they leave it for a while. */
-  const mine = useRef(false);
+  const theirs = useTheirs();
 
   /** Keeps what is on its way from showing before it is set down. */
   const hold = (title: string, hidden: boolean) => {
@@ -134,13 +131,11 @@ export function Plan() {
       }
       await wait(1000);
     },
-    round: async ({ wait, signal }) => {
+    round: async (beat) => {
+      const { wait, signal } = beat;
       await plan(signal);
       await wait(5200);
-      while (mine.current && !signal.aborted) {
-        mine.current = false;
-        await wait(12_000);
-      }
+      await theirs.done(beat);
       if (!signal.aborted) await back(wait);
     },
   });
@@ -160,7 +155,7 @@ export function Plan() {
           ))}
         </div>
       </div>
-      <div className="hw-stage hw-plan" onPointerDownCapture={(event) => { if (event.isTrusted) mine.current = true; }}>
+      <div className="hw-stage hw-plan" {...theirs.on}>
         <div ref={calendarRef} className="hw-window">
           <Window at="calendar" width={1160} height={680} shortest={500} label="The calendar in Spectra">
             <div className="sp-calendar"><CalendarApplication startAt={TODAY} still /></div>

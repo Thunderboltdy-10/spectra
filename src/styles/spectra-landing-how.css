@@ -14,17 +14,33 @@
 /* ---- The top ------------------------------------------------------------ */
 
 .hw-hero {
+  position: relative;
   display: grid;
   min-height: calc(100svh - 64px);
-  grid-template-columns: minmax(360px, 480px) minmax(0, 1fr);
-  gap: 64px;
-  align-items: center;
-  padding: 24px var(--hw-edge) 56px;
+  grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+  grid-template-rows: 1fr auto auto 1fr;
+  column-gap: 56px;
+  padding: 20px max(24px, calc(50vw - 860px)) 56px var(--hw-edge);
 }
+.hw-hero-copy { grid-row: 2; }
+.hw-asks { grid-row: 3; }
+.hw-top { position: relative; grid-column: 2; grid-row: 1 / -1; align-self: center; min-width: 0; animation: hw-rise 1.2s 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes hw-rise { from { transform: perspective(1800px) translateY(90px) rotateX(16deg) scale(0.94); opacity: 0; } }
+.hw-top .sp-window-app { box-shadow: 0 0 0 1px var(--wk-hair), 0 60px 110px -50px rgb(52 40 28 / 0.6); }
+/* One page of it over another; the notes give half their room to what was made from them. */
+.hw-top-page { position: absolute; inset: 0; visibility: hidden; opacity: 0; transition: opacity 0.45s ease, visibility 0s 0.45s; }
+.hw-top-page[data-open] { visibility: visible; opacity: 1; transition-delay: 0s; }
+.hw-top-page:has(.hw-top-beside) { display: flex; }
+.hw-top-page > .sp-studio { flex: 1; min-width: 0; height: 100%; }
+.hw-top-beside { width: 0; flex: none; overflow: hidden; border-left: 0 solid var(--border-subtle); transition: width 0.8s cubic-bezier(0.2, 0.85, 0.2, 1); }
+.hw-top-beside[data-open] { width: 48%; border-left-width: 1px; }
+.hw-top-beside > .sp-studio { width: 518px; height: 100%; }
+.hw-top .spectra-calendar-page > .page-title-lane { display: none; }
+
 .hw-hero h1 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(46px, 5vw, 76px); /* spectra-token-allow: landing headline */
+  font-size: clamp(44px, 4.5vw, 70px); /* spectra-token-allow: landing headline */
   font-weight: 500;
   letter-spacing: -0.034em;
   line-height: 1;
@@ -43,27 +59,20 @@
 .hw-asks > div { padding: 2px 14px; border-radius: 16px; transition: background-color 0.4s ease, box-shadow 0.4s ease; }
 .hw-asks > div[data-on] { background: var(--wk-sheet); box-shadow: 0 0 0 1px var(--wk-hair), 0 22px 40px -28px rgb(52 40 28 / 0.6); }
 
-/* Where the island is at the top of the page. It is fixed, and goes from here to the foot of the screen. */
-.hw-isle-place { --isle-scale: 1.12; align-self: end; height: 100px; }
+/* The island at the foot of the page it is in front of; it goes with that page. */
 .hw-isle {
-  position: fixed;
-  z-index: 45;
+  position: absolute;
+  z-index: 20;
   bottom: 0;
   left: 50%;
-  width: min(640px, 100vw);
-  height: 116px;
-  transform-origin: 50% 100%;
+  width: min(600px, 100%);
+  height: 108px;
+  translate: -50% 0;
   pointer-events: none;
   --spectra-rail-width: 0px;
   --spectra-lead-width: 0px;
   --spectra-side-width: 0px;
 }
-/* What the page was asking when it was scrolled on goes with it; the icon stands there once it has gone. */
-.hw-isle > div { transition: opacity 0.4s ease; }
-.hw-isle[data-leaving] > div { visibility: hidden; opacity: 0; transition: opacity 0.2s ease, visibility 0s 0.2s; }
-.hw-isle[data-leaving] * { visibility: inherit !important; }
-.hw-isle[data-ended] > div { visibility: hidden; opacity: 0; }
-.hw-isle[data-ended] * { visibility: inherit !important; }
 .hw-ask-slip {
   position: fixed;
   z-index: 60;
@@ -163,6 +172,22 @@
 .hw-due { max-width: 1160px; margin-inline: auto; }
 .hw-due .sp-drift[data-side="left"] { left: -92px; }
 .hw-due .sp-drift[data-side="right"] { right: -92px; }
+.hw-due .sp-home[data-filing] .suggestion-row:not([data-known]) { opacity: 0; }
+.hw-due .suggestion-row[data-filed] { transition: opacity 0.4s ease; }
+.hw-beside {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 6;
+  width: 52%;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  box-shadow: -40px 0 60px -50px rgb(52 40 28 / 0.6);
+  translate: 105% 0;
+  visibility: hidden;
+  transition: translate 0.6s cubic-bezier(0.2, 0.85, 0.2, 1), visibility 0s 0.6s;
+}
+.hw-beside[data-open] { translate: 0; visibility: visible; transition-delay: 0s; }
+.hw-beside > .sp-studio { height: 100%; }
 .hw-managebac { box-shadow: 0 0 0 1px rgb(52 40 28 / 0.08), 0 18px 40px -22px rgb(52 40 28 / 0.45); }
 
 /* ---- What a scene explains, listed beside it --------------------------- */
@@ -243,10 +268,12 @@
 
 /* ---- A piece of work, open ---------------------------------------------- */
 
-.hw-open-work .work-frame { height: 100%; }
-.hw-open-work-file { position: absolute; inset: 0; visibility: hidden; }
-.hw-open-work-file[data-open] { visibility: visible; }
-.hw-open-work-file > .sp-studio { height: 100%; min-width: 0; }
+.hw-work-room { height: 100%; min-height: 0; }
+.hw-work-room .work-frame { height: 100%; }
+.hw-work-file { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * 100% / var(--open)); width: calc(100% / var(--open)); visibility: hidden; }
+.work-frame-tiles:not([data-under]) > .hw-work-file[data-open] { visibility: visible; }
+.hw-work-file[data-open] + .hw-work-file[data-open] { box-shadow: -1px 0 0 var(--border-subtle); }
+.hw-work-file > .sp-studio { height: 100%; min-width: 0; }
 
 /* ---- The Library, part by part ------------------------------------------ */
 
@@ -285,12 +312,14 @@
   animation: hw-opened 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 .hw-opened > .hw-back { align-self: flex-start; margin: 10px 14px 4px; }
-.hw-opened > .sp-studio { flex: 1; min-height: 0; }
+.hw-opened > :is(.sp-studio, .hw-work-room) { flex: 1; min-height: 0; }
+.hw-library-list { min-height: 100%; }
+.hw-library-list .library-columns { top: -22px; }
 @keyframes hw-opened { from { clip-path: inset(24% 30% 34% 12% round 18px); opacity: 0; } to { clip-path: inset(0 0 0 0 round 0); } }
 
 /* ---- Everything you can make -------------------------------------------- */
 
-.hw-scene[data-lay="made"] { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 800px); justify-content: space-between; gap: 56px; align-items: center; }
+.hw-scene[data-lay="made"] { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 820px); justify-content: space-between; gap: 56px; align-items: center; }
 .hw-kinds { margin: 30px 0 0; padding: 0; list-style: none; }
 .hw-kinds button {
   display: block;
@@ -334,6 +363,12 @@
 }
 .hw-result[data-open] { visibility: visible; opacity: 1; translate: 0; rotate: 0deg; transition-delay: 0.12s, 0.12s, 0.12s, 0s; }
 .hw-result > .hw-result-face { width: 100%; max-width: none; margin: 0; border: 0; background: none; box-shadow: none; }
+
+.hw-look { display: flex; justify-content: flex-end; margin-bottom: 14px; }
+/* The editor is the same thing opened: it comes forward where the result was. */
+.hw-edit-room { display: block; place-items: stretch; border-radius: 16px; background: var(--bg-primary); box-shadow: 0 0 0 1px var(--wk-hair), 0 50px 90px -50px rgb(52 40 28 / 0.55); overflow: hidden; translate: 0 26px; rotate: 0deg; scale: 0.96; }
+.hw-edit-room[data-open] { scale: 1; }
+.hw-edit-room > .sp-studio { width: 100%; height: 100%; min-width: 0; }
 
 .hw-result .work-embed-part + .work-embed-part { margin-top: 14px; }
 /* A page of it, reading on past the foot. */
@@ -399,18 +434,19 @@
 /* ---- Smaller rooms ------------------------------------------------------ */
 
 @media (max-width: 1400px) {
-  .hw-hero { grid-template-columns: minmax(340px, 440px) minmax(0, 1fr); gap: 40px; }
-  .hw-isle-place { --isle-scale: 0.92; }
+  .hw-hero { grid-template-columns: minmax(320px, 380px) minmax(0, 1fr); column-gap: 40px; }
 }
 @media (max-width: 1320px) {
   .hw-due .sp-drift[data-side="left"] { left: -14px; }
   .hw-due .sp-drift[data-side="right"] { right: -14px; }
 }
 @media (max-width: 1200px) {
-  /* The words, then the island under them with room for what it says. */
-  .hw-hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0; padding-top: 48px; }
-  .hw-hero-copy { max-width: 620px; }
-  .hw-isle-place { --isle-scale: 1; }
+  /* The words, then Spectra under them. */
+  .hw-hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; row-gap: 0; padding: 40px var(--hw-edge) 40px; }
+  .hw-hero > * { grid-row: auto; grid-column: 1; }
+  .hw-hero-copy { max-width: 720px; }
+  .hw-asks { max-width: 560px; }
+  .hw-top { margin-top: 32px; }
 }
 @media (max-width: 1100px) {
   .hw-scene:is([data-lay="left"], [data-lay="right"]) { display: block; padding-inline: var(--hw-edge); }
@@ -418,7 +454,7 @@
   .hw-thought p { max-width: 620px; }
   .hw-tasks { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
   .hw-tour { display: block; }
-  .hw-tour .hw-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-bottom: 28px; }
+  .hw-tour .hw-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin-bottom: 28px; }
   .hw-tour .hw-steps button { height: 100%; padding: 4px 0 4px 14px; }
   .hw-tour .hw-steps strong { font-size: 17px; }
   .hw-tour .hw-steps button::before { top: 6px; bottom: 6px; }
@@ -431,8 +467,8 @@
   .hw-tour .hw-steps button { padding-block: 5px; }
   .hw-tour .hw-steps li:not([data-on]) span { display: none; }
   .hw-hero { padding-top: 28px; }
-  /* What it answers rises as far as the suggestions, not over the headline. */
-  .hw-isle:not([data-docked]) .island-content-in { max-height: max(240px, calc(100svh - 520px)); }
+  .hw-top-beside[data-open] { width: 100%; }
+  .hw-top-beside > .sp-studio { width: 100%; }
   .hw-asks { margin-top: 20px; }
   .hw-kinds { min-height: 330px; }
   .hw-kinds button { font-size: 24px; }
@@ -447,8 +483,7 @@
   .hw-library > header { flex-wrap: wrap; padding: 14px 16px 0; }
   .hw-library-page { padding: 16px; }
   .hw-tasks { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  /* On a phone Home shows the week first: it is what the scene fills. */
-  .hw-due [data-home-block]:not([data-home-block="week"]) { display: none; }
+  .hw-beside { width: 92%; }
   .hw-check-room .sp-scaled-inner { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 14px; }
   .hw-shelf { display: flex; gap: 12px; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; }
   .hw-agent { width: 230px; flex: none; }
@@ -456,7 +491,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hw-lying, .hw-places-tiles, .hw-places-work, .hw-result, .hw-agent, .hw-task { transition: none !important; animation: none !important; }
+  .hw-top, .hw-beside, .hw-top-beside, .hw-lying, .hw-places-tiles, .hw-places-work, .hw-result, .hw-agent, .hw-task { transition: none !important; animation: none !important; }
   .hw-places[data-step="2"] .hw-lying[data-lab] { opacity: 0; }
   .hw-word i, .hw-thought > p { opacity: 1; animation: none !important; transition: none; }
 }

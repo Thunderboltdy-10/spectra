@@ -6,7 +6,8 @@ import { ndjsonStream, type ShowcaseRequest } from "@/features/spectra/showcase/
 import type { Person } from "../../spectra/hands";
 import { CLASS_KEYS, SOURCE_PACK, classOfFolder, folderOf, inClass, treeNode } from "../../world/classes";
 import { CLASSES, WORKS, type ClassKey } from "../../world/works";
-import { DAYS } from "../../world/school";
+import { DAYS, ZONE } from "../../world/school";
+import type { BriefSuggestion } from "@/features/spectra/today/daily-brief";
 import type { WorkUnitRead } from "@/features/spectra/work-units/work-unit-model";
 import { dayAt } from "../../world/story";
 import { StoryWorld } from "../../world/world";
@@ -31,6 +32,9 @@ export function told(work: SpectraArtifact, words: [from: string, to: string][] 
   return JSON.parse(said) as SpectraArtifact;
 }
 
+type Role = WorkUnitRead["links"][number]["role"];
+type UnitEdit = { kind: string; text?: string; day?: string; status?: WorkUnitRead["status"]; role?: Role; artifactId?: string; artifactIds?: string[]; links?: { artifactId: string; role?: Role }[] };
+
 export class HowWorld extends StoryWorld {
   protected override viewer = "You";
 
@@ -41,10 +45,16 @@ export class HowWorld extends StoryWorld {
     for (const work of [LAB_METHOD, LAB_REPORT, LAB_CRITERIA]) this.works.set(work._id, work);
   }
 
-  /** How the island rests: up at the top of the page, folded into its icon at the foot of the screen after that. */
-  rest: "prism" | "icon" = "prism";
-  restAs(rest: "prism" | "icon") {
-    this.rest = rest;
+  /** What Home suggests, first to last. */
+  brief: BriefSuggestion[] = [];
+  suggest(next: (was: BriefSuggestion[]) => BriefSuggestion[]) {
+    this.brief = next(this.brief);
+    this.emit({ type: "settings" });
+  }
+
+  /** Changes a piece of work, as its own page does when something on it is written over. */
+  editUnit(id: string, edits: UnitEdit[]) {
+    this.units = this.units.map((unit) => (String(unit.workUnitId) === id ? edits.reduce((was, edit) => this.edited(was, edit), { ...unit, revision: unit.revision + 1 }) : unit));
     this.emit({ type: "settings" });
   }
 
@@ -59,6 +69,7 @@ export class HowWorld extends StoryWorld {
       cardMessage: "The results are written.",
       told: true,
       next: { text: "Finish the conclusion with your numbers.", artifactId: LAB_REPORT._id } as WorkUnitRead["next"],
+      options: [{ text: "Put the graph from your results in.", artifactId: WORKS.sheet._id }] as WorkUnitRead["options"],
       links: [linkOf(LAB_REPORT, "draft"), linkOf(LAB_CRITERIA, "criteria"), linkOf(WORKS.sheet, "evidence"), linkOf(LAB_METHOD, "evidence")],
     }),
     unitOf("unit-test", "Biology test", DAYS.biologyTest, {
@@ -74,6 +85,36 @@ export class HowWorld extends StoryWorld {
       links: [linkOf(WORKS.ia, "draft"), linkOf(SOURCE_PACK, "evidence")],
     }),
   ];
+
+  private edited(unit: WorkUnitRead, edit: UnitEdit): WorkUnitRead {
+    const { text } = edit;
+    switch (edit.kind) {
+      case "set_title":
+        return { ...unit, title: text ?? unit.title };
+      case "set_goal":
+        return { ...unit, goal: text ?? unit.goal };
+      case "set_card_message":
+        return { ...unit, cardMessage: text ?? "" };
+      case "set_next_step":
+        return { ...unit, next: { ...unit.next, text: text ?? "" } as WorkUnitRead["next"] };
+      case "choose_option": {
+        const chosen = unit.options.find((option) => option.text === text);
+        return chosen ? { ...unit, next: chosen, options: [...(unit.next ? [unit.next] : []), ...unit.options.filter((option) => option !== chosen)] } : unit;
+      }
+      case "set_due":
+        return { ...unit, dueDay: edit.day };
+      case "set_status":
+        return { ...unit, status: edit.status ?? unit.status };
+      case "set_role":
+        return { ...unit, links: unit.links.map((link) => (String(link.artifactId) === edit.artifactId && edit.role ? { ...link, role: edit.role } : link)) };
+      case "remove_links":
+        return { ...unit, links: unit.links.filter((link) => !edit.artifactIds?.includes(String(link.artifactId))) };
+      case "add_links":
+        return { ...unit, links: [...unit.links, ...(edit.links ?? []).flatMap(({ artifactId, role }) => { const work = this.works.get(artifactId); return work ? [linkOf(work, role ?? "material")] : []; })] };
+      default:
+        return unit;
+    }
+  }
 
   /** The Library's top level: a workspace for each class. */
   get places(): TreeNode[] {
@@ -129,9 +170,8 @@ export class HowWorld extends StoryWorld {
   }
 }
 
-/** One object for each, so an account read again is the same account. */
-const layer = (islandWake: "prism" | "icon") => [{ scope: "account", values: { ai: { islandWake, openConversationAfterSend: true } }, updatedAt: 1 }];
-const LAYERS = { prism: layer("prism"), icon: layer("icon") };
+/** One object, so an account read again is the same account. */
+const LAYERS = [{ scope: "account", values: { ai: { islandWake: "prism", openConversationAfterSend: true } }, updatedAt: 1 }];
 
 /** The library opens once it knows whose it is. */
 const SESSION = {
@@ -168,14 +208,27 @@ export function howShowcase(world: HowWorld): ShowcaseWorld {
       },
       [fn("orgTree", "quickViewPage")]: () => page(world.rows()),
       [fn("orgTree", "workspaceTallies")]: () => world.tallies(),
-      [fn("accountPreferences", "layers")]: () => LAYERS[world.rest],
+      [fn("accountPreferences", "layers")]: () => LAYERS,
       [fn("identity", "session")]: () => SESSION,
       [fn("workUnits", "list")]: () => world.units,
       [fn("workUnits", "open")]: (args) => world.units.find((unit) => unit.workUnitId === args.workUnitId) ?? null,
-      [fn("dailyBriefs", "today")]: () => null,
+      [fn("dailyBriefs", "today")]: (args) => (world.brief.length ? { state: "ready", day: args.day, recap: "", suggestions: world.brief } : null),
     },
     // A piece of work asks what else belongs in it; this one already has everything.
-    mutations: { [fn("semantic", "related")]: () => ({ results: [], mode: "keyword", cached: false, tookMs: 0 }) },
+    mutations: {
+      [fn("semantic", "related")]: () => ({ results: [], mode: "keyword", cached: false, tookMs: 0 }),
+      [fn("workUnits", "update")]: (args) => {
+        world.editUnit(String(args.workUnitId), args.edits as UnitEdit[]);
+        return { status: "saved", changed: [] };
+      },
+      [fn("dailyBriefs", "mark")]: ({ index, doneId }) => world.suggest((was) => was.map((each, at) => (at === index ? { ...each, done: true, ...(doneId ? { doneId: String(doneId) } : {}) } : each))),
+      [fn("spectraArtifacts", "create")]: ({ title, content }) => {
+        const at = Number(new Date((content as { dueAt?: string | number }).dueAt ?? dayAt(1, 8, 30)));
+        const id = `how-added-${String(title)}`;
+        world.place({ id, kind: "reminder", title: String(title), startAt: at, endAt: at, timezone: ZONE, status: "active", sourceLocked: false, linkedWorkIds: [], revision: 1 });
+        return { artifactId: id };
+      },
+    },
     route: (request) => {
       if (request.url.pathname === "/api/spectra" && request.body?.action === "hideRunTab") {
         world.putAway.add(String(request.body.runId ?? ""));

@@ -1,61 +1,76 @@
 "use client";
 
-import { useRef, useState } from "react";
-import type { SpectraArtifact } from "@/features/spectra/data/api";
+import { useRef } from "react";
 import { showOverview } from "@/features/spectra/work-units/open-work";
-import { WorkFrame } from "@/features/spectra/work-units/work-page";
-import { InlineStudio } from "../../kit/inline-studio";
-import { useWorld } from "../../kit/world-context";
-import { useHands } from "../../spectra/hands";
-import { useLoop } from "../../spectra/loop";
+import { PEOPLE, useHands } from "../../spectra/hands";
+import { flash } from "../../spectra/light/light";
+import { pause, useLoop } from "../../spectra/loop";
 import { Window } from "../../spectra/window";
-import { YOU, type HowWorld } from "./how-world";
+import { LAB_CRITERIA, LAB_REPORT } from "./how-works";
+import { YOU } from "./how-world";
+import { useTheirs } from "./theirs";
 import { Thought, tone } from "./thought";
+import { WorkRoom } from "./work-room";
 
 /*
- * A piece of work, open: its own page, and a tab for each thing in it. A hand
- * goes through the tabs until the visitor does.
+ * A piece of work, open. A hand goes through what is in it until the visitor
+ * does.
  */
 
 const UNIT = "unit-lab";
 const TOUR = ["Yeast lab results", "Lab report criteria", "Yeast lab report"];
-const noop = () => undefined;
+
+/** The line in an open editor that says this, once it is drawn. */
+async function lineWith(room: HTMLElement, words: string) {
+  for (let tries = 0; tries < 60; tries += 1) {
+    const lines = [...room.querySelectorAll<HTMLElement>(".hw-work-file[data-open] .ProseMirror :is(p, li)")];
+    const line = lines.filter((each) => each.textContent?.includes(words)).pop();
+    if (line) return line;
+    await pause(120);
+  }
+  return null;
+}
 
 export function OpenWork() {
-  const world = useWorld() as HowWorld;
   const sceneRef = useRef<HTMLElement>(null);
   const roomRef = useRef<HTMLDivElement>(null);
   const { layer, hand } = useHands();
-  const [open, setOpen] = useState<SpectraArtifact | null>(null);
-  const [seen, setSeen] = useState<SpectraArtifact[]>([]);
-  const mine = useRef(false);
+  const theirs = useTheirs();
 
-  const show = ({ id }: { id: string }) => {
-    const work = world.works.get(id);
-    if (!work) return;
-    showOverview(UNIT, false);
-    setOpen(work);
-    setSeen((was) => (was.some((each) => each._id === id) ? was : [...was, work]));
+  /** Asked to check the draft: it stands beside what it is judged by, and Spectra points at what is missing. */
+  const check = async (beside: (left: string, right: string) => void) => {
+    beside(LAB_REPORT._id, LAB_CRITERIA._id);
+    const says = await lineWith(roomRef.current!, "uses your numbers");
+    const lacks = await lineWith(roomRef.current!, "Yeast respires faster");
+    if (!says || !lacks) return;
+    const spectra = hand(PEOPLE.spectra);
+    for (const [line, note] of [[says, "asks for your numbers"], [lacks, "they are not in it yet"]] as const) {
+      await spectra.move(line, { aim: [0.3, 0.9] });
+      spectra.say(note);
+      flash({ el: line, rx: 240, ry: 70, strength: 0.5, hues: [4.6, 5.6], hold: 900 });
+      await pause(2200);
+    }
+    await pause(1600);
+    await spectra.hide();
+    spectra.remove();
   };
 
   useLoop(sceneRef, {
     threshold: 0.35,
     open: ({ wait }) => wait(1200),
-    round: async ({ wait, signal }) => {
-      while (mine.current && !signal.aborted) {
-        mine.current = false;
-        await wait(12_000);
-      }
+    round: async (beat) => {
+      const { wait, signal } = beat;
+      if (await theirs.done(beat)) showOverview(UNIT, true);
       const tab = (name: string | null) =>
         [...(roomRef.current?.querySelectorAll<HTMLElement>(".work-tab") ?? [])].find((each) => (name ? !each.hasAttribute("data-page") && each.textContent?.trim() === name : each.hasAttribute("data-page")));
       await wait(3400);
       const you = hand(YOU, signal);
       for (const name of [...TOUR, null]) {
         const target = tab(name);
-        if (mine.current || signal.aborted || !target) break;
+        if (theirs.now() || signal.aborted || !target) break;
         await you.move(target, { aim: [0.5, 0.6] });
+        if (theirs.now() || signal.aborted) break;
         await you.press();
-        if (mine.current || signal.aborted) break;
         target.click();
         await wait(name ? 3400 : 200);
       }
@@ -71,21 +86,9 @@ export function OpenWork() {
           Your draft, the criteria and your results are next to each other. It remembers where you stopped and says what to do next.
         </Thought>
       </div>
-      <div
-        ref={roomRef}
-        className="hw-stage hw-window hw-open-work"
-        onPointerDownCapture={(event) => {
-          if (event.isTrusted) mine.current = true;
-        }}
-      >
+      <div ref={roomRef} className="hw-stage hw-window" {...theirs.on}>
         <Window at="library" width={1100} height={680} shortest={520} label="A piece of work in Spectra">
-          <WorkFrame unitId={UNIT} open={open ? [open._id] : []} lead={null} onTitle={noop} onGone={noop} onShow={show} onBeside={show} onPutAway={noop}>
-            {seen.map((work) => (
-              <div key={work._id} className="hw-open-work-file" data-open={open?._id === work._id || undefined} inert={open?._id !== work._id}>
-                <InlineStudio work={work} instanceKey={`how-work-${work._id}`} label="Yeast lab report" className="sp-studio" compact />
-              </div>
-            ))}
-          </WorkFrame>
+          <WorkRoom unitId={UNIT} at="work" onAsk={(_, beside) => void check(beside)} />
         </Window>
         {layer}
       </div>

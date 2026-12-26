@@ -34,12 +34,15 @@ const CARDS: Reply = {
   touched: [{ id: WORKS.cards._id, type: "flashcard_deck", title: WORKS.cards.title, action: "created" }],
 };
 
+/** The hour it finds for the lab report. */
+export const LAB_TIME = dayAt(schoolDay(1), 16, 30);
+
 const TIME: Reply = {
   key: "how-time",
   matches: (text) => LAB_REPLY.matches(text) || PLAN_REPLY.matches(text),
   title: "Time for the lab report",
   steps: [{ label: "Read Yeast lab report", work: LAB_REPORT._id }, { label: "Looked at your week" }],
-  text: `${day(dayAt(schoolDay(1), 16))}, 16:30 to 17:45, after your last lesson. It is in your calendar, and you can move it.`,
+  text: `${day(LAB_TIME)}, 16:30 to 17:45, after your last lesson. It is in your calendar, and you can move it.`,
 };
 
 const ELSE: Reply = {

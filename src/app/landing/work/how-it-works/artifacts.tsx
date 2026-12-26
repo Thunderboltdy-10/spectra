@@ -1,22 +1,27 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Pencil, Play } from "@/components/icons/glyph-icons";
 import { EmbedFace } from "@/features/spectra/components/artifact-embed-faces";
 import { SheetsChartView } from "@/features/spectra/components/sheets-chart-view";
 import { normalizeSheetsContent, sheetsCalculation } from "@/features/spectra/sheets/model";
+import { SurfaceViewSwitch } from "@/features/spectra/organization/surface-chrome";
 import type { SpectraArtifact, SpectraArtifactEmbed } from "@/features/spectra/data/api";
 import { atRest } from "../../kit/build";
+import { InlineStudio } from "../../kit/inline-studio";
 import { shine } from "../../spectra/light/light";
 import { useLoop, type Beat } from "../../spectra/loop";
 import { Scaled } from "../../spectra/window";
 import { GALLERY } from "../../world/gallery";
 import { WORKS } from "../../world/works";
 import { told } from "./how-world";
+import { useTheirs } from "./theirs";
 import { Thought, tone } from "./thought";
 
 /*
  * Every kind of artifact, as it is once it is made: the slides turn, a
- * question is answered, a card is flipped. The list keeps its own time.
+ * question is answered, a card is flipped. Then its editor, which anyone can
+ * write in. The list keeps its own time.
  */
 
 /** The simulation moves its own slider until somebody takes it. */
@@ -88,7 +93,13 @@ const KINDS: Kind[] = [
   { key: "board", name: "Diagrams", line: "Draw how something works, or ask for it.", ink: "#dcb21c", hue: 2, work: GALLERY.whiteboard },
   { key: "code", name: "Simulations", line: "Move something and see what changes.", ink: "#4a4852", hue: 3.6, work: WARMER },
 ];
-const HOLD = 5600;
+type Look = "result" | "editor";
+const LOOKS = [{ key: "result", label: "Result", icon: Play }, { key: "editor", label: "Editor", icon: Pencil }] as const;
+const HOLD: Record<Look, number> = { result: 4600, editor: 3800 };
+/** Pressing what these made is pressing on it to change it. */
+const WRITTEN = new Set(["document", "sheet", "board"]);
+/** Editors kept open behind the one shown, besides those somebody has written in. */
+const KEPT = 2;
 const BOOK = normalizeSheetsContent(GALLERY.sheets.content);
 const RESULTS = BOOK.sheets[0]!;
 
@@ -117,11 +128,26 @@ export function Artifacts() {
   const [turn, setTurn] = useState(0);
   const next = useRef<number | null>(null);
   const skip = useRef<(() => void) | null>(null);
-  const mine = useRef(false);
+  const [look, setLook] = useState<Look>("result");
+  const [editors, setEditors] = useState<number[]>([]);
+  const written = useRef(new Set<number>());
+  const theirs = useTheirs();
   const kind = KINDS[at]!;
 
+  const edit = (index: number) =>
+    setEditors((was) => {
+      const rest = was.filter((each) => each !== index);
+      const spare = rest.filter((each) => !written.current.has(each)).slice(-KEPT);
+      return [...rest.filter((each) => written.current.has(each) || spare.includes(each)), index];
+    });
+  const turnTo = (to: Look) => {
+    if (to === "editor") edit(at);
+    setLook(to);
+  };
+  const backToResult = useCallback(() => setLook("result"), []);
   const open = (index: number) => {
     setAt(index);
+    setLook("result");
     setSeen((was) => new Set(was).add(index));
     setTurn((count) => count + 1);
   };
@@ -131,6 +157,8 @@ export function Artifacts() {
     if (coming >= KINDS.length || seen.has(coming)) return;
     return atRest(() => setSeen((was) => new Set(was).add(coming)));
   }, [at, seen]);
+  // Its editor opens behind the result, so turning to it is at once.
+  useEffect(() => atRest(() => edit(at)), [at]);
   useEffect(() => {
     if (roomRef.current) shine("how-made", { el: roomRef.current, at: [0.5, 0.5], rx: 420, ry: 320, strength: 0.34, hues: [kind.hue - 0.6, kind.hue + 0.6], flow: 0.5, ease: 1200 });
   }, [kind.hue]);
@@ -139,11 +167,7 @@ export function Artifacts() {
     threshold: 0.35,
     round: async (beat) => {
       const { wait, signal } = beat;
-      // What the visitor is trying stays until they have let it be for a while.
-      while (mine.current && !signal.aborted) {
-        mine.current = false;
-        await wait(12_000);
-      }
+      await theirs.done(beat);
       for (let index = next.current ?? 0; index < KINDS.length && !signal.aborted; index += 1) {
         next.current = null;
         open(index);
@@ -152,8 +176,13 @@ export function Artifacts() {
         const gone = new Promise<void>((resolve) => (skip.current = resolve));
         const playing = KINDS[index]!.play;
         const watch: Beat = { ...beat, wait: (ms) => Promise.race([wait(ms), gone.then(() => new Promise<void>(() => undefined))]) };
-        await Promise.race([Promise.all([wait(HOLD), pane && playing ? playing(pane, watch) : undefined]), gone]);
-        if (mine.current) return;
+        await Promise.race([Promise.all([wait(HOLD.result), pane && playing ? playing(pane, watch) : undefined]), gone]);
+        if (theirs.now()) return;
+        if (next.current === null) {
+          setLook("editor");
+          await Promise.race([wait(HOLD.editor), gone]);
+          if (theirs.now()) return;
+        }
         if (next.current !== null) index = next.current - 1;
       }
     },
@@ -173,7 +202,7 @@ export function Artifacts() {
                 aria-current={index === at || undefined}
                 onClick={() => {
                   next.current = index;
-                  mine.current = false;
+                  theirs.back();
                   open(index);
                   skip.current?.();
                 }}
@@ -190,15 +219,20 @@ export function Artifacts() {
         className="hw-stage hw-made"
         style={{ "--kind": kind.ink } as CSSProperties}
         onPointerDownCapture={(event) => {
+          theirs.on.onPointerDownCapture(event);
           if (!event.isTrusted) return;
-          mine.current = true;
+          if (look === "editor") written.current.add(at);
           skip.current?.();
         }}
+        onKeyDownCapture={theirs.on.onKeyDownCapture}
       >
-        <Scaled width={800} height={620} least={0.5}>
+        <div className="hw-look">
+          <SurfaceViewSwitch<Look> view={look} onChange={turnTo} views={LOOKS} />
+        </div>
+        <Scaled width={820} height={620} least={0.5}>
           {KINDS.map((each, index) =>
             seen.has(index) ? (
-              <div key={each.key} className="hw-result" data-kind={each.key} data-open={index === at || undefined} inert={index !== at}>
+              <div key={each.key} className="hw-result" data-kind={each.key} data-open={(index === at && look === "result") || undefined} inert={index !== at || look !== "result"} onClick={() => WRITTEN.has(each.key) && turnTo("editor")}>
                 <div key={index === at ? turn : "waiting"} className="hw-result-face work-embed" data-mode="expanded">
                   <EmbedFace embed={EMBEDS[index]!} />
                   {each.key === "sheet" && index === at && RESULTS.charts?.length ? (
@@ -210,6 +244,14 @@ export function Artifacts() {
               </div>
             ) : null,
           )}
+          {editors.map((index) => {
+            const shown = index === at && look === "editor";
+            return (
+              <div key={`edit-${KINDS[index]!.key}`} className="hw-result hw-edit-room" data-kind={KINDS[index]!.key} data-open={shown || undefined} inert={!shown}>
+                <InlineStudio work={KINDS[index]!.work} instanceKey={`how-edit-${KINDS[index]!.key}`} label="Your Library" className="sp-studio" compact={KINDS[index]!.key !== "board"} onClose={backToResult} />
+              </div>
+            );
+          })}
         </Scaled>
       </div>
     </section>

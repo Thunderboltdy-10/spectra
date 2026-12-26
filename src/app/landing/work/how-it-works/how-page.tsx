@@ -10,7 +10,6 @@ import { WorldContext } from "../../kit/world-context";
 import { LightField } from "../../spectra/light/light-field";
 import { Start, type Paper } from "../ending";
 import { Header } from "../header";
-import { GuideProvider } from "./guide";
 import { Hero } from "./hero";
 import { HowWorld, howShowcase } from "./how-world";
 import { tone } from "./thought";
@@ -75,12 +74,10 @@ export function HowPage() {
       <main className="sp-main hw-main" onWheelCapture={(event) => event.stopPropagation()}>
         <ShowcaseProvider world={showcase}>
           <WorldContext.Provider value={world}>
-            <GuideProvider>
-              <Hero />
-              {SCENES.map((scene, index) => (
-                <LaterScene key={index} scene={scene} />
-              ))}
-            </GuideProvider>
+            <Hero />
+            {SCENES.map((scene, index) => (
+              <LaterScene key={index} scene={scene} />
+            ))}
           </WorldContext.Provider>
         </ShowcaseProvider>
         <div {...tone("#4f9fe6", "#ff9a6b")}>

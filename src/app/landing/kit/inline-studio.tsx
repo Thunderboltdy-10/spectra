@@ -47,6 +47,7 @@ export const InlineStudio = memo(function InlineStudio({
   label = "Henry's Library",
   className,
   compact = true,
+  onClose = noop,
 }: {
   work: SpectraArtifact;
   instanceKey: string;
@@ -54,6 +55,7 @@ export const InlineStudio = memo(function InlineStudio({
   className?: string;
   /** The studio's slim chrome; a board needs its full one to be drawn on. */
   compact?: boolean;
+  onClose?: () => void;
 }) {
   const dirty = useMemo(() => new Set<string>(), []);
   const artifacts = useMemo(() => [work], [work]);
@@ -77,7 +79,7 @@ export const InlineStudio = memo(function InlineStudio({
           tabs={NO_TABS}
           dirtyIds={dirty}
           sourceLabel={label}
-          onClose={noop}
+          onClose={onClose}
           onCloseTab={noop}
           onExpand={noop}
           onActivateTab={noop}

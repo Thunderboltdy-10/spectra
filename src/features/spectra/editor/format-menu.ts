@@ -1,4 +1,5 @@
-import { Extension } from "@tiptap/core";
+import { Extension, type Editor } from "@tiptap/core";
+import { BubbleMenuPlugin } from "@tiptap/extension-bubble-menu";
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { CONTEXT_MENU_ESCAPED, formatBarClicks } from "./format-bar-clicks";
@@ -128,6 +129,34 @@ export const FormatMenu = Extension.create({
             return true;
           },
         },
+      }),
+    ];
+  },
+});
+
+/**
+ * The floating bar itself, part of the editor from the start. Adding it to an
+ * editor that is already up (as TipTap's React component does) starts every
+ * other plugin again, which lays a long document out a second time.
+ */
+export const FormatBar = Extension.create<{ element: () => HTMLElement | null; shows: (props: { editor: Editor; state: EditorState }) => boolean }>({
+  name: "formatBar",
+  addOptions() {
+    return { element: () => null, shows: () => false };
+  },
+  addProseMirrorPlugins() {
+    const element = this.options.element();
+    if (!element) return [];
+    const { editor } = this;
+    return [
+      BubbleMenuPlugin({
+        pluginKey: FORMAT_BAR_KEY,
+        editor,
+        element,
+        appendTo: () => document.body,
+        getReferencedVirtualElement: () => formatBarReference(editor.view),
+        options: { placement: "top-start", offset: 6, flip: true, shift: { padding: 8 } },
+        shouldShow: ({ editor: current, state }) => this.options.shows({ editor: current as Editor, state }),
       }),
     ];
   },

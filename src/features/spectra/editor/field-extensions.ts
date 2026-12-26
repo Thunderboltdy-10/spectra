@@ -9,7 +9,7 @@ import { TableCell } from "@tiptap/extension-table-cell";
 import { TableHeader } from "@tiptap/extension-table-header";
 import { TableRow } from "@tiptap/extension-table-row";
 import { LinkOpener } from "./link-opener";
-import Placeholder from "@tiptap/extension-placeholder";
+import { QuietPlaceholder } from "./quiet-placeholder";
 import { TaskItem } from "@tiptap/extension-task-item";
 import { TaskList } from "@tiptap/extension-task-list";
 import TextAlign from "@tiptap/extension-text-align";
@@ -166,7 +166,7 @@ export function fieldExtensions({ placeholder, host, box = false, resolveImageSr
     TableRow,
     TableHeader,
     TableCell,
-    Placeholder.configure({ placeholder }),
+    QuietPlaceholder.configure({ placeholder }),
     Autocorrect,
     // Spectra's words resolve from a slight blur while it writes this field (MOTION.md).
     AiTextResolve.configure({

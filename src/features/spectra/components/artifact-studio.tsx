@@ -19,6 +19,7 @@ import {
   StudioMenuRegistry,
   useStudioContextMenu,
   type StudioMenuGroup,
+  useLatest,
 } from "./studio-context-menu";
 import { WorkConversations, WorkDetails } from "./work-companion";
 import { WorkOrigin } from "./work-origin";
@@ -1509,6 +1510,8 @@ const SHELL_HISTORY_TYPES = new Set([
 ]);
 /** A removed button leaves focus on <body>; undo belongs to the last studio used. */
 let lastInteractedStudioSurface: HTMLElement | null = null;
+
+const ignoreChange = () => undefined;
 
 export function documentJsonFromContent(
   content: unknown,
@@ -5925,6 +5928,9 @@ function ArtifactStudioEditor({
       }) ?? [],
     [replicaTruth?.replicas],
   );
+  // Kept the same across renders, so the document is not drawn again with the studio around it.
+  const saveBeforeExportRef = useLatest(async () => !dirty || save());
+  const saveBeforeExport = useCallback(() => saveBeforeExportRef.current(), [saveBeforeExportRef]);
   const studioContract = useStudioContractValue({
     artifactId: artifact._id,
     type: contractType,
@@ -6448,8 +6454,8 @@ function ArtifactStudioEditor({
                   content={documentPerformanceContent ?? editorContent}
                   contentIsProvisional={streamingSource !== "local" || remoteSpeculation.size > 0}
                   speculation={showingDocumentPerformance ? arrivalsOnly(speculativeBlockTexts) : pacedSpeculativeBlockTexts}
-                  onChange={showingDocumentPerformance ? () => undefined : editorChange}
-                  onBeforeNativeExport={async () => !dirty || save()}
+                  onChange={showingDocumentPerformance ? ignoreChange : editorChange}
+                  onBeforeNativeExport={saveBeforeExport}
                   aiChangedPaths={highlightPaths}
                   readOnly={readOnly || showingDocumentPerformance}
                   nativeReadOnlyRegionIds={nativeReadOnlyRegionIds}

@@ -12,7 +12,8 @@ import { StudioToolPane } from "./studio-pane";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { uniqueToken } from "@/lib/unique-token";
 import type { Editor, JSONContent } from "@tiptap/core";
-import type { EditorState } from "@tiptap/pm/state";
+import type { EditorState, Transaction } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import Collaboration from "@tiptap/extension-collaboration";
 import { KeepClick } from "../editor/keep-click";
 import { LocalTrailingParagraph } from "../editor/local-trailing-paragraph";
@@ -25,9 +26,7 @@ import { AnswerLock } from "../editor/answer-lock";
 import { useQuery as useKeptQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { changeCase, isTextCase } from "../editor/text-case";
-import Placeholder from "@tiptap/extension-placeholder";
 import { EditorContent, useEditor } from "@tiptap/react";
-import { BubbleMenu } from "@tiptap/react/menus";
 import { useMutation } from "convex/react";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
@@ -51,6 +50,7 @@ import {
   Table2,
 } from "lucide-react";
 import {
+  memo,
   startTransition,
   useCallback,
   useEffect,
@@ -116,6 +116,8 @@ import { documentBlocksFromJson, paragraphAttrsFromFormat, paragraphFormatFromAt
 
 /** How long typing rests before the academic lists read the document again. */
 const ACADEMIC_SETTLE_MS = 400;
+/** How far the bars may trail behind typing. */
+const TYPING_REST_MS = 200;
 import { nextWordNoteId, type WordTextAnchor } from "../lenses/docx-academic-schema";
 import type { WordSource } from "../lenses/docx-citation-schema";
 import { CitationSourcePickers } from "./document-citation-pickers";
@@ -143,7 +145,11 @@ import {
   type SlashCommandDispatcher,
 } from "../editor/slash-command-extension";
 import { createSlashCommandRenderer } from "../editor/slash-command-renderer";
-import { FORMAT_BAR_KEY, FormatMenu, formatBarReference, formatMenuOpen } from "../editor/format-menu";
+import { FormatBar, FormatMenu, formatMenuOpen } from "../editor/format-menu";
+import { QuietPlaceholder } from "../editor/quiet-placeholder";
+import { scrollerOf, useKeptPlace } from "../editor/keep-place";
+import { FIRST_SCREEN_MS, firstScreenContent } from "../editor/first-screen";
+import { countText, documentCounts } from "../editor/document-counts";
 import { PageFlow } from "../editor/page-flow";
 import { spectraBus } from "../events";
 import type { WorkRegion } from "../anchors/locate";
@@ -513,13 +519,20 @@ function DocumentSelectionToolbar({
   );
 }
 
-// The floating format bar's settings stay the same objects across renders:
-// TipTap re-sends them to its plugin whenever one changes, and that
-// transaction rebuilds every React node view in the document.
-const FORMAT_BAR_OPTIONS = { placement: "top-start", offset: 6, flip: true, shift: { padding: 8 } } as const;
-const formatBarHost = () => document.body;
+/** The floating format bar's own element, which its tools are drawn into. */
+function createFormatBarHost() {
+  if (typeof document === "undefined") return null;
+  const element = document.createElement("div");
+  element.className = "spectra-document-selection-toolbar";
+  element.style.position = "absolute";
+  element.style.visibility = "hidden";
+  return element;
+}
+
+/** The editor's own form of the saved content, with its Word formatting. */
+const editorJsonFrom = (content: unknown, title: string) =>
+  withEditorFormatting(documentJsonFromContent(content, title), record(content));
 function formatBarShows({ editor: current, state }: { editor: Editor; state: EditorState }) {
-  // The bar is only mounted while the document can be edited.
   if (!current.isEditable || !formatMenuOpen(state)) return false;
   if (document.querySelector(".slash-command-portal")) return false;
   const selectedNode = (state.selection as { node?: { type: { name: string } } }).node;
@@ -732,8 +745,7 @@ function revealDocumentRange(editor: Editor, match: { from: number; to: number }
     return;
   }
   // The nearest scrolling ancestor of the page, moved so the match sits in its middle.
-  let scroller: HTMLElement | null = editor.view.dom.parentElement;
-  while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  const scroller = scrollerOf(editor.view.dom as HTMLElement);
   const frame = scroller ?? document.scrollingElement;
   if (!frame) return;
   const box = scroller ? scroller.getBoundingClientRect() : { top: 0, height: window.innerHeight };
@@ -756,7 +768,11 @@ function paintFindMatches(ranges: readonly (Range | null)[], current: number) {
   };
 }
 
-export function DocumentStudio({
+/**
+ * Drawn again only when something it is given changes: the studio around it is
+ * redrawn by every keystroke, save and presence beat, and a long document must not be.
+ */
+export const DocumentStudio = memo(function DocumentStudio({
   artifactId,
   title,
   content,
@@ -830,12 +846,19 @@ export function DocumentStudio({
   const contentRef = useRef(content);
   contentRef.current = content;
   const { preferences } = useSpectraPreferences();
-  const [initialContent] = useState(() =>
-    withEditorFormatting(
-      documentJsonFromContent(content, title),
-      record(content),
-    ),
+  // While the live room is on its way a long document shows its first screens
+  // only; the room's copy, or the whole saved one, takes its place.
+  const [roomIsLate, setRoomIsLate] = useState(false);
+  useEffect(() => {
+    if (!binding) return;
+    const timer = window.setTimeout(() => setRoomIsLate(true), FIRST_SCREEN_MS);
+    return () => window.clearTimeout(timer);
+  }, [binding]);
+  const firstScreens = useMemo(
+    () => (binding && !roomIsLate && !collaborationDocument ? firstScreenContent(content) : null),
+    [binding, collaborationDocument, content, roomIsLate],
   );
+  const opening = firstScreens !== null;
   const [importing, setImporting] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
   // Choosing the heading a cross-reference points at, from the outline.
@@ -1039,7 +1062,8 @@ export function DocumentStudio({
   }, []);
   const editorReadyForUserChanges = useRef(false);
   const lastDecorationKeyRef = useRef<string>("");
-  const editorJsonKeyRef = useRef(JSON.stringify(initialContent));
+  /** What the editor shows now: a saved content and title, or its own document. Compared only when something else arrives. */
+  const shownRef = useRef<{ content: unknown; title: string } | { json: JSONContent }>({ content, title });
   /** The content this editor last handed to onChange: when it comes straight back, there is nothing to apply. */
   const emittedContentRef = useRef<unknown>(null);
   const lastBoundJsonRef = useRef<JSONContent | null>(null);
@@ -1157,6 +1181,18 @@ export function DocumentStudio({
   }, [onWordConflictChoose, wordConflictChoose]);
   // Selected text, so the status rail counts what is selected instead of the whole document.
   const [selectedText, setSelectedText] = useState<string | null>(null);
+  const [formatBarHost] = useState(createFormatBarHost);
+  // Read once for each editor that is built, never on a render.
+  const openingJson = useMemo(
+    () =>
+      collaborationDocument
+        ? undefined
+        : opening
+          ? editorJsonFrom(firstScreens, title)
+          : (lastBoundJsonRef.current ?? editorJsonFrom(content, title)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the same list the editor is built again for
+    [collaborationDocument, nativeReadOnlyKey, opening, strictNative],
+  );
   const editor = useEditor(
     {
       extensions: [
@@ -1181,6 +1217,7 @@ export function DocumentStudio({
         DragHandle,
         CodeBlockCopy,
         FormatMenu,
+        FormatBar.configure({ element: () => formatBarHost, shows: formatBarShows }),
         Autocorrect,
         Proofing.configure({
           enabled: () => proofingOn.current && !answersLocked.current,
@@ -1201,7 +1238,7 @@ export function DocumentStudio({
             !readOnly,
           delayMs: preferences.writing.delayMs,
         }),
-        Placeholder.configure({ placeholder: "Type / for commands" }),
+        QuietPlaceholder.configure({ placeholder: "Type / for commands" }),
         SlashCommand.configure({
           suggestion: {
             char: "/",
@@ -1224,7 +1261,7 @@ export function DocumentStudio({
       ] as never[],
       // Away from the room it shows the newest thing this page saw, never the
       // version it first opened with.
-      content: collaborationDocument ? undefined : (lastBoundJsonRef.current ?? initialContent),
+      content: openingJson,
       editable: !readOnly,
       immediatelyRender: false,
       editorProps: {
@@ -1300,6 +1337,8 @@ export function DocumentStudio({
         },
       },
       onUpdate: ({ editor, transaction }) => {
+        // The first screens stand in for the document; they are never saved as it.
+        if (opening) return;
         const referenceMigration = Boolean(
           transaction.getMeta("spectra-reference-migration"),
         );
@@ -1343,7 +1382,7 @@ export function DocumentStudio({
           return;
         }
         const nextJson = editor.getJSON();
-        editorJsonKeyRef.current = JSON.stringify(nextJson);
+        shownRef.current = { json: nextJson };
         const nextContent = withDocumentFormatting(
           documentContentFromJson(nextJson, contentRef.current),
           nextJson,
@@ -1413,6 +1452,7 @@ export function DocumentStudio({
       createLiveReference,
       enqueueReferenceLifecycle,
       nativeReadOnlyKey,
+      opening,
       removeReference,
       restoreReference,
       strictNative,
@@ -1441,9 +1481,21 @@ export function DocumentStudio({
   useEffect(() => {
     if (!editor) return;
     let frame = 0;
-    const schedule = ({ transaction }: { transaction: { selectionSet: boolean; storedMarksSet: boolean; docChanged: boolean } }) => {
+    let rest = 0;
+    const schedule = ({ transaction }: { transaction: Transaction }) => {
       if (!transaction.selectionSet && !transaction.storedMarksSet && !transaction.docChanged) return;
       if (frame) return;
+      // Typing changes nothing in the bars but the count, so they catch up a few times a second; a click or a format shows at once.
+      const typing = transaction.docChanged && !transaction.storedMarksSet && transaction.selection.empty && transaction.steps.every((step) => step instanceof ReplaceStep);
+      if (typing) {
+        rest ||= window.setTimeout(() => {
+          rest = 0;
+          startTransition(() => setSelectionTick((tick) => tick + 1));
+        }, TYPING_REST_MS);
+        return;
+      }
+      window.clearTimeout(rest);
+      rest = 0;
       frame = requestAnimationFrame(() => {
         frame = 0;
         // The bars follow the caret at low priority: React may drop a frame of
@@ -1454,6 +1506,7 @@ export function DocumentStudio({
     editor.on("transaction", schedule);
     return () => {
       editor.off("transaction", schedule);
+      window.clearTimeout(rest);
       if (frame) cancelAnimationFrame(frame);
     };
   }, [editor]);
@@ -1491,7 +1544,7 @@ export function DocumentStudio({
   const pageCount = usePageCount(editor, deskRef, pageLayout === "page", sheetScale, zoom, setZoom);
 
   useEffect(() => {
-    if (!editor || readOnly) return;
+    if (!editor || readOnly || opening) return;
     const legacy: Array<{
       legacyReferenceId: string;
       sourceArtifactId: string;
@@ -1621,7 +1674,7 @@ export function DocumentStudio({
           );
         });
     }
-  }, [artifactId, editor, migrateLegacyReference, readOnly]);
+  }, [artifactId, editor, migrateLegacyReference, opening, readOnly]);
 
   // Opened at a block or heading (a search hit, a citation): land on it. The
   // editor's nodes are only read; the mark is drawn over them.
@@ -1735,17 +1788,20 @@ export function DocumentStudio({
     // Read is a mode, not a permission: it puts the document down without
     // pretending the reader lost access to it.
     // Quietly: changing whether it can be edited is not an edit to the document.
-    editor?.setEditable(!readOnly && !binding && docMode !== "read", false);
+    const editable = !readOnly && !binding && docMode !== "read";
+    // Telling the editor what it already knows draws the whole document again.
+    if (editor && editor.isEditable !== editable) editor.setEditable(editable, false);
   }, [binding, docMode, editor, readOnly]);
 
-  // Binding the room builds a new editor. A writer who clicked in while it
-  // arrived keeps their place: the caret moves into the bound editor.
-  const wantedFocusRef = useRef(false);
+  // Binding the room builds a new editor. A reader who scrolled keeps their
+  // place, and a writer who clicked in while it arrived gets the caret where they clicked.
+  useKeptPlace(editor, deskRef);
+  const wantedFocusRef = useRef<{ left: number; top: number } | null>(null);
   useEffect(() => {
     if (!binding) return;
     const root = studioRef.current;
-    const want = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.(".ProseMirror")) wantedFocusRef.current = true;
+    const want = (event: PointerEvent) => {
+      if ((event.target as Element | null)?.closest?.(".ProseMirror")) wantedFocusRef.current = { left: event.clientX, top: event.clientY };
     };
     root?.addEventListener("pointerdown", want, true);
     return () => root?.removeEventListener("pointerdown", want, true);
@@ -1753,8 +1809,10 @@ export function DocumentStudio({
   useEffect(() => {
     if (!editor || editor.isDestroyed || binding || readOnly || !collaborationDocument || !wantedFocusRef.current) return;
     const focus = () => {
-      wantedFocusRef.current = false;
-      if (!editor.isDestroyed) editor.commands.focus("end");
+      const clicked = wantedFocusRef.current;
+      wantedFocusRef.current = null;
+      if (editor.isDestroyed || !clicked) return;
+      editor.commands.focus(editor.view.posAtCoords(clicked)?.pos ?? "end", { scrollIntoView: false });
     };
     if (editor.isInitialized) focus();
     else editor.once("create", focus);
@@ -1782,28 +1840,21 @@ export function DocumentStudio({
   // A live document is bound to its room, which already put every change on
   // screen: projecting and serializing the whole document again on each
   // keystroke only cost big documents (DOC-1).
-  const incomingEditorJson = useMemo(
-    () =>
-      collaborationDocument
-        ? null
-        : withEditorFormatting(
-            documentJsonFromContent(content, title),
-            record(content),
-          ),
-    [collaborationDocument, content, title],
-  );
   useEffect(() => {
     if (!editor || editor.isDestroyed || !editor.isInitialized || !editor.view)
       return;
-    let contentChanged = false;
-    if (incomingEditorJson) {
-      const incomingKey = JSON.stringify(incomingEditorJson);
+    let incoming: JSONContent | null = null;
+    const shown = shownRef.current;
+    if (!collaborationDocument && !opening && !("content" in shown && shown.content === content && shown.title === title)) {
       // The editor's own change coming back is already on screen. Its stored
       // form does not always read back as the same JSON, and applying it again
       // would replace the whole document and throw the caret to the end.
-      const ownEcho = content === emittedContentRef.current;
-      contentChanged = !ownEcho && incomingKey !== editorJsonKeyRef.current;
-      editorJsonKeyRef.current = incomingKey;
+      if (content !== emittedContentRef.current) {
+        const next = editorJsonFrom(content, title);
+        const before = "json" in shown ? shown.json : editorJsonFrom(shown.content, shown.title);
+        if (JSON.stringify(next) !== JSON.stringify(before)) incoming = next;
+      }
+      shownRef.current = { content, title };
     }
     const lineTargets = aiChangedPaths.flatMap<
       NonNullable<AiRegionDecorationTarget["lines"]>[number]
@@ -1865,8 +1916,8 @@ export function DocumentStudio({
     // editor. Reapplying a projected JSON snapshot here would reset selection,
     // corrupt IME composition, and turn a remote delta into a full replace.
     // Keep Word saves arrive the same way, through the room.
-    if (contentChanged && incomingEditorJson)
-      applyDocumentStudioProjection(editor, incomingEditorJson, {
+    if (incoming)
+      applyDocumentStudioProjection(editor, incoming, {
         collaborative: Boolean(collaborationDocument),
       });
     const decorationKey = JSON.stringify(target);
@@ -1877,7 +1928,7 @@ export function DocumentStudio({
         .setMeta(aiRegionDecorationKey, target)
         .setMeta("addToHistory", false),
     );
-  }, [aiChangedPaths, collaborationDocument, content, contentIsProvisional, editor, incomingEditorJson, nativeBinding.format]);
+  }, [aiChangedPaths, collaborationDocument, content, contentIsProvisional, editor, nativeBinding.format, opening, title]);
 
   // A shared document is bound to the room; a collaborator's in-flight words
   // are drawn over it instead (ai-speculation-decoration).
@@ -1907,14 +1958,13 @@ export function DocumentStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, editor?.isInitialized, wordConflictKeyText]);
 
-  const editorText = editor?.getText({ blockSeparator: "\n" }) ?? "";
-  const wordCount = editorText.trim()
-    ? editorText.trim().split(/\s+/).length
-    : 0;
-  const characterCount = editorText.replace(/\n/g, "").length;
-  const selectedCounts = selectedText?.trim()
-    ? { words: selectedText.trim().split(/\s+/).length, characters: selectedText.replace(/\n/g, "").length }
-    : null;
+  // While only the first screens are drawn, the whole document's words are read from its saved copy.
+  const savedCounts = useMemo(
+    () => (opening ? countText(((record(content).blocks ?? []) as Array<{ text?: string } | null>).map((block) => block?.text ?? "").join("\n")) : null),
+    [content, opening],
+  );
+  const counts = savedCounts ?? (editor ? documentCounts(editor.state.doc) : { words: 0, characters: 0 });
+  const selectedCounts = selectedText?.trim() ? countText(selectedText) : null;
   const outlineEntries = (() => {
     if (!outlineOpen && !sourcesOpen) return [] as DocumentOutlineEntry[];
     const entries: DocumentOutlineEntry[] = [];
@@ -2168,7 +2218,7 @@ export function DocumentStudio({
       downloadDocumentText(
         `${safeTitle}.txt`,
         "text/plain;charset=utf-8",
-        editorText,
+        editor.getText({ blockSeparator: "\n" }),
       );
     } else if (format === "pdf") {
       await printDocument(safeTitle);
@@ -3561,7 +3611,6 @@ export function DocumentStudio({
       studioContract.role,
     ],
   );
-  const formatBarPlace = useCallback(() => (editor ? formatBarReference(editor.view) : null), [editor]);
   const runDocumentCommandLatest = useLatest((id: string) => void runDocumentCommand(id));
   // What proofing found at a word, for the right-click and for the card a click on it opens.
   const proofGroups = (view: NonNullable<typeof editor>["view"], finding: ProofFinding & { offers: string[] }, card = false): StudioMenuGroup[] => [
@@ -3867,23 +3916,16 @@ export function DocumentStudio({
           : {})}
         actions={documentCommands}
       />
-      {canEdit && editor ? (
-        <BubbleMenu
-          editor={editor}
-          pluginKey={FORMAT_BAR_KEY}
-          appendTo={formatBarHost}
-          getReferencedVirtualElement={formatBarPlace}
-          options={FORMAT_BAR_OPTIONS}
-          shouldShow={formatBarShows}
-          className="spectra-document-selection-toolbar"
-        >
-          <DocumentSelectionToolbar
-            entries={selectionToolbarEntries}
-            run={runDocumentCommand}
-            availability={documentCommandAvailability}
-          />
-        </BubbleMenu>
-      ) : null}
+      {canEdit && editor && formatBarHost
+        ? createPortal(
+            <DocumentSelectionToolbar
+              entries={selectionToolbarEntries}
+              run={runDocumentCommand}
+              availability={documentCommandAvailability}
+            />,
+            formatBarHost,
+          )
+        : null}
       <input
         ref={imageRef}
         type="file"
@@ -4504,8 +4546,8 @@ export function DocumentStudio({
           setCanvas={setPageLayout}
           spreadReason={mode === "split" ? "Open the document full to lay its pages side by side" : undefined}
           pages={pageLayout === "page" ? pageCount : pageLayout === "spread" ? { total: spread.pages } : null}
-          words={selectedCounts?.words ?? wordCount}
-          characters={selectedCounts?.characters ?? characterCount}
+          words={(selectedCounts ?? counts).words}
+          characters={(selectedCounts ?? counts).characters}
           selected={Boolean(selectedCounts)}
           zoom={zoom}
           shownZoom={sheetScale}
@@ -4527,4 +4569,4 @@ export function DocumentStudio({
       ) : null}
     </div>
   );
-}
+});

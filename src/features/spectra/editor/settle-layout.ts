@@ -49,11 +49,15 @@ export function useSettledLayout(editor: Editor | null, root: RefObject<HTMLElem
       }
     };
     const step = () => {
+      const from = laidOut + 1;
       laidOut += laidOut ? STEP : FIRST_STEP;
       total = prose.childElementCount;
-      if (laidOut < total) {
-        // Named by their tags: a rule for "any child" would restyle the whole app at every step.
-        sheet.textContent = `${BLOCKS.map((tag) => `[data-settle="${id}"] .ProseMirror > ${tag}:nth-child(-n + ${laidOut})`).join(",")} { content-visibility: visible !important; }`;
+      if (from <= total) {
+        // Named by their tags: a rule for "any child" would restyle the whole app at every step. Each step adds
+        // a rule for its own blocks alone: one that grew would restyle everything already laid out, every time.
+        const range = `:nth-child(n + ${from}):nth-child(-n + ${laidOut})`;
+        const rules = sheet.sheet;
+        rules?.insertRule(`${BLOCKS.map((tag) => `[data-settle="${id}"] .ProseMirror > ${tag}${range}`).join(",")} { content-visibility: visible !important; }`, rules.cssRules.length);
         idle(step);
         return;
       }
@@ -63,6 +67,7 @@ export function useSettledLayout(editor: Editor | null, root: RefObject<HTMLElem
     const start = () => {
       cancel?.();
       laidOut = 0;
+      sheet.textContent = "";
       idle(step);
     };
     start();

@@ -154,6 +154,25 @@ export function findAll(
   return { findings, waiting, held };
 }
 
+/** Whether a pass found just what is marked. One with no length is always drawn again: its mark sits on a letter that may be gone. */
+export function sameFindings(found: readonly ProofFinding[], drawn: readonly ProofFinding[]) {
+  return (
+    found.length === drawn.length &&
+    found.every((finding, at) => {
+      const mark = drawn[at]!;
+      return (
+        finding.to > finding.from &&
+        finding.key === mark.key &&
+        finding.from === mark.from &&
+        finding.to === mark.to &&
+        finding.message === mark.message &&
+        finding.language === mark.language &&
+        finding.replacements.join("\n") === mark.replacements.join("\n")
+      );
+    })
+  );
+}
+
 function decorate(doc: ProseMirrorNode, findings: readonly ProofFinding[]) {
   return DecorationSet.create(
     doc,
@@ -184,9 +203,12 @@ export const Proofing = Extension.create<ProofingOptions>({
       if (!view || view.isDestroyed) return;
       const { selection } = view.state;
       const caret = view.hasFocus() && selection.empty ? selection.from : null;
-      const found = findAll(view.state.doc, options, proofingKey.getState(view.state)?.findings, caret);
+      const drawn = proofingKey.getState(view.state)?.findings ?? [];
+      const found = findAll(view.state.doc, options, drawn, caret);
       const { findings } = found;
       held = found.held;
+      // Marks already in place are left alone: drawing them again walks the whole document.
+      if (sameFindings(findings, drawn)) return;
       view.dispatch(view.state.tr.setMeta(proofingKey, { findings }).setMeta("addToHistory", false));
     };
     const later = (wait = WAIT_MS) => {
@@ -234,7 +256,7 @@ export const Proofing = Extension.create<ProofingOptions>({
           window.addEventListener(PROOFING_REFRESH, refresh);
           return {
             update: (current, previous) => {
-              if (!current.state.doc.eq(previous.doc) || (held && !current.state.selection.eq(previous.selection))) later();
+              if (current.state.doc !== previous.doc || (held && !current.state.selection.eq(previous.selection))) later();
             },
             destroy: () => {
               stop();

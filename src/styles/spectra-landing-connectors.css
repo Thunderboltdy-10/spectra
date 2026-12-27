@@ -54,6 +54,7 @@
 .cn-hub-page .page-title-lane, .cn-cal-spectra .page-title-lane { display: none; }
 .cn-rider { position: absolute; z-index: 3; top: 0; left: 0; opacity: 0; pointer-events: none; offset-rotate: 0deg; filter: drop-shadow(0 5px 7px rgb(52 40 28 / 0.28)); }
 .cn-hub-library { padding: 26px 30px; overflow: hidden; }
+.cn-hub-library section:has(.unit-desk-new) { display: none; }
 .cn-hub-library > h3 { margin: 0 0 18px; font: 600 24px/1.2 var(--font-sans); letter-spacing: -0.02em; }
 
 /* ---- An app beside Spectra ---------------------------------------------- */

@@ -91,7 +91,7 @@ function Round({ of, scene }: { of: Provider; scene: RefObject<HTMLElement | nul
   const [letter, setLetter] = useState(0);
   const also = useMemo(() => {
     const files = [LAB_METHOD._id, WORKS.sheet._id, WORKS.deck._id, "work-ib-notes"];
-    const rows = () => world.rows().filter((row) => files.includes(row.sourceId ?? "")).map((row, index) => ({ ...row, updatedAt: STORY.evening - (index + 1) * 1_500_000, source: { ...row.source!, nativeFormat: of === "microsoft" ? OFFICE[row.source!.blueprintKey ?? ""] : undefined } }) as TreeNode);
+    const rows = () => world.rows().filter((row) => files.includes(row.sourceId ?? "")).map((row, index) => ({ ...row, updatedAt: STORY.evening - (index + 1) * 1_500_000, activityAt: STORY.evening - (index + 1) * 1_500_000, source: { ...row.source!, nativeFormat: of === "microsoft" ? OFFICE[row.source!.blueprintKey ?? ""] : undefined } }) as TreeNode);
     return {
       on: post.on,
       mutations: post.mutations,
@@ -99,6 +99,7 @@ function Round({ of, scene }: { of: Provider; scene: RefObject<HTMLElement | nul
         ...post.queries,
         [fn("orgTree", "quickViewPage")]: () => ({ page: rows(), isDone: true, continueCursor: "end" }),
         [fn("school", "tasks")]: () => ({ tasks: [] }),
+        [fn("workUnits", "list")]: () => [],
       },
     };
   }, [of, post, world]);

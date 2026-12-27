@@ -4,8 +4,9 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { DAY_MS, FLAP_LIMIT, LINK_PACE, turned, OFFLINE_RETRY_MS, PULL_IDLE_MS, PUSH_IDLE_MS, noteCloudChange, untrashAtSource } from "./cloudSyncShared";
+import { DAY_MS, FLAP_LIMIT, LATE_SPREAD_MS, LINK_PACE, RETURN_PULLS, turned, OFFLINE_RETRY_MS, PULL_IDLE_MS, PUSH_IDLE_MS, noteCloudChange, untrashAtSource } from "./cloudSyncShared";
 import { PERSON_SYNCS_PER_WEEK } from "../shared/sync-protocol";
+import { AWAY_AFTER_MS } from "../shared/away";
 
 const modules = import.meta.glob("./**/*.ts");
 const make = () => convexTest(schema, modules);
@@ -91,6 +92,46 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     expect(await row(t, bindingId)).toMatchObject({ state: "waiting", pull: true, push: false });
     later(PULL_IDLE_MS);
     expect(await t.mutation(internal.cloudSync.claim, { bindingId })).toMatchObject({ state: "sending" });
+  });
+
+  it("passes over what is pushed for someone away, and starts from now on when they are back", async () => {
+    const t = make();
+    const { workId, bindingId, connectionId, accountId } = await seed(t, { kind: "google_doc" });
+    const me = await member(t, workId);
+    await t.run((ctx) => ctx.db.patch(connectionId, { changesScannedAt: Date.now(), changesPageToken: "p1" }));
+    const ping = { channelId: "channel-1", token: String(connectionId), state: "change" };
+    later(AWAY_AFTER_MS + 1);
+    expect(await t.mutation(internal.cloudSync.googlePing, ping)).toEqual({ status: "away" });
+    const batch = { events: [{ provider: "google", ability: "files", key: String(connectionId), connectionId: String(connectionId), channelId: "channel-1" }], pings: 3 };
+    expect(await t.mutation(internal.providerChannels.batch, batch)).toMatchObject({ scans: 0 });
+    // Back: the drive is asked once, and only the first few of what changed are read now.
+    expect(await me.mutation(api.cloudConnections.catchUp, {})).toEqual({ asked: 1 });
+    expect((await t.run((ctx) => ctx.db.get(accountId)))?.lastSeenAt).toBe(Date.now());
+    const more = await t.run(async (ctx) => {
+      const { _id, _creationTime, ...link } = (await ctx.db.get(bindingId))!;
+      void _id; void _creationTime;
+      return Promise.all(Array.from({ length: RETURN_PULLS + 5 }, async (_, index) => {
+        await ctx.db.insert("cloudBindings", { ...link, externalId: `file-${index}` });
+        return `file-${index}`;
+      }));
+    });
+    const changes = more.map((fileId) => ({ fileId, version: "2" }));
+    expect(await t.mutation(internal.cloudSync.flagChanges, { connectionId, pageToken: "p2", changes })).toMatchObject({ flagged: RETURN_PULLS });
+    // From then on everything that moves is read.
+    expect(await t.mutation(internal.cloudSync.flagChanges, { connectionId, pageToken: "p3", changes: changes.slice(RETURN_PULLS) })).toMatchObject({ flagged: 5 });
+    expect(await t.mutation(internal.cloudSync.googlePing, { ...ping })).toMatchObject({ status: "scanning" });
+  });
+
+  it("spreads the turns that all came due while Spectra was down", async () => {
+    const t = make();
+    const { workId, bindingId } = await seed(t);
+    await edit(t, workId);
+    later(2 * 60 * 60_000);
+    expect(await t.mutation(internal.cloudSync.claim, { bindingId })).toEqual({ state: "late" });
+    expect((await row(t, bindingId))!.dueAt).toBeLessThanOrEqual(Date.now() + LATE_SPREAD_MS);
+    later(LATE_SPREAD_MS);
+    // Asked by the person, or its spread turn come: it goes.
+    expect(await t.mutation(internal.cloudSync.claim, { bindingId, manual: true })).toEqual({ state: "sending" });
   });
 
   it("follows the link's timing: only Sync now when it is manual, opens and edits when on save and open", async () => {
@@ -500,6 +541,8 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     expect(waiting).toMatchObject({ state: "waiting", attempts: 0, lastError: offline });
     expect(waiting!.dueAt - Date.now()).toBe(OFFLINE_RETRY_MS);
     later(3 * DAY_MS + 1);
+    // It looked every quarter of an hour meanwhile, and does once more now.
+    await t.run((ctx) => ctx.db.patch(bindingId, { dueAt: Date.now() }));
     await t.mutation(internal.cloudSync.claim, { bindingId });
     expect(await t.mutation(internal.cloudSync.finish, { bindingId, generation: 2, ok: false, error: offline })).toMatchObject({ state: "parked" });
     // An edit on that computer wakes it.

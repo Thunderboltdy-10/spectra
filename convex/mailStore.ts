@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalQuery, query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedAccount } from "./identityShared";
+import { AWAY_AFTER_MS } from "../shared/away";
 
 /*
  * Kept email (docs/workspace/05-mail.md, "Kept email"). Received email is kept
@@ -30,7 +31,7 @@ export const KEEP_MS = 365 * DAY;
 /** Emails a read keeps at most: the newest on a first read, the next older ones per scroll. */
 export const PAGE = 10;
 /** Not read for this long: start again from the newest PAGE rather than catch up. */
-export const STALE_MS = 7 * DAY;
+export const STALE_MS = AWAY_AFTER_MS;
 /** An email's words beyond this are cut: enough for any real message, not a newsletter's archive. */
 export const MAIL_TEXT_CAP = 12_000;
 /** Pings within this of a queued read ride on it. */

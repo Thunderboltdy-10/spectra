@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalQuery, query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedAccount, getActiveMembership } from "./identityShared";
+import { accountAway } from "./awayShared";
 import { CONNECTION_PALETTE } from "./connectionsShared";
 import { parseIcs, type OutsideEvent } from "../shared/outside-calendar";
 import { refreshCalendarDaysOff } from "./lessons";
@@ -709,7 +710,7 @@ export async function calendarLinksDue(ctx: Pick<QueryCtx, "db">, now: number) {
   return Boolean(await ctx.db.query("calendarLayers").withIndex("by_source_checked", (q) => q.eq("source", "link").lt("checkedAt", now - LINK_EVERY_MS)).first());
 }
 
-/** Calendar links due for their 6-hourly fetch, for people active in the last 7 days. */
+/** Calendar links due for their 6-hourly fetch, for people who are around. */
 export const refreshLinks = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -722,8 +723,7 @@ export const refreshLinks = internalMutation({
       const index = scheduled;
       if (!layer.shown) continue;
       if (layer.accountId) {
-        const account = await ctx.db.get(layer.accountId);
-        if (!account || (account.lastSeenAt ?? account.updatedAt) < Date.now() - 7 * DAY) continue;
+        if (await accountAway(ctx, layer.accountId, Date.now())) continue;
       }
       await ctx.db.patch(layer._id, { state: "syncing", updatedAt: Date.now() });
       await ctx.scheduler.runAfter(index * 1_500, internal.calendarLayers.fetchLink, { layerId: layer._id });

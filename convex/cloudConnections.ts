@@ -8,6 +8,7 @@ import { query } from "./functions";
 // Linking marks the work (`cloudBound`); that write must run the artifact triggers.
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
+import { noteHere } from "./awayShared";
 import { BINDINGS_PER_WORK, FILES_OFF, OFFLINE_ERRORS, PUSH_IDLE_MS, cutWithLastCopy, flagBinding, hasBase, removeBinding, scanWanted } from "./cloudSyncShared";
 import { LAST_COPY_WAIT_MS, ensureChannel } from "./cloudSync";
 import { countLink, lookThroughAll } from "./sourceMountsShared";
@@ -469,6 +470,9 @@ export const catchUp = mutation({
   handler: async (ctx) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) return { asked: 0 };
+    const account = await ctx.db.get(actor.accountId);
+    // Back after days away: what rested starts again before the first ping is weighed.
+    if (account) await noteHere(ctx, account, Date.now());
     const connections = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(CONNECTIONS_LISTED);
     const at = Date.now();
     let asked = 0;

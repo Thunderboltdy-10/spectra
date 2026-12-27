@@ -8,6 +8,7 @@ import { ability, abilityStates } from "./connectionsShared";
 import { applyNotionEvent } from "./cloudSync";
 import { platformStopped } from "./platformControls";
 import { bumpMailbox } from "./mail";
+import { accountAway } from "./awayShared";
 import type { ProviderEvent } from "../shared/provider-events";
 import { nextScanDelay, scanWanted } from "./cloudSyncShared";
 
@@ -22,8 +23,6 @@ import { nextScanDelay, scanWanted } from "./cloudSyncShared";
 const DAY_MS = 86_400_000;
 /** Renew what ends within this; the job runs every 6 hours, so nothing ends unseen. */
 const RENEW_AHEAD_MS = DAY_MS;
-/** A connection idle this long lets its channels lapse; opening a work or Sync now checks once instead. */
-const USED_WITHIN_MS = 7 * DAY_MS;
 /** A scan already asked for within this is not asked for again. */
 const SCAN_GAP_MS = 4_000;
 const CHANNELS_PER_RUN = 100;
@@ -76,6 +75,13 @@ export const batch = internalMutation({
     let flagged = 0;
     // An inbox moves once per batch, however many emails came (05, "Reading without storing").
     const bumped = new Set<string>();
+    /** People nobody has seen for days: what their accounts push is passed over until they are back. */
+    const away = new Map<string, boolean>();
+    const isAway = async (accountId: Doc<"cloudConnections">["accountId"]) => {
+      const known = away.get(accountId) ?? (await accountAway(ctx, accountId, at));
+      away.set(accountId, known);
+      return known;
+    };
     const share = events.length ? Math.max(1, Math.round(pings / events.length)) : 0;
     // Held: opening a work or Sync now catches up once the stop lifts.
     if (await platformStopped(ctx, "background")) return { ok: true as const, scans, flagged, stopped: true };
@@ -93,6 +99,8 @@ export const batch = internalMutation({
       const connectionId = event.connectionId ? ctx.db.normalizeId("cloudConnections", event.connectionId) : null;
       const connection = connectionId ? await ctx.db.get(connectionId) : null;
       if (!connection || connection.state !== "active" || connection.provider !== event.provider || connection.errorCode === "DISCONNECTING") continue;
+      // Their channels lapse by themselves; opening Spectra makes them again (cloudConnections.catchUp).
+      if (await isAway(connection.accountId)) continue;
       await countOn(ctx, event.channelId, share, at);
       if (event.lifecycle) {
         // Graph lost the subscription or wants it authorised again: make it afresh, then read from the saved cursor.
@@ -115,7 +123,7 @@ export const batch = internalMutation({
 /**
  * Every 6 hours: channels that end within a day are renewed, and ones found
  * lapsed are made again with one catch-up listing, so nothing is missed, only
- * late. Only connections used this week keep theirs. One still lapsed (the
+ * late. Only people who are around keep theirs. One still lapsed (the
  * app was out when it ended) is asked for again on each run, so live updates
  * come back by themselves.
  */
@@ -151,7 +159,7 @@ export const renew = internalMutation({
         await ctx.db.patch(row._id, { state: "lapsed", updatedAt: at });
         lapsed += 1;
       }
-      if (at - connection.lastUsedAt > USED_WITHIN_MS || asked.has(connection._id)) continue;
+      if (asked.has(connection._id) || (await accountAway(ctx, connection.accountId, at))) continue;
       asked.add(connection._id);
       await ctx.scheduler.runAfter(renewed * 2_000, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id, provider: connection.provider } });
       if (ended) await scanSoon(ctx, connection, at);

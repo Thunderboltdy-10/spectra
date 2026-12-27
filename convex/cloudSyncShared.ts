@@ -55,6 +55,11 @@ export async function scanWanted(ctx: Pick<MutationCtx, "db">, connection: Pick<
   const mounts = await ctx.db.query("sourceMounts").withIndex("by_connection_root", (q) => q.eq("connectionId", connection._id)).take(20);
   return mounts.some((mount) => mount.state === "active" && mount.followsNew && mount.retiredAt === undefined);
 }
+/** A link this overdue waited because Spectra was down: its turn is spread over the next while. */
+export const LATE_MS = 15 * 60_000;
+export const LATE_SPREAD_MS = 30 * 60_000;
+/** Changed files read at once for someone back after days away; the others are read as they are opened. */
+export const RETURN_PULLS = 10;
 /** After each failed scan in a row; then the next ping, an open or Sync now starts again. */
 export const SCAN_RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000] as const;
 /** A page deleted in Notion can come back from its trash for 30 days. */

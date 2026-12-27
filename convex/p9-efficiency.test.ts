@@ -716,6 +716,13 @@ describe("P9.I2 schedule-at-write reminders", () => {
     const next = rows.find((row) => row.status === "pending");
     expect(next?.occurrenceStart).toBe(first.occurrenceStart + 24 * 60 * 60_000);
     expect(next?.scheduledFunctionId).toBeDefined();
+
+    // Nobody has been here for days: nothing is said and no row is left, and the next one is still set.
+    await t.run((ctx) => ctx.db.patch(actor.accountId, { lastSeenAt: 1 }));
+    expect(await t.mutation(internal.timetableReminders.deliver, { deliveryId: next!._id })).toEqual({ delivered: false });
+    const left = await t.run((ctx) => ctx.db.query("timetableReminderDeliveries").withIndex("by_artifact_status", (q) => q.eq("artifactId", fixture.artifactId)).collect());
+    expect(left.map((row) => row.status).sort()).toEqual(["delivered", "pending"]);
+    expect(left.some((row) => row._id === next!._id)).toBe(false);
   });
 
   it("refuses delivery after the recipient loses access", async () => {

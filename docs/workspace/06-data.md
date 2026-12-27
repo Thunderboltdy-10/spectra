@@ -147,6 +147,15 @@ Added in December 2026, from production's numbers:
 22. **The host refusing isn't a failed try.** When Vercel turns a call away before the app sees it (402, a paused
     deployment, a throttle), the work waits from 30 seconds up to an hour, keeps its tries and carries on by itself.
     One such refusal lasted from December 12 to 23.
+23. **Nobody there, nothing runs.** Three days without opening Spectra (`shared/away.ts`; using it from ChatGPT or
+    Claude counts as being there) and what runs for that person by itself rests: school syncs, the morning brief,
+    suggestions, calendar links, lesson reminders, and what Drive, OneDrive, Notion and mail push. Their watches lapse
+    and are made again on return. A computer with Bridge still sends the person's own edits.
+24. **Starting again is not catching up.** Coming back, or Spectra coming back after a stop, starts from now. A drive's
+    change list is read once and ten changed files come in; the rest are read as they are opened. New files in a synced
+    folder still appear, a folder at a time. Mail starts from its newest page. A morning more than three hours past
+    gets no brief, a lesson already begun no reminder, and links that all came due while Spectra was down take their
+    turns over the next half hour.
 
 ## The hot spots to fix first
 

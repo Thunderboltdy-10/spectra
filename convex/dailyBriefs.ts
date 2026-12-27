@@ -7,6 +7,7 @@ import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSch
 import { getAuthenticatedAccount } from "./identityShared";
 import { platformStopped } from "./platformControls";
 import { schoolSetupForAccount } from "./schoolSyncShared";
+import { AWAY_AFTER_MS } from "../shared/away";
 
 /*
  * The morning brief (docs/product/HOME.md, "The morning brief"). Each account
@@ -33,7 +34,7 @@ export const BRIEF_LEAD_MS = 30 * 60_000;
 const STALE_AFTER_MS = 3 * 60 * 60_000;
 const DISPATCH_BATCH = 50;
 /** Days without opening Home after which the briefs stop. */
-const IDLE_AFTER_MS = 3 * DAY_MS;
+const IDLE_AFTER_MS = AWAY_AFTER_MS;
 /** Home tells the schedule it was seen at most this often. */
 const SEEN_EVERY_MS = 6 * 60 * 60_000;
 /** Where a resting schedule waits: past any morning the cron will reach before Home sets it again. */

@@ -7,8 +7,7 @@ import { perform } from "../../kit/perform";
 import { Surface, usePresence } from "../../kit/presence";
 import { useLoop, type Beat } from "../../spectra/loop";
 import { Scaled } from "../../spectra/window";
-import { WORKS } from "../../world/works";
-import { LEO, SPECTRA, told } from "./how-world";
+import { LEO, PRESENTATION, SPECTRA } from "./how-world";
 import { Thought, tone } from "./thought";
 
 /*
@@ -18,15 +17,15 @@ import { Thought, tone } from "./thought";
  */
 
 type Deck = { slides: Array<{ id: string; objects: Array<{ id: string }> }> };
-const SLIDES = (told(WORKS.deck).content as Deck).slides;
+const SLIDES = (PRESENTATION.content as Deck).slides;
 const STAGES = SLIDES.findIndex((slide) => slide.id === "s3");
 /** It opens on the slide they are working on. */
 const OPENED = {
-  ...WORKS.deck,
+  ...PRESENTATION,
   _id: "how-together",
   title: "Respiration, group presentation",
-  content: { ...(WORKS.deck.content as object), slides: [...SLIDES.slice(STAGES), ...SLIDES.slice(0, STAGES)] },
-} as typeof WORKS.deck;
+  content: { ...(PRESENTATION.content as object), slides: [...SLIDES.slice(STAGES), ...SLIDES.slice(0, STAGES)] },
+} as typeof PRESENTATION;
 const START = OPENED.content as Deck;
 
 /** The deck with one text saying something else. */

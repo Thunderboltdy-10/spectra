@@ -32,6 +32,11 @@ export function told(work: SpectraArtifact, words: [from: string, to: string][] 
   return JSON.parse(said) as SpectraArtifact;
 }
 
+type Slides = { slides: Array<{ id: string; objects: Array<{ id: string; height: number }> }> };
+/** Its presentation, with room for a second line under each of the four stages. */
+export const PRESENTATION = told(WORKS.deck);
+for (const slide of (PRESENTATION.content as Slides).slides) for (const object of slide.objects) if (object.id.startsWith("s3-yield")) object.height = 58;
+
 type Role = WorkUnitRead["links"][number]["role"];
 type UnitEdit = { kind: string; text?: string; day?: string; status?: WorkUnitRead["status"]; role?: Role; artifactId?: string; artifactIds?: string[]; links?: { artifactId: string; role?: Role }[] };
 

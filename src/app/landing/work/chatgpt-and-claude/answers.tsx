@@ -4,7 +4,7 @@ import { dayAt, dayName } from "../../world/story";
 import { DAYS } from "../../world/school";
 import { NOTES_CONTENT, WORKS } from "../../world/works";
 import { LAB_DUE, LAB_REPORT } from "../how-it-works/how-works";
-import { told } from "../how-it-works/how-world";
+import { PRESENTATION, told } from "../how-it-works/how-world";
 import { Opened, Part, Works } from "./cards";
 import type { Talk, Wait } from "./talk";
 
@@ -38,11 +38,11 @@ export const ASKS = {
 const NOTES = { ...WORKS.notes, content: { blocks: NOTES_CONTENT.blocks.slice(0, 1) } } as SpectraArtifact;
 const NOTES_DONE = { blocks: NOTES_CONTENT.blocks.slice(0, 7) };
 
-const DECK = told(WORKS.deck).content as Deck;
+const DECK = PRESENTATION.content as Deck;
 const STAGES = DECK.slides.find((slide) => slide.id === "s3")!;
 const SLIDES_DONE: Deck = { ...DECK, slides: [STAGES, ...DECK.slides.filter((slide) => slide !== STAGES)] };
 const SLIDES_START: Deck = { ...DECK, slides: [{ ...STAGES, objects: STAGES.objects.slice(0, 1) }] };
-const SLIDES = { ...WORKS.deck, title: "The four stages", content: SLIDES_START } as SpectraArtifact;
+const SLIDES = { ...PRESENTATION, title: "The four stages", content: SLIDES_START } as SpectraArtifact;
 
 const dayKey = (days: number) => {
   const date = new Date(dayAt(days, 12));

@@ -7,15 +7,15 @@ source** (in Explorer or Finder, in Drive, OneDrive or Notion, by the person or 
 
 ## What the person sees
 
-Adding something asks one question: **Sync** or **Copy**. Sync is the default wherever the source allows it, so most
-people press it without thinking.
+Adding something is one button, **Add**. Beside it, how it comes in: **Keep in sync**, chosen already wherever the
+source allows it, or **Just a copy**. The place is chosen already too, so most people tick things and press Add.
 
 A **synced folder** behaves like OneDrive: it is one folder in two places. Add, rename, move or delete inside it on
 either side and the other side does the same. Deletes go to a trash on both sides. A **single synced file** keeps its
 content and name the same as the original, but moving it around the Library never moves the original, and removing it
 from Spectra leaves the original where it is. A **copy** is Spectra's own and has no link.
 
-It looks and behaves the same for every source: the same Add sheet, the same Sync and Copy, the same six states, the
+It looks and behaves the same for every source: the same Add sheet, the same two ways in, the same six states, the
 same Sync settings and the same questions, whether the folder is on a computer, in Drive, in OneDrive or in Notion.
 Where a source truly can't do something (Notion databases aren't synced; a file shared with the person as view-only
 can't be edited), that one difference is said in plain words at the moment it matters, never as a different set of
@@ -143,6 +143,39 @@ never shows an error.
 
 Older desktop versions report their capabilities as today; the web offers only what they support (the Bridge skill's
 rule). A source that can't fit the interface gets a written exception in this file, never special code in a page.
+
+## Before you add
+
+Nobody has to know which order to sync things in. A folder can come from a computer first and from OneDrive later, or
+the other way round; a folder can be added before or after the one around it. It always ends the same: one Library
+folder for what two synced folders share, one work for each file, one side writing it. The Add sheet says what will
+happen while things are ticked, above the footer, and says nothing when there is nothing to say
+(`shared/add-plan.ts` has every sentence, `convex/addPlan.ts` works it out, only reading):
+
+| What is ticked | What it says | What Add does |
+| --- | --- | --- |
+| Already here and in step | It is already here, and what it came with | Leaves it; "Nothing to add" when that is all of it |
+| The folder a computer already syncs | The two become one folder | Joins that source (below) |
+| Inside a folder that syncs another way | It is part of that folder and stays there | Uses the Library folder it already is |
+| Around folders that are here | Which move inside it, and which stay where the person put them | Brings the rest in around them |
+| A copy of something that syncs | The copy will be separate | Makes it |
+
+It never holds Add back: a slow or missing answer only means nothing is said, since the sync settles all of this
+itself. OneDrive is asked where the ticked folders are and, by name, whether a computer's folder is inside them
+(`mode: "plan"` in `microsoft/link`): at most 12 picks and 6 names. No model is used. A folder on a computer has no
+name until its picker closes, so with OneDrive connected the sheet says that the same folder is recognised either way.
+
+**Folders inside folders** (`convex/nestedSources.ts`). A source inside another carries `partOf`. It is found by place
+keys: a OneDrive mount keeps the digests of every folder above it (`aboveKeys`), and each folder a walk makes keeps its
+own (`syncedFolders.placeKey`, `driveKey`). A folder loose at the top of the Library moves to its place in the bigger
+one; one the person put somewhere stays. `findSameFile` and `sameFileOnline` look through the whole family, and one
+side writes each file: online, unless the person chose the computer.
+
+**Where it goes** (`shared/placement.ts`, `convex/placement.ts`). Opened inside a folder, there. From the top of the
+Library, each thing goes where it belongs: a folder or workspace its own words name, then the folders it comes from,
+then the company it keeps (most of what is nearest in meaning shares a place). Several things can go to several
+places. What nothing says goes to the place last chosen for that source, else the Library. The person's own choice
+wins for all of them. One embedding per name, no model.
 
 ## Sources and routes
 

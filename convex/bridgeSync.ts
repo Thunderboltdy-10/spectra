@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { attachComputerRoute, sameFileOnline, sourceAtPlace, sourceRoot } from "./sourcesShared";
 import { holdForPlaces } from "./sourcePlaces";
+import { relateComputerRoute, walkedFolderAt } from "./nestedSources";
 import { deleteLiveState } from "./artifactLiveState";
 import { dropWriteRequestBase, insertWriteRequest, writeRequestBase } from "./bridgeWriteBase";
 import { query } from "./functions";
@@ -667,6 +668,7 @@ export const registerMount = mutation({
       if (!existing.sourceId || (input.cloudKey && existing.cloudKey !== input.cloudKey) || (input.driveKey && existing.driveKey !== input.driveKey)) {
         const fresh = await ctx.db.get(existing._id);
         if (fresh) await attachComputerRoute(ctx, fresh);
+        await relateComputerRoute(ctx, existing._id);
       }
       for (const ownerLockPath of input.ownerLockPaths) {
         const staleOwnerLocks = await ctx.db.query("workReplicas")
@@ -710,7 +712,11 @@ export const registerMount = mutation({
     const twinRoot = twin?.rootOrgNodeId ? await ctx.db.get(twin.rootOrgNodeId) : null;
     let placement: { rootNodeId: Id<"orgNodes">; earlier?: Doc<"bridgeMounts"> };
     // The same folder already synced online (a OneDrive folder through Microsoft): its Library folder, not a second one.
-    const onlineRoot = !twinRoot && !input.selectedFile && !args.provider ? await sourceRoot(ctx, await sourceAtPlace(ctx, actor.accountId, { placeKey: input.cloudKey, driveKey: input.driveKey })) : null;
+    // Or a folder inside one synced online: the sub-folder that one already has.
+    const inDrive = { placeKey: input.cloudKey, driveKey: input.driveKey };
+    const onlineRoot = !twinRoot && !input.selectedFile && !args.provider
+      ? await sourceRoot(ctx, await sourceAtPlace(ctx, actor.accountId, inDrive)) ?? (await walkedFolderAt(ctx, actor.accountId, inDrive))?.node ?? null
+      : null;
     if (twinRoot && twinRoot.accountId === actor.accountId) {
       if (twinRoot.deletedAt !== undefined) await restoreTrashedNode(ctx, twinRoot);
       placement = { rootNodeId: twinRoot._id };
@@ -729,6 +735,7 @@ export const registerMount = mutation({
     }
     const made = await ctx.db.get(mountId);
     if (made) await attachComputerRoute(ctx, made);
+    await relateComputerRoute(ctx, mountId);
     // Nothing here matched its place: it may be a OneDrive folder brought in online before place keys.
     if (made && !twinRoot && !onlineRoot && !earlier) await holdForPlaces(ctx, (await ctx.db.get(mountId))!);
     return mountId;

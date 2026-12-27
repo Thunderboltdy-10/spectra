@@ -7,7 +7,8 @@ import { createImportedArtifact } from "../create-imported";
 import type { WalkPort } from "../folder-walk";
 import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "../link-guard";
 import { bringResource, sameFile, walkFolder } from "../same-file";
-import { graphRemoteError, kindOfName, type DriveItem, type GraphClient, type MicrosoftConnection } from "./api";
+import { createHash } from "crypto";
+import { graphRemoteError, kindOfName, oneDriveKeys, type DriveItem, type GraphClient, type MicrosoftConnection } from "./api";
 import { oneDriveMark, readOneDriveFile, seedMicrosoftLink } from "./jobs";
 import { officeContent } from "./office";
 
@@ -110,6 +111,15 @@ export function oneDrivePort(
 ): WalkPort {
   const { copy, sourceMountId, marks = {} } = options;
   const seen = new Map<string, DriveItem>();
+  let drive: Promise<{ id: string; driveType?: string; webUrl?: string } | undefined> | null = null;
+  /** Where a sub-folder is in its drive: one a computer syncs on its own is that folder, not a second one. */
+  const placeOf = async (id: string) => {
+    const [folder, own] = await Promise.all([
+      seen.get(id) ?? owner.client.item(id).catch(() => undefined),
+      (drive ??= owner.client.drive().catch(() => undefined)),
+    ]);
+    return folder ? oneDriveKeys(folder, own, (value) => createHash("sha256").update(value).digest("hex")) : {};
+  };
   return {
     list: async (id) => {
       const { items } = await owner.client.allChildren(id).catch(graphRemoteError);
@@ -125,7 +135,7 @@ export function oneDrivePort(
       // One brought in before content tags were kept holds its other tag.
       return mark !== undefined && item !== undefined && mark !== item.cTag && mark !== item.eTag;
     },
-    makeFolder: (child, parentNodeId) => walkFolder(sourceMountId, child, parentNodeId),
+    makeFolder: async (child, parentNodeId) => walkFolder(sourceMountId, sourceMountId ? { ...child, ...(await placeOf(child.id)) } : child, parentNodeId),
     bring: async (child, as, parentNodeId) => {
       const item = seen.get(child.id);
       if (!item) throw new Error("REMOTE_GONE");

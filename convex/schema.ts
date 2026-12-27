@@ -4107,6 +4107,8 @@ export default defineSchema({
     placeKey: v.optional(v.string()),
     /** The same with the drive itself in it (microsoft/api.ts `oneDriveDriveKey`). */
     driveKey: v.optional(v.string()),
+    /** The keys of every folder above it in its drive, both kinds: a folder synced around it later is recognised (nestedSources.ts). */
+    aboveKeys: v.optional(v.array(v.string())),
     /** A folder brought in before place keys: when Microsoft was last asked where it is, and when it answered (sourcePlaces.ts). */
     placeAskedAt: v.optional(v.number()),
     placeAnsweredAt: v.optional(v.number()),
@@ -4142,6 +4144,12 @@ export default defineSchema({
      * share one, where `placeKey` can't tell two personal drives apart.
      */
     driveKey: v.optional(v.string()),
+    /**
+     * The source whose folder this one's lies inside, in the same drive, when
+     * the two are synced different ways (a computer's folder inside one synced
+     * online, or the other way round): their files are one set (nestedSources.ts).
+     */
+    partOf: v.optional(v.id("sources")),
     /** Which kind of route saves changes back while both are there: online first, a computer when online can't. */
     writer: v.union(v.literal("online"), v.literal("computer")),
     /** Set when the person chose the writer; absent, Spectra keeps to its rule. */
@@ -4155,6 +4163,7 @@ export default defineSchema({
     .index("by_account", ["accountId"])
     .index("by_account_place", ["accountId", "placeKey"])
     .index("by_account_drive", ["accountId", "driveKey"])
+    .index("by_part_of", ["partOf"])
     .index("by_root_node", ["rootNodeId"]),
 
   /**
@@ -4203,10 +4212,15 @@ export default defineSchema({
     externalId: v.string(),
     /** Titles from the top, "/"-joined: what Details shows as its place at the source. */
     path: v.string(),
+    /** Where it is in its drive, as on a source: a computer's folder at the same place shares its Library folder. */
+    placeKey: v.optional(v.string()),
+    driveKey: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_mount_external", ["sourceMountId", "externalId"])
+    .index("by_account_place", ["accountId", "placeKey"])
+    .index("by_account_drive", ["accountId", "driveKey"])
     .index("by_node", ["nodeId"])
     .index("by_account", ["accountId"]),
 

@@ -64,11 +64,37 @@ export function writerOf(source: Pick<Doc<"sources">, "writer">, routes: Pick<So
   return online ? "online" : computer ? "computer" : null;
 }
 
+/** The sources one source shares a drive's folders with: those around it, and those inside any of them, itself first. */
+export async function familyOf(ctx: Reader, source: Doc<"sources">): Promise<Doc<"sources">[]> {
+  const found = new Map([[source._id, source]]);
+  let above = source.partOf ? await ctx.db.get(source.partOf) : null;
+  for (let hops = 0; above && !found.has(above._id) && hops < 8; hops += 1) {
+    found.set(above._id, above);
+    above = above.partOf ? await ctx.db.get(above.partOf) : null;
+  }
+  const queue = [...found.keys()];
+  while (queue.length && found.size < 40) {
+    const outer = queue.shift()!;
+    const inside = await ctx.db.query("sources").withIndex("by_part_of", (q) => q.eq("partOf", outer)).take(40);
+    for (const entry of inside) {
+      if (found.has(entry._id)) continue;
+      found.set(entry._id, entry);
+      queue.push(entry._id);
+    }
+  }
+  return [...found.values()].filter((entry) => entry.accountId === source.accountId);
+}
+
+/** Which side writes a file two nested folders share: online, unless the person chose the computer for either. */
+const nestedWriter = (a: Doc<"sources">, b: Doc<"sources">): Writes =>
+  [a, b].some((source) => source.writerChosenAt !== undefined && source.writer === "computer") ? "computer" : "online";
+
 /**
  * Whether Spectra may write this work's file on a computer now. Not while the
  * same file is linked online through the same source and online writes: the
  * drive's own app brings that change down, and writing both makes the
- * provider keep two copies.
+ * provider keep two copies. The same goes for a file whose computer folder
+ * lies inside, or around, the folder it is linked through (nestedSources.ts).
  */
 export async function computerMayWrite(ctx: Reader, workId: Id<"spectraArtifacts">, mount: Pick<Doc<"bridgeMounts">, "sourceId"> | null | undefined) {
   if (!mount?.sourceId) return true;
@@ -78,8 +104,13 @@ export async function computerMayWrite(ctx: Reader, workId: Id<"spectraArtifacts
   if (!source) return true;
   const routes = await routesOf(ctx, source._id);
   const online = new Set(routes.liveOnline.map((route) => route._id));
-  if (!bindings.some((binding) => binding.sourceMountId && online.has(binding.sourceMountId))) return true;
-  return writerOf(source, routes) !== "online";
+  if (bindings.some((binding) => binding.sourceMountId && online.has(binding.sourceMountId))) return writerOf(source, routes) !== "online";
+  const family = (await familyOf(ctx, source)).slice(1);
+  for (const other of family) {
+    const live = new Set((await routesOf(ctx, other._id)).liveOnline.map((route) => route._id));
+    if (bindings.some((binding) => binding.sourceMountId && live.has(binding.sourceMountId))) return nestedWriter(source, other) !== "online";
+  }
+  return true;
 }
 
 /**
@@ -100,8 +131,12 @@ export async function onlineMayWrite(ctx: Reader, binding: Pick<Doc<"cloudBindin
   if (!source) return true;
   const routes = await routesOf(ctx, source._id);
   const computer = new Set(routes.liveComputer.map((route) => route._id));
-  if (!locals.some((replica) => replica.mountId && computer.has(replica.mountId))) return true;
-  return writerOf(source, routes) !== "computer";
+  if (locals.some((replica) => replica.mountId && computer.has(replica.mountId))) return writerOf(source, routes) !== "computer";
+  for (const other of (await familyOf(ctx, source)).slice(1)) {
+    const live = new Set((await routesOf(ctx, other._id)).liveComputer.map((route) => route._id));
+    if (locals.some((replica) => replica.mountId && live.has(replica.mountId))) return nestedWriter(source, other) !== "computer";
+  }
+  return true;
 }
 
 export type Place = { placeKey?: string; driveKey?: string };
@@ -277,9 +312,11 @@ export async function findSameFile(
   },
 ): Promise<SameFile | null> {
   const source = input.mount?.sourceId ? await ctx.db.get(input.mount.sourceId) : null;
-  const root = await sourceRoot(ctx, source);
+  const family = source ? await familyOf(ctx, source) : [];
+  // Its own Library folder, and those of folders synced another way inside it or around it.
+  const roots = (await Promise.all(family.map((entry) => sourceRoot(ctx, entry)))).flatMap((root) => (root ? [root._id] : []));
   const routes = source ? await routesOf(ctx, source._id) : null;
-  const joined = Boolean(routes && (routes.former.length || routes.computer.length || routes.online.length > 1));
+  const joined = Boolean(family.length > 1 || (routes && (routes.former.length || routes.computer.length || routes.online.length > 1)));
   const candidates = new Map<Id<"spectraArtifacts">, { byHash: boolean; local: boolean }>();
   if (input.sha256 && /^[a-f0-9]{64}$/.test(input.sha256)) {
     const [prints, locals] = await Promise.all([
@@ -289,7 +326,7 @@ export async function findSameFile(
     for (const row of prints) candidates.set(row.workId, { byHash: true, local: false });
     for (const row of locals) if (row.kind === "local") candidates.set(row.workId, { byHash: true, local: true });
   }
-  if (joined && input.parentNodeId && root) {
+  if (joined && input.parentNodeId && roots.length) {
     const named = await ctx.db.query("orgNodes")
       .withIndex("by_account_parent_live_name", (q) => q.eq("accountId", input.accountId).eq("parentId", input.parentNodeId!).eq("deletedAt", undefined).eq("name", input.title))
       .take(5);
@@ -305,7 +342,8 @@ export async function findSameFile(
     if (!work || work.ownerAccountId !== input.accountId || work.status === "deleted") continue;
     const node = await workNode(ctx, input.accountId, workId);
     if (!node) continue;
-    const inSource = Boolean(root && (await isUnder(ctx, node.parentId ?? undefined, root._id)));
+    let inSource = false;
+    for (const root of roots) inSource ||= await isUnder(ctx, node.parentId ?? undefined, root);
     if (!inSource) {
       if (how.byHash && !elsewhere) {
         const place = node.parentId ? await ctx.db.get(node.parentId) : null;
@@ -349,9 +387,11 @@ export async function sameFileOnline(
   input: { accountId: Id<"accounts">; mount: Pick<Doc<"bridgeMounts">, "sourceId">; relativePath: string; title: string; contentHash?: string },
 ) {
   if (!input.mount.sourceId) return null;
+  const own = await ctx.db.get(input.mount.sourceId);
   const routes = await routesOf(ctx, input.mount.sourceId);
-  if (!routes.online.length) return null;
-  const online = new Set(routes.online.map((route) => route._id));
+  const nested = own ? (await Promise.all((await familyOf(ctx, own)).slice(1).map((entry) => routesOf(ctx, entry._id)))).flatMap((entry) => entry.online) : [];
+  if (!routes.online.length && !nested.length) return null;
+  const online = new Set([...routes.online, ...nested].map((route) => route._id));
   const linkedHere = async (workId: Id<"spectraArtifacts">) => {
     const bindings = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).take(10);
     return bindings.some((binding) => binding.sourceMountId && online.has(binding.sourceMountId));
@@ -363,14 +403,7 @@ export async function sameFileOnline(
   }
   const parts = input.relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
   parts.pop();
-  for (const route of routes.online) {
-    let folderId: Id<"orgNodes"> | undefined = route.rootNodeId;
-    if (parts.length) {
-      const path = `${route.rootTitle}/${parts.join("/")}`;
-      const rows = await ctx.db.query("syncedFolders").withIndex("by_mount_external", (q) => q.eq("sourceMountId", route._id)).take(MOUNT_READ.folders);
-      folderId = rows.find((row) => row.path.toLowerCase() === path.toLowerCase())?.nodeId;
-    }
-    if (!folderId) continue;
+  const namedIn = async (folderId: Id<"orgNodes">) => {
     const named = await ctx.db.query("orgNodes")
       .withIndex("by_account_parent_live_name", (q) => q.eq("accountId", input.accountId).eq("parentId", folderId).eq("deletedAt", undefined).eq("name", input.title))
       .take(5);
@@ -378,6 +411,30 @@ export async function sameFileOnline(
       const workId = node.kind === "work" && node.sourceId ? ctx.db.normalizeId("spectraArtifacts", node.sourceId) : null;
       if (workId && (await linkedHere(workId))) return workId;
     }
+    return null;
+  };
+  // A folder synced online inside this one, or around it: the Library folders they share are followed by name.
+  if (nested.length && own?.rootNodeId) {
+    let at: Id<"orgNodes"> | null = own.rootNodeId;
+    for (const part of parts) {
+      const next: Doc<"orgNodes"> | null = await ctx.db.query("orgNodes")
+        .withIndex("by_account_parent_live_name", (q) => q.eq("accountId", input.accountId).eq("parentId", at).eq("deletedAt", undefined).eq("name", part))
+        .filter((q) => q.eq(q.field("kind"), "folder")).first();
+      at = next?._id ?? null;
+      if (!at) break;
+    }
+    const found = at ? await namedIn(at) : null;
+    if (found) return found;
+  }
+  for (const route of routes.online) {
+    let folderId: Id<"orgNodes"> | undefined = route.rootNodeId;
+    if (parts.length) {
+      const path = `${route.rootTitle}/${parts.join("/")}`;
+      const rows = await ctx.db.query("syncedFolders").withIndex("by_mount_external", (q) => q.eq("sourceMountId", route._id)).take(MOUNT_READ.folders);
+      folderId = rows.find((row) => row.path.toLowerCase() === path.toLowerCase())?.nodeId;
+    }
+    const found = folderId ? await namedIn(folderId) : null;
+    if (found) return found;
   }
   return null;
 }

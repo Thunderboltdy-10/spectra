@@ -8,7 +8,7 @@ import { readSpectraHead, type SyncContext } from "../spectra-head";
 import { withLinkScope } from "../link-scope";
 import { loadBaseJson, withFreshRetries } from "../sync-shared";
 import { skipsFolderByName, treatFile } from "../folder-walk";
-import { GRAPH, graphClient, graphRemoteError, kindOfName, oneDriveKeys, type DriveItem, type GraphClient, type MicrosoftConnection, type OneDriveKind } from "./api";
+import { GRAPH, graphClient, graphRemoteError, kindOfName, oneDriveAbove, oneDriveKeys, type DriveItem, type GraphClient, type MicrosoftConnection, type OneDriveKind } from "./api";
 import { BLUEPRINT_OF, FORMAT_OF, officeBaseHash, officeContent, openOffice, syncOneDriveOffice, type OfficeBase } from "./office";
 
 /*
@@ -170,8 +170,10 @@ export async function placeMicrosoftFolder(job: { sourceMountId: string; connect
   const client = graphClient(connection);
   const folder = await client.item(job.itemId).catch(graphRemoteError);
   const drive = await client.drive().catch(() => undefined);
-  const keys = folder.deleted || !folder.folder ? {} : oneDriveKeys(folder, drive, sha256Hex);
-  await connectorGateway("place", { sourceMountId: job.sourceMountId, ...keys });
+  const there = !folder.deleted && folder.folder;
+  const keys = there ? oneDriveKeys(folder, drive, sha256Hex) : {};
+  const above = there ? oneDriveAbove(folder, drive, sha256Hex).flatMap(({ placeKey, driveKey }) => [placeKey, driveKey].filter((key) => key !== undefined)) : [];
+  await connectorGateway("place", { sourceMountId: job.sourceMountId, ...keys, above });
   return { state: keys.placeKey || keys.driveKey ? "placed" : "unknown" };
 }
 

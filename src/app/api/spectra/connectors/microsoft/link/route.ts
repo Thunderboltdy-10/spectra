@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { createHash } from "crypto";
 import { convexQuery } from "@/lib/convex-server";
-import { graphRemoteError, kindOfName, oneDriveIdentity, oneDriveKeys, type DriveItem } from "@/lib/connectors/microsoft/api";
+import { graphRemoteError, kindOfName, oneDriveAbove, oneDriveIdentity, oneDriveKeys, type DriveItem } from "@/lib/connectors/microsoft/api";
 import { bringInOneDrive, oneDrivePort } from "@/lib/connectors/microsoft/bring-in";
 import { ownMicrosoftConnection } from "@/lib/connectors/microsoft/owned";
 import { continueFolderImport, recordWalkFailure, startFolderImport } from "@/lib/connectors/folder-import";
@@ -14,14 +14,15 @@ import { continueFolderImport, recordWalkFailure, startFolderImport } from "@/li
  * a OneDrive folder comes in whole, sub-folders and PDFs and pictures
  * included, inside a Library folder that counts as a synced folder. Each link
  * starts from a base both sides agree on, and its first sync fills in what
- * only the kept file can show.
+ * only the kept file can show. `plan` brings nothing in: it says what adding
+ * the picked files and folders would come to (convex/addPlan.ts).
  */
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type Body = {
-  mode?: "import" | "folder" | "switch";
+  mode?: "import" | "folder" | "switch" | "plan";
   /** `switch`: the source to sync through this account, found in its OneDrive by name and place. */
   sourceId?: string; copy?: boolean; connectionId?: string; itemIds?: unknown; itemId?: string; parentNodeId?: string;
   /** The next round of a folder walk: a synced folder's, or a copy's carried walk. */
@@ -31,6 +32,10 @@ type Body = {
   /** Bring picked files in even when Spectra already has them elsewhere. */
   force?: boolean;
 };
+
+/** Picks a plan reads at most, and how many folder names it looks for inside each. */
+const PLAN_ITEMS = 12;
+const PLAN_NAMES = 6;
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -78,6 +83,35 @@ export async function POST(request: NextRequest) {
     }
 
     /*
+     * Before anything is added: where each pick is in its drive, and for a
+     * folder, which folders computers sync are somewhere inside it, asked of
+     * OneDrive by name. At most a handful of reads, side by side.
+     */
+    if (body.mode === "plan") {
+      const ids = (Array.isArray(body.itemIds) ? body.itemIds : []).slice(0, PLAN_ITEMS).map(itemIdOf);
+      const [drive, computers, picked] = await Promise.all([
+        client.drive().catch(() => undefined),
+        convexQuery<Record<string, unknown>, Array<{ name: string; placeKey?: string; driveKey?: string }>>("addPlan:computerFolders", {}),
+        Promise.all(ids.map((id) => client.item(id).catch(() => null))),
+      ]);
+      const names = [...new Map(computers.map((folder) => [folder.name.trim().toLowerCase(), folder.name.trim()])).values()].filter(Boolean).slice(0, PLAN_NAMES);
+      const found = picked.filter((item) => item !== null);
+      const items = await Promise.all(found.map(async (item) => {
+        const inside = !item.folder || !names.length ? [] : (await Promise.all(names.map(async (name) => {
+          const hits = await client.searchInside(item.id, name).catch(() => [] as DriveItem[]);
+          const folders = hits.filter((hit) => hit.folder && hit.id !== item.id && hit.name.trim().toLowerCase() === name.toLowerCase()).slice(0, 4);
+          // A search leaves out where each one is: that is asked for by id.
+          return Promise.all(folders.map(async (hit) => oneDriveKeys(hit.parentReference?.path ? hit : await client.item(hit.id).catch(() => hit), drive, digest)));
+        }))).flat().filter((keys) => keys.placeKey || keys.driveKey);
+        return {
+          externalId: item.id, name: item.name, folder: Boolean(item.folder),
+          ...(item.folder ? oneDriveKeys(item, drive, digest) : {}), above: oneDriveAbove(item, drive, digest), ...(inside.length ? { holds: inside } : {}),
+        };
+      }));
+      return NextResponse.json({ ok: true, items: await convexQuery("addPlan:look", { connectionId: connection._id, items }) });
+    }
+
+    /*
      * A source synced through this account instead, in place (sources and
      * routes): a computer's OneDrive folder, or a folder another account
      * synced. Its folder is found in this OneDrive by name and by where it is
@@ -108,7 +142,7 @@ export async function POST(request: NextRequest) {
       if (!found) return NextResponse.json({ ok: true, found: false, title: place.title });
       const started = await startFolderImport({
         connectionId: connection._id, provider: "microsoft", folder: { id: found.id, name: found.name }, copy: false,
-        ...oneDriveKeys(found, drive, digest), joinSourceId: body.sourceId,
+        ...oneDriveKeys(found, drive, digest), above: oneDriveAbove(found, drive, digest), joinSourceId: body.sourceId,
       });
       return NextResponse.json({ ok: true, found: true, title: place.title, ...started });
     }
@@ -130,9 +164,10 @@ export async function POST(request: NextRequest) {
       }
       const folder = await client.item(itemIdOf(body.itemId)).catch(graphRemoteError);
       if (!folder.folder) throw new Error("REMOTE_INVALID: Pick a OneDrive folder.");
+      const drive = await client.drive().catch(() => undefined);
       const started = await startFolderImport({
         connectionId: connection._id, provider: "microsoft", folder: { id: folder.id, name: folder.name }, copy, parentNodeId,
-        ...oneDriveKeys(folder, await client.drive().catch(() => undefined), digest),
+        ...oneDriveKeys(folder, drive, digest), above: oneDriveAbove(folder, drive, digest),
         ...(typeof body.joinSourceId === "string" && body.joinSourceId ? { joinSourceId: body.joinSourceId } : {}),
       });
       return NextResponse.json({ ok: true, added: 0, ...started });

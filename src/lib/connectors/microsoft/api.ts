@@ -93,11 +93,15 @@ export function oneDrivePlaceKey(folder: Pick<DriveItem, "name" | "parentReferen
 
 /** A folder's path below its drive's top, lower case, ending in its own name. */
 function pathBelowTop(folder: Pick<DriveItem, "name" | "parentReference">) {
+  return namesBelowTop(folder)?.map((part) => part.toLowerCase()) ?? null;
+}
+
+function namesBelowTop(folder: Pick<DriveItem, "name" | "parentReference">) {
   const path = folder.parentReference?.path;
   if (typeof path !== "string") return null;
   const below = path.split("root:")[1];
   if (below === undefined) return null;
-  return [...decoded(below).split("/"), folder.name].map((part) => part.trim().toLowerCase()).filter(Boolean);
+  return [...decoded(below).split("/"), folder.name].map((part) => part.trim()).filter(Boolean);
 }
 
 function decoded(value: string) {
@@ -148,6 +152,31 @@ export function oneDriveKeys(
   const placeKey = oneDrivePlaceKey(folder, digest);
   const driveKey = drive ? oneDriveDriveKey(folder, oneDriveIdentity(drive), digest) : undefined;
   return { ...(placeKey ? { placeKey } : {}), ...(driveKey ? { driveKey } : {}) };
+}
+
+/** One folder above another in its drive, with the names from it down to that one. */
+export type FolderAbove = { placeKey?: string; driveKey?: string; rest: string[] };
+
+/**
+ * The folders above an item in its drive, nearest first, each with its place
+ * keys (convex/nestedSources.ts): whether something synced another way is
+ * around it. The drive's own top is left out: a computer never syncs that.
+ */
+export function oneDriveAbove(
+  item: Pick<DriveItem, "name" | "parentReference">,
+  drive: { id?: string; driveType?: string; webUrl?: string } | undefined,
+  digest: (value: string) => string,
+): FolderAbove[] {
+  const names = namesBelowTop(item);
+  if (!names) return [];
+  const parent = item.parentReference!;
+  const above: FolderAbove[] = [];
+  for (let depth = names.length - 1; depth > 0 && above.length < 20; depth -= 1) {
+    const at = { name: names[depth - 1]!, parentReference: { ...parent, path: `/drive/root:/${names.slice(0, depth - 1).map(encodeURIComponent).join("/")}` } };
+    const keys = oneDriveKeys(at, drive, digest);
+    if (keys.placeKey || keys.driveKey) above.push({ ...keys, rest: names.slice(depth) });
+  }
+  return above;
 }
 
 const pace = pacer(SPACING_MS);
@@ -348,6 +377,9 @@ export function graphClient(connection: MicrosoftConnection) {
     /** Folders and files in the person's drive whose name matches, as OneDrive's own search finds them. */
     searchItems: async (term: string) =>
       (await request<{ value?: DriveItem[] }>("GET", `/me/drive/root/search(q='${encodeURIComponent(term.replace(/'/g, "''"))}')?$select=${ITEM_FIELDS}&$top=50`)).value ?? [],
+    /** The same, inside one folder. */
+    searchInside: async (folderId: string, term: string) =>
+      (await request<{ value?: DriveItem[] }>("GET", `${item(folderId)}/search(q='${encodeURIComponent(term.replace(/'/g, "''"))}')?$select=${ITEM_FIELDS}&$top=25`)).value ?? [],
     /** The person's own drive: what names it (oneDriveIdentity). */
     drive: () => request<{ id: string; driveType?: string; webUrl?: string }>("GET", "/me/drive?$select=id,driveType,webUrl"),
     children: async (itemId: string, limit = 200) =>

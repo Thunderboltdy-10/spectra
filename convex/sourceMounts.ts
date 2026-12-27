@@ -6,7 +6,8 @@ import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
 import { createFolderNode, sourceFolderName } from "./orgTreeShared";
-import { attachOnlineRoute, joinableSource, rememberFingerprint, routesOf, sourceRoot } from "./sourcesShared";
+import { attachOnlineRoute, joinableSource, rememberFingerprint, routesOf, sourceAtPlace, sourceRoot, type Place } from "./sourcesShared";
+import { aboveKeysOf, nest, onlineInside, placeOf, settleInside, sourceAround } from "./nestedSources";
 import { retireOnlineRoute } from "./sourceRoutes";
 import { removeBinding } from "./cloudSyncShared";
 import { ensureChannel } from "./cloudSync";
@@ -78,6 +79,8 @@ export const begin = mutation({
     driveKey: v.optional(v.string()),
     /** Switching a source to this account: the folder fills that source's Library folder and its files find their works. */
     joinSourceId: v.optional(v.id("sources")),
+    /** The folders above it in its drive, nearest first, each with the names from it down to this one (nestedSources.ts). */
+    above: v.optional(v.array(v.object({ placeKey: v.optional(v.string()), driveKey: v.optional(v.string()), rest: v.array(v.string()) }))),
   },
   handler: async (ctx, args) => {
     const actor = await actorOf(ctx);
@@ -98,15 +101,15 @@ export const begin = mutation({
      * their walk on the row instead (saveWalk).
      */
     const pending = args.provider === "notion" && !args.onlyExisting ? { newSeenAt: at } : {};
-    const placeKey = args.placeKey && /^[a-f0-9]{64}$/.test(args.placeKey) ? args.placeKey : undefined;
-    const driveKey = args.driveKey && /^[a-f0-9]{64}$/.test(args.driveKey) ? args.driveKey : undefined;
+    const { placeKey, driveKey } = placeOf(args);
     const route = { placeKey, driveKey, joinSourceId: args.joinSourceId };
+    const above = args.above ? { aboveKeys: aboveKeysOf(args.above) } : {};
     // A route switched away from and picked again is the same route again.
     const wasRetired = existing?.retiredAt !== undefined && !args.onlyExisting;
     const unretire = wasRetired ? { retiredAt: undefined, formerAccount: undefined } : {};
     if (existing && (await liveNode(ctx, existing.rootNodeId))) {
-      if (existing.state === "stopped" || pending.newSeenAt || wasRetired)
-        await ctx.db.patch(existing._id, { state: "active", ...pending, ...unretire, updatedAt: at });
+      if (existing.state === "stopped" || pending.newSeenAt || wasRetired || (args.above && !existing.aboveKeys))
+        await ctx.db.patch(existing._id, { state: "active", ...pending, ...unretire, ...above, updatedAt: at });
       const sourceId = await attachOnlineRoute(ctx, { ...existing, ...unretire }, route);
       if (args.joinSourceId || wasRetired) await switchedTo(ctx, sourceId, existing._id);
       return { sourceMountId: existing._id, rootNodeId: existing.rootNodeId, reused: true, sourceId };
@@ -123,15 +126,17 @@ export const begin = mutation({
     // A folder inside one this account already syncs is already in the Library, wherever the person put it: it stays there.
     const within = joinedRoot ? null : await folderOnAnotherRoute(ctx, connection, rootExternalId, existing?._id);
     const withinNode = within ? await ctx.db.get(within) : null;
-    const folder = joinedRoot ?? withinNode ?? await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: title, parentId, fromSource: true });
+    // Inside a folder synced another way (a computer's): it is that folder's own sub-folder in the Library, not a second one.
+    const around = joinedRoot || !args.above ? null : await sourceAround(ctx, actor.accountId, args.above, joining?._id);
+    const folder = joinedRoot ?? withinNode ?? around?.folder ?? await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: title, parentId, fromSource: true });
     let sourceMountId: Id<"sourceMounts">;
     if (existing) {
       sourceMountId = existing._id;
-      await ctx.db.patch(existing._id, { rootNodeId: folder._id, rootTitle: title, state: "active", ...pending, ...unretire, updatedAt: at });
+      await ctx.db.patch(existing._id, { rootNodeId: folder._id, rootTitle: title, state: "active", ...pending, ...unretire, ...above, updatedAt: at });
     } else {
       sourceMountId = await ctx.db.insert("sourceMounts", {
         accountId: actor.accountId, connectionId: connection._id, provider: args.provider, rootExternalId, rootTitle: title,
-        rootNodeId: folder._id, state: "active", followsNew: args.followsNew, fileCount: 0, folderCount: 0, ...pending,
+        rootNodeId: folder._id, state: "active", followsNew: args.followsNew, fileCount: 0, folderCount: 0, ...pending, ...above,
         createdAt: at, updatedAt: at,
       });
     }
@@ -139,6 +144,10 @@ export const begin = mutation({
     // The provider says when something changes from now on, even in a folder of PDFs alone.
     await ensureChannel(ctx, connection);
     const sourceId = await attachOnlineRoute(ctx, mount, route);
+    if (around) await nest(ctx, sourceId, around.source._id);
+    // A smaller folder of this account's drive synced before it, through another account of the same person: it goes inside.
+    for (const inside of await onlineInside(ctx, actor.accountId, route))
+      if (inside.connectionId !== connection._id && inside.sourceId) await nest(ctx, inside.sourceId, sourceId);
     if (args.joinSourceId) await switchedTo(ctx, sourceId, sourceMountId);
     return { sourceMountId, rootNodeId: folder._id, reused: Boolean(joinedRoot), sourceId };
   },
@@ -168,12 +177,16 @@ export const folderFor = mutation({
     externalId: v.string(),
     title: v.string(),
     parentExternalId: v.optional(v.string()),
+    /** Where it is in its drive: a folder a computer syncs there is the same one. */
+    placeKey: v.optional(v.string()),
+    driveKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const actor = await actorOf(ctx);
     const mount = await ownMount(ctx, args.sourceMountId, actor.accountId);
     const externalId = sourceExternalId(mount.provider, args.externalId);
     const title = args.title.trim().slice(0, 200) || "Untitled";
+    const place = placeOf(args);
     const known = await ctx.db.query("syncedFolders")
       .withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id).eq("externalId", externalId))
       .first();
@@ -190,7 +203,9 @@ export const folderFor = mutation({
     // A folder another of this account's synced folders already brought in (one synced on its own, now inside this
     // one): this one takes it in where the person keeps it, with no second copy.
     const connection = await ctx.db.get(mount.connectionId);
-    const absorbed = connection ? await folderOnAnotherRoute(ctx, connection, externalId, mount._id) : null;
+    const absorbed = (connection ? await folderOnAnotherRoute(ctx, connection, externalId, mount._id) : null)
+      ?? await folderSyncedAnotherWay(ctx, mount, place);
+    if (absorbed) await settleInside(ctx, absorbed, parentId);
     // A source this route joined already has its folders (from a computer, or an account used before): the same one by name.
     const shared = absorbed ?? (mount.sourceId ? await sharedFolder(ctx, actor.accountId, mount.sourceId, parentId, title) : null);
     try {
@@ -203,7 +218,7 @@ export const folderFor = mutation({
     const at = Date.now();
     await ctx.db.insert("syncedFolders", {
       accountId: actor.accountId, sourceMountId: mount._id, nodeId, externalId,
-      path: `${parentRow?.path ?? mount.rootTitle}/${title}`.slice(0, 1_000),
+      path: `${parentRow?.path ?? mount.rootTitle}/${title}`.slice(0, 1_000), ...place,
       createdAt: at, updatedAt: at,
     });
     await ctx.db.patch(mount._id, { folderCount: mount.folderCount + 1, updatedAt: at });
@@ -235,6 +250,18 @@ async function folderOnAnotherRoute(
     if (row && (await liveNode(ctx, row.nodeId))) return row.nodeId;
   }
   return null;
+}
+
+/** The Library folder of a folder a walk met that is synced on its own another way, by a computer: the two share their files from here. */
+async function folderSyncedAnotherWay(ctx: MutationCtx, mount: Doc<"sourceMounts">, place: Place) {
+  if (!mount.sourceId || (!place.placeKey && !place.driveKey)) return null;
+  const source = await sourceAtPlace(ctx, mount.accountId, place);
+  const root = source && source._id !== mount.sourceId ? await sourceRoot(ctx, source) : null;
+  if (!source || !root || root._id === mount.rootNodeId || !(await nest(ctx, source._id, mount.sourceId))) return null;
+  // Online first, as when a computer's folder is joined whole, unless the person chose.
+  if (source.writerChosenAt === undefined && source.writer !== "online")
+    await ctx.db.patch(source._id, { writer: "online", writerNote: "online-joined", writerChangedAt: Date.now() });
+  return root._id;
 }
 
 /** The folder of this name a source's other routes made under a folder, if any. */

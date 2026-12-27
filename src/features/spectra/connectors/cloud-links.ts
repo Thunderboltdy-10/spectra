@@ -1,5 +1,6 @@
 "use client";
 
+import type { AddPlanItem } from "../../../../shared/add-plan";
 import { cueFromBinding } from "../sync/states";
 import { requestSpectra } from "../data/request";
 
@@ -279,6 +280,12 @@ export function importOneDriveFolder(input: { connectionId: string; folderId: st
     },
     "That folder couldn't be brought in. Try again.",
   );
+}
+
+/** What adding these picks from OneDrive would come to; brings nothing in. */
+export async function planOneDrive(connectionId: string, itemIds: string[]) {
+  const answer = await post<{ items: AddPlanItem[] }>(FOLDER_ROUTE.microsoft, { mode: "plan", connectionId, itemIds }, "OneDrive didn't answer. Try again.");
+  return answer.items ?? [];
 }
 
 /** A source synced through a Microsoft account instead, in place: found there by name and place (microsoft/link `switch`). */

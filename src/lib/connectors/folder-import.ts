@@ -31,6 +31,8 @@ export type FolderStart = {
   placeKey?: string;
   /** The same, with the drive itself in it (oneDriveDriveKey): tells two accounts' drives apart. */
   driveKey?: string;
+  /** The folders above it in its drive, nearest first: one a computer syncs is recognised (convex/nestedSources.ts). */
+  above?: Array<{ placeKey?: string; driveKey?: string; rest: string[] }>;
   /** Switching a source to this account: the folder fills that source's Library folder. */
   joinSourceId?: string;
 };
@@ -48,6 +50,7 @@ export async function startFolderImport(input: FolderStart) {
     ...(input.placeKey ? { placeKey: input.placeKey } : {}),
     ...(input.driveKey ? { driveKey: input.driveKey } : {}),
     ...(input.joinSourceId ? { joinSourceId: input.joinSourceId } : {}),
+    ...(input.above ? { above: input.above } : {}),
   });
   const state = startWalk(input.folder.id, begun.rootNodeId, name);
   await convexMutation("sourceMounts:saveWalk", { sourceMountId: begun.sourceMountId, state: JSON.stringify(state), startedAt: state.startedAt });

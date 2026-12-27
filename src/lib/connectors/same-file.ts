@@ -15,10 +15,11 @@ export const sameFile = (args: Record<string, unknown>) =>
   convexQuery<Record<string, unknown>, SameFile>("sources:sameFile", args).catch(() => null);
 
 /** The Library folder for a folder a walk met: the synced folder's own, or a plain one for a copy. */
-export async function walkFolder(sourceMountId: string | undefined, child: { id: string; name: string; parentId: string }, parentNodeId: string) {
+export async function walkFolder(sourceMountId: string | undefined, child: { id: string; name: string; parentId: string; placeKey?: string; driveKey?: string }, parentNodeId: string) {
   if (sourceMountId)
     return (await convexMutation<Record<string, unknown>, { nodeId: string | null }>("sourceMounts:folderFor", {
       sourceMountId, externalId: child.id, title: child.name, parentExternalId: child.parentId,
+      ...(child.placeKey ? { placeKey: child.placeKey } : {}), ...(child.driveKey ? { driveKey: child.driveKey } : {}),
     })).nodeId;
   return (await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", { name: child.name.slice(0, 200), parentId: parentNodeId })).nodeId;
 }

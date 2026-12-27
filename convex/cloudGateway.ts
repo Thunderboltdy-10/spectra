@@ -266,6 +266,7 @@ export const exchange = action({
         sourceMountId: payload.sourceMountId as Id<"sourceMounts">,
         ...(typeof payload.placeKey === "string" ? { placeKey: payload.placeKey.slice(0, 64) } : {}),
         ...(typeof payload.driveKey === "string" ? { driveKey: payload.driveKey.slice(0, 64) } : {}),
+        ...(Array.isArray(payload.above) ? { above: payload.above.filter((key): key is string => typeof key === "string").slice(0, 48) } : {}),
       });
 
     if (args.operation === "calendar") return calendarExchange(ctx, payload);

@@ -15,7 +15,8 @@ export function nextLookAfter(looks: number) {
 }
 
 /**
- * Put what was picked through Bridge where the person sent it. Something new
+ * Put what was picked through Bridge where the person sent it, or, with no
+ * target, where its name and what is like it say it belongs. Something new
  * moves there: it only just landed at the top of the Library, or in the place
  * its folder lands. Something Spectra already had stays where it is and also
  * shows in the place. Files still arriving are placed as they appear: they
@@ -26,7 +27,7 @@ export function nextLookAfter(looks: number) {
 export async function placeWhenSynced(
   convex: ConvexReactClient,
   files: readonly BridgeFile[],
-  targetNodeId: string,
+  targetNodeId: string | null,
   options: { isNew: (file: BridgeFile) => boolean } = { isNew: () => true },
 ): Promise<void> {
   let waiting = files.slice(0, 100);
@@ -43,9 +44,13 @@ export async function placeWhenSynced(
         continue;
       }
       try {
+        // A folder that turned out to be one already here (the same OneDrive folder) keeps its place.
+        if (("shared" in node && node.shared) || (!targetNodeId && !(options.isNew(file) && node.loose))) continue;
+        const target = targetNodeId ?? (await convex.action(api.placement.guess, { items: [{ name: node.name }] }).catch(() => []))[0]?.nodeId;
+        if (!target || target === node.nodeId) continue;
         if (options.isNew(file))
-          await convex.mutation(api.orgTree.move, { nodeIds: [node.nodeId as Id<"orgNodes">], parentId: targetNodeId });
-        else
+          await convex.mutation(api.orgTree.move, { nodeIds: [node.nodeId as Id<"orgNodes">], parentId: target });
+        else if (targetNodeId)
           await convex.mutation(api.orgTree.createReference, { targetNodeId: node.nodeId as Id<"orgNodes">, parentId: targetNodeId });
       } catch (error) {
         toast.error(treeFailureMessage(error, `Couldn't add ${node.name} here.`));

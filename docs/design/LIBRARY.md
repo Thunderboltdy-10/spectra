@@ -48,7 +48,7 @@ device (`spectra.library.view`).
 - **A workspace** is a small cover, all of it in the workspace's colour, with its subject engraved on it
   (`workspace-motif.tsx`: sine curves for Maths, supply and demand for Economics). The name's own words choose it first
   (`shared/workspace-motifs.ts`), then what the name means, compared once with what each engraving is for
-  (`convex/workspaceMotifs.ts`), and a person can pick any of them when making or editing it. A name that says nothing gets
+  (`convex/workspaceMotifs.ts`), already picked when making or editing it, and any other can be picked instead. A name that says nothing gets
   a rosette of its own. Its foot counts what is inside by kind; the contents themselves never show.
 - **A proposal** is the same card with a dashed edge, above the rest ([PROPOSALS.md](../product/PROPOSALS.md)).
 

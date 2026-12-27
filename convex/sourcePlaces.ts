@@ -5,6 +5,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./orgNodeMutation";
 import { trashNode } from "./orgTreeShared";
 import { sourceAtPlace, sourceRoot } from "./sourcesShared";
+import { relateComputerRoute } from "./nestedSources";
 
 /*
  * Where an older OneDrive folder is in its drive (docs/workspace/02-sync.md,
@@ -30,7 +31,7 @@ type Keys = { placeKey?: string; driveKey?: string };
 const HEX64 = /^[a-f0-9]{64}$/;
 
 function keyless(mount: Doc<"sourceMounts">) {
-  return mount.provider === "microsoft" && mount.state !== "stopped" && mount.retiredAt === undefined && !mount.driveKey;
+  return mount.provider === "microsoft" && mount.state !== "stopped" && mount.retiredAt === undefined && (!mount.driveKey || !mount.aboveKeys);
 }
 
 /** Asked lately, and no answer yet. */
@@ -143,7 +144,7 @@ async function joinOnline(ctx: Writer, held: Doc<"bridgeMounts">, source: Doc<"s
  * same place joins it, and the others go on once no answer is still to come.
  */
 export const placed = internalMutation({
-  args: { sourceMountId: v.id("sourceMounts"), placeKey: v.optional(v.string()), driveKey: v.optional(v.string()) },
+  args: { sourceMountId: v.id("sourceMounts"), placeKey: v.optional(v.string()), driveKey: v.optional(v.string()), above: v.optional(v.array(v.string())) },
   handler: async (ctx, args) => {
     const mount = await ctx.db.get(args.sourceMountId);
     if (!mount) return { state: "gone" as const, joined: 0 };
@@ -156,6 +157,7 @@ export const placed = internalMutation({
       placeAnsweredAt: now,
       ...(mount.placeKey || !keys.placeKey ? {} : { placeKey: keys.placeKey }),
       ...(mount.driveKey || !keys.driveKey ? {} : { driveKey: keys.driveKey }),
+      ...(args.above ? { aboveKeys: args.above.filter((key) => HEX64.test(key)).slice(0, 48) } : {}),
     });
     const source = mount.sourceId ? await ctx.db.get(mount.sourceId) : null;
     const held = (await ctx.db.query("bridgeMounts")
@@ -166,7 +168,11 @@ export const placed = internalMutation({
     const left: typeof held = [];
     for (const computer of held) {
       if (source && (keys.placeKey || keys.driveKey) && samePlace(computer, keys) && await joinOnline(ctx, computer, source)) joined += 1;
-      else left.push(computer);
+      else {
+        // Not the same folder, but maybe one around this one.
+        await relateComputerRoute(ctx, computer._id);
+        left.push(computer);
+      }
     }
     if (source && (keys.placeKey || keys.driveKey)) {
       // Two folders brought in separately before (the same place twice): left as they are.

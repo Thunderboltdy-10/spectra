@@ -1,7 +1,22 @@
 import type { ReactNode } from "react";
 import { Web } from "./marks";
+import type { Os } from "./os";
 
-export const Lights = () => <span className="wx-lights" aria-hidden><i /><i /><i /></span>;
+/** A Mac window's three buttons. With `onClose` the red one closes it. */
+export const Lights = ({ onClose }: { onClose?: () => void }) =>
+  onClose ? <span className="wx-lights"><button type="button" aria-label="Close" onClick={onClose} /><i /><i /></span> : <span className="wx-lights" aria-hidden><i /><i /><i /></span>;
+
+/** A Windows window's three buttons. */
+export function Buttons({ onClose }: { onClose?: () => void }) {
+  const cross = <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden><path d="m.5.5 9 9m0-9-9 9" /></svg>;
+  return (
+    <span className="wx-buttons">
+      <i><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden><path d="M0 5h10" /></svg></i>
+      <i><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden><rect x=".5" y=".5" width="9" height="9" rx="1.4" /></svg></i>
+      {onClose ? <button type="button" aria-label="Close" onClick={onClose}>{cross}</button> : <i>{cross}</i>}
+    </span>
+  );
+}
 
 /** ManageBac's own icon, as it stands in a browser tab. */
 export const ManageBacMark = ({ size = 16 }: { size?: number }) => (
@@ -29,12 +44,12 @@ const TabFace = ({ name, mark }: { name: string; mark: ReactNode }) => (
 );
 type Tab = { id: string; name: string; mark: ReactNode };
 
-/** A window of Google Chrome on a Mac. `tabs` are the ones open in it, each to be gone to; without them it has the one. */
-export function Chrome({ tab, mark, host, path, tabs, at, onTab, children }: { tab: string; mark: ReactNode; host: string; path: string; tabs?: Tab[]; at?: string; onTab?: (id: string) => void; children: ReactNode }) {
+/** A window of Google Chrome. `tabs` are the ones open in it, each to be gone to; without them it has the one. */
+export function Chrome({ tab, mark, host, path, tabs, at, onTab, os = "mac", children }: { tab: string; mark: ReactNode; host: string; path: string; tabs?: Tab[]; at?: string; onTab?: (id: string) => void; os?: Os; children: ReactNode }) {
   return (
-    <div className="wx-chrome">
+    <div className="wx-chrome" data-os={os}>
       <div className="wx-chrome-strip">
-        <Lights />
+        {os === "mac" ? <Lights /> : null}
         {tabs ? (
           <span className="wx-chrome-tabs" role="tablist" aria-label="Tabs">
             {tabs.map((each) => (
@@ -50,6 +65,7 @@ export function Chrome({ tab, mark, host, path, tabs, at, onTab, children }: { t
         )}
         <span className="wx-chrome-add"><Web icon="plus" size={18} /></span>
         <span className="wx-chrome-find"><Web icon="tabs" size={18} /></span>
+        {os === "windows" ? <Buttons /> : null}
       </div>
       <div className="wx-chrome-bar">
         <Web icon="back" />

@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
-import { Lights } from "./chrome";
+import { Buttons, Lights } from "./chrome";
 import { Office } from "./marks";
+import type { Os } from "./os";
 
 /*
- * Word for Mac with its Home tab open, redrawn from Microsoft's own pictures
- * of it. The ribbon's two-coloured icons are drawn here; the rest are
+ * Word with its Home tab open, on a Mac or on Windows, redrawn from
+ * Microsoft's own pictures of it. The ribbon's two-coloured icons are drawn here; the rest are
  * Microsoft's Fluent icons (marks.tsx).
  */
 
@@ -55,22 +56,28 @@ const Doc = () => (
 
 const STYLES = [["Normal", 0], ["No Spacing", 0], ["Heading 1", 1]] as const;
 
-export function WordTop({ name }: { name: string }) {
+const TABS: Record<Os, string[]> = {
+  mac: ["Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View"],
+  windows: ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Help"],
+};
+
+export function WordTop({ name, os = "mac", state = "Saved", onClose }: { name: string; os?: Os; state?: string; onClose?: () => void }) {
+  const mac = os === "mac";
   return (
-    <div className="wx-word">
+    <div className="wx-word" data-os={os}>
       <div className="wx-word-title">
-        <Lights />
+        {mac ? <Lights onClose={onClose} /> : <Doc />}
         <span className="wx-word-quick">
           AutoSave<i className="wx-word-toggle" />
           <Office icon="home" /><Office icon="saveSync" /><span><Office icon="undo" /><Office icon="down" size={12} /></span><Office icon="redo" /><Office icon="print" /><Office icon="more" />
         </span>
-        <span className="wx-word-name"><Doc /><b>{name}</b><Office icon="people" size={17} /><small data-k="word-state">• Saved</small><Office icon="down" size={12} /></span>
-        <span className="wx-word-search"><Office icon="find" size={16} />Search (Cmd + Ctrl + U)</span>
-        <Office icon="feedback" size={18} />
+        <span className="wx-word-name">{mac ? <Doc /> : null}<b>{name}</b><Office icon="people" size={17} /><small data-k="word-state">• {state}</small><Office icon="down" size={12} /></span>
+        <span className="wx-word-search"><Office icon="find" size={16} />{mac ? "Search (Cmd + Ctrl + U)" : "Search"}</span>
+        {mac ? <Office icon="feedback" size={18} /> : <><i className="wx-word-me">Y</i><Buttons onClose={onClose} /></>}
       </div>
       <div className="wx-word-tabs">
-        {["Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View"].map((tab, index) => (
-          <span key={tab} data-on={index ? undefined : ""}>{tab}</span>
+        {TABS[os].map((tab) => (
+          <span key={tab} data-on={tab === "Home" ? "" : undefined}>{tab}</span>
         ))}
         <span className="wx-word-act"><Office icon="comment" size={17} />Comments</span>
         <span className="wx-word-act"><Office icon="pen" size={17} />Editing<Office icon="down" size={12} /></span>
@@ -109,8 +116,8 @@ export function WordTop({ name }: { name: string }) {
   );
 }
 
-export const WordFoot = ({ words }: { words: number }) => (
-  <div className="wx-word-foot">
+export const WordFoot = ({ words, os = "mac" }: { words: number; os?: Os }) => (
+  <div className="wx-word-foot" data-os={os}>
     <span>Page 1 of 2</span>
     <span>{words} words</span>
     <Office icon="proof" size={17} />

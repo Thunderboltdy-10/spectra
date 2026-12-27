@@ -10,7 +10,7 @@ import { PrismLoader } from "@/components/spectra-prism-optic";
 const PLACES: { name: string; href?: string }[] = [
   { name: "How it works", href: "/landing/work/how-it-works" },
   { name: "I already use ChatGPT or Claude", href: "/landing/work/chatgpt-and-claude" },
-  { name: "Desktop app" },
+  { name: "Desktop app", href: "/landing/work/desktop" },
   { name: "Connectors" },
 ];
 

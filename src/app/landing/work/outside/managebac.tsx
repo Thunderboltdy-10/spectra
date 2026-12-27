@@ -1,6 +1,7 @@
 import type { Subject } from "../film/subjects";
 import { Chrome, ManageBacMark } from "./chrome";
 import { Web, type WebIcon } from "./marks";
+import type { Os } from "./os";
 
 /*
  * ManageBac's "Tasks & Deadlines" as a student sees it, redrawn from its own
@@ -51,9 +52,9 @@ const LATER: [string, Task][] = [
 
 const Waiting = () => <span className="wx-mb-state"><Web icon="clockFull" size={19} />Not Assessed Yet</span>;
 
-export function ManageBac({ subject, name }: { subject: Subject; name: string }) {
+export function ManageBac({ subject, name, os }: { subject: Subject; name: string; os?: Os }) {
   return (
-    <Chrome tab="Tasks & Deadlines | ManageBac" mark={<ManageBacMark />} host="yourschool.managebac.com" path="/student/tasks_and_deadlines">
+    <Chrome tab="Tasks & Deadlines | ManageBac" mark={<ManageBacMark />} host="yourschool.managebac.com" path="/student/tasks_and_deadlines" os={os}>
       <div className="wx-mb">
         <header>
           <span className="wx-mb-burger"><Web icon="menu" size={24} /></span>

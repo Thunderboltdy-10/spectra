@@ -5,23 +5,17 @@ import { useEffect, useState } from "react";
 import { Rows3, X } from "@/components/icons/glyph-icons";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 
-/* The pages' own bar. The places without an address are still to be made, and say so. */
+/* The pages' own bar. */
 
-const PLACES: { name: string; href?: string }[] = [
+const PLACES = [
   { name: "How it works", href: "/landing/work/how-it-works" },
   { name: "I already use ChatGPT or Claude", href: "/landing/work/chatgpt-and-claude" },
   { name: "Desktop app", href: "/landing/work/desktop" },
-  { name: "Connectors" },
+  { name: "Connectors", href: "/landing/work/connectors" },
 ];
 
 export function Header({ at }: { at?: string }) {
   const [open, setOpen] = useState(false);
-  const [soon, setSoon] = useState<string | null>(null);
-  useEffect(() => {
-    if (!soon) return;
-    const timer = window.setTimeout(() => setSoon(null), 2200);
-    return () => window.clearTimeout(timer);
-  }, [soon]);
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
@@ -43,8 +37,7 @@ export function Header({ at }: { at?: string }) {
         <ul id="wk-places" className="wk-places" data-open={open || undefined}>
           {PLACES.map(({ name, href }) => (
             <li key={name}>
-              {href ? <Link href={href} aria-current={at === name ? "page" : undefined}>{name}</Link> : <button type="button" onClick={() => setSoon(name)}>{name}</button>}
-              {soon === name ? <span className="wk-soon" role="status">This page is coming soon</span> : null}
+              <Link href={href} aria-current={at === name ? "page" : undefined}>{name}</Link>
             </li>
           ))}
         </ul>

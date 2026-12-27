@@ -15,9 +15,13 @@ export const Windows = ({ size = 16, colour = false }: { size?: number; colour?:
 
 /* ---- Files -------------------------------------------------------------- */
 
-export type FileKind = "docx" | "xlsx" | "pptx";
+export type FileKind = "docx" | "xlsx" | "pptx" | "pdf" | "csv" | "md" | "apkg";
 const LOOK: Record<FileKind, { letter: string; ink: string; deep: string; body: ReactNode }> = {
   docx: { letter: "W", ink: "#2b7cd3", deep: "#185abd", body: <path d="M18 17h20M18 23h20M18 29h20M18 35h13" stroke="#9cc3ec" strokeWidth="2.2" strokeLinecap="round" /> },
+  pdf: { letter: "PDF", ink: "#e5252a", deep: "#c11a1f", body: <path d="M18 17h20M18 23h20M18 29h20M18 35h13" stroke="#e3c3c3" strokeWidth="2.2" strokeLinecap="round" /> },
+  csv: { letter: "CSV", ink: "#4d9a6a", deep: "#2f7a4c", body: <path d="M17 17h5M26 17h5M35 17h4M17 23.5h5M26 23.5h5M35 23.5h4M17 30h5M26 30h5M35 30h4" stroke="#a9cdb7" strokeWidth="2.6" strokeLinecap="round" /> },
+  md: { letter: "MD", ink: "#5d6470", deep: "#3f4550", body: <path d="M18 17h12M18 23h20M18 29h20M18 35h13" stroke="#c3c8d0" strokeWidth="2.2" strokeLinecap="round" /> },
+  apkg: { letter: "★", ink: "#3f8fd6", deep: "#1f6fb8", body: <><rect x="17" y="15" width="17" height="12" rx="2" fill="#d5e6f6" /><rect x="22" y="22" width="17" height="12" rx="2" fill="#8fbde6" /></> },
   xlsx: { letter: "X", ink: "#21a366", deep: "#107c41", body: <path d="M17 16h22v20H17zM17 22.7h22M17 29.3h22M28 16v20" fill="none" stroke="#9ad3b3" strokeWidth="1.8" /> },
   pptx: { letter: "P", ink: "#d35230", deep: "#b7472a", body: <><circle cx="28" cy="25" r="9" fill="#f6c4b4" /><path d="M28 25V16a9 9 0 0 1 9 9z" fill="#e97f60" /></> },
 };
@@ -25,14 +29,15 @@ const LOOK: Record<FileKind, { letter: string; ink: string; deep: string; body: 
 /** A file as the computer shows it: a sheet of paper with its program's letter. */
 export function FileIcon({ kind, size = 64 }: { kind: FileKind; size?: number }) {
   const { letter, ink, deep, body } = LOOK[kind];
+  const wide = letter.length > 1 ? 12 + letter.length * 7 : 22;
   return (
     <svg className="dk-file-icon" viewBox="0 0 56 64" width={(size * 56) / 64} height={size} aria-hidden>
       <path d="M9 3h28l11 11v44a3 3 0 0 1-3 3H9a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z" fill="#fff" stroke="#cfd3da" />
       <path d="M37 3v8a3 3 0 0 0 3 3h8z" fill="#e9ecf1" stroke="#cfd3da" />
       {body}
-      <rect x="2" y="40" width="22" height="18" rx="3" fill={ink} />
-      <rect x="2" y="40" width="22" height="18" rx="3" fill={deep} opacity=".55" />
-      <text x="13" y="53.8" fill="#fff" fontFamily="Segoe UI, system-ui, sans-serif" fontSize="13" fontWeight="700" textAnchor="middle">{letter}</text>
+      <rect x="2" y="40" width={wide} height="18" rx="3" fill={ink} />
+      <rect x="2" y="40" width={wide} height="18" rx="3" fill={deep} opacity=".55" />
+      <text x={2 + wide / 2} y={letter.length > 1 ? 53 : 53.8} fill="#fff" fontFamily="Segoe UI, system-ui, sans-serif" fontSize={letter.length > 1 ? 10.5 : 13} fontWeight="700" textAnchor="middle">{letter}</text>
     </svg>
   );
 }

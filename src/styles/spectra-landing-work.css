@@ -88,20 +88,7 @@
   cursor: pointer;
   transition: background-color 0.2s ease;
 }
-.wk-places :is(a, button):hover, .wk-places [aria-current] { background: rgb(29 27 33 / 0.06); }
-.wk-soon {
-  position: absolute;
-  top: 46px;
-  left: 50%;
-  padding: 9px 13px;
-  border-radius: 10px;
-  background: var(--wk-ink);
-  color: #fffefb;
-  font-size: 14px;
-  translate: -50% 0;
-  white-space: nowrap;
-  animation: wk-appear 0.2s ease both;
-}
+.wk-places a:hover, .wk-places [aria-current] { background: rgb(29 27 33 / 0.06); }
 .wk-account { display: flex; align-items: center; gap: 20px; justify-self: end; }
 .wk-account > a:first-child:hover { text-decoration: underline; text-underline-offset: 4px; }
 .wk-header .wk-button { color: #fffefb; font-weight: 600; }
@@ -1381,8 +1368,7 @@
   .wk-menu { display: grid; width: 40px; height: 40px; place-items: center; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
   .wk-account { gap: 14px; }
   .wk-places[data-open] { position: absolute; top: 62px; right: 12px; left: 12px; display: grid; gap: 2px; padding: 8px; border-radius: 18px; background: var(--wk-sheet); box-shadow: 0 0 0 1px var(--wk-hair), 0 30px 60px -30px rgb(52 40 28 / 0.5); }
-  .wk-places[data-open] :is(a, button) { width: 100%; min-height: 48px; font-size: 17px; text-align: left; }
-  .wk-soon { top: 50%; right: 12px; left: auto; padding: 6px 10px; translate: 0 -50%; }
+  .wk-places[data-open] a { width: 100%; min-height: 48px; font-size: 17px; text-align: left; }
 }
 @media (max-width: 640px) {
   .wk-account > a:first-child { display: none; }

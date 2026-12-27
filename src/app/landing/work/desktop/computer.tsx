@@ -124,13 +124,13 @@ const SIDE: Record<Os, [GlyphName, string][]> = {
 };
 
 /** A folder open in Finder or File Explorer. Each file is there to be opened. */
-export function FolderWindow({ os, name, files, chosen, onOpen, onClose }: { os: Os; name: string; files: OnDisk[]; chosen?: string | null; onOpen?: (file: OnDisk) => void; onClose?: () => void }) {
+export function FolderWindow({ os, name, files, chosen, at = "Documents", onOpen, onClose }: { os: Os; name: string; /** Which place beside it is lit. */ at?: string; files: OnDisk[]; chosen?: string | null; onOpen?: (file: OnDisk) => void; onClose?: () => void }) {
   const mac = os === "mac";
   const side = (
     <div className="dk-folder-side">
       {mac ? <small>Favourites</small> : null}
       {SIDE[os].map(([glyph, words]) => (
-        <span key={words} data-on={words === "Documents" ? "" : undefined}><Glyph of={glyph} size={16} />{words}</span>
+        <span key={words} data-on={words === at ? "" : undefined}><Glyph of={glyph} size={16} />{words}</span>
       ))}
     </div>
   );
@@ -155,7 +155,7 @@ export function FolderWindow({ os, name, files, chosen, onOpen, onClose }: { os:
           </div>
           <div className="dk-folder-address">
             <Glyph of="back" size={16} /><i><Glyph of="forward" size={16} /></i><Glyph of="up" size={16} /><Glyph of="reload" size={16} />
-            <span><Glyph of="doc" size={15} /><Glyph of="chevron" size={12} />Documents<Glyph of="chevron" size={12} />{name}</span>
+            <span><Glyph of="doc" size={15} />{at === name ? null : <><Glyph of="chevron" size={12} />{at}</>}<Glyph of="chevron" size={12} />{name}</span>
             <span data-find=""><u>Search {name}</u><Glyph of="find" size={15} /></span>
           </div>
           <div className="dk-folder-bar">

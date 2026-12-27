@@ -18,19 +18,36 @@ export const ManageBacMark = ({ size = 16 }: { size?: number }) => (
   </svg>
 );
 
-/** A window of Google Chrome on a Mac. */
-export function Chrome({ tab, mark, host, path, children }: { tab: string; mark: ReactNode; host: string; path: string; children: ReactNode }) {
+const TabFace = ({ name, mark }: { name: string; mark: ReactNode }) => (
+  <>
+    <svg className="wx-chrome-foot" viewBox="0 0 10 10" aria-hidden><path d="M10 0v10H0A10 10 0 0 0 10 0z" /></svg>
+    {mark}
+    <b>{name}</b>
+    <Web icon="close" size={15} />
+    <svg className="wx-chrome-foot" data-right="" viewBox="0 0 10 10" aria-hidden><path d="M0 0v10h10A10 10 0 0 1 0 0z" /></svg>
+  </>
+);
+type Tab = { id: string; name: string; mark: ReactNode };
+
+/** A window of Google Chrome on a Mac. `tabs` are the ones open in it, each to be gone to; without them it has the one. */
+export function Chrome({ tab, mark, host, path, tabs, at, onTab, children }: { tab: string; mark: ReactNode; host: string; path: string; tabs?: Tab[]; at?: string; onTab?: (id: string) => void; children: ReactNode }) {
   return (
     <div className="wx-chrome">
       <div className="wx-chrome-strip">
         <Lights />
-        <span className="wx-chrome-tab">
-          <svg className="wx-chrome-foot" viewBox="0 0 10 10" aria-hidden><path d="M10 0v10H0A10 10 0 0 0 10 0z" /></svg>
-          {mark}
-          <b>{tab}</b>
-          <Web icon="close" size={15} />
-          <svg className="wx-chrome-foot" data-right="" viewBox="0 0 10 10" aria-hidden><path d="M0 0v10h10A10 10 0 0 1 0 0z" /></svg>
-        </span>
+        {tabs ? (
+          <span className="wx-chrome-tabs" role="tablist" aria-label="Tabs">
+            {tabs.map((each) => (
+              <button key={each.id} type="button" role="tab" aria-selected={each.id === at} className="wx-chrome-tab" data-tab={each.id} onClick={() => onTab?.(each.id)}>
+                <TabFace name={each.name} mark={each.mark} />
+              </button>
+            ))}
+          </span>
+        ) : (
+          <span className="wx-chrome-tab">
+            <TabFace name={tab} mark={mark} />
+          </span>
+        )}
         <span className="wx-chrome-add"><Web icon="plus" size={18} /></span>
         <span className="wx-chrome-find"><Web icon="tabs" size={18} /></span>
       </div>

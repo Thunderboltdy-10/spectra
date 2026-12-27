@@ -72,8 +72,12 @@ export function Check() {
   }, [at]);
 
   useLoop(sceneRef, {
-    open: ({ wait }) => wait(700),
-    round: async ({ wait, signal, round, still }) => {
+    open: async ({ wait, still }) => {
+      await wait(700);
+      // With less motion nothing goes round: the first agent's conversation is simply there.
+      if (still) take(0);
+    },
+    round: async ({ wait, signal, round }) => {
       // The conversation is the visitor's while they are in it.
       while (mine.current && !signal.aborted) {
         mine.current = false;
@@ -82,7 +86,7 @@ export function Check() {
       if (signal.aborted) return;
       const index = round % HELPERS.length;
       take(index);
-      await wait(still || HELPERS[index]!.reply ? 12_500 : 7500);
+      await wait(HELPERS[index]!.reply ? 12_500 : 7500);
     },
   });
 

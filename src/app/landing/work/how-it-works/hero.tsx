@@ -129,7 +129,7 @@ function Top({ page, made, onPage, onMade, answered, world }: { page: Page; made
       await wait(900);
       if (theirs.now()) return;
       const answer = await guide.ask(ASKS[index]!.text, { from: rowOf(index), signal });
-      if (!answer) return;
+      if (!answer) return wait(5000);
       await wait(6400);
       if (theirs.now()) return;
       setAt(null);

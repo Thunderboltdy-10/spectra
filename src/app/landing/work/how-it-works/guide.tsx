@@ -106,13 +106,13 @@ export function GuideProvider({ onAnswer, children }: { onAnswer: (reply: Reply)
   return <GuideContext.Provider value={guide}>{children}</GuideContext.Provider>;
 }
 
-/** The island itself, there while its scene is on the screen. */
+/** The island itself, there while its scene is on the screen or just off it. */
 export function Isle() {
   const ref = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(true);
   useEffect(() => {
     if (!ref.current) return;
-    const observer = new IntersectionObserver(([entry]) => setNear(Boolean(entry?.isIntersecting)));
+    const observer = new IntersectionObserver(([entry]) => setNear(Boolean(entry?.isIntersecting)), { rootMargin: "500px 0px" });
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, []);

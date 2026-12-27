@@ -40,7 +40,7 @@ export function WorkRoom({ unitId, at, onAsk }: { unitId: string; /** Names this
       <WorkFrame unitId={unitId} open={open} lead={null} onTitle={noop} onGone={noop} onShow={show} onBeside={beside} onPutAway={away}>
         {seen.map((id) => (
           <div key={id} className="hw-work-file" data-open={open.includes(id) || undefined} inert={!open.includes(id)} style={{ "--at": Math.max(0, open.indexOf(id)) } as CSSProperties}>
-            <InlineStudio work={world.works.get(id)!} instanceKey={`how-${at}-${id}`} label="In this work" className="sp-studio" compact />
+            <InlineStudio work={world.works.get(id)!} instanceKey={`how-${at}-${id}`} label="Its tabs" className="sp-studio" compact />
           </div>
         ))}
       </WorkFrame>

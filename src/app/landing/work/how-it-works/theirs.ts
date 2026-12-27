@@ -27,7 +27,7 @@ export function useTheirs() {
       /** Waits for them to be done; false where nobody was using it. */
       async done({ wait, signal }: Pick<Beat, "wait" | "signal">) {
         if (!last.current) return false;
-        while (!signal.aborted && performance.now() - last.current < LET_BE) await wait(1500);
+        while (!signal.aborted && last.current && performance.now() - last.current < LET_BE) await wait(400);
         last.current = 0;
         return true;
       },

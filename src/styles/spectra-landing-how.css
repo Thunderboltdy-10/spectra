@@ -10,6 +10,9 @@
 .hw-root { transition: none; }
 .hw-root > .wk-light { transition: --wk-a 1.1s ease, --wk-b 1.1s ease; }
 .hw-main { padding-top: 64px; }
+/* What is written goes on past the foot of an editor: it follows the caret, and the wheel stays the page's. */
+.hw-root .landing-studio-ghost { padding: 28px 32px; }
+.hw-root .document-desk { overflow: hidden !important; }
 
 /* ---- The top ------------------------------------------------------------ */
 

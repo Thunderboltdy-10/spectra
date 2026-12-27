@@ -61,7 +61,7 @@ const TABS: Record<Os, string[]> = {
   windows: ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Help"],
 };
 
-export function WordTop({ name, os = "mac", state = "Saved", onClose }: { name: string; os?: Os; state?: string; onClose?: () => void }) {
+export function WordTop({ name, os = "mac", state = "Saved", font = "Calibri (Body)", onClose }: { name: string; os?: Os; state?: string; /** What the page is written in. */ font?: string; onClose?: () => void }) {
   const mac = os === "mac";
   return (
     <div className="wx-word" data-os={os}>
@@ -90,7 +90,7 @@ export function WordTop({ name, os = "mac", state = "Saved", onClose }: { name: 
         </span>
         <span className="wx-word-group" data-rows="">
           <span>
-            <em data-wide="">Calibri (Body)<Office icon="down" size={12} /></em><em>12<Office icon="down" size={12} /></em>
+            <em data-wide="">{font}<Office icon="down" size={12} /></em><em>12<Office icon="down" size={12} /></em>
             <Office icon="bigger" /><Office icon="smaller" /><span className="wx-word-case">Aa<More /></span><Clear />
           </span>
           <span className="wx-word-letters">

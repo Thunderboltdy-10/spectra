@@ -66,11 +66,19 @@ function Both({ google }: { google: boolean }) {
     const you = hand(YOU, beat.signal);
     await you.show(target, [0.7, 0.6]);
     await you.press();
+    await beat.wait(0);
+    if (theirs.now() || beat.signal.aborted) return void you.remove();
     if (side === "app") setAt(address);
     else {
+      // The cell takes the keyboard as it would from a person; it goes back to where the visitor had it.
+      const had = document.activeElement as HTMLElement | null;
       const point = { bubbles: true, cancelable: true, pointerId: 1, button: 0, buttons: 1, isPrimary: true };
       target.dispatchEvent(new PointerEvent("pointerdown", point));
       window.dispatchEvent(new PointerEvent("pointerup", point));
+      if (document.activeElement !== had) {
+        (document.activeElement as HTMLElement | null)?.blur();
+        if (had !== document.body) had?.focus({ preventScroll: true });
+      }
     }
     await beat.wait(200);
     const other = cell(side === "app" ? "spectra" : "app", address);

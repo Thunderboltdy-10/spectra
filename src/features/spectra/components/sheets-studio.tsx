@@ -2092,7 +2092,7 @@ export const SheetsStudio = memo(function SheetsStudio({
       start: event.shiftKey ? current.start : coordinate,
       end: coordinate,
     }));
-    gridRef.current?.focus();
+    gridRef.current?.focus({ preventScroll: true });
   }
 
   useEffect(() => {

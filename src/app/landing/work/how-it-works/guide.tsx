@@ -17,9 +17,7 @@ import type { HowWorld } from "./how-world";
 type Guide = {
   /** Types words into the island and sends them; resolves with its answer once it has it. */
   ask: (text: string, options?: { from?: HTMLElement | null; signal?: AbortSignal }) => Promise<Reply | null>;
-  /** Folds the open answer, so the page behind it shows. */
-  fold: () => void;
-  /** Puts its answers away. */
+  /** Puts its answers away, so only the page shows. */
   clear: () => Promise<void>;
 };
 const GuideContext = createContext<Guide | null>(null);
@@ -54,8 +52,8 @@ async function fly(from: HTMLElement, text: string) {
   slip.remove();
 }
 
-/** `onAnswer` hears every answer, the page's own and the visitor's. */
-export function GuideProvider({ onAnswer, children }: { onAnswer: (reply: Reply) => void; children: ReactNode }) {
+/** `onStart` and `onAnswer` hear everything that is asked, by the page and by the visitor: as it is sent, and once it is answered. */
+export function GuideProvider({ onStart, onAnswer, children }: { onStart: (reply: Reply) => void; onAnswer: (reply: Reply) => void; children: ReactNode }) {
   const world = useWorld() as HowWorld;
   const runs = useRef<string[]>([]);
   const waiting = useRef<{ runId: string | null; done: (reply: Reply) => void } | null>(null);
@@ -64,6 +62,7 @@ export function GuideProvider({ onAnswer, children }: { onAnswer: (reply: Reply)
     if (event.type === "run_started") {
       runs.current.push(event.runId);
       if (waiting.current && !waiting.current.runId) waiting.current.runId = event.runId;
+      onStart(event.reply);
     }
     if (event.type === "run_finished") {
       onAnswer(event.reply);
@@ -73,8 +72,6 @@ export function GuideProvider({ onAnswer, children }: { onAnswer: (reply: Reply)
     }
   });
 
-  // As a press beside the island does; its tab stays.
-  const fold = useCallback(() => void document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })), []);
   const clear = useCallback(async () => {
     const done = runs.current.splice(0);
     if (!done.length) return;
@@ -84,7 +81,6 @@ export function GuideProvider({ onAnswer, children }: { onAnswer: (reply: Reply)
 
   const guide = useMemo<Guide>(
     () => ({
-      fold,
       clear,
       ask: async (text, { from, signal } = {}) => {
         await clear();
@@ -101,7 +97,7 @@ export function GuideProvider({ onAnswer, children }: { onAnswer: (reply: Reply)
         return answered;
       },
     }),
-    [clear, fold, world],
+    [clear, world],
   );
   return <GuideContext.Provider value={guide}>{children}</GuideContext.Provider>;
 }
@@ -124,7 +120,11 @@ export function Isle() {
 }
 
 const nowhere = () => undefined;
+/** What it does shows on the page, so its answers stay out of the way; only a question the page has nothing to show for opens one. */
 function RealIsland() {
   useIslandShowcase();
-  return <LandingIsland engine={useLandingEngine(nowhere)} bindsThread={false} />;
+  const world = useWorld();
+  const [words, setWords] = useState(false);
+  useEffect(() => world.on((event) => event.type === "run_started" && setWords(event.reply.key === "how-else")), [world]);
+  return <LandingIsland engine={useLandingEngine(nowhere)} bindsThread={!words} />;
 }

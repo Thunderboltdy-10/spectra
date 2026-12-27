@@ -35,7 +35,7 @@ const CARDS: Reply = {
 };
 
 /** The hour it finds for the lab report. */
-export const LAB_TIME = dayAt(schoolDay(1), 16, 30);
+export const LAB_TIME = dayAt(schoolDay(2), 16, 30);
 
 const TIME: Reply = {
   key: "how-time",

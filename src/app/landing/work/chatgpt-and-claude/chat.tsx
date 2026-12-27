@@ -31,8 +31,11 @@ export function Chat({
   beside,
   open = false,
   onShut,
+  bare,
 }: {
   app: AppId;
+  /** Only the conversation: "sheet" without the rail, "loose" without anything round it. */
+  bare?: "sheet" | "loose";
   /** What Claude calls the conversation. */
   title: string;
   lines: Line[];
@@ -71,15 +74,17 @@ export function Chat({
   };
   const gpt = app === "chatgpt";
   return (
-    <div className="ca-app" data-app={app} data-open={open || undefined}>
-      <div className="ca-rail" aria-hidden>
-        {gpt ? <AppMark app={app} size={22} /> : <Glyph name="panel" />}
-        <span />
-        {RAIL[app].map((name) => <Glyph key={name} name={name} />)}
-        <i>Y</i>
-      </div>
+    <div className="ca-app" data-app={app} data-bare={bare} data-open={open || undefined}>
+      {bare ? null : (
+        <div className="ca-rail" aria-hidden>
+          {gpt ? <AppMark app={app} size={22} /> : <Glyph name="panel" />}
+          <span />
+          {RAIL[app].map((name) => <Glyph key={name} name={name} />)}
+          <i>Y</i>
+        </div>
+      )}
       <div className="ca-talk" data-empty={lines.length === 0 || undefined}>
-        <header className="ca-head" aria-hidden>
+        <header className="ca-head" aria-hidden hidden={bare === "loose"}>
           <span className="ca-head-menu"><Glyph name="menu" /></span>
           <b>{gpt ? "ChatGPT" : title}<Glyph name="down" size={14} /></b>
           <span className="ca-head-share">{gpt ? <Glyph name="share" size={18} /> : null}Share</span>
@@ -113,9 +118,8 @@ export function Chat({
         <aside className="ca-beside" aria-label={`Spectra, open in ${APPS[app].name}`} inert={!open}>
           <div>
             <header>
-              <SpectraMark size={20} />
-              <b>Spectra</b>
               <button type="button" aria-label="Close Spectra here" onClick={onShut}><Glyph name="close" size={18} /></button>
+              <b>Spectra</b>
             </header>
             <div className="ca-beside-room">{beside}</div>
           </div>

@@ -32,6 +32,7 @@ export const ASKS = {
   due: "What do I have to hand in this week?",
   oxygen: "What did my notes say about oxygen?",
   cards: "Quiz me on respiration",
+  lab: "What did my yeast experiment show?",
 } as const;
 
 const NOTES = { ...WORKS.notes, content: { blocks: NOTES_CONTENT.blocks.slice(0, 1) } } as SpectraArtifact;
@@ -82,6 +83,7 @@ const ANSWERS: Array<{ like: RegExp; answer: Answer }> = [
       await room.talk.say(`Start with the ${soonest.title === "Biology test" ? "biology test" : "lab report"}. ManageBac says ${dayOf(soonest.workUnitId === "unit-lab" ? LAB_DUE : DAYS.biologyTest)}, and there is one step left in it.`, clock.wait);
     },
   },
+  { like: /yeast|experiment|\blab\b/i, answer: show(LAB_REPORT, "It worked best at 35 °C. Above that it made less and less gas, and at 55 °C there was almost none.", "r-a1") },
   { like: /oxygen|what did|my notes say|find/i, answer: show(WORKS.notes, "You wrote that without oxygen only glycolysis runs, so there is far less ATP.", "n-anaerobic-text") },
   { like: /note|document|write|essay|report|revis|study|summar/i, answer: make(NOTES, "Your notes are open next to this chat, and saved in Biology SL. Write in them whenever you like.", (room, clock) => room.write(NOTES, NOTES.content, NOTES_DONE, clock)) },
 ];

@@ -263,39 +263,43 @@
   outline: none !important;
 }
 
-/* On a phone the choice is also at the foot of the window, where a thumb is. */
-.wk-hero-foot {
+/* What the page is shown for: evident, and no bigger than it needs to be. */
+.wk-choice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.wk-choice-label { color: var(--wk-soft); font-size: 16px; }
+.wk-choice > div { position: relative; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; padding: 4px; border-radius: 16px; background: rgb(29 27 33 / 0.06); }
+.wk-choice > div::before {
+  content: "";
   position: absolute;
-  bottom: calc(26px * var(--u));
-  left: var(--edge);
-  z-index: 62;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / var(--of));
+  border-radius: 12px;
+  background: var(--wk-sheet);
+  box-shadow: 0 0 0 1px var(--wk-hair), 0 8px 18px -12px rgb(52 40 28 / 0.6);
+  translate: calc(var(--at) * 100%);
+  transition: translate 0.5s cubic-bezier(0.3, 0.9, 0.25, 1.06);
 }
-.wk-stage:not([data-narrow="true"]) .wk-hero-foot { display: none; }
-.wk-subjects { display: flex; gap: 4px; margin-left: -12px; animation: wk-appear 0.9s 1.4s ease both; }
-.wk-subjects button {
+.wk-choice button {
   position: relative;
-  min-height: 44px;
-  padding: 0 12px;
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 18px;
   border: 0;
+  border-radius: 12px;
   background: none;
   color: var(--wk-soft);
   font: 500 15px/1 var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
-  transition: color 0.2s ease;
+  transition: color 0.25s ease;
 }
-.wk-subjects button::after {
-  content: "";
-  position: absolute;
-  inset: auto 12px 8px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--wk-a);
-  scale: 0 1;
-  transition: scale 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.wk-subjects button:hover { color: var(--wk-ink); }
-.wk-subjects button[aria-pressed="true"] { color: var(--wk-ink); }
-.wk-subjects button[aria-pressed="true"]::after { scale: 1; }
+.wk-choice button:is(:hover, [aria-checked="true"]) { color: var(--wk-ink); }
+.wk-choice button:focus-visible { outline: 2px solid var(--wk-ink); outline-offset: 1px; }
+.wk-hero-choice { margin-top: 18px; animation: wk-appear 0.9s 1.2s ease both; }
+.wk-hero-foot { position: absolute; left: var(--edge); z-index: 62; }
+.wk-stage:not([data-narrow="true"]) .wk-hero-foot, .wk-stage[data-narrow="true"] .wk-hero > .wk-hero-choice { display: none; }
 
 /* ---- The sleeve --------------------------------------------------------- */
 
@@ -1348,7 +1352,8 @@
   line-height: 1.1;
   transform: none;
 }
-.wk-stage[data-narrow="true"] .wk-hero-foot { bottom: 6px; left: 20px; }
+.wk-stage[data-narrow="true"] .wk-hero-foot { bottom: 8px; left: 20px; }
+.wk-stage[data-narrow="true"] .wk-hero-foot button { min-height: 36px; }
 .wk-stage[data-narrow="true"] .wk-hero { top: 84px; right: 20px; width: auto; translate: none; }
 .wk-stage[data-narrow="true"] .wk-hero h1 { font-size: calc(46px * var(--u)); line-height: 1.01; }
 .wk-stage[data-narrow="true"] .wk-ask { gap: 8px; margin-top: 20px; }
@@ -1363,7 +1368,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .wk-line span { filter: none; opacity: 1; color: var(--wk-ink); }
-  .wk-hero h1 span, .wk-ask, .wk-subjects { animation: none; }
+  .wk-hero h1 span, .wk-ask, .wk-hero-choice { animation: none; }
+  .wk-choice > div::before { transition: none; }
   .wk-island[data-busy] [data-k="island-text"] { animation: none; }
 }
 

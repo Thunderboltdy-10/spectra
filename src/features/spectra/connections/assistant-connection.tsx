@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useQuery } from "../data/use-kept-query";
+import { RuntimeLogo } from "../ai/runtime-logo";
 import { CopyButton } from "../components/copy-button";
 
 /*
@@ -22,8 +23,10 @@ export type AssistantName = "ChatGPT" | "Claude";
 type Host = {
   name: AssistantName;
   logo: "codex" | "claude";
-  /** Where their own page for adding one is. */
-  page: string;
+  /** Their own page for adding one, with Spectra filled in where they take that from a link. */
+  add: (address: string) => string;
+  /** The page is given the address, so nothing has to be pasted there. */
+  filled: boolean;
   steps: readonly string[];
   /** Worth doing once it is connected. */
   after: readonly string[];
@@ -33,15 +36,17 @@ export const HOSTS: readonly Host[] = [
   {
     name: "ChatGPT",
     logo: "codex",
-    page: "https://chatgpt.com/plugins",
+    add: () => "https://chatgpt.com/plugins",
+    filled: false,
     steps: ["Press Add, then Add custom MCP server.", "Name it Spectra, paste the address and create it.", "Install it, then press Connect. Spectra asks what it may do."],
     after: ["Pin Spectra in ChatGPT's sidebar, so it opens in one press.", "In ChatGPT's settings for Spectra, let it do low-risk actions without asking."],
   },
   {
     name: "Claude",
     logo: "claude",
-    page: "https://claude.ai/customize/connectors",
-    steps: ["Press Add, then Custom, then Web.", "Name it Spectra and paste the address.", "Press Connect. Spectra asks what it may do."],
+    add: (address) => `https://claude.ai/customize/connectors?${new URLSearchParams({ modal: "add-custom-connector", connectorName: "Spectra", connectorUrl: address })}`,
+    filled: true,
+    steps: ["Claude opens with Spectra's name and address filled in. Check them and press Add.", "Press Connect. Spectra asks what it may do."],
     after: ["Pin Spectra on Claude's Artifacts page, so it opens in one press.", "When Claude asks to use Spectra, choose Always allow."],
   },
 ];
@@ -75,33 +80,34 @@ export function useAssistantGrants() {
   return (name: AssistantName) => (Array.isArray(grants) ? grants : []).filter((grant) => grant.assistantName === name);
 }
 
-/** What to do there, with the address already copied. */
+/** Their page for adding Spectra, one press away, and what to press there. */
 export function AssistantSteps({ host, address }: { host: Host; address: string }) {
-  const [opened, setOpened] = useState(false);
+  const [copied, setCopied] = useState(false);
+  // The link opens whatever happens to the copy, which only ChatGPT needs.
+  const copy = () => {
+    if (host.filled) return;
+    void navigator.clipboard.writeText(address).then(
+      () => setCopied(true),
+      () => toast.message("Copy the address below, then paste it there."),
+    );
+  };
   return (
     <div className="cx-host-steps">
-      <Button
-        variant={opened ? "secondary" : "primary"}
-        size="sm"
-        onClick={() => {
-          // Opened first: a browser only allows a new tab while the press is still going.
-          window.open(host.page, "_blank", "noopener,noreferrer");
-          void navigator.clipboard.writeText(address).catch(() => toast.message("Copy the address below, then paste it there."));
-          setOpened(true);
-        }}
-      >
-        Copy the address and open {host.name}
-        <Icon name="external" size={14} />
-      </Button>
-      <p className="cx-host-address">
-        <span>{address}</span>
-        <CopyButton text={() => address} label="Copy the address" />
-      </p>
+      <a className="cx-host-add" data-host={host.logo} href={host.add(address)} target="_blank" rel="noopener noreferrer" onClick={copy}>
+        <RuntimeLogo provider={host.logo} size={20} />
+        Add Spectra to {host.name}
+        <Icon name="external" size={15} />
+      </a>
       <ol>
         {host.steps.map((step) => (
           <li key={step}>{step}</li>
         ))}
       </ol>
+      <p className="cx-host-address">
+        <span>{copied ? "Copied, ready to paste" : "Spectra's address"}</span>
+        <code>{address}</code>
+        <CopyButton text={() => address} label="Copy the address" />
+      </p>
     </div>
   );
 }

@@ -2220,8 +2220,37 @@ a.cx-board-main:hover .cx-board-title {
   justify-items: start;
   gap: 12px;
 }
-.cx-host-steps > button {
-  margin-left: -12px;
+/* The one press that starts it: their mark, on ink. */
+.cx-host-add {
+  display: inline-flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 11px;
+  padding: 0 18px 0 15px;
+  border-radius: 14px;
+  background: var(--text-primary);
+  box-shadow: 0 10px 22px -14px rgb(27 20 12 / 0.7);
+  color: var(--bg-elevated);
+  font-size: var(--text-body);
+  font-weight: 600;
+  transition: transform var(--motion-base) var(--ease-spring), box-shadow var(--motion-base) var(--ease-standard);
+}
+.cx-host-add:hover {
+  box-shadow: 0 16px 28px -14px rgb(27 20 12 / 0.75);
+  transform: translateY(-1px);
+}
+.cx-host-add:active {
+  transform: scale(0.98);
+}
+.cx-host-add:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 3px;
+}
+.cx-host-add .runtime-logo[data-runtime="codex"] {
+  color: inherit;
+}
+.cx-host-add > :last-child {
+  opacity: 0.6;
 }
 .cx-host-steps ol,
 .cx-host-after {
@@ -2247,15 +2276,22 @@ a.cx-board-main:hover .cx-board-title {
   color: var(--text-tertiary);
 }
 .cx-host-address {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  display: grid;
   max-width: 100%;
-  color: var(--text-tertiary);
+  min-height: 40px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 0 5px 0 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  color: var(--text-secondary);
   font-size: var(--text-caption);
 }
-.cx-host-address span:first-child {
+.cx-host-address code {
   overflow: hidden;
+  color: var(--text-primary);
+  font-family: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: all;

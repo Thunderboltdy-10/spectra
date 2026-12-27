@@ -14,6 +14,10 @@
 .hw-root .landing-studio-ghost { padding: 28px 32px; }
 .hw-root .document-desk { overflow: hidden !important; }
 
+/* An artifact being written, with whoever is in it. */
+.hw-written, .hw-written > div:first-child, .hw-written .sp-studio { height: 100%; min-width: 0; }
+.hw-written > .spectra-presence-layer { position: absolute; z-index: 80; }
+
 /* ---- The top ------------------------------------------------------------ */
 
 .hw-hero {
@@ -37,8 +41,10 @@
 .hw-top-page > .sp-studio { flex: 1; min-width: 0; height: 100%; }
 .hw-top-beside { width: 0; flex: none; overflow: hidden; border-left: 0 solid var(--border-subtle); transition: width 0.8s cubic-bezier(0.2, 0.85, 0.2, 1); }
 .hw-top-beside[data-open] { width: 48%; border-left-width: 1px; }
-.hw-top-beside > .sp-studio { width: 518px; height: 100%; }
+.hw-top-beside > .hw-written { width: 518px; height: 100%; }
 .hw-top .spectra-calendar-page > .page-title-lane { display: none; }
+/* Spectra goes over the page in front of the island it was asked in. */
+.hw-top > .sp-hands { z-index: 24; }
 
 .hw-hero h1 {
   margin: 0;
@@ -470,8 +476,9 @@
   .hw-tour .hw-steps button { padding-block: 5px; }
   .hw-tour .hw-steps li:not([data-on]) span { display: none; }
   .hw-hero { padding-top: 28px; }
+  .hw-top-beside { position: relative; z-index: 60; background: var(--bg-primary); }
   .hw-top-beside[data-open] { width: 100%; }
-  .hw-top-beside > .sp-studio { width: 100%; }
+  .hw-top-beside > .hw-written { width: 100%; }
   .hw-asks { margin-top: 20px; }
   .hw-kinds { min-height: 330px; }
   .hw-kinds button { font-size: 24px; }

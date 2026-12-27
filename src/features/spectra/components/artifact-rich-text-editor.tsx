@@ -127,7 +127,7 @@ export function ArtifactRichTextEditor({
   useLayoutEffect(() => {
     // A board opens this field in a pointer event. Its caret must be ready
     // before the next keystroke, including when there is no next animation frame.
-    if (variant !== "bare" || !autoFocus || !editor) return;
+    if (variant !== "bare" || !autoFocus || !editor || editor.isDestroyed) return;
     editor.commands.setTextSelection(editor.state.doc.content.size);
     editor.view.focus();
   }, [autoFocus, editor, variant]);

@@ -8,7 +8,8 @@ import { Surface } from "../kit/presence";
 import { follow, stillness } from "./film/engine";
 import { compose, type Shift } from "./film/score";
 import { BEAT, BEATS, FINISHED, linesFor, OPENS, RESTS, storyAt } from "./film/script";
-import { FRIEND, type Subject } from "./film/subjects";
+import { FRIEND, SUBJECTS, type Subject } from "./film/subjects";
+import { Choice } from "./choice";
 import { AgentMaker, AgentNotes, Agents } from "./agents";
 import { Desk, draftId } from "./live/draft";
 import { LiveDraft } from "./live/live-draft";
@@ -259,6 +260,18 @@ export function Stage({ piece, others, onTaking, onTaken, children }: { piece: P
   // A name of a different length moves what is measured from it.
   useEffect(() => redraw.current(), [name]);
 
+  const all = [piece, ...others];
+  const choice = (
+    <Choice
+      label="See it for another piece of work"
+      hideLabel
+      className="wk-hero-choice"
+      of={SUBJECTS.map(({ id, label }) => ({ id, name: label }))}
+      at={subject.id}
+      onPick={(id) => take(all.findIndex((each) => each.subject.id === id) - 1)}
+    />
+  );
+
   return (
     <section ref={sectionRef} className="wk-shot" style={{ height: `${BEATS * BEAT * 100 + 100}vh` }} aria-label="One piece of work, from the day you get it to the day it is finished">
       <div ref={stageRef} className="wk-stage" data-surface-shown data-k="stage">
@@ -338,15 +351,12 @@ export function Stage({ piece, others, onTaking, onTaken, children }: { piece: P
             <h2 key={line.id}>{line.words}</h2>
           ))}
         </div>
-        <div className="wk-hero" data-k="hero">{children}</div>
-        {/* The same choice for a window with no room for the other two. */}
-        <div className="wk-hero-foot" data-k="hero-foot">
-          <div className="wk-subjects" role="group" aria-label="See it for another piece of work">
-            {[piece, ...others].map((each, index) => (
-              <button key={index} type="button" aria-pressed={index === 0} onClick={() => index && take(index - 1)}>{each.subject.label}</button>
-            ))}
-          </div>
+        <div className="wk-hero" data-k="hero">
+          {children}
+          {choice}
         </div>
+        {/* A small window has it at its foot, under the sleeves. */}
+        <div className="wk-hero-foot" data-k="hero-foot">{choice}</div>
       </div>
     </section>
   );

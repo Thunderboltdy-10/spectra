@@ -7,6 +7,8 @@ import { useLoop } from "../../spectra/loop";
 import { YOU } from "../how-it-works/how-world";
 import { useTheirs } from "../how-it-works/theirs";
 import { Thought, tone } from "../how-it-works/thought";
+import { APPS } from "./chat";
+import { otherOf, useChosen } from "./chosen";
 
 /* Adding it: Spectra's own page for the AI someone already uses, with what to press in each. */
 
@@ -19,7 +21,8 @@ export function Connect() {
   const roomRef = useRef<HTMLDivElement>(null);
   const { layer, hand } = useHands();
   const theirs = useTheirs();
-  const [picked, setPicked] = useState<Picked>("ChatGPT");
+  const { app } = useChosen();
+  const [picked, setPicked] = useState<Picked>(APPS[app].name);
   const tileOf = (name: string) => [...(roomRef.current?.querySelectorAll<HTMLElement>(".setup-account") ?? [])].find((tile) => tile.textContent?.startsWith(name)) ?? null;
   const way = (index: number) => roomRef.current?.querySelectorAll<HTMLElement>(".setup-way-row")[index] ?? null;
 
@@ -42,7 +45,8 @@ export function Connect() {
         await you.press();
         target.click();
       };
-      for (const name of ["ChatGPT", "Claude"]) {
+      for (const each of [app, otherOf(app)]) {
+        const { name } = APPS[each];
         const tile = tileOf(name);
         if (tile?.getAttribute("aria-expanded") !== "true") await press(tile, [0.5, 0.6]);
         await wait(700);
@@ -60,7 +64,7 @@ export function Connect() {
     <section ref={sceneRef} className="hw-scene ca-connect" data-lay="left" {...tone("#48c997", "#9176e8")} aria-labelledby="ca-connect">
       <div className="hw-copy">
         <Thought id="ca-connect" text="Connect it once.">
-          Give ChatGPT or Claude Spectra&rsquo;s address and choose what they may do. After that, just ask.
+          Press the button for the one you use and choose what it may do. After that, just ask.
         </Thought>
       </div>
       <div className="hw-stage">

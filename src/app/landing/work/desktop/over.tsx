@@ -25,9 +25,10 @@ import { doc, type Block } from "./paper";
 import { KEYS, useWhich } from "./which";
 
 /*
- * Something else is open, and two keys bring Spectra over it. What is typed
- * finds one of their things, or asks for something to be done; either way
- * Spectra's own window comes with it open.
+ * Something else is open, and two keys bring Spectra over it. The keys go
+ * down, light falls out from under them, and where it lands Spectra opens and
+ * fills itself in. What is typed finds one of their things, or asks for
+ * something to be done; the box grows into Spectra's own window with it open.
  */
 
 const BIOLOGY = SUBJECTS.find(({ id }) => id === "biology")!;
@@ -46,12 +47,19 @@ const SIZES = [
   { from: 600, width: 900, height: 700 },
   { from: 0, width: 430, height: 700 },
 ];
-type Shown = "away" | "find" | "landing" | "spectra";
+type Shown = "away" | "find" | "leaving" | "landing" | "spectra";
+/** Where Spectra's box stands on the screen (spectra-landing-desktop.css), at each size of it. */
+const BOX = { width: 660, side: 28, head: 58, top: [104, 104, 78] };
+const later = (ms: number) => new Promise<unknown>((done) => setTimeout(done, ms));
+const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function Over() {
   const { os } = useWhich();
   const world = useWorld() as HowWorld;
   const sceneRef = useRef<HTMLElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const beamRef = useRef<HTMLSpanElement>(null);
+  const cameRef = useRef<HTMLDivElement>(null);
   const theirs = useTheirs();
   const { work, lay, write, face } = useWritten(`dk-over-${os}`);
   const [shown, setShown] = useState<Shown>("away");
@@ -60,23 +68,100 @@ export function Over() {
   const [front, setFront] = useState<Front>("work");
   const running = useRef<AbortController | null>(null);
 
-  const press = useCallback(async (wait: (ms: number) => Promise<unknown> = (ms) => new Promise((done) => setTimeout(done, ms))) => {
-    setDown(true);
-    await wait(190);
-    setQuery("");
-    setShown((was) => (was === "find" ? "away" : "find"));
-    await wait(150);
-    setDown(false);
+  const [fresh, setFresh] = useState<"box" | "window" | null>(null);
+  const shownNow = useRef<Shown>("away");
+  const is = useCallback((what: Shown) => shownNow.current === what, []);
+  const show = useCallback((next: Shown) => {
+    shownNow.current = next;
+    setShown(next);
   }, []);
 
-  /** The box goes, and Spectra comes with the thing open. */
-  const open = useCallback(async (next: SpectraArtifact, wait: (ms: number) => Promise<unknown> = (ms) => new Promise((done) => setTimeout(done, ms))) => {
+  /** The box's place on the page, and what the screen is drawn at. */
+  const boxAt = useCallback(() => {
+    const screen = stageRef.current?.querySelector<HTMLElement>(".dk-computer");
+    if (!screen) return null;
+    const room = screen.getBoundingClientRect();
+    const scale = room.width / screen.offsetWidth;
+    const size = Number(screen.closest<HTMLElement>("[data-fit]")?.dataset.fit ?? 0);
+    const width = Math.min(BOX.width, screen.offsetWidth - BOX.side);
+    return { screen, scale, width, left: (screen.offsetWidth - width) / 2, top: BOX.top[size]!, room };
+  }, []);
+
+  /** Light falls from under the space bar to where the box will be. */
+  const fall = useCallback(() => {
+    const beam = beamRef.current;
+    const stage = stageRef.current?.getBoundingClientRect();
+    const key = stageRef.current?.querySelector('[data-key="space"]')?.getBoundingClientRect();
+    const box = boxAt();
+    if (!beam || !stage || !key || !box) return;
+    const left = box.room.left + box.left * box.scale;
+    const wide = box.width * box.scale;
+    const top = key.bottom - 4;
+    beam.style.left = `${left - stage.left}px`;
+    beam.style.top = `${top - stage.top}px`;
+    beam.style.width = `${wide}px`;
+    beam.style.height = `${box.room.top + (box.top + 6) * box.scale - top}px`;
+    beam.style.setProperty("--from", `${((key.left - left) / wide) * 100}%`);
+    beam.style.setProperty("--to", `${((key.right - left) / wide) * 100}%`);
+    beam.animate(
+      [
+        { clipPath: "inset(0 -60px 100% -60px)", opacity: 1 },
+        { clipPath: "inset(0 -60px 0% -60px)", opacity: 1, offset: 0.34, easing: "linear" },
+        { clipPath: "inset(0 -60px 0% -60px)", opacity: 0.9, offset: 0.55, easing: "cubic-bezier(0.5, 0, 0.8, 0.5)" },
+        { clipPath: "inset(100% -60px 0% -60px)", opacity: 0 },
+      ],
+      { duration: 900, easing: "cubic-bezier(0.55, 0, 0.9, 0.5)" },
+    );
+  }, [boxAt]);
+
+  const press = useCallback(async (wait: (ms: number) => Promise<unknown> = later) => {
+    setDown(true);
+    if (is("find")) {
+      show("leaving");
+      await wait(260);
+      setDown(false);
+      if (is("leaving")) show("away");
+      return;
+    }
+    show("away");
+    setQuery("");
+    if (!still()) {
+      await wait(90);
+      fall();
+      await wait(290);
+    }
+    setFresh("box");
+    show("find");
+    await wait(260);
+    setDown(false);
+    await wait(900);
+    setFresh((was) => (was === "box" ? null : was));
+  }, [fall, is, show]);
+
+  /** The box grows into Spectra's window, which fills itself in with the thing open. */
+  const open = useCallback(async (next: SpectraArtifact, wait: (ms: number) => Promise<unknown> = later) => {
     lay(next);
     setFront("work");
-    setShown("landing");
-    await wait(330);
-    setShown("spectra");
-  }, [lay]);
+    show("landing");
+    setFresh("window");
+    await wait(110);
+    show("spectra");
+    const window = cameRef.current;
+    const box = boxAt();
+    if (window && box && !still()) {
+      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = window;
+      window.animate(
+        [
+          { clipPath: `inset(${Math.max(0, box.top - y)}px ${Math.max(0, x + w - box.left - box.width)}px ${Math.max(0, y + h - box.top - BOX.head)}px ${Math.max(0, box.left - x)}px round 24px)` },
+          { clipPath: "inset(0px 0px 0px 0px round 11px)", offset: 0.7 },
+          { clipPath: "inset(-120px -120px -120px -120px round 11px)" },
+        ],
+        { duration: 760, easing: "cubic-bezier(0.3, 0.75, 0.2, 1)" },
+      );
+    }
+    await wait(1500);
+    setFresh((was) => (was === "window" ? null : was));
+  }, [boxAt, lay, show]);
 
   const ask = useCallback(async (text: string) => {
     // Something of a kind they already have opens that; anything else is done to the report.
@@ -89,7 +174,7 @@ export function Over() {
   // The real keys do it too, while this is what is being read.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.code !== "Space" || !(os === "mac" ? event.altKey : event.ctrlKey) || sceneRef.current?.dataset.visible !== "true") return;
+      if (event.code !== "Space" || !event.ctrlKey || sceneRef.current?.dataset.visible !== "true") return;
       event.preventDefault();
       if (event.repeat) return;
       running.current?.abort();
@@ -98,14 +183,14 @@ export function Over() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [os, press, theirs]);
+  }, [press, theirs]);
 
   useLoop(sceneRef, {
     threshold: 0.4,
     open: async ({ wait, still }) => {
       if (still) {
         setQuery("yeast");
-        setShown("find");
+        show("find");
       }
       await wait(1100);
     },
@@ -117,11 +202,11 @@ export function Over() {
       running.current = new AbortController();
       const own = running.current.signal;
       const over = () => signal.aborted || own.aborted || theirs.now();
-      setShown("away");
-      await wait(1100);
+      show("away");
+      await wait(1000);
       if (over()) return;
       await press(wait);
-      await wait(700);
+      await wait(250);
       for (let end = 1; end <= type.length; end += 1) {
         if (over()) return;
         setQuery(type.slice(0, end));
@@ -141,11 +226,12 @@ export function Over() {
 
   const keys = KEYS[os];
   return (
-    <section ref={sceneRef} className="hw-scene dk-over" data-lay="middle" {...tone("#8f77e6", "#5fa8e8")} aria-labelledby="dk-over">
+    <section ref={sceneRef} className="hw-scene dk-over" data-shown={shown} data-fresh={fresh ?? undefined} data-lay="middle" {...tone("#8f77e6", "#5fa8e8")} aria-labelledby="dk-over">
       <Thought id="dk-over" text="Two keys, wherever you are.">
         Spectra comes up over whatever is open. Find something you have made, or ask for something to be done.
       </Thought>
       <div
+        ref={stageRef}
         className="hw-stage"
         onPointerDownCapture={(event) => {
           theirs.on.onPointerDownCapture(event);
@@ -153,22 +239,22 @@ export function Over() {
         }}
         onKeyDownCapture={(event) => {
           theirs.on.onKeyDownCapture(event);
-          if (event.key === "Escape") setShown("away");
+          if (event.key === "Escape") show("away");
         }}
       >
         <button type="button" className="dk-keys" data-down={down || undefined} aria-label={`${keys[0]} and ${keys[1]}: ${shown === "find" ? "put Spectra away" : "bring Spectra up"}`} onClick={() => void press()}>
-          <kbd data-key={os}>{os === "mac" ? <i>⌥</i> : null}{keys[0]}</kbd>
-          <kbd data-key="space">{keys[1]}</kbd>
+          <span className="dk-key"><kbd data-key={os}>{os === "mac" ? <i>⌃</i> : null}{keys[0]}</kbd></span>
+          <span className="dk-key"><kbd data-key="space">{keys[1]}</kbd></span>
         </button>
         <Fit sizes={SIZES} className="dk-screen">
           <Computer
             os={os}
             app="Chrome"
             dock={false}
-            over={shown === "find" || shown === "landing" ? <Find os={os} mine={theirs.now} landing={shown === "landing"} query={query} onQuery={setQuery} onAway={() => setShown("away")} onOpen={(next) => void open(next)} onAsk={(text) => void ask(text)} world={world} /> : null}
+            over={shown === "find" || shown === "leaving" || shown === "landing" ? <Find os={os} mine={theirs.now} landing={shown === "landing" ? 26 : shown === "leaving" ? -44 : null} query={query} onQuery={setQuery} onAway={() => show("away")} onOpen={(next) => void open(next)} onAsk={(text) => void ask(text)} world={world} /> : null}
           >
             <div className="dk-window dk-at-page"><ManageBac subject={BIOLOGY} name="Yeast lab report" os={os} /></div>
-            <div className="dk-window dk-at-came" data-open={shown === "spectra" || undefined} inert={shown !== "spectra"}>
+            <div ref={cameRef} className="dk-window dk-at-came" data-open={shown === "spectra" || undefined} inert={shown !== "spectra"}>
               <OwnWindow os={os}>
                 <div className="dk-spectra">
                   <SpectraHere work={work} front={front} onFront={setFront} onOpen={(next) => { lay(next); setFront("work"); }} onShut={() => setFront("library")}>{face}</SpectraHere>
@@ -177,6 +263,7 @@ export function Over() {
             </div>
           </Computer>
         </Fit>
+        <span ref={beamRef} className="dk-beam" aria-hidden />
       </div>
     </section>
   );
@@ -185,7 +272,7 @@ export function Over() {
 const Key = ({ children }: { children: string }) => <kbd className="find-key">{children}</kbd>;
 
 /** What is under the box: their things by name, then asking Spectra (components/universal-kbar). */
-function Find({ os, mine, landing, query, onQuery, onAway, onOpen, onAsk, world }: { os: string; mine: () => boolean; landing: boolean; query: string; onQuery: (query: string) => void; onAway: () => void; onOpen: (work: SpectraArtifact) => void; onAsk: (text: string) => void; world: HowWorld }) {
+function Find({ os, mine, landing, query, onQuery, onAway, onOpen, onAsk, world }: { os: string; mine: () => boolean; landing: number | null; query: string; onQuery: (query: string) => void; onAway: () => void; onOpen: (work: SpectraArtifact) => void; onAsk: (text: string) => void; world: HowWorld }) {
   const [at, setAt] = useState(0);
   const field = useRef<HTMLInputElement>(null);
   // Called by the visitor it is theirs to type in; played, it leaves the page's focus alone.
@@ -214,7 +301,7 @@ function Find({ os, mine, landing, query, onQuery, onAway, onOpen, onAsk, world 
     event.preventDefault();
   };
   return (
-    <OverlayIsland landing={landing ? { x: 0, y: 460 } : null} reduced={false} tabs={[]} onTab={() => undefined} onAway={onAway} onKeyDown={onKey} key={os}>
+    <OverlayIsland landing={landing === null ? null : { x: 0, y: landing }} reduced={false} tabs={[]} onTab={() => undefined} onAway={onAway} onKeyDown={onKey} key={os}>
       <div className="find-head" data-prompting={prompting || undefined}>
         <span className="find-head-glyph" aria-hidden>
           <Icon name="search" size={18} className="find-head-search" />

@@ -1,4 +1,4 @@
-//! Ctrl+Space (Option+Space on a Mac): Spectra over whatever is in front.
+//! Ctrl+Space, on Windows and on a Mac: Spectra over whatever is in front.
 //!
 //! One frameless, see-through window covering the screen the pointer is on,
 //! always on top, showing Spectra's `/overlay` page: the island at the top with
@@ -23,8 +23,9 @@ pub const LABEL: &str = "overlay";
 const SHORTCUT_KEY: &str = "desktop_overlay_shortcut";
 /// Turned off from settings: no shortcut is held.
 const OFF: &str = "off";
-/// Ctrl+Space switches the input language on a Mac; Option+Space is free there.
-pub const DEFAULT_SHORTCUT: &str = if cfg!(target_os = "macos") { "Alt+Space" } else { "Ctrl+Space" };
+/// The same on every computer. A Mac with more than one keyboard language uses it to
+/// switch between them; there macOS keeps it until that is turned off, or this is changed.
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+Space";
 /// The page the overlay shows.
 const PATH: &str = "/overlay";
 

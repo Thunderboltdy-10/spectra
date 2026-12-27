@@ -1,12 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import type { SpectraArtifact } from "@/features/spectra/data/api";
 import { createWhiteboardNode, normalizeWhiteboardContent, type WhiteboardContent } from "@/features/spectra/whiteboard/model";
 import { strokePath } from "@/features/spectra/whiteboard/ink";
 import { addInkStroke } from "@/features/spectra/whiteboard/ink-edit";
 import { InlineStudio } from "../../kit/inline-studio";
-import { flash } from "../../spectra/light/light";
 import { useLoop } from "../../spectra/loop";
 import { Scaled } from "../../spectra/window";
 import { GALLERY } from "../../world/gallery";
@@ -52,7 +51,6 @@ const wayOf = (line: Line) => strokePath(Float64Array.from(line, ([x]) => x), Fl
 
 export function Notebook() {
   const sceneRef = useRef<HTMLElement>(null);
-  const boardRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<SVGSVGElement>(null);
   const theirs = useTheirs();
   const [ink, setInk] = useState<Ink[]>(BEFORE);
@@ -62,32 +60,26 @@ export function Notebook() {
   const turn = useRef(0);
   const all = useRef(BEFORE);
   const running = useRef<AbortController | null>(null);
-  const later = useRef(0);
 
-  /** Puts everything on the page on the board as well. */
-  const cross = useCallback(() => {
-    const board = boardRef.current;
-    setWork((was) => ({ ...was, content: boardWith(all.current) as never, updatedAt: was.updatedAt + 1 }));
-    if (board) flash({ el: board, rx: 460, ry: 260, strength: 0.4, hues: [4.4, 5.8], hold: 420 });
-  }, []);
+  /** What is on the page is on the board, stroke by stroke. */
+  const cross = useCallback((drawn: Ink[] = all.current) => setWork((was) => ({ ...was, content: boardWith(drawn) as never, updatedAt: was.updatedAt + 1 })), []);
   const add = useCallback((next: Ink) => {
     all.current = [...all.current, next];
     setInk(all.current);
-  }, []);
+    cross();
+  }, [cross]);
   const fresh = useCallback(() => {
     turn.current += 1;
     all.current = BEFORE;
     setInk(BEFORE);
     setWork((was) => ({ ...was, content: boardWith(BEFORE) as never, updatedAt: was.updatedAt + 1 }));
   }, []);
-  useEffect(() => () => window.clearTimeout(later.current), []);
 
   useLoop(sceneRef, {
     threshold: 0.35,
     open: async ({ wait, still }) => {
       if (still) {
         for (const each of AFTER.flat()) add(each);
-        cross();
       }
       await wait(1300);
     },
@@ -116,8 +108,6 @@ export function Notebook() {
         }
         await wait(420);
         if (over()) return;
-        cross();
-        await wait(520);
       }
       await wait(5200);
     },
@@ -132,7 +122,6 @@ export function Notebook() {
   const start = (event: PointerEvent<SVGSVGElement>) => {
     if (event.button) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    window.clearTimeout(later.current);
     drawing.current = [at(event)];
   };
   const move = (event: PointerEvent) => {
@@ -146,13 +135,12 @@ export function Notebook() {
     setLive(null);
     if (!line || line.length < 3) return;
     add({ colour: PENS[pen], width: 3, line });
-    later.current = window.setTimeout(cross, 650);
   };
 
   return (
     <section ref={sceneRef} className="hw-scene" data-lay="top" {...tone("#a05ac8", "#e58a5c")} aria-labelledby="dk-notebook">
       <Thought id="dk-notebook" text="Your OneNote as well.">
-        On Windows, your OneNote notebooks come too, with your handwriting. Write on the page here and see it arrive.
+        On Windows, your OneNote notebooks come too, with your handwriting. Write on the page here and it is in Spectra as you write.
       </Thought>
       <div
         className="hw-stage dk-pages"
@@ -193,7 +181,7 @@ export function Notebook() {
             </div>
           </div>
         </Scaled>
-        <div ref={boardRef} className="dk-pages-two">
+        <div className="dk-pages-two">
           <Scaled width={680} height={600} least={0.8} shortest={420}>
             <InlineStudio work={work} instanceKey={work._id} label="Biology SL" className="sp-studio" />
           </Scaled>

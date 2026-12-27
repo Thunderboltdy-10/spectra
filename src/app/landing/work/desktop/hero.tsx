@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { documentContentToProseMirrorJson } from "@/features/spectra/lenses/document-projection";
+import type { Editor } from "@tiptap/core";
+import type { ActorIdentity } from "@/features/spectra/collaboration/interaction-model";
 import type { SpectraArtifact } from "@/features/spectra/data/api";
-import { editorIn, findText, waitForEditor } from "../../kit/doc-hand";
+import { editorIn, waitForEditor } from "../../kit/doc-hand";
 import { useHands } from "../../spectra/hands";
-import { flash, shine } from "../../spectra/light/light";
+import { shine } from "../../spectra/light/light";
 import { useLoop } from "../../spectra/loop";
 import { SpectraHere, type Front } from "../chatgpt-and-claude/beside";
 import { Choice } from "../choice";
@@ -14,30 +15,29 @@ import { YOU } from "../how-it-works/how-world";
 import { useTheirs } from "../how-it-works/theirs";
 import { tone } from "../how-it-works/thought";
 import { useWritten } from "../how-it-works/written";
-import { Computer, Fit, FolderWindow, OwnWindow, type OnDisk } from "./computer";
-import { Download } from "./download";
-import { useCrossing } from "./light";
-import { bring, doc, Paper, readEditor, readPaper, same, WordWindow, wordsOf, type Block } from "./paper";
+import { Computer, Fit, OwnWindow } from "./computer";
+import { Download, DownloadNow } from "./download";
+import { bring, doc, Paper, patchEditor, patchPaper, readEditor, readPaper, WordWindow, wordsOf, type Block } from "./paper";
 import { OPTIONS, useWhich } from "./which";
 
 /*
- * Their computer, with one lab report on it twice: the Word file in its
- * folder, and the same report open in Spectra. A line is written in Word and
- * the file is closed, and the line is in Spectra. Spectra adds to it, and
- * when the file is opened again that is in it. Both are there to be written
- * in, and each finds its way to the other.
+ * Their computer, with one lab report open twice: in Word and in Spectra.
+ * Whatever is written in one is there in the other as it is written, letter
+ * by letter, whoever writes it. Both are there to be written in.
  */
 
 const FIRST = (LAB_REPORT.content as { blocks: Block[] }).blocks.map((block) => (block.id === "r-title" ? { ...block, text: "Yeast and temperature" } : block));
-const REPORT: OnDisk = { id: "report", name: LAB_REPORT.title, kind: "docx" };
-const FOLDER: OnDisk[] = [REPORT, { id: "results", name: "Yeast lab results", kind: "xlsx" }, { id: "slides", name: "Respiration slides", kind: "pptx" }, { id: "method", name: "Yeast lab method", kind: "docx" }];
+const WRITER: ActorIdentity = { clientId: "dk-you", kind: "human", name: "You", accountId: "you" };
 const START = { ...LAB_REPORT, title: `${LAB_REPORT.title}.docx`, content: doc(FIRST) } as SpectraArtifact;
 
-/** What you add in Word, then what Spectra adds to it. */
-const LINE = " At 45 °C the yeast made 12.1 cm³.";
-const YOURS: Block[] = FIRST.map((block) => (block.id === "r-b1" ? { ...block, text: block.text + LINE } : block));
-const BOTH: Block[] = [
-  ...YOURS,
+/** What you write in Word, what you go on to write in Spectra, and what Spectra adds. */
+const IN_WORD = " At 45 °C the yeast made 12.1 cm³.";
+const IN_SPECTRA = " That is less than at 35 °C.";
+const adding = (blocks: Block[], words: string) => blocks.map((block) => (block.id === "r-b1" ? { ...block, text: block.text + words } : block));
+const ONE = adding(FIRST, IN_WORD);
+const TWO = adding(ONE, IN_SPECTRA);
+const THREE: Block[] = [
+  ...TWO,
   { id: "r-c", type: "heading", text: "What I would do better", attrs: { level: 2 } },
   { id: "r-c1", type: "paragraph", text: "I would measure each temperature three times and use the average." },
 ];
@@ -46,10 +46,9 @@ const SIZES = [
   { from: 600, width: 980, height: 760 },
   { from: 0, width: 430, height: 860 },
 ];
-type Where = "word" | "spectra";
 
 export function Hero() {
-  const { os, choose } = useWhich();
+  const { os, away, choose } = useWhich();
   const roomRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -66,7 +65,7 @@ export function Hero() {
       </h1>
       <p>Spectra for desktop keeps them the same in both places. Write in Word or write in Spectra, and it is one file.</p>
       <div className="dk-get">
-        <Download />
+        {away ? <Download /> : <DownloadNow />}
         <Choice label="My computer is" hideLabel of={OPTIONS} at={os} onPick={choose} />
       </div>
       <div ref={roomRef} className="ca-top dk-top">
@@ -79,145 +78,105 @@ export function Hero() {
 function OneFile({ scene }: { scene: React.RefObject<HTMLElement | null> }) {
   const { os } = useWhich();
   const stageRef = useRef<HTMLDivElement>(null);
-  const wordRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const spectraRef = useRef<HTMLDivElement>(null);
+  const caretRef = useRef<HTMLSpanElement>(null);
   const { layer: hands, hand } = useHands();
-  const { cross, layer, prism } = useCrossing(stageRef, "top");
   const { lay, write, face } = useWritten(`dk-top-${os}`);
   const theirs = useTheirs();
-  // The file as it is on the disk, and as Word last had it open.
-  const [file, setFile] = useState<{ blocks: Block[]; was?: Block[]; turn: number }>({ blocks: FIRST, turn: 0 });
-  const [open, setOpen] = useState(true);
-  const [state, setState] = useState("Saved");
+  const [words, setWords] = useState(() => wordsOf(FIRST));
   const [front, setFront] = useState<Front>("work");
-  const now = useRef({ blocks: FIRST, open: true, busy: false, hush: false });
+  /** Which side is being changed because the other one was. */
+  const copying = useRef(false);
+  const editor = useRef<Editor | null>(null);
   const running = useRef<AbortController | null>(null);
-  const later = useRef(0);
+  const resting = useRef(0);
 
-  const icon = () => stageRef.current?.querySelector(`[data-file="${REPORT.id}"] .dk-file-icon`) ?? null;
-  const reports = () => editorIn(spectraRef.current);
-
-  /** Word's window goes into its file, or comes out of it. */
-  const turnWord = useCallback(async (to: boolean) => {
-    const word = wordRef.current;
-    const from = icon()?.getBoundingClientRect();
-    if (now.current.open === to) return;
-    now.current.open = to;
-    if (to) setOpen(true);
-    if (word && from && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const box = word.getBoundingClientRect();
-      const scale = box.width / word.offsetWidth;
-      const small = {
-        transform: `translate(${(from.left + from.width / 2 - box.left - box.width / 2) / scale}px, ${(from.top + from.height / 2 - box.top - box.height / 2) / scale}px) scale(${from.width / box.width}, ${from.height / box.height})`,
-        opacity: 0,
-      };
-      const frames = [{ transform: "none", opacity: 1 }, { ...small, opacity: 0.9, offset: 0.86 }, small];
-      await word.animate(frames, { duration: to ? 460 : 420, easing: to ? "cubic-bezier(0.7, 0, 0.8, 0.3)" : "cubic-bezier(0.5, 0, 0.75, 0.4)", direction: to ? "reverse" : "normal", fill: "backwards" }).finished.catch(() => undefined);
-    }
-    if (!to) setOpen(false);
+  /** The caret on the side that is following: it stands where the last letter arrived. */
+  const follow = useCallback((at: { left: number; top: number; bottom: number }, line: Element | null, side: "word" | "spectra") => {
+    const stage = stageRef.current?.getBoundingClientRect();
+    const caret = caretRef.current;
+    if (!stage || !caret) return;
+    caret.style.transform = `translate(${at.left - stage.left}px, ${at.top - stage.top}px)`;
+    caret.style.height = `${at.bottom - at.top}px`;
+    caret.style.setProperty("--trail", `${Math.min(120, Math.max(0, at.left - (line?.getBoundingClientRect().left ?? at.left)))}px`);
+    caret.dataset.side = side;
+    caret.dataset.on = "";
+    window.clearTimeout(resting.current);
+    resting.current = window.setTimeout(() => delete caret.dataset.on, 700);
   }, []);
 
-  /** Puts `blocks` in Spectra's page, and lights what is new there. */
-  const put = useCallback((blocks: Block[]) => {
-    const editor = editorIn(spectraRef.current);
-    if (!editor) return;
-    const were = readEditor(editor);
-    now.current.hush = true;
-    editor.commands.setContent(documentContentToProseMirrorJson(doc(blocks) as Record<string, unknown>), { emitUpdate: true });
-    now.current.hush = false;
-    const fresh = blocks.find((block) => !were.some((old) => old.text === block.text));
-    const at = fresh && findText(editor, fresh.text.slice(0, 40));
-    const line = at ? editor.view.nodeDOM(editor.state.doc.resolve(at.from).before()) : null;
-    if (line instanceof HTMLElement) {
-      bring(line);
-      line.animate([{ backgroundColor: "rgb(125 99 224 / 0.2)", boxShadow: "0 0 0 6px rgb(125 99 224 / 0.2)" }, { backgroundColor: "rgb(125 99 224 / 0)", boxShadow: "0 0 0 6px rgb(125 99 224 / 0)" }], { duration: 2200, easing: "ease" });
-      flash({ el: line, rx: 300, ry: 90, strength: 0.6, hues: [3.6, 5.2], hold: 500 });
-    }
-  }, []);
+  const toSpectra = useCallback(() => {
+    const at = editor.current;
+    if (!at || at.isDestroyed || copying.current) return;
+    const blocks = readPaper(pageRef.current, readEditor(at));
+    copying.current = true;
+    const end = patchEditor(at, blocks);
+    copying.current = false;
+    setWords(wordsOf(blocks));
+    if (end !== null) follow(at.view.coordsAtPos(end), at.view.dom.lastElementChild, "spectra");
+  }, [follow]);
 
-  /** Saves what is in Word, closes it, and carries it to Spectra. */
-  const save = useCallback(async (signal?: AbortSignal) => {
-    if (!now.current.open || now.current.busy) return;
-    now.current.busy = true;
-    window.clearTimeout(later.current);
-    const blocks = readPaper(pageRef.current, now.current.blocks);
-    const changed = !same(blocks, now.current.blocks);
-    setState("Saved");
-    await turnWord(false);
-    if (changed) {
-      now.current.blocks = blocks;
-      setFile((was) => ({ blocks, turn: was.turn + 1 }));
-      await cross(icon(), spectraRef.current, signal);
-      put(blocks);
-    }
-    now.current.busy = false;
-  }, [cross, put, turnWord]);
+  const toWord = useCallback(() => {
+    const page = pageRef.current;
+    if (!page || !editor.current || copying.current) return;
+    const blocks = readEditor(editor.current);
+    copying.current = true;
+    const changed = patchPaper(page, blocks);
+    copying.current = false;
+    setWords(wordsOf(blocks));
+    if (!changed) return;
+    bring(changed.line);
+    const letter = changed.line.firstChild;
+    if (!letter) return;
+    const range = document.createRange();
+    range.setStart(letter, Math.min(changed.at, letter.textContent?.length ?? 0));
+    follow(range.getBoundingClientRect(), changed.line, "word");
+  }, [follow]);
 
-  /** Carries what Spectra has to the file, which says it when it is opened again. */
-  const keep = useCallback(async (signal?: AbortSignal) => {
-    const editor = editorIn(spectraRef.current);
-    if (!editor || now.current.busy) return;
-    const blocks = readEditor(editor);
-    if (same(blocks, now.current.blocks)) return;
-    now.current.busy = true;
-    await turnWord(false);
-    await cross(spectraRef.current, icon(), signal);
-    const was = now.current.blocks;
-    now.current.blocks = blocks;
-    setFile((last) => ({ blocks, was, turn: last.turn + 1 }));
-    const file = icon();
-    if (file) {
-      flash({ el: file, rx: 130, ry: 100, strength: 0.7, hues: [4.4, 5.6], hold: 500 });
-      file.animate([{ scale: 1 }, { scale: 1.14 }, { scale: 1 }], { duration: 520, easing: "cubic-bezier(0.3, 0.9, 0.3, 1)" });
-    }
-    now.current.busy = false;
-  }, [cross, turnWord]);
-
-  /** What they change themselves goes across once they have stopped for a moment. */
-  const soon = useCallback((where: Where) => {
-    if (!theirs.now() || now.current.hush) return;
-    window.clearTimeout(later.current);
-    if (where === "word") setState("Edited");
-    later.current = window.setTimeout(async () => {
-      if (where === "word") await save();
-      else await keep();
-      await new Promise((done) => setTimeout(done, 1300));
-      if (!now.current.busy) await turnWord(true);
-    }, where === "word" ? 3200 : 1600);
-  }, [keep, save, theirs, turnWord]);
-
-  useEffect(() => () => window.clearTimeout(later.current), []);
-  useEffect(() => {
-    // What is typed in Spectra by the visitor.
-    const room = spectraRef.current;
-    if (!room) return;
-    const typed = () => soon("spectra");
-    room.addEventListener("input", typed);
-    return () => room.removeEventListener("input", typed);
-  }, [soon]);
+  /** Listens to Spectra's page once it is there. */
+  const listen = useCallback(() => {
+    const now = editorIn(spectraRef.current);
+    if (!now || now === editor.current) return;
+    editor.current = now;
+    now.on("transaction", ({ transaction }) => {
+      if (transaction.docChanged) toWord();
+    });
+  }, [toWord]);
+  useEffect(() => () => window.clearTimeout(resting.current), []);
 
   /** Types on Word's page, as they would. */
-  const type = async (block: string, words: string, wait: (ms: number) => Promise<void>, over: () => boolean) => {
+  const type = async (block: string, said: string, wait: (ms: number) => Promise<void>, over: () => boolean) => {
     const line = pageRef.current?.querySelector(`[data-block="${block}"]`);
     if (!line) return;
     const typed = document.createElement("span");
     typed.className = "dk-typed";
     line.append(typed);
-    setState("Edited");
-    for (const letter of words) {
+    for (const letter of said) {
       if (over()) break;
       typed.textContent += letter;
-      await wait(letter === " " ? 58 : 34);
+      toSpectra();
+      await wait(letter === " " ? 74 : 46);
     }
+    // The caret goes; the words are the line's own.
+    await wait(500);
+    typed.classList.remove("dk-typed");
+  };
+
+  /** Shows the end of Spectra's page, where it is written. */
+  const lineInSpectra = (index: number) => {
+    const line = spectraRef.current?.querySelectorAll<HTMLElement>(".ProseMirror > *")[index];
+    if (line) bring(line);
+    return line;
   };
 
   useLoop(scene, {
     threshold: 0.2,
     open: async ({ wait, still, signal }) => {
-      lay(still ? { ...START, content: doc(BOTH) } : START);
-      if (still) setFile({ blocks: BOTH, turn: 1 });
+      lay(still ? { ...START, content: doc(THREE) } : START);
+      if (still && pageRef.current) patchPaper(pageRef.current, THREE);
       await waitForEditor(() => spectraRef.current, signal).catch(() => null);
+      listen();
       await wait(700);
     },
     round: async (beat) => {
@@ -227,52 +186,42 @@ function OneFile({ scene }: { scene: React.RefObject<HTMLElement | null> }) {
       running.current = new AbortController();
       const own = running.current.signal;
       const over = () => signal.aborted || own.aborted || theirs.now();
-      if (round || back) {
-        // Everything goes back to how it was, behind a closed file.
-        setFront("work");
-        await turnWord(false);
-        now.current.blocks = FIRST;
-        setFile((was) => ({ blocks: FIRST, turn: was.turn + 1 }));
-        put(FIRST);
-        await wait(700);
+      listen();
+      setFront("work");
+      if ((round || back) && editor.current && pageRef.current) {
+        copying.current = true;
+        patchEditor(editor.current, FIRST);
+        patchPaper(pageRef.current, FIRST);
+        copying.current = false;
+        setWords(wordsOf(FIRST));
+        await wait(900);
         if (over()) return;
       }
-      setState("Saved");
-      await turnWord(true);
-      await wait(500);
       const you = hand(YOU, own);
       try {
-        const last = pageRef.current?.querySelector('[data-block="r-b1"]');
+        const last = pageRef.current?.querySelector('[data-block="r-b1"], p:last-child');
+        lineInSpectra(FIRST.length - 1);
         await you.show(last, [0.5, 1.6]);
         await you.click(last, { aim: [0.6, 0.72], ms: 620 });
         if (over()) return;
-        await type("r-b1", LINE, wait, over);
-        await wait(420);
-        if (over()) return;
-        await you.click(wordRef.current?.querySelector('button[aria-label="Close"]'), { ms: 760 });
-        if (over()) return;
-        await save(own);
-        await wait(1500);
-        if (over() || !reports()) return;
-        void you.move(icon(), { ms: 900, aim: [0.7, 0.8] });
-        await write(START, doc(YOURS), doc(BOTH), { wait, signal: own });
+        await type(last?.getAttribute("data-block") ?? "r-b1", IN_WORD, wait, over);
         await wait(500);
         if (over()) return;
-        await keep(own);
+        // Then the same sentence goes on, over in Spectra.
+        await you.click(lineInSpectra(FIRST.length - 1), { aim: [0.55, 0.78], ms: 900 });
+        void you.hide();
+        if (over()) return;
+        await write(START, doc(ONE), doc(TWO), { wait, signal: own }, WRITER);
         await wait(700);
         if (over()) return;
-        await you.click(icon(), { ms: 500 });
-        await you.press({ light: false });
-        await turnWord(true);
-        await you.hide();
-        await wait(4600);
+        await write(START, doc(TWO), doc(THREE), { wait, signal: own });
+        await wait(5200);
       } finally {
         you.remove();
       }
     },
   });
 
-  const name = REPORT.name;
   return (
     <div
       ref={stageRef}
@@ -283,20 +232,14 @@ function OneFile({ scene }: { scene: React.RefObject<HTMLElement | null> }) {
       }}
       onKeyDownCapture={(event) => {
         theirs.on.onKeyDownCapture(event);
-        if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey)) {
-          event.preventDefault();
-          if (pageRef.current?.contains(event.target as Node)) void save();
-        }
+        if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey)) event.preventDefault();
       }}
     >
       <Fit sizes={SIZES} className="dk-screen">
-        <Computer os={os} app={open ? "Word" : "Finder"}>
-          <div className="dk-window dk-at-folder">
-            <FolderWindow os={os} name="Biology" files={FOLDER} chosen={REPORT.id} onOpen={(each) => each.id === REPORT.id && !now.current.busy && void turnWord(true)} />
-          </div>
-          <div ref={wordRef} className="dk-window dk-at-word" data-open={open || undefined} inert={!open}>
-            <WordWindow os={os} name={name} state={state} words={wordsOf(file.blocks)} onClose={() => void save()}>
-              <Paper key={file.turn} blocks={file.blocks} was={file.was} pageRef={pageRef} onType={() => soon("word")} label={`${name}, in Word`} />
+        <Computer os={os} app="Word">
+          <div className="dk-window dk-at-word">
+            <WordWindow os={os} name={LAB_REPORT.title} state="Saved" words={words}>
+              <Paper blocks={FIRST} pageRef={pageRef} onType={toSpectra} label={`${LAB_REPORT.title}, in Word`} />
             </WordWindow>
           </div>
           <div className="dk-window dk-at-spectra">
@@ -308,8 +251,7 @@ function OneFile({ scene }: { scene: React.RefObject<HTMLElement | null> }) {
           </div>
         </Computer>
       </Fit>
-      {layer}
-      <div className="dk-prism">{prism}</div>
+      <span ref={caretRef} className="dk-follow" aria-hidden />
       {hands}
     </div>
   );

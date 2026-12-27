@@ -21,6 +21,6 @@ export const WhichContext = createContext<Which | null>(null);
 export const useWhich = () => useContext(WhichContext)!;
 
 /** The keys that bring Spectra up, as each keyboard names them. */
-export const KEYS: Record<Os, [string, string]> = { mac: ["option", "space"], windows: ["Ctrl", "Space"] };
+export const KEYS: Record<Os, [string, string]> = { mac: ["control", "space"], windows: ["Ctrl", "Space"] };
 /** A file is looked for in one of these. */
 export const FILES_APP: Record<Os, string> = { mac: "Finder", windows: "File Explorer" };

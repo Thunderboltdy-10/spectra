@@ -41,7 +41,7 @@ type Kind = { key: string; name: string; line: string; ink: string; hue: number;
 const press = (node: Element | null | undefined) => (node as HTMLElement | null | undefined)?.click();
 const forward = (room: HTMLElement) => press([...room.querySelectorAll<HTMLButtonElement>(".work-embed-stage button")].find((button) => /^next/i.test(button.getAttribute("aria-label") ?? "")));
 
-const KINDS: Kind[] = [
+export const KINDS: Kind[] = [
   { key: "document", name: "Documents", line: "Essays, notes and lab reports. Your Word files open here too.", ink: "#4f9fe6", hue: 4.2, work: WORKS.notes },
   {
     key: "slides",
@@ -100,8 +100,8 @@ const HOLD: Record<Look, number> = { result: 4600, editor: 3800 };
 const WRITTEN = new Set(["document", "sheet", "board"]);
 /** Editors kept open behind the one shown, besides those somebody has written in. */
 const KEPT = 2;
-const BOOK = normalizeSheetsContent(GALLERY.sheets.content);
-const RESULTS = BOOK.sheets[0]!;
+export const BOOK = normalizeSheetsContent(GALLERY.sheets.content);
+export const RESULTS = BOOK.sheets[0]!;
 
 const embedOf = ({ key, work }: Kind): SpectraArtifactEmbed => ({
   embedId: `how-made-${work._id}`,
@@ -117,7 +117,7 @@ const embedOf = ({ key, work }: Kind): SpectraArtifactEmbed => ({
   displayPreferences: { show: key === "document" ? "all" : "one" },
   source: { artifactId: work._id, title: work.title, blueprintKey: work.blueprintKey, updatedAt: work.updatedAt, snapshot: { title: work.title, content: work.content } },
 });
-const EMBEDS = KINDS.map(embedOf);
+export const EMBEDS = KINDS.map(embedOf);
 
 export function Artifacts() {
   const sceneRef = useRef<HTMLElement>(null);

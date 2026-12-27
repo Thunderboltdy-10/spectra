@@ -96,8 +96,8 @@ const sent = (id: string, who: string, subject: string, snippet: string, minutes
   return { ...it, from: it.to[0]!, to: [it.from!] };
 };
 export const SENT = () => [
-  sent("s1", "Maya", "Notes from Tuesday", "Here are my notes, tell me if I missed something.", 1620),
-  sent("s2", "Football club", "Saturday's match", "I can come, and I can bring the spare bibs.", 3100, { attachments: false }),
+  sent("s1", "Maya", "Notes from Tuesday", "Here are my notes, tell me if I missed something.", 1500),
+  sent("s2", "Football club", "Saturday's match", "I can come, and I can bring the spare bibs.", 1560),
 ];
 export const NEW_SENT = () => sent("s0", "Leo", "Yeast lab report", "Hi Leo, here is my lab report. Can you check the graph?", 0, { attachments: true });
 export const INBOX = () => [

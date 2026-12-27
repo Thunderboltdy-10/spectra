@@ -67,6 +67,9 @@
 .cn-day:last-child > div { border-right: 1px solid rgb(52 40 28 / 0.1); }
 .cn-todos .tasks-row { border-color: rgb(52 40 28 / 0.12); }
 .cn-emails { --cal-sheet: transparent; display: grid; grid-template-columns: minmax(0, 1fr); }
+/* Room for the one that comes, so nothing moves when it does. */
+.cn-emails { min-height: 312px; align-content: start; }
+[data-of="google"] .cn-emails { min-height: 348px; }
 .cn-emails .mail-rows { padding: 0; }
 .cn-emails .mail-row-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

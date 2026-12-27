@@ -1,7 +1,40 @@
 import { describe, expect, it } from "vitest";
 import { buildArtifactLivePreviewBeats } from "../collaboration/interaction-choreography";
+import { beatsAtSpeed } from "../collaboration/work-speed";
 
 describe("buildArtifactLivePreviewBeats", () => {
+  it("types a slide's new title once, on the slide, though the slide's name repeats it", () => {
+    const deck = (title: string) => ({ title: "Deck", tags: [], content: { slides: [{ id: "s1", title, objects: [{ id: "o1", type: "text", text: title }] }] } });
+    const beats = buildArtifactLivePreviewBeats(deck("Why cells respire"), deck("Cells need ATP"));
+    expect(beats.some((beat) => beat.focusPath?.endsWith("/objects/0/text"))).toBe(true);
+    expect(beats.some((beat) => beat.focusPath?.endsWith("/slides/0/title"))).toBe(false);
+    expect(beats.at(-1)?.value.content).toEqual(deck("Cells need ATP").content);
+  });
+
+  it("gives each place of an edit time to be seen at the fast speed, even when the text keeps its length", () => {
+    const line = (id: string, text: string) => ({ id, type: "paragraph", text });
+    const work = (...texts: string[]) => ({ title: "Lab", tags: [], content: { blocks: texts.map((text, index) => line(`b${index}`, text)) } });
+    const ms = (before: ReturnType<typeof work>, after: ReturnType<typeof work>) =>
+      beatsAtSpeed(buildArtifactLivePreviewBeats(before, after), "fast").reduce((sum, beat) => sum + beat.delayMs, 0);
+    const one = ms(work("The cat sat here.", "Two.", "Three."), work("The dog sat here.", "Two.", "Three."));
+    const three = ms(work("The cat sat here.", "The sky was grey.", "It rained all day."), work("The dog sat here.", "The sky was blue.", "It snowed all day."));
+    expect(one).toBeLessThan(600);
+    expect(three).toBeGreaterThan(1_000);
+    expect(three).toBeLessThan(2_700);
+  });
+
+  it("works down the page: a line above a new block is rewritten before the block is made", () => {
+    const line = (id: string, text: string) => ({ id, type: "paragraph", text });
+    const before = { title: "Lab", tags: [], content: { blocks: [line("a", "g was 9.72 m/s."), line("b", "Uncertainty."), line("c", "It could of been air.")] } };
+    const after = { ...before, content: { blocks: [line("a", "g was 9.72 m/s²."), line("b", "Uncertainty."), line("new", "Raw data"), line("c", "It could have been air.")] } };
+    const beats = buildArtifactLivePreviewBeats(before, after);
+    const first = (index: number) => beats.findIndex((beat) => beat.focusPath?.startsWith(`/blocks/${index}`) || beat.focusPath?.startsWith(`/content/blocks/${index}`));
+    expect(first(0)).toBeGreaterThanOrEqual(0);
+    expect(first(0)).toBeLessThan(first(2));
+    expect(first(2)).toBeLessThan(first(3));
+    expect(beats.at(-1)?.value.content).toEqual(after.content);
+  });
+
   it("choreographs dropdown changes as open → highlight → commit → close", () => {
     const before = {
       title: "Task",

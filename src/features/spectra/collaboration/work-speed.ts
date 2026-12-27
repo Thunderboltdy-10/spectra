@@ -36,13 +36,30 @@ const FRAME_MS = 33;
 const FAST_CHARS_PER_SECOND = 900;
 const FAST_MIN_MS = 180;
 const FAST_MAX_MS = 1_400;
+/** An edit in several places gives each one this long to be seen, up to a longer end. */
+const FAST_PLACE_MS = 420;
+const FAST_PLACES_MAX_MS = 2_600;
 const MEDIUM_SCALE = 0.3;
 const MEDIUM_MAX_MS = 6_000;
 
 function writtenCharacters(beats: readonly AiStreamBeat[]) {
   const first = JSON.stringify(beats[0]?.value ?? "").length;
   const last = JSON.stringify(beats.at(-1)?.value ?? "").length;
-  return Math.max(0, Math.abs(last - first));
+  // Words that replace others leave the length as it was: what was typed counts too.
+  const typed = beats.filter((beat) => beat.previewGesture === "typing" || beat.previewGesture === "erasing").length;
+  return Math.max(typed, Math.abs(last - first));
+}
+
+/** How many places the hand works in, one after the other: blocks, cards, slides, not the fields inside them. */
+function places(beats: readonly AiStreamBeat[]) {
+  let count = 0;
+  let at = "";
+  for (const { focusPath } of beats) {
+    const place = focusPath?.match(/^.*?\/\d+(?=\/|$)/)?.[0] ?? focusPath ?? at;
+    if (place !== at) count += 1;
+    at = place;
+  }
+  return count;
 }
 
 /** A beat that must survive thinning: a work being carried in, or a menu that opens and closes. */
@@ -86,6 +103,8 @@ export function beatsAtSpeed(beats: readonly AiStreamBeat[], at: WorkSpeed): AiS
     return thinned(scaled(beats, target / total));
   }
   const reading = (writtenCharacters(beats) / FAST_CHARS_PER_SECOND) * 1_000;
-  const target = Math.min(FAST_MAX_MS, Math.max(FAST_MIN_MS, reading), total);
+  const visits = places(beats);
+  const seen = visits > 1 ? Math.min(visits * FAST_PLACE_MS, FAST_PLACES_MAX_MS) : 0;
+  const target = Math.min(Math.max(FAST_MIN_MS, seen, Math.min(reading, FAST_MAX_MS)), total);
   return thinned(scaled(beats, target / total));
 }

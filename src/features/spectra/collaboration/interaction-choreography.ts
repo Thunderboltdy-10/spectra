@@ -288,6 +288,20 @@ function firstCollectionChange(
   return null;
 }
 
+/** `before` with the items over a structural change already as the edit leaves them; null when none of them changes. */
+function settledAbove(before: ArtifactLiveValue, after: ArtifactLiveValue, change: CollectionChange): ArtifactLiveValue | null {
+  if (change.index <= 0) return null;
+  const path = pathKey(change.path);
+  const was = valueAtPath(before, path);
+  const now = valueAtPath(after, path);
+  if (!Array.isArray(was) || !Array.isArray(now)) return null;
+  const same = (index: number) => JSON.stringify(was[index]) === JSON.stringify(now[index]);
+  if (Array.from({ length: change.index }, (_, index) => index).every(same)) return null;
+  const value = structuredClone(before) as ArtifactLiveValue;
+  (valueAtPath(value, path) as unknown[]).splice(0, change.index, ...structuredClone(now.slice(0, change.index)));
+  return value;
+}
+
 const BOOKKEEPING_PATH = /\/(?:nativeBinding|rowIdentities|columnIdentities)(?:\/|$)/;
 
 const STRUCTURAL_STRING_KEYS = new Set([
@@ -934,6 +948,13 @@ function applyIrChoreography(
   ];
 }
 
+/** `change` writes the same words over the same ones as `seen` does, deeper in the same item. */
+function repeats(change: { path: readonly (string | number)[]; before: string; after: string }, seen: typeof change) {
+  if (change.before !== seen.before || change.after !== seen.after || seen.path.length <= change.path.length) return false;
+  const item = change.path.slice(0, -1);
+  return typeof item.at(-1) === "number" && item.every((segment, index) => seen.path[index] === segment);
+}
+
 function buildArtifactLivePreviewBeatsFromDiff(
   before: ArtifactLiveValue,
   after: ArtifactLiveValue,
@@ -958,6 +979,12 @@ function buildArtifactLivePreviewBeatsFromDiff(
   /** Continue the edit from where these beats leave the hand. */
   const onwards = (beats: AiStreamBeat[], from: ArtifactLiveValue, to: ArtifactLiveValue) =>
     buildArtifactLivePreviewBeatsFromDiff(from, to, pacing, lastFocus(beats) ?? handAt);
+  // The hand works down the page: what changes above a new or removed item is written before it.
+  const above = structuralChange && settledAbove(before, after, structuralChange);
+  if (above) {
+    const beats = onwards([], before, above);
+    return [...beats, ...onwards(beats, above, after)];
+  }
   if (structuralChange?.kind === "add" && structuralChange.key !== undefined) {
     const structuralBeats = collectionBeats(before, structuralChange, handAt);
     const staged = structuralBeats.at(-1)?.value;
@@ -1081,8 +1108,11 @@ function buildArtifactLivePreviewBeatsFromDiff(
   // would use (backspace, double-click, drag) and a typing rhythm.
   const textTarget = structuredClone(after) as ArtifactLiveValue;
   let value: unknown = current;
-  for (const change of collectStringChanges(current, textTarget)) {
+  const stringChanges = collectStringChanges(current, textTarget);
+  for (const change of stringChanges) {
     const focusPath = pointer(change.path);
+    // A slide's name repeats its title: the words are typed once, where they are seen.
+    if (stringChanges.some((other) => repeats(change, other))) continue;
     // The file's own bookkeeping is never on screen; it lands with the rest.
     if (BOOKKEEPING_PATH.test(focusPath)) continue;
     // Source, equations and formulas never show half a token.

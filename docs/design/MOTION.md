@@ -117,6 +117,8 @@ animated layout properties.
 - New words fade in over 120 ms from a slight blur. Words being replaced fade out over 120 ms before the new ones are
   revealed. Nothing flashes, and nothing disappears and comes back.
 - Sheet cells fill at 15 a second; slides, board nodes and blocks arrive 150 ms apart and condense out of particles.
+- An edit in several places is worked from the top of the page down, and at the normal speed each place gets about
+  0.4 s, up to 2.6 s for all of them, so none changes unseen.
 - A soft spectral band follows the writing front. The field glows in the paper around it (see [LIFE.md](LIFE.md)).
 - When the person types in the same block, the pacing stops and the rest is shown at once.
 - Reduced motion: no word-by-word reveal; the block appears with a 120 ms fade and a highlight that fades over 2 s.

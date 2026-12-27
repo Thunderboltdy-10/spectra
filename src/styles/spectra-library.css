@@ -2066,7 +2066,7 @@ button.add-sheet-row:hover:not(:disabled) {
   color: var(--text-primary);
 }
 
-/* The footer: what, a line, where; then how it comes in, and Add. */
+/* The footer: what, a line, where; then Copy or Sync. */
 .add-sheet-footer {
   grid-area: footer;
   display: flex;
@@ -2158,9 +2158,20 @@ button.add-sheet-row:hover:not(:disabled) {
 }
 .add-sheet-actions {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 10px;
   flex-shrink: 0;
+}
+/* On the line of the buttons' own words, above their hints. */
+.add-sheet-or {
+  color: var(--text-tertiary);
+  font-size: var(--text-ui);
+  line-height: 36px;
+}
+.add-sheet-hint {
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  white-space: nowrap;
 }
 .add-sheet-action {
   display: flex;

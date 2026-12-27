@@ -6,7 +6,7 @@
 
 export type SyncedBy = { kind: "computer" | "account"; name: string };
 /** A Library folder and what it is in there (`null`: the top). */
-export type PlanFolder = { nodeId: string; name: string; place: string | null };
+export type PlanFolder = { nodeId: string; name: string; place: string | null; placeId?: string };
 
 export type AddPlanItem = { externalId: string; name: string; folder: boolean } & (
   /** Nothing of it is here; `holds` are the folders inside it that already are. */
@@ -39,29 +39,18 @@ const listed = (names: string[]) => {
 };
 const where = (folder: PlanFolder) => (folder.place ? ` in ${folder.place}` : "");
 
-/** What pressing Add leaves alone because it is already here and in step. */
-export const alreadyHere = (items: readonly AddPlanItem[], mode: "sync" | "copy") =>
-  new Set(mode === "sync" ? items.filter((item) => item.state === "here").map((item) => item.externalId) : []);
-
-export function planLines(items: readonly AddPlanItem[], mode: "sync" | "copy"): PlanLine[] {
+export function planLines(items: readonly AddPlanItem[]): PlanLine[] {
   const lines: PlanLine[] = [];
   const here = items.filter((item) => item.state === "here");
-  if (mode === "copy") {
-    // A copy is its own thing on purpose: worth a word only when the original is already here.
-    const twice = items.filter((item) => item.state !== "new");
-    if (twice.length)
-      lines.push({ key: "copy", kind: "here", text: `${listed(twice.map((item) => item.name))} ${twice.length === 1 ? "is" : "are"} already in Spectra and in sync.`, more: "A copy will be separate: later changes won't reach it." });
-    return lines;
-  }
   if (here.length === 1) {
     const [item] = here;
     const inside = item!.within && item!.within !== item!.name ? `: it came with ${quoted(item!.within)}` : item!.at ? where(item!.at) : "";
     lines.push({
-      key: "here", kind: "here", text: `${quoted(item!.name)} is already here${inside}.`, more: "It stays in step by itself, so there's nothing to add.",
+      key: "here", kind: "here", text: `${quoted(item!.name)} is already here${inside}.`, more: "It syncs by itself, so there's nothing left to sync.",
       ...(item!.workId ? { open: { workId: item!.workId } } : item!.at ? { open: { nodeId: item!.at.nodeId } } : {}),
     });
   } else if (here.length)
-    lines.push({ key: "here", kind: "here", text: `${listed(here.map((item) => item.name))} are already here and in step.`, more: here.length === items.length ? "There's nothing to add." : "Only the rest comes in." });
+    lines.push({ key: "here", kind: "here", text: `${listed(here.map((item) => item.name))} are already here and syncing.`, more: here.length === items.length ? "There's nothing left to sync." : "Sync brings in only the rest." });
   for (const item of items) {
     if (item.state === "joins")
       lines.push({

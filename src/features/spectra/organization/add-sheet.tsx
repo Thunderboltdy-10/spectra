@@ -13,7 +13,6 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SearchField } from "@/components/ui/search-field";
-import { Segmented } from "@/components/ui/segmented";
 import { toast } from "@/components/ui/toast";
 import { deviceFiles, leftOutWords } from "./file-drop";
 import { SyncStateMark } from "../sync/sync-state-mark";
@@ -58,11 +57,12 @@ import type { PlanLine } from "../../../../shared/add-plan";
 /*
  * The Add sheet (docs/workspace/01-map.md, "New and Add"; 02-sync.md, "Sync
  * and Copy"). Sources on the left, a browser for the chosen one on the right,
- * and a footer that says what is ticked, where it goes and how: kept in sync,
- * unless the person asks for just a copy. The place is chosen already, from
- * what each thing is about, and anything worth knowing first (it is here
- * already, it holds a folder that syncs) is said above the footer before the
- * one button, Add, is pressed (add-sheet-plan.tsx).
+ * and a footer that says what is ticked and where it goes, with two answers,
+ * each one press: Copy (Spectra's own) or Sync (both ways). Where only a copy
+ * is possible (files from this browser) there is one button, Add. The place is
+ * chosen already, from what each thing is about, and anything worth knowing
+ * first (it is here already, it holds a folder that syncs) is said above the
+ * footer before either is pressed (add-sheet-plan.tsx).
  */
 
 export type AddSheetRequest = {
@@ -125,8 +125,6 @@ const DEVICE_KEY = "device";
 const ONENOTE_KEY = "onenote";
 /** Where the sheet starts: find by name, or say where it is. */
 const ANYWHERE_KEY = "anywhere";
-const MODE_KEY = "spectra.add.mode";
-const HOW: ReadonlyArray<{ value: Mode; label: string }> = [{ value: "sync", label: "Keep in sync" }, { value: "copy", label: "Just a copy" }];
 const placeKey = (sourceKey: string) => `spectra.add.place.${sourceKey}`;
 
 function readStored<T>(key: string): T | null {
@@ -185,6 +183,7 @@ export function AddSheet({ request, ...props }: SheetProps & { request: AddSheet
 
 const DONE_PAUSE_MS = 650;
 const NO_UPLOAD = () => Promise.resolve(null);
+const NONE_SKIPPED: ReadonlySet<string> = new Set();
 
 function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }: SheetProps & { request: AddSheetRequest }) {
   const connected = useConnectedSources();
@@ -199,32 +198,32 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
     [request.fixedPlace, request.place.nodeId, sourceKey],
   );
   const chosenPlace = placeChoice[sourceKey];
-  // The way last used, sync to begin with. Files from this browser, and anything that can only be copied, are copied.
-  const [how, setHow] = useState<Mode>(() => (readStored<Mode>(MODE_KEY) === "copy" ? "copy" : "sync"));
+  // Files from this browser can only be copied: one button, Add, and no question.
   const copyOnly = sourceKey === DEVICE_KEY || (picked !== null && !picked.modes.includes("sync"));
-  const mode: Mode = copyOnly ? "copy" : how;
   // Opened inside a folder, that is the place; otherwise each thing goes where it belongs, until the person says where.
   const guessing = !chosenPlace && !request.fixedPlace && !request.place.nodeId;
-  const guessed = useGuessedPlaces(picked?.items, guessing);
-  const plan = useAddPlan(picked?.items, mode);
+  const guessed = useGuessedPlaces(picked?.items, guessing, !copyOnly);
+  const plan = useAddPlan(picked?.items);
   const fallback = chosenPlace ?? (request.fixedPlace || request.place.nodeId ? request.place : remembered ?? request.place);
   const placeFor = (id: string): Place => {
     const guess = guessing ? guessed.get(id) : undefined;
     return plan.settled.get(id) ?? (guess ? { nodeId: guess.nodeId, name: guess.name } : fallback);
   };
   const items = picked?.items ?? [];
-  const adding = items.filter((item) => !plan.skip.has(item.id));
-  const nothingToAdd = items.length > 0 && adding.length === 0;
+  // What Sync would do something for. With all of it here already, a copy is still there to be made.
+  const syncing = items.filter((item) => !plan.skip.has(item.id));
+  const nothingToSync = items.length > 0 && syncing.length === 0;
+  const adding = nothingToSync ? items : syncing;
   const places = placesOf(adding, placeFor);
   const place = places.length === 1 ? places[0]!.place : places.length ? { nodeId: null, name: `${places.length} places` } : fallback;
-  const lines = [...(picked?.note && mode === "sync" ? [picked.note] : []), ...plan.lines, ...placeLines(adding, places, guessing ? guessed : new Map())];
+  const lines = [...(picked?.note ? [picked.note] : []), ...plan.lines, ...placeLines(adding, places, guessing ? guessed : new Map())];
   const [running, setRunning] = useState<{ mode: Mode; done: number; total: number } | null>(null);
   const [finished, setFinished] = useState(false);
   const [grouping, setGrouping] = useState<{ on: boolean; name: string }>({ on: false, name: "" });
   // Files Spectra already has elsewhere, after the rest came in: said here before the sheet goes.
   const [already, setAlready] = useState<{ items: AlreadyHere[]; outcome: Outcome; mode: Mode; into: Place } | null>(null);
   const createFolder = useMutation(api.orgTree.createFolder);
-  const groupable = Boolean(picked && picked.count > 1 && !nothingToAdd);
+  const groupable = Boolean(picked && picked.count > 1);
 
   const router = useRouter();
   const upload = onUpload ?? NO_UPLOAD;
@@ -304,8 +303,8 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
     }
   };
 
-  const run = async () => {
-    if (!picked || running || nothingToAdd) return;
+  const run = async (mode: Mode) => {
+    if (!picked || running || (mode === "sync" && nothingToSync)) return;
     setRunning({ mode, done: 0, total: 0 });
     /* A folder comes in over minutes anyway: the sheet goes at once and a word says what is happening,
        then becomes what happened. */
@@ -327,7 +326,7 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
         at = () => group;
         open = false;
       }
-      const outcome = await picked.run(mode, { at, skip: plan.skip, open }, (done, total) => setRunning({ mode, done, total }));
+      const outcome = await picked.run(mode, { at, skip: mode === "sync" ? plan.skip : NONE_SKIPPED, open }, (done, total) => setRunning({ mode, done, total }));
       if (!outcome) {
         if (pending !== undefined) toast.dismiss(pending);
         return;
@@ -374,7 +373,7 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
       <header className="add-sheet-head">
         <DialogTitle className="text-heading font-semibold">{lockSource && source ? `Bring in from ${source.name}` : "Add to your Library"}</DialogTitle>
         <DialogDescription id="add-sheet-hint" className="sr-only">
-          Pick a source, tick what to add, then press Add. It stays in sync unless you ask for just a copy.
+          Pick a source, tick what to add, then choose Copy or Sync.
         </DialogDescription>
       </header>
 
@@ -515,27 +514,19 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
         ) : null}
         <div className="add-sheet-route">
           <span className="add-sheet-what">{picked ? picked.summary : "Tick what to add"}</span>
-          {nothingToAdd ? null : (
-            <>
-              <RouteLine mode={running?.mode} />
-              <PlaceButton place={place} places={places} onPick={(next) => setPlaceChoice((current) => ({ ...current, [sourceKey]: next }))} disabled={Boolean(running)} />
-            </>
-          )}
+          <RouteLine mode={running?.mode} />
+          <PlaceButton place={place} places={places} onPick={(next) => setPlaceChoice((current) => ({ ...current, [sourceKey]: next }))} disabled={Boolean(running)} />
         </div>
         <div className="add-sheet-actions">
-          {copyOnly || nothingToAdd ? null : (
-            <span title={mode === "sync" ? "Changes go both ways, whichever side you edit" : "Its own copy in Spectra: later changes stay apart"}>
-              <Segmented
-                label="How it comes in"
-                size="compact"
-                value={mode}
-                disabled={Boolean(running)}
-                options={HOW}
-                onChange={(next) => { setHow(next); writeStored(MODE_KEY, next); }}
-              />
-            </span>
+          {copyOnly ? (
+            <ActionButton mode="copy" label="Add" primary running={running} disabled={!picked} onRun={run} />
+          ) : (
+            <>
+              <ActionButton mode="copy" label="Copy" hint="A separate copy in Spectra" running={running} disabled={!picked?.modes.includes("copy")} onRun={run} />
+              <span className="add-sheet-or">or</span>
+              <ActionButton mode="sync" label="Sync" primary hint="Changes go both ways" running={running} disabled={!picked?.modes.includes("sync") || nothingToSync} onRun={run} />
+            </>
           )}
-          <AddButton mode={mode} running={running} disabled={!picked || nothingToAdd} nothing={nothingToAdd} onRun={() => void run()} />
         </div>
       </footer>}
     </DialogContent>
@@ -698,33 +689,40 @@ function RouteLine({ mode }: { mode?: Mode }) {
   );
 }
 
-function AddButton({
+function ActionButton({
   mode,
+  label,
+  hint,
+  primary,
   running,
   disabled,
-  nothing,
   onRun,
 }: {
   mode: Mode;
+  label: string;
+  hint?: string;
+  primary?: boolean;
   running: { mode: Mode; done: number; total: number } | null;
   disabled: boolean;
-  /** Everything ticked is here already. */
-  nothing: boolean;
-  onRun: () => void;
+  onRun: (mode: Mode) => void;
 }) {
-  const busy = running !== null;
+  const busy = running?.mode === mode;
   return (
     <div className="add-sheet-action" data-mode={mode}>
-      <Button variant="primary" disabled={disabled || busy} aria-busy={busy || undefined} onClick={onRun}>
-        {nothing ? null : <Icon name={busy ? "working" : "add"} size={15} animate={busy} />}
-        {running && running.total > 1
+      <Button
+        variant={primary ? "primary" : "secondary"}
+        disabled={disabled || Boolean(running)}
+        aria-busy={busy || undefined}
+        onClick={() => onRun(mode)}
+      >
+        <Icon name={busy ? "working" : mode === "sync" ? "syncing" : "copy"} size={15} animate={busy} />
+        {busy && running.total > 1
           ? `${running.done} of ${running.total}`
-          : running && running.total < 0 && running.done > 0
+          : busy && running.total < 0 && running.done > 0
             ? `Brought in ${running.done}`
-            : nothing
-              ? "Nothing to add"
-              : "Add"}
+            : label}
       </Button>
+      {hint ? <span className="add-sheet-hint">{hint}</span> : null}
     </div>
   );
 }

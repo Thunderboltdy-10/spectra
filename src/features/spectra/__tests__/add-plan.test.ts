@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { alreadyHere, planLines, type AddPlanItem } from "../../../../shared/add-plan";
+import { planLines, type AddPlanItem } from "../../../../shared/add-plan";
 import { shelfByCompany, shelfByWords, type Shelf } from "../../../../shared/placement";
 import { placesOf } from "../organization/add-sheet-plan";
 
 const laptop = { kind: "computer" as const, name: "Laptop" };
-const said = (items: AddPlanItem[], mode: "sync" | "copy" = "sync") => planLines(items, mode).map((line) => `${line.text} ${line.more ?? ""}`.trim());
+const said = (items: AddPlanItem[]) => planLines(items).map((line) => `${line.text} ${line.more ?? ""}`.trim());
 const folder = (name: string, place: string | null = null) => ({ nodeId: `node-${name}`, name, place });
 
 describe("what adding comes to, said before it happens", () => {
   it("says nothing when there is nothing to say", () => {
-    expect(planLines([{ externalId: "a", name: "Recipes", folder: true, state: "new" }], "sync")).toEqual([]);
-    expect(planLines([], "sync")).toEqual([]);
+    expect(planLines([{ externalId: "a", name: "Recipes", folder: true, state: "new" }])).toEqual([]);
+    expect(planLines([])).toEqual([]);
   });
   it("the same folder from a computer", () => {
     expect(said([{ externalId: "a", name: "IBDP1", folder: true, state: "joins", at: folder("IBDP1"), by: laptop }])).toEqual([
@@ -23,14 +23,11 @@ describe("what adding comes to, said before it happens", () => {
       "“IBDP1” holds 2 folders you already have: “Physics” moves inside it, and “Biology” stays in School. The rest comes in around what's here. Nothing comes in twice.",
     ]);
   });
-  it("already here: nothing to add, and Add leaves only those alone", () => {
+  it("already here: nothing left to sync, alone or among others", () => {
     const here: AddPlanItem = { externalId: "a", name: "Physics", folder: true, state: "here", at: folder("Physics", "IBDP1"), within: "IBDP1" };
     const other: AddPlanItem = { externalId: "b", name: "Recipes", folder: true, state: "new" };
-    expect(said([here])).toEqual(["“Physics” is already here: it came with “IBDP1”. It stays in step by itself, so there's nothing to add."]);
-    expect([...alreadyHere([here, other], "sync")]).toEqual(["a"]);
-    // A copy of something that syncs is made on purpose, and said.
-    expect([...alreadyHere([here], "copy")]).toEqual([]);
-    expect(said([here], "copy")[0]).toContain("A copy will be separate");
+    expect(said([here])).toEqual(["“Physics” is already here: it came with “IBDP1”. It syncs by itself, so there's nothing left to sync."]);
+    expect(said([here, { ...here, externalId: "c", name: "Biology" }, other])).toEqual(["“Physics” and “Biology” are already here and syncing. Sync brings in only the rest."]);
   });
 });
 

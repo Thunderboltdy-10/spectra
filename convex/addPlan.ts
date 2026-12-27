@@ -21,7 +21,7 @@ type Reader = Pick<QueryCtx, "db">;
 
 async function folderRead(ctx: Reader, node: Doc<"orgNodes">): Promise<PlanFolder> {
   const parent = node.parentId ? await ctx.db.get(node.parentId) : null;
-  return { nodeId: node._id, name: node.name, place: parent?.name ?? null };
+  return { nodeId: node._id, name: node.name, place: parent?.name ?? null, ...(parent ? { placeId: parent._id } : {}) };
 }
 
 /** How a source reaches Spectra now: a computer first, since that is what an online folder could double. */

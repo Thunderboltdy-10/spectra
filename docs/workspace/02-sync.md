@@ -7,15 +7,16 @@ source** (in Explorer or Finder, in Drive, OneDrive or Notion, by the person or 
 
 ## What the person sees
 
-Adding something is one button, **Add**. Beside it, how it comes in: **Keep in sync**, chosen already wherever the
-source allows it, or **Just a copy**. The place is chosen already too, so most people tick things and press Add.
+Adding and syncing are one place: **Add** in the Library opens the Add sheet, and its footer has two answers, each one
+press: **Copy** ("A separate copy in Spectra") or **Sync** ("Changes go both ways"). Sync is the main one wherever the
+source allows it. The place is chosen already, so most people tick things and press Sync.
 
 A **synced folder** behaves like OneDrive: it is one folder in two places. Add, rename, move or delete inside it on
 either side and the other side does the same. Deletes go to a trash on both sides. A **single synced file** keeps its
 content and name the same as the original, but moving it around the Library never moves the original, and removing it
 from Spectra leaves the original where it is. A **copy** is Spectra's own and has no link.
 
-It looks and behaves the same for every source: the same Add sheet, the same two ways in, the same six states, the
+It looks and behaves the same for every source: the same Add sheet, the same Copy and Sync, the same six states, the
 same Sync settings and the same questions, whether the folder is on a computer, in Drive, in OneDrive or in Notion.
 Where a source truly can't do something (Notion databases aren't synced; a file shared with the person as view-only
 can't be edited), that one difference is said in plain words at the moment it matters, never as a different set of
@@ -152,15 +153,14 @@ folder for what two synced folders share, one work for each file, one side writi
 happen while things are ticked, above the footer, and says nothing when there is nothing to say
 (`shared/add-plan.ts` has every sentence, `convex/addPlan.ts` works it out, only reading):
 
-| What is ticked | What it says | What Add does |
+| What is ticked | What it says | What Sync does |
 | --- | --- | --- |
-| Already here and in step | It is already here, and what it came with | Leaves it; "Nothing to add" when that is all of it |
+| Already here and in step | It is already here, and what it came with | Leaves it; Sync rests when that is all of it, and Copy still makes a separate one |
 | The folder a computer already syncs | The two become one folder | Joins that source (below) |
 | Inside a folder that syncs another way | It is part of that folder and stays there | Uses the Library folder it already is |
 | Around folders that are here | Which move inside it, and which stay where the person put them | Brings the rest in around them |
-| A copy of something that syncs | The copy will be separate | Makes it |
 
-It never holds Add back: a slow or missing answer only means nothing is said, since the sync settles all of this
+It never holds a button back: a slow or missing answer only means nothing is said, since the sync settles all of this
 itself. OneDrive is asked where the ticked folders are and, by name, whether a computer's folder is inside them
 (`mode: "plan"` in `microsoft/link`): at most 12 picks and 6 names. No model is used. A folder on a computer has no
 name until its picker closes, so with OneDrive connected the sheet says that the same folder is recognised either way.

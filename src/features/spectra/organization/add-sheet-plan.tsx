@@ -5,16 +5,16 @@ import { useConvex } from "convex/react";
 import { Icon } from "@/components/icons/icon";
 import type { IconName } from "@/components/icons/glyphs";
 import { api } from "../../../../convex/_generated/api";
-import { alreadyHere, planLines, type AddPlanItem, type PlanLine } from "../../../../shared/add-plan";
+import { planLines, type AddPlanItem, type PlanLine } from "../../../../shared/add-plan";
 import { planOneDrive } from "../connectors/cloud-links";
 import type { Place } from "./add-sheet";
 
 /*
- * What the Add sheet works out while things are being ticked, before Add is
- * pressed (docs/workspace/02-sync.md, "Before you add"): where each belongs,
+ * What the Add sheet works out while things are being ticked, before Copy or
+ * Sync is pressed (docs/workspace/02-sync.md, "Before you add"): where each belongs,
  * and whether any of it is already here, inside something that syncs, or
  * around it. Asked once for each thing and kept while the sheet is open; no
- * answer, or a slow one, never holds Add back, because the sync sorts all of
+ * answer, or a slow one, never holds a button back, because the sync sorts all of
  * this out by itself in any order. This only says it first.
  */
 
@@ -61,7 +61,7 @@ function useAsked<Answer>(items: readonly PickedItem[], ask: (items: PickedItem[
 }
 
 /** What adding these comes to, in a few lines, and the ones there is nothing to do for. */
-export function useAddPlan(items: readonly PickedItem[] = NOTHING, mode: "sync" | "copy") {
+export function useAddPlan(items: readonly PickedItem[] = NOTHING) {
   const convex = useConvex();
   const kept = useMemo(() => items.filter((item) => item.from), [items]);
   const answers = useAsked<AddPlanItem>(kept, async (fresh) => {
@@ -78,24 +78,23 @@ export function useAddPlan(items: readonly PickedItem[] = NOTHING, mode: "sync" 
   });
   return useMemo(() => {
     const plans = kept.flatMap((item) => (answers.has(item.id) ? [{ id: item.id, plan: answers.get(item.id)! }] : []));
-    const here = alreadyHere(plans.map(({ plan }) => plan), mode);
     return {
-      lines: planLines(plans.map(({ plan }) => plan), mode),
-      /** Already here and in step: Add leaves them alone. */
-      skip: new Set(plans.filter(({ plan }) => here.has(plan.externalId)).map(({ id }) => id)) as ReadonlySet<string>,
-      /** Ones whose place is settled already, because they join a folder that is here. */
-      settled: new Map(mode === "copy" ? [] : plans.flatMap(({ id, plan }) => (plan.state === "joins" || plan.state === "inside" ? [[id, { nodeId: plan.at.nodeId, name: plan.at.name } satisfies Place]] : []))) as ReadonlyMap<string, Place>,
+      lines: planLines(plans.map(({ plan }) => plan)),
+      /** Already here and in step: Sync leaves them alone. */
+      skip: new Set(plans.filter(({ plan }) => plan.state === "here").map(({ id }) => id)) as ReadonlySet<string>,
+      /** Ones whose place is settled already, because they join a folder that is here: where that folder is. */
+      settled: new Map(plans.flatMap(({ id, plan }) => (plan.state === "joins" || plan.state === "inside" ? [[id, { nodeId: plan.at.placeId ?? null, name: plan.at.place ?? "your Library" } satisfies Place]] : []))) as ReadonlyMap<string, Place>,
     };
-  }, [answers, kept, mode]);
+  }, [answers, kept]);
 }
 
 export type GuessedPlace = Place & { like?: string };
 
-/** Where each ticked thing belongs, by its words or by what it goes with; one nothing says is left out. */
-export function useGuessedPlaces(items: readonly PickedItem[] = NOTHING, wanted: boolean) {
+/** Where each ticked thing belongs, by its words or by what it goes with; one nothing says is left out. `syncs`: what can sync isn't put inside a folder that syncs another way (convex/placement.ts). */
+export function useGuessedPlaces(items: readonly PickedItem[] = NOTHING, wanted: boolean, syncs: boolean) {
   const convex = useConvex();
   return useAsked<GuessedPlace>(wanted ? items : NOTHING, async (fresh) => {
-    const guesses = await convex.action(api.placement.guess, { items: fresh.slice(0, 40).map((item) => ({ name: item.name, ...(item.path ? { path: item.path } : {}) })) });
+    const guesses = await convex.action(api.placement.guess, { items: fresh.slice(0, 40).map((item) => ({ name: item.name, ...(item.path ? { path: item.path } : {}), ...(syncs ? { syncs } : {}) })) });
     return new Map(guesses.flatMap((guess, index) => (guess ? [[fresh[index]!.id, guess] as const] : [])));
   });
 }
@@ -115,7 +114,7 @@ export function placesOf(items: readonly PickedItem[], placeFor: (id: string) =>
 
 const MARK: Record<PlanLine["kind"], IconName> = { here: "check", join: "link", around: "folderTree", place: "folder" };
 
-/** The step before Add: what will happen, said only when there is something to say. */
+/** The step before Copy or Sync: what will happen, said only when there is something to say. */
 export function PlanStrip({ lines, onOpen }: { lines: readonly PlanLine[]; onOpen?: (target: NonNullable<PlanLine["open"]>) => void }) {
   if (!lines.length) return null;
   return (

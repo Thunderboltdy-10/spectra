@@ -46,7 +46,7 @@ export async function placeWhenSynced(
       try {
         // A folder that turned out to be one already here (the same OneDrive folder) keeps its place.
         if (("shared" in node && node.shared) || (!targetNodeId && !(options.isNew(file) && node.loose))) continue;
-        const target = targetNodeId ?? (await convex.action(api.placement.guess, { items: [{ name: node.name }] }).catch(() => []))[0]?.nodeId;
+        const target = targetNodeId ?? (await convex.action(api.placement.guess, { items: [{ name: node.name, syncs: true }] }).catch(() => []))[0]?.nodeId;
         if (!target || target === node.nodeId) continue;
         if (options.isNew(file))
           await convex.mutation(api.orgTree.move, { nodeIds: [node.nodeId as Id<"orgNodes">], parentId: target });

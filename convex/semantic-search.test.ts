@@ -395,3 +395,17 @@ describe("incremental indexing and degraded modes", () => {
   }, 30_000);
 });
 
+describe("placing by meaning", () => {
+  it("puts something new with what it is like, whatever it is called", async () => {
+    const world = await createSemanticWorld();
+    await indexEverything(world);
+    const { nodeId } = await world.ana.mutation(api.orgTree.createFolder, { name: "Green", parentId: null });
+    await world.t.run(async (ctx) => {
+      for (const node of await ctx.db.query("orgNodes").collect())
+        if ([world.ids["a-cell-notes"], world.ids["a-cells-deck"]].includes(node.sourceId)) await ctx.db.patch(node._id, { parentId: nodeId });
+    });
+    const guesses = await world.ana.action(api.placement.guess, { items: [{ name: "Mitochondria powerhouse of the cell.docx" }, { name: "zzqx.docx" }] });
+    expect(guesses[0]).toMatchObject({ nodeId, name: "Green", like: expect.any(String) });
+    expect(guesses[1]).toBeNull();
+  });
+});

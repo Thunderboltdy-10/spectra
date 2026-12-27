@@ -10,28 +10,34 @@ import { useQuery } from "../data/use-kept-query";
 import { continueWork } from "../work-units/open-work";
 
 const LOOKED_KEY = "spectra.proposals.looked";
-const LOOK_EVERY_MS = 20 * 60 * 60 * 1_000;
+const LOOK_EVERY_MS = 3 * 60 * 60 * 1_000;
 const NONE: readonly ProposalRead[] = [];
 
 /** What an answer came to, for the line that takes the card's place. */
 export type Answered = { proposalId: string; title: string; accepted: boolean; also: Array<{ proposalId: string; title: string }>; done?: ProposalRead["done"]; /** The first setup from ChatGPT or Claude. */ setUp?: true };
 
-/** Everything waiting for an answer. With none, Spectra looks for something itself, at most once a day. */
+/**
+ * Everything waiting for an answer. While few wait, Spectra looks for something
+ * itself, every few hours at most and only while someone is here to see it; the
+ * server does nothing when nothing came in since (convex/proposals.ts, `look`).
+ */
 export function useProposals(on = true): readonly ProposalRead[] {
   const waiting: ProposalRead[] | undefined = useQuery(api.proposals.pending, useAuthedArgs(on ? {} : "skip"));
   const look = useAction(api.proposals.look);
-  const none = waiting?.length === 0;
+  const few = waiting !== undefined && waiting.length < 3;
   useEffect(() => {
-    if (!none) return;
+    if (!few) return;
+    let since: number;
     try {
-      if (Date.now() - Number(window.localStorage.getItem(LOOKED_KEY) ?? 0) < LOOK_EVERY_MS) return;
+      since = Number(window.localStorage.getItem(LOOKED_KEY) ?? 0) || 0;
+      if (Date.now() - since < LOOK_EVERY_MS) return;
       // Written first: one that fails waits for tomorrow like one that found nothing.
       window.localStorage.setItem(LOOKED_KEY, String(Date.now()));
     } catch {
       return;
     }
-    void look({}).catch(() => undefined);
-  }, [none, look]);
+    void look({ since }).catch(() => undefined);
+  }, [few, look]);
   return waiting ?? NONE;
 }
 

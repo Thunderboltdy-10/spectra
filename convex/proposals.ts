@@ -8,6 +8,8 @@ import { makeOwnFolder, moveOwnNodes, removeEmptyFolder, renameOwnNode } from ".
 import { artifactSummaryFor, findPrimaryNode, isContainerKind, listChildNodes, purgeTrashedNodes, requireOwnNode, trashNode, type OrgNode } from "./orgTreeShared";
 import type { vProposalApplied, vProposalStep, vProposedPlace } from "./proposalSchema";
 import { addedBy, applySetUp, readSetUp, setUpSteps, undoSetUp } from "./proposalSetup";
+import { embeddingVersion } from "./embeddingProvider";
+import { guessPlaces, isSynced, type ToPlace } from "./placement";
 import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
 import { makeWorkspace } from "./spectraWorkspaces";
 import { startUnit } from "./workUnits";
@@ -31,8 +33,12 @@ type Actor = Awaited<ReturnType<typeof requireSpectraActor>>;
 const KEPT = 40;
 const MAX_ARTIFACTS = 12;
 const DAY_MS = 24 * 60 * 60 * 1_000;
-/** Spectra looks for one by itself at most this often, and only among what was touched lately. */
+/** Spectra looks for one piece of work by itself at most this often, and only among what was touched lately. */
 const LOOK_EVERY_MS = 20 * 60 * 60 * 1_000;
+/** Sorting what is loose is offered again sooner, for things that came in since. */
+const SORT_EVERY_MS = 3 * 60 * 60 * 1_000;
+/** Loose things looked at by what they are about, at once. */
+const SORT_MAX = 24;
 const LATELY_MS = 14 * DAY_MS;
 /** How alike two artifacts are before they look like one piece of work. */
 const ALIKE = 0.62;
@@ -191,6 +197,8 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
   const alive = Boolean(setUp) || Boolean(work) || renames.length > 0 || top.live > 0 || (top.moves === 0 && made.length > 0);
   const lead = made[0] ?? drawn.find((place) => place.items.length);
   const applied = row.applied;
+  /** Sorting into several places at once has no one place to be called by. */
+  const apart = !made.length && new Set(row.steps.flatMap((step) => (step.kind === "move" ? [placeId(step.into)] : []))).size > 1;
   const firstMade = applied?.made[0];
   const placed = firstMade ? await read.node(firstMade.nodeId) : null;
   const unit = applied?.workUnitId ? await ctx.db.get(applied.workUnitId) : null;
@@ -200,7 +208,7 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
   return {
     proposalId: row._id,
     /** What it is called wherever it is named: its new place, the work it starts, or where things would go. */
-    title: setUp ? "Set up Spectra" : unit?.title ?? placed?.name ?? work?.title ?? ((lead ?? went)?.kind === "library" ? "your Library" : (lead ?? went)?.name) ?? renames[0]?.name ?? "Your Library",
+    title: setUp ? "Set up Spectra" : unit?.title ?? placed?.name ?? work?.title ?? (apart ? "where they belong" : undefined) ?? ((lead ?? went)?.kind === "library" ? "your Library" : (lead ?? went)?.name) ?? renames[0]?.name ?? "Your Library",
     ...(row.why ? { why: row.why } : {}),
     source: row.source,
     ...(row.threadId ? { threadId: row.threadId } : {}),
@@ -410,6 +418,8 @@ function evidenceOf(steps: readonly Step[]) {
   return touched.length ? touched : steps.flatMap((step) => ("name" in step ? [`called:${step.name.toLowerCase()}`] : []));
 }
 
+const isWork = (steps: readonly Step[]) => steps.some((step) => step.kind === "work");
+
 type OfferAnswer = { proposalId: Id<"proposals"> | null; reason: null | "declined" | "exists" | "waiting"; workUnitId?: Id<"workUnits">; places: Array<{ key: string; name: string }>; leftOut: number };
 
 async function offerOne(ctx: MutationCtx, args: Offer, source: "chat" | "look"): Promise<OfferAnswer> {
@@ -438,7 +448,8 @@ async function offerOne(ctx: MutationCtx, args: Offer, source: "chat" | "look"):
   const needed = new Set(refsOf(steps).map((ref) => String(ref.proposal)));
   const again = before.filter((row) => row.status === "offered" && !needed.has(row._id) && sameEvidence(evidence, row.evidence));
   // What Spectra noticed by itself waits its turn; what a conversation is about now takes the place of an older one.
-  if (source === "look" && (again.length || before.some((row) => row.status === "offered" && row.source === "look"))) return no("waiting");
+  // A work and some sorting can wait side by side: they are different questions.
+  if (source === "look" && (again.length || before.some((row) => row.status === "offered" && row.source === "look" && isWork(row.steps) === isWork(steps)))) return no("waiting");
 
   const proposalId = await ctx.db.insert("proposals", {
     ownerAccountId: actor.accountId,
@@ -663,21 +674,32 @@ export const undo = mutation({
 
 /* -------------------------------------------------- what Spectra notices itself */
 
+/** A file that a computer or an account keeps in step. */
+async function syncedCopy(ctx: QueryCtx, node: OrgNode) {
+  const workId = node.sourceId ? ctx.db.normalizeId("spectraArtifacts", node.sourceId) : null;
+  if (!workId) return null;
+  return (await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local")).first())
+    ?? (await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).first());
+}
+
 /** What was touched lately and is in no work yet, what lies loose, and names no engraving was found for, when it is time to look again. */
 export const lookPrepare = internalQuery({
-  args: {},
-  handler: async (ctx) => {
+  args: { since: v.optional(v.number()) },
+  handler: async (ctx, { since = 0 }) => {
     const actor = await requireSpectraActor(ctx);
     const before = await latest(ctx, actor.accountId);
     const now = Date.now();
-    if (before.some((row) => row.source === "look" && (row.status === "offered" || row.createdAt > now - LOOK_EVERY_MS))) return null;
+    const due = (work: boolean, every: number) => !before.some((row) => row.source === "look" && isWork(row.steps) === work && (row.status === "offered" || row.createdAt > now - every));
+    const working = due(true, LOOK_EVERY_MS) && since < now - LOOK_EVERY_MS;
+    const sorting = due(false, SORT_EVERY_MS);
+    if (!working && !sorting) return null;
     const units = await ctx.db
       .query("workUnits")
       .withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", actor.accountId))
       .order("desc")
       .take(50);
     const held = new Set(units.flatMap((unit) => (unit.removedAt ? [] : unit.links.map((link) => String(link.artifactId)))));
-    const rows = await ctx.db
+    const rows = !working ? [] : await ctx.db
       .query("spectraArtifactSummaries")
       .withIndex("by_account_status_updated", (q) => q.eq("ownerAccountId", actor.accountId).eq("status", "active").gt("updatedAt", now - LATELY_MS))
       .order("desc")
@@ -687,6 +709,7 @@ export const lookPrepare = internalQuery({
       .filter((row) => row.schoolId === actor.schoolId && row.blueprintKey !== "planner_task" && !held.has(String(row.artifactId)))
       .map((row) => ({ artifactId: row.artifactId, title: String(row.projection?.title ?? "Untitled"), type: row.blueprintKey }));
 
+    // Those that show new things to others are named too, only so that no second one is made beside them.
     const shelves: Array<{ nodeId: Id<"orgNodes">; name: string; workspaceId: Id<"spectraWorkspaces"> }> = [];
     let general: Id<"orgNodes"> | null = null;
     const workspaces = await ctx.db
@@ -698,30 +721,41 @@ export const lookPrepare = internalQuery({
       const workspace = workspaceId ? await ctx.db.get(workspaceId) : null;
       if (!workspace || workspace.status !== "active" || node.deletedAt !== undefined) continue;
       if (workspace.starterKey === "general") general = node._id;
-      // One that shows new things to others is never filled by a guess.
-      else if (!workspace.shareNewWork) shelves.push({ nodeId: node._id, name: node.name, workspaceId: workspace._id });
+      else shelves.push({ nodeId: node._id, name: node.name, workspaceId: workspace._id });
     }
-    const children = [...(await listChildNodes(ctx, actor.accountId, null, { limit: 200 })), ...(general ? await listChildNodes(ctx, actor.accountId, general, { limit: 200 }) : [])];
-    const loose = children.filter((node) => node.kind === "work" && !(node.typeKey && FIXED_TYPES.has(node.typeKey))).map((node) => ({ nodeId: node._id, name: node.name }));
+    const children = !sorting ? [] : [...(await listChildNodes(ctx, actor.accountId, null, { limit: 200 })), ...(general ? await listChildNodes(ctx, actor.accountId, general, { limit: 200 }) : [])];
+    // A folder is only sorted while it is new: one that has stood at the top for weeks was put there.
+    const standing = children.filter((node) => (node.kind === "work" && !(node.typeKey && FIXED_TYPES.has(node.typeKey))) || (node.kind === "folder" && node.createdAt > now - LATELY_MS));
+    // Looked at not long ago, and nothing came in since: the same things would say the same.
+    const sameAsBefore = since > now - LOOK_EVERY_MS && !standing.some((node) => node.createdAt > since);
+    const version = embeddingVersion();
+    const loose = sameAsBefore ? [] : await Promise.all(standing.sort((a, b) => b.createdAt - a.createdAt).slice(0, 60).map(async (node, index) => {
+      const row = node.kind === "work" && node.sourceId && index < SORT_MAX ? await ctx.db.query("semanticItems").withIndex("by_item", (q) => q.eq("itemKind", "artifact").eq("itemId", node.sourceId!)).first() : null;
+      const syncs = node.kind === "folder" ? await isSynced(ctx, node) : Boolean(await syncedCopy(ctx, node));
+      return { nodeId: node._id, name: node.name, ...(node.kind === "folder" ? { folder: true } : {}), ...(syncs ? { syncs: true } : {}), ...(node.sourceId ? { itemId: node.sourceId } : {}), ...(row?.centroid && row.embeddingVersion === version ? { centroid: row.centroid } : {}) };
+    }));
     return { lately, loose, shelves: shelves.map(({ nodeId, name }) => ({ nodeId, name })), workspaceIds: shelves.map((shelf) => shelf.workspaceId).slice(0, 10) };
   },
 });
 
 /**
- * Spectra looks for one by itself, once a day and asking no model: a document
- * worked on lately with at least two more things about the same matter, or
- * loose things whose names say where they belong.
+ * Spectra looks for one by itself, asking no model: once a day, a document
+ * worked on lately with at least two more things about the same matter; and
+ * sooner when things came in, where what lies loose belongs, by its name or by
+ * what it is about (placement.ts). `since`: when this person's browser last
+ * asked, so nothing new means nothing to do.
  */
 export const look = action({
-  args: {},
-  handler: async (ctx): Promise<{ offered: boolean }> => {
+  args: { since: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<{ offered: boolean }> => {
     const seen: {
       lately: Array<{ artifactId: Id<"spectraArtifacts">; title: string; type: string }>;
-      loose: Array<{ nodeId: Id<"orgNodes">; name: string }>;
+      loose: Array<{ nodeId: Id<"orgNodes">; itemId?: string } & ToPlace>;
       shelves: Array<{ nodeId: Id<"orgNodes">; name: string }>;
       workspaceIds: Id<"spectraWorkspaces">[];
-    } | null = await ctx.runQuery(internal.proposals.lookPrepare, {});
+    } | null = await ctx.runQuery(internal.proposals.lookPrepare, args);
     if (!seen) return { offered: false };
+    let offered = false;
     // Covers whose name couldn't be read when they were made.
     if (seen.workspaceIds.length) await ctx.runAction(internal.workspaceMotifs.read, { workspaceIds: seen.workspaceIds });
     const near = new Map(seen.lately.map((row) => [String(row.artifactId), row]));
@@ -733,17 +767,36 @@ export const look = action({
         why: "You worked on these lately, and they are about the same thing.",
         work: { title: lead.title, goal: `Finish ${lead.title}`, artifactIds: [lead.artifactId, ...alike.slice(0, 5).map((row) => row.artifactId)] },
       });
-      if (answered.proposalId) return { offered: true };
+      if (answered.proposalId) {
+        offered = true;
+        break;
+      }
     }
-    const filing = filingBySubject(seen.loose, seen.shelves);
-    if (!filing) return { offered: false };
-    const ids = filing.nodeIds.slice(0, 12);
-    const answered: OfferAnswer = await ctx.runMutation(
-      internal.proposals.offerFromLook,
-      "node" in filing.into
-        ? { why: "They aren't in a workspace yet, and their names say this one.", move: [{ ids, into: filing.into.node }] }
-        : { why: "They aren't in a workspace yet, and they are all one subject.", make: [{ key: "subject", kind: "workspace", name: filing.into.name }], move: [{ ids, into: "subject" }] },
-    );
-    return { offered: Boolean(answered.proposalId) };
+    if (!seen.loose.length) return { offered };
+
+    const guesses = await guessPlaces(ctx, seen.loose, { except: seen.loose.flatMap((item) => (item.itemId ? [item.itemId] : [])), meant: SORT_MAX });
+    const into = new Map<string, { name: string; like?: string; ids: string[] }>();
+    guesses.forEach((guess, index) => {
+      if (!guess) return;
+      const group = into.get(guess.nodeId) ?? { name: guess.name, ...(guess.like ? { like: guess.like } : {}), ids: [] };
+      group.ids.push(seen.loose[index]!.nodeId);
+      into.set(guess.nodeId, group);
+    });
+    const groups = [...into].sort(([, a], [, b]) => b.ids.length - a.ids.length).slice(0, MAX_PLACES);
+    // What no place fits may be a subject of its own that has none yet.
+    const left = seen.loose.filter((item, index) => !guesses[index] && !item.folder);
+    const subject = filingBySubject(left, seen.shelves);
+    const fresh = subject && "name" in subject.into ? { name: subject.into.name, ids: subject.nodeIds.slice(0, SORT_MAX) } : null;
+    // One thing out of place isn't worth a card.
+    if (groups.reduce((sum, [, group]) => sum + group.ids.length, 0) + (fresh?.ids.length ?? 0) < 2) return { offered };
+    const [only] = groups;
+    const answered: OfferAnswer = await ctx.runMutation(internal.proposals.offerFromLook, {
+      why: groups.length + (fresh ? 1 : 0) > 1 ? "These are loose in your Library. Here is where each belongs."
+        : fresh ? "They aren't in a workspace yet, and they are all one subject."
+        : only![1].like ? `They go with what is in ${only![1].name}, like ${only![1].like}.` : `They aren't in a place yet, and their names say ${only![1].name}.`,
+      ...(fresh ? { make: [{ key: "subject", kind: "workspace" as const, name: fresh.name }] } : {}),
+      move: [...groups.map(([node, group]) => ({ ids: group.ids.slice(0, SORT_MAX), into: node })), ...(fresh ? [{ ids: fresh.ids, into: "subject" }] : [])],
+    });
+    return { offered: offered || Boolean(answered.proposalId) };
   },
 });

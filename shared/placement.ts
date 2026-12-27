@@ -3,19 +3,19 @@ import { motifOfName } from "./workspace-motifs";
 
 /*
  * Where something new belongs among the places a person already has
- * (docs/workspace/02-sync.md, "Adding something asks one question";
+ * (docs/workspace/02-sync.md, "Before you add";
  * docs/product/PROPOSALS.md). Its own words first, which costs nothing and is
  * right most of the time; else the company it would keep: where the things
  * closest in meaning already are. Neither certain, it is left to the person.
  * No model writes anything here.
  */
 
-export type Shelf = { nodeId: string; name: string; /** A workspace outranks a folder of the same subject. */ workspace: boolean };
+export type Shelf = { nodeId: string; name: string; /** A workspace outranks a folder of the same subject. */ workspace: boolean; /** Kept in step with a computer or an account: what syncs by itself is never put in it by a guess. */ synced?: true };
 
 const words = (text: string) => text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const stems = (text: string) => new Set(words(`${subjectOfCode(text) ?? ""} ${text}`).filter((word) => word.length > 3).map((word) => word.slice(0, 5)));
 /** What says the kind of a thing and not what it is about. */
-const PLAIN = new Set(["notes", "essay", "draft", "final", "homew", "works", "sheet", "works", "docum", "prese", "slide", "folde", "files", "schoo", "class", "year", "copy", "untit", "apunt", "traba", "tarea", "deber"]);
+const PLAIN = new Set(["notes", "essay", "draft", "final", "homew", "works", "sheet", "docum", "prese", "slide", "folde", "files", "schoo", "class", "year", "copy", "untit", "apunt", "traba", "tarea", "deber"]);
 
 /**
  * The place whose own words the thing's name (or the folders it comes from)
@@ -44,7 +44,7 @@ export function shelfByWords(item: { name: string; path?: string }, shelves: rea
 }
 
 /** Something close in meaning that has a place: the places it is in, nearest first. */
-export type Neighbour = { title: string; similarity: number; places: ReadonlyArray<{ nodeId: string; name: string }> };
+export type Neighbour = { title: string; similarity: number; places: ReadonlyArray<{ nodeId: string; name: string; synced?: true }> };
 
 /** How close a neighbour has to be to count, and how close one alone has to be. */
 export const NEAR = 0.34;

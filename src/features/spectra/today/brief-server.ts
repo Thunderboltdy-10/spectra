@@ -6,12 +6,13 @@ import { calendarItemFromWire, type CalendarItem } from "../calendar/domain/mode
 import { plainTextFromStored } from "../rich-content/adapters";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import type { MemoryHead } from "../../../../shared/memory-files";
+import { reviewedWeek } from "../../../../shared/week-review";
 import {
   briefMessages,
-  isMonday,
   nextDay,
   parseBrief,
   plainBrief,
+  REVIEW_SUGGESTIONS,
   zonedInstant,
   type BriefContext,
   type BriefContextItem,
@@ -44,7 +45,8 @@ const num = (value: unknown) => (typeof value === "number" && Number.isFinite(va
 /** A part that cannot be read is left out rather than failing the brief. */
 const optional = <T,>(read: Promise<T>, fallback: T) => read.catch(() => fallback);
 
-export async function gatherBriefContext(day: string, timeZone: string): Promise<BriefContext> {
+/** `review`: also what the week held, for the Sunday review. */
+export async function gatherBriefContext(day: string, timeZone: string, review = false): Promise<BriefContext> {
   const todayStart = zonedInstant(day, "00:00", timeZone);
   const yesterdayStart = zonedInstant(nextDay(day, -1), "00:00", timeZone);
   const tomorrowStart = zonedInstant(nextDay(day), "00:00", timeZone);
@@ -52,17 +54,19 @@ export async function gatherBriefContext(day: string, timeZone: string): Promise
   const farHorizon = zonedInstant(nextDay(day, LOOK_AHEAD_DAYS), "00:00", timeZone);
   const yesterday = (at: number | undefined) => at !== undefined && at >= yesterdayStart && at < todayStart;
 
-  const monday = isMonday(day);
-  const weekStart = zonedInstant(nextDay(day, -7), "00:00", timeZone);
-  const [threadPage, artifacts, calendar, school, workspaces, memory, mail, lastWeek] = await Promise.all([
-    optional(convexQuery<object, unknown>("spectraThreads:list", { limit: monday ? 60 : 30 }), null),
+  const week = review ? reviewedWeek(day) : null;
+  const weekStart = week ? zonedInstant(week, "00:00", timeZone) : 0;
+  // Sunday's own hours count in the week it closes; Monday's do not.
+  const weekEnd = week ? zonedInstant(nextDay(week, 7), "00:00", timeZone) : 0;
+  const [threadPage, artifacts, calendar, school, workspaces, memory, mail, held] = await Promise.all([
+    optional(convexQuery<object, unknown>("spectraThreads:list", { limit: week ? 60 : 30 }), null),
     optional(convexQuery<object, unknown>("spectraArtifacts:list", { placement: "all", limit: 40 }), null),
     optional(convexQuery<object, unknown>("calendar:overview", { from: todayStart, to: farHorizon }), null),
     optional(convexQuery<object, unknown>("school:tasks", { view: "current" }), null),
     optional(convexQuery<object, unknown>("spectraWorkspaces:list", {}), null),
     optional(readMemory(), ""),
     optional(readMail(yesterdayStart - MAIL_DAYS * 86_400_000), [] as KeptMail[]),
-    monday ? optional(readLastWeek(weekStart, todayStart), null) : Promise.resolve(null),
+    week ? optional(readWeek(weekStart, weekEnd), null) : Promise.resolve(null),
   ]);
 
   const threads = rows(threadPage, "threads").filter((thread) => text(thread.status) === "active");
@@ -141,17 +145,17 @@ export async function gatherBriefContext(day: string, timeZone: string): Promise
             .map((email) => ({ id: `mail:${email.id}`, title: `${email.from}: ${email.subject}${email.unread ? " (unread)" : ""}`, note: email.snippet, at: email.receivedAt })),
         }
       : {}),
-    ...(lastWeek
+    ...(held
       ? {
           week: {
-            ...lastWeek,
+            ...held,
             threads: threads
               .filter((thread) => {
                 const at = num(thread.lastMessageAt) ?? num(thread.updatedAt) ?? 0;
-                return at >= weekStart && at < todayStart;
+                return at >= weekStart && at < weekEnd;
               })
               .map((thread) => ({ id: text(thread._id), title: text(thread.title) || "Untitled thread", note: plainTextFromStored(text(thread.summaryShort) || text(thread.previewText)) })),
-            works: works.filter((work) => (num(work.updatedAt) ?? 0) >= weekStart && (num(work.updatedAt) ?? 0) < todayStart).map(workItem),
+            works: works.filter((work) => (num(work.updatedAt) ?? 0) >= weekStart && (num(work.updatedAt) ?? 0) < weekEnd).map(workItem),
           } satisfies BriefWeek,
         }
       : {}),
@@ -167,18 +171,27 @@ async function readMail(since: number) {
   return convexQuery<object, KeptMail[]>("mailStore:recent", { since, limit: MAIL_READ });
 }
 
-/** Last week's numbers that are not in the lists the brief already reads: what was due, and email. */
-async function readLastWeek(from: number, to: number): Promise<Omit<BriefWeek, "threads" | "works">> {
-  const [calendar, received, sent] = await Promise.all([
+/** What the week held that is not in the lists the brief already reads: what was due, the works in it, and email. */
+async function readWeek(from: number, to: number): Promise<Omit<BriefWeek, "threads" | "works">> {
+  const [calendar, received, sent, units] = await Promise.all([
     optional(convexQuery<object, unknown>("calendar:overview", { from, to }), null),
     optional(convexQuery<object, KeptMail[]>("mailStore:recent", { since: from, limit: 60 }), [] as KeptMail[]),
     optional(convexQuery<object, number>("mail:sentBetween", { from, to }), 0),
+    optional(convexQuery<object, unknown>("workUnits:list", {}), null),
   ]);
   const due = rows(calendar, "items")
     .map(calendarItemFromWire)
     .filter((item) => DUE_KINDS.has(item.kind) && item.startAt !== undefined && item.startAt >= from && item.startAt < to)
     .map((item) => ({ id: item.id, title: item.title, at: item.startAt, ...(item.status !== "active" ? { note: item.status } : {}) }));
-  return { due, emailsReceived: received.filter((mail) => mail.receivedAt < to).length, emailsSent: sent };
+  const unitItem = (unit: Row): BriefContextItem => ({
+    id: `unit:${text(unit.workUnitId)}`,
+    title: text(unit.title),
+    note: [text(unit.goal), text(unit.cardMessage), text(unit.dueDay) ? `due ${text(unit.dueDay)}` : ""].filter(Boolean).join(". "),
+  });
+  const works = (Array.isArray(units) ? (units as Row[]) : []).filter((unit) => unit.fixture !== true);
+  const finished = works.filter((unit) => text(unit.status) === "completed" && (num(unit.updatedAt) ?? 0) >= from && (num(unit.updatedAt) ?? 0) < to).map(unitItem);
+  const going = works.filter((unit) => text(unit.status) === "active").map(unitItem);
+  return { due, finished, going, emailsReceived: received.filter((mail) => mail.receivedAt < to).length, emailsSent: sent };
 }
 
 /** Topics read in full: the ones touched most lately, where "that task is done" lands. */
@@ -234,11 +247,11 @@ async function composeBrief(context: BriefContext, signal: AbortSignal) {
       const suggestions = [
         ...written.suggestions,
         ...plain.suggestions.filter((move) => !written.suggestions.some((kept) => kept.kind === move.kind)),
-      ].slice(0, Math.max(written.suggestions.length, 4));
+      ].slice(0, written.review ? REVIEW_SUGGESTIONS : Math.max(written.suggestions.length, 4));
       return {
         recap: written.recap,
         ahead: written.ahead ?? plain.ahead,
-        ...(written.week ? { week: written.week } : {}),
+        ...(written.review ? { review: written.review } : {}),
         suggestions,
         ...(written.settled ? { settled: written.settled } : {}),
       };
@@ -256,7 +269,9 @@ export async function writeMorningBrief({ day, timeZone, signal }: { day: string
   const claimed = await convexMutation<{ day: string }, boolean>("dailyBriefs:claim", { day });
   if (!claimed) return false;
   try {
-    const context = await gatherBriefContext(day, timeZone);
+    // Written once: Monday's brief leaves Sunday's review as it is, and writes one only for whoever has none.
+    const reviewed = reviewedWeek(day) && (await optional(convexQuery<{ day: string }, { reviewed?: boolean } | null>("dailyBriefs:today", { day }), null))?.reviewed;
+    const context = await gatherBriefContext(day, timeZone, !reviewed);
     await convexMutation("dailyBriefs:save", { day, ...(await countedSideWork(() => composeBrief(context, signal))) });
     return true;
   } catch (error) {

@@ -241,6 +241,8 @@ import {
 } from "./ai-region-path";
 import { useArtifactNativeSync } from "./artifact-native-sync";
 import type { InPlaceConflict, WordConflictChoice } from "../editor/word-conflict-decoration";
+import { SuggestedBar } from "../suggested/suggested-bar";
+import { useSuggestedEdits } from "../suggested/use-suggested-edits";
 import {
   nativeOfficeDraftPending,
   writeStudioDirty,
@@ -5266,6 +5268,15 @@ function ArtifactStudioEditor({
     setContent(next);
   }
 
+  const suggested = useSuggestedEdits({
+    artifactId: artifact._id,
+    type: artifact.blueprintKey,
+    on: !instanceKey && !readOnly,
+    settled: live.modelSnapshot.initialized,
+    content: editorContent,
+    onContent: editorChange,
+  });
+
   async function save() {
     if (readOnly || syncBusy) return false;
     if (artifact.blueprintKey === "thread_reference") return false;
@@ -6471,6 +6482,7 @@ function ArtifactStudioEditor({
                   header={null}
                   mode={contentMode}
                   wordConflicts={showingDocumentPerformance ? undefined : wordConflicts}
+                  suggestions={showingDocumentPerformance ? undefined : suggested.document}
                 />
               ) : null}
               {artifact.blueprintKey === "flashcard_deck" ? (
@@ -6612,6 +6624,7 @@ function ArtifactStudioEditor({
           <span>{heldNotice.message}</span>
         </div>
       ) : null}
+      {previewVersion ? null : <SuggestedBar edits={suggested} />}
       {exporting ? (
         <ExportDialog
           works={[{ artifactId: artifact._id, title: artifact.title, kind: artifact.blueprintKey }]}

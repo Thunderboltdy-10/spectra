@@ -24,13 +24,16 @@ import type { ToolEffect } from "./types";
 export type PermissionPrefs = StoredPermissionPreferences & {
   /** Change categories the person allowed earlier in this thread. */
   threadAllows: PermissionCategory[];
+  /** The person wants every edit to wait in the artifact as a suggestion. */
+  suggestEdits?: boolean;
 };
 
 export const DEFAULT_PERMISSION_PREFS: PermissionPrefs = { permissionAskFirst: [], permissionReadOff: [], threadAllows: [] };
 
 /** Reads the `ai` preference section (any shape) into permission choices. */
 export function readPermissionPrefs(ai: unknown): PermissionPrefs {
-  return { ...storedPermissions(ai), threadAllows: [] };
+  const suggestEdits = Boolean(ai && typeof ai === "object" && (ai as { suggestEdits?: unknown }).suggestEdits === true);
+  return { ...storedPermissions(ai), threadAllows: [], ...(suggestEdits ? { suggestEdits } : {}) };
 }
 
 /** Adds the Change categories the person allowed once in this thread; Outward and Remove still ask every time. */
@@ -79,6 +82,7 @@ export function permissionSummary(prefs: PermissionPrefs) {
   const ask = prefs.permissionAskFirst.filter((area) => !prefs.permissionReadOff.includes(area));
   return [
     always,
+    prefs.suggestEdits ? "The user chose to look at edits first: edit_artifact puts them in the artifact as suggestions they accept or decline there. Say they are waiting there, never that they are made." : "",
     ask.length ? `Changes in ${names(ask)} ask first; other changes run and can be undone.` : "Other changes run and can be undone.",
     prefs.permissionReadOff.length
       ? `The user turned off reading ${names(prefs.permissionReadOff)}: do not try; tell them they can change that in Settings.`

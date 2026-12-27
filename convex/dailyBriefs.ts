@@ -3,11 +3,13 @@ import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
+import { briefSettledValidator, briefSuggestionValidator, weekReviewFields } from "./dailyBriefSchema";
 import { getAuthenticatedAccount } from "./identityShared";
 import { platformStopped } from "./platformControls";
 import { schoolSetupForAccount } from "./schoolSyncShared";
+import { startUnit } from "./workUnits";
 import { AWAY_AFTER_MS } from "../shared/away";
+import { reviewedWeek } from "../shared/week-review";
 
 /*
  * The morning brief (docs/product/HOME.md, "The morning brief"). Each account
@@ -16,6 +18,10 @@ import { AWAY_AFTER_MS } from "../shared/away";
  * new day's is ready and which goes once it is. A claim lets one writer
  * through per day; a failed or abandoned claim can be taken again after a
  * while. A brief is written once a day and never on request.
+ *
+ * Sunday's brief also holds the review of the week (HOME.md, "The Sunday
+ * review"). It stays through Monday, across Monday's claim, until it is put
+ * away; a goal taken on becomes a work.
  *
  * Each student's wake-up time is kept as a schedule; a cron hands the due
  * ones to the app a little before they wake, so the brief is waiting. A
@@ -62,16 +68,20 @@ function endOfDay(day: string) {
 /** The brief a row keeps from before `day`: its own when it is an earlier day's, else the one it replaced. */
 function earlierBrief(row: Doc<"dailyBriefs">, day: string) {
   if (row.day < day && row.state === "ready")
-    return { day: row.day, recap: row.recap ?? "", ahead: row.ahead, week: row.week, suggestions: row.suggestions ?? [], settled: row.settled };
+    return { day: row.day, recap: row.recap ?? "", ahead: row.ahead, suggestions: row.suggestions ?? [], settled: row.settled };
   if (row.previous && row.previous.day < day)
-    return { day: row.previous.day, recap: row.previous.recap ?? "", ahead: row.previous.ahead, week: row.previous.week, suggestions: row.previous.suggestions ?? [], settled: row.previous.settled };
+    return { day: row.previous.day, recap: row.previous.recap ?? "", ahead: row.previous.ahead, suggestions: row.previous.suggestions ?? [], settled: row.previous.settled };
   return undefined;
 }
+
+/** The review the row holds for `day`: Sunday's, until Monday ends. */
+const reviewOf = (row: Doc<"dailyBriefs">, day: string) => (row.review && row.review.week === reviewedWeek(day) ? row.review : undefined);
 
 /**
  * Today's brief: its state, or "absent" when there is none for `day` yet.
  * Until it is ready, `previous` is the last day's, which Home keeps showing.
- * Null only for a reader with no brief at all.
+ * `review` is the week's, until it is put away; `reviewed` says one was
+ * written. Null only for a reader with no brief at all.
  */
 export const today = query({
   args: { day: v.string() },
@@ -84,12 +94,15 @@ export const today = query({
     if (!row) return null;
     if (row.claimedAt < (setup.completedAt ?? 0)) return null;
     const previous = row.day === day && row.state === "ready" ? undefined : earlierBrief(row, day);
-    if (row.day !== day) return { state: "absent" as const, claimedAt: 0, recap: undefined, ahead: undefined, suggestions: [], ...(previous ? { previous } : {}) };
+    const kept = reviewOf(row, day);
+    const { closedAt, ...open } = kept ?? { closedAt: undefined };
+    const review = { ...(kept ? { reviewed: true } : {}), ...(kept && !closedAt ? { review: open as Omit<NonNullable<typeof kept>, "closedAt"> } : {}) };
+    if (row.day !== day) return { state: "absent" as const, claimedAt: 0, recap: undefined, ahead: undefined, suggestions: [], ...review, ...(previous ? { previous } : {}) };
     return {
       state: row.state,
       recap: row.recap,
       ahead: row.ahead,
-      week: row.week,
+      ...review,
       suggestions: row.suggestions ?? [],
       settled: row.settled ?? [],
       claimedAt: row.claimedAt,
@@ -117,7 +130,8 @@ export const claim = mutation({
     } else if (row && row.day > day && now - row.claimedAt < EARLIER_DAY_AFTER_MS) return false;
     // The last brief stays on the page while this one is written.
     const previous = row && row.claimedAt >= completedAt ? earlierBrief(row, day) : undefined;
-    const fresh = { day, state: "writing" as const, claimedAt: now, recap: undefined, ahead: undefined, week: undefined, suggestions: undefined, settled: undefined, previous, updatedAt: now };
+    const review = row && row.claimedAt >= completedAt ? reviewOf(row, day) : undefined;
+    const fresh = { day, state: "writing" as const, claimedAt: now, recap: undefined, ahead: undefined, week: undefined, review, suggestions: undefined, settled: undefined, previous, updatedAt: now };
     if (row) await ctx.db.patch(row._id, fresh);
     else await ctx.db.insert("dailyBriefs", { accountId: account._id, ...fresh });
     return true;
@@ -129,7 +143,9 @@ export const save = mutation({
     day: v.string(),
     recap: v.optional(v.string()),
     ahead: v.optional(v.string()),
+    /** The app before the review sent Monday's sentences here; nothing keeps them now. */
     week: v.optional(v.string()),
+    review: v.optional(v.object(weekReviewFields)),
     suggestions: v.optional(v.array(briefSuggestionValidator)),
     settled: v.optional(briefSettledValidator),
     failed: v.optional(v.boolean()),
@@ -143,7 +159,9 @@ export const save = mutation({
       state: args.failed ? "failed" : "ready",
       recap: args.recap?.slice(0, 600),
       ahead: args.ahead?.slice(0, 600),
-      week: args.week?.slice(0, 900),
+      ...(args.review && args.review.week === reviewedWeek(args.day)
+        ? { review: { ...args.review, done: args.review.done.slice(0, 700), made: args.review.made.slice(0, 4), goals: args.review.goals.slice(0, 3) } }
+        : {}),
       suggestions: args.suggestions?.slice(0, 5),
       settled: args.settled?.slice(0, 14),
       // A failed brief leaves the last one showing; a written one replaces it.
@@ -165,6 +183,44 @@ export const mark = mutation({
     await ctx.db.patch(row._id, {
       suggestions: suggestions.map((item, at) => (at === index ? { ...item, done: true, ...(doneId ? { doneId } : {}) } : item)),
     });
+  },
+});
+
+/** Takes a goal of the review on: the work it already is, or one started for it. Answers with the work. */
+export const takeGoal = mutation({
+  args: { week: v.string(), index: v.number() },
+  handler: async (ctx, { week, index }) => {
+    const account = await getAuthenticatedAccount(ctx);
+    if (!account) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    const row = await rowOf(ctx, account._id);
+    const review = row?.review;
+    const goal = review?.week === week ? review.goals[index] : undefined;
+    if (!row || !review || !goal) return null;
+    let workUnitId = goal.workUnitId ? ctx.db.normalizeId("workUnits", goal.workUnitId) : null;
+    const going = workUnitId ? await ctx.db.get(workUnitId) : null;
+    if (!going || going.ownerAccountId !== account._id || going.removedAt) {
+      const links = (goal.uses ?? []).flatMap((id) => {
+        const artifactId = ctx.db.normalizeId("spectraArtifacts", id);
+        return artifactId ? [{ artifactId }] : [];
+      });
+      workUnitId = await startUnit(ctx, { title: goal.title, goal: goal.title, links, ...(goal.why ? { cardMessage: goal.why } : {}), ...(goal.dueDay ? { dueDay: goal.dueDay } : {}) }, `review:${week}:${index}`);
+      if (goal.first) await ctx.db.patch(workUnitId, { next: { text: goal.first } });
+    }
+    await ctx.db.patch(row._id, {
+      review: { ...review, goals: review.goals.map((entry, at) => (at === index ? { ...entry, workUnitId: String(workUnitId), taken: true } : entry)) },
+    });
+    return String(workUnitId);
+  },
+});
+
+/** Puts the week's review away, or back. */
+export const closeReview = mutation({
+  args: { week: v.string(), closed: v.boolean() },
+  handler: async (ctx, { week, closed }) => {
+    const account = await getAuthenticatedAccount(ctx);
+    if (!account) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    const row = await rowOf(ctx, account._id);
+    if (row?.review?.week === week) await ctx.db.patch(row._id, { review: { ...row.review, closedAt: closed ? Date.now() : undefined } });
   },
 });
 

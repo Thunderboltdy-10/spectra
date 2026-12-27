@@ -98,6 +98,8 @@ export function normalizePointers(value: unknown): RunPointers {
 
 export type RunPreferences = {
   permissions: PermissionPrefs;
+  /** Whether Spectra may work ahead on a work by itself. */
+  prepareWork: boolean;
   runtime: {
     provider: unknown;
     model?: string;
@@ -147,6 +149,7 @@ export async function readRunPreferences(actorClerkId: string): Promise<RunPrefe
   const model = provider === "spectra" ? undefined : models[provider];
   return {
     permissions: layers ? readPermissionPrefs(values.ai) : DEFAULT_PERMISSION_PREFS,
+    prepareWork: ai.prepareWork !== false,
     runtime: {
       provider,
       ...(model ? { model } : {}),

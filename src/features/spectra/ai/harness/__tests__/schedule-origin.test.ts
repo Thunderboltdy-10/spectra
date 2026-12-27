@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { preferencesForOrigin, type RunPreferences } from "@/app/api/spectra/run/harness/environment";
 
 const chosen: RunPreferences = {
-  permissions: { mode: "ask" } as unknown as RunPreferences["permissions"],
+  permissions: { mode: "ask" } as unknown as RunPreferences["permissions"], prepareWork: true,
   runtime: { provider: "claude", model: "opus", reasoning: "high", then: ["claude", "codex", "spectra"], models: { claude: "opus" } },
 };
 

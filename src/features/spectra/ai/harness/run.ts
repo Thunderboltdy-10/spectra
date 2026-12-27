@@ -209,6 +209,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     agents: input.environment.agents,
     places: input.environment.places,
     learner: input.environment.user?.role === "student",
+    ...(input.permissions.suggestEdits ? { suggestEdits: true } : {}),
     ...(input.environment.app ? { app: input.environment.app } : {}),
     ...(input.environment.passport ? { passport: { app: input.environment.passport.app } } : {}),
     // The environment's clock, moved on by the run's own: an eval's fixed day stays that day.

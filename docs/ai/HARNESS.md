@@ -472,6 +472,32 @@ How asking works:
 - **In the thread.** An answered request leaves one compact line in the thread, for example "You allowed: delete *Old
   notes*".
 
+## Suggested edits
+
+An edit the person asked for is made straight away and can be undone. An edit can also wait in the artifact until they
+accept or decline it (`shared/suggested-edits.ts`, `convex/suggestedEdits.ts`). That happens in three cases:
+
+- **They asked for suggestions** ("what would you change?", "correct this but let me check"): `edit_artifact` with
+  `suggest: true`.
+- **They chose it for every edit**: Settings › Spectra AI › Edits, "When you ask for a change".
+- **Spectra worked ahead by itself** ([WORK.md](../product/WORK.md), "What Spectra prepares"). It never edits by itself.
+
+How they work:
+
+- **What waits.** The edit is cut into the parts it touches: a paragraph, a slide, a card, a question, the cells of a
+  sheet. Each is answered alone. It works in documents, slides, spreadsheets, flashcards and quizzes; a change of order,
+  theme or chart can't wait, and the tool says so.
+- **Who sees them.** Only the person they are for. Collaborators see nothing until one is accepted.
+- **Accepting is the person's own edit**, made in the open editor: instant, with Ctrl+Z, and no run or server call beyond
+  marking it answered.
+- **They never go stale.** Each remembers the part as it was. Once that part has changed, the suggestion goes. One that
+  was declined isn't offered again.
+- **How they look.** In a document, small changes read in the paragraph (struck and tinted words) and larger ones are
+  drawn whole under it, each with its reason, **Accept** and **Decline**. One small bar at the foot of the artifact says
+  how many wait and steps through them; in the other types it shows the change itself.
+- **Notes.** What Spectra prepares may leave a note on a paragraph ("Say how much this would change g") with **Got it**.
+  It is private. A real comment (`add_comment`) is for the people in the artifact, and only when asked for.
+
 ## Progress captions
 
 The user never sees raw reasoning. They see short captions of what is happening, like the captions in Claude Code's

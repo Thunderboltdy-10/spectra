@@ -10,6 +10,7 @@ import { daySentence, firstAhead, firstQuestions, greeting, withoutSettled } fro
 import { TodayBrief } from "./today-brief";
 import { useDailyBrief } from "./use-daily-brief";
 import { TodayWeek } from "./today-week";
+import { WeekReview } from "./week-review";
 import { useToday } from "./use-today";
 import { useHomeEditing, useHomeView, type HomeSectionId } from "./home-view";
 import { useDragReorder } from "@/components/ui/use-drag-reorder";
@@ -154,6 +155,9 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
             </Link>
           </section>
         ) : null}
+
+        {/* Sunday's review comes before the day, which it never replaces. */}
+        {brief.review && !mockup && !needsSchool && shownSection("brief") ? <WeekReview key={brief.review.week} review={brief.review} /> : null}
 
         {blocks.order.map((id) => {
           const content = sectionOf(id as HomeSectionId);

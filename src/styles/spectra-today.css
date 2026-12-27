@@ -532,6 +532,90 @@
   gap: 2px;
 }
 
+/* The Sunday review: the week that ended and what the next one is for, side by
+   side over the day. A sheet of its own, because it is there two days in seven. */
+.week-review {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px clamp(28px, 4vw, 64px);
+  padding: 24px clamp(18px, 2.4cqi, 32px) 22px;
+  border-radius: 18px;
+  background: var(--card-paper);
+  box-shadow: var(--shadow-card, none);
+}
+@container (min-width: 740px) {
+  .week-review:has(> .week-review-part + .week-review-part) {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  }
+}
+.week-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-bottom: 10px;
+}
+.week-review-head > h2 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.006em;
+}
+.week-review-head > span {
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+.week-review-done {
+  max-width: 62ch;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+.week-review-made {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 14px 0 0 -8px;
+}
+.week-review-made button {
+  display: inline-flex;
+  max-width: 260px;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.week-review-made button:hover { background: var(--bg-hover); }
+.week-review-made svg { flex: none; color: var(--type-ink); }
+.week-review-made button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.week-review-goal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+.week-review-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
 /* A move: its kind's glyph on a tile of its tint, what and why, and the one
    press that does it. */
 .suggestion-row {

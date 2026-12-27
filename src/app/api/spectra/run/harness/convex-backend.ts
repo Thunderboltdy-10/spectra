@@ -25,6 +25,7 @@ import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "@/features/spectra/art
 import type { CommentRow } from "@/features/spectra/ai/harness/comments";
 import type { EmbedRow, EmbedState } from "@/features/spectra/ai/harness/embeds";
 import type { IncomingInvitation, SharingInvitation, SharingLink, SharingMember, SharingState } from "@/features/spectra/ai/harness/sharing";
+import type { SuggestedChange } from "../../../../../../shared/suggested-edits";
 import type { VersionRow, VersionSource } from "@/features/spectra/ai/harness/versions";
 import { deviceStoreCall } from "@/lib/device-store";
 import { checkpointArtifactDurableContent } from "@/lib/convex-server";
@@ -1019,6 +1020,10 @@ export class ConvexHarnessBackend implements HarnessBackend {
     // Memory is Spectra's own note-keeping, not something of the person's that
     // changed: it never offers "Undo Spectra's changes" on its own.
     return result;
+  }
+
+  async suggestEdits(input: { id: string; changes: SuggestedChange[]; why?: string }) {
+    return await mutate<unknown & object, { offered: number; left: number }>("suggestedEdits:offer", { artifactId: input.id, source: "asked", changes: input.changes, ...(input.why ? { why: input.why } : {}) });
   }
 
   async readComments(input: { artifactId: string; includeResolved?: boolean }): Promise<CommentRow[] | null> {

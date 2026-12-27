@@ -4,8 +4,9 @@ import { vUiObservation, vUiObserverInterests } from "./spectraUiObservationSche
 import { providerProjectionIntent, providerProjectionReceipt } from "./managebacProjectionContract";
 import { EMBEDDING_DIMENSIONS } from "./embeddingDimensions";
 import { vMeteredCost, vTokenKinds } from "./aiCostSchema";
-import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
+import { briefSettledValidator, briefSuggestionValidator, weekReviewFields } from "./dailyBriefSchema";
 import { vProposalApplied, vProposalStep } from "./proposalSchema";
+import { suggestedChange, suggestedSource } from "./suggestedEditSchema";
 import { workArrangement, workUnitFields } from "./workUnitSchema";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
@@ -117,8 +118,10 @@ export default defineSchema({
     recap: v.optional(v.string()),
     /** What matters next; the part of the brief that's always there. */
     ahead: v.optional(v.string()),
-    /** Mondays: last week in a few sentences, shown as Your week. */
+    /** Written on Mondays until December 2026; the review took its place. */
     week: v.optional(v.string()),
+    /** Kept from Sunday through Monday, across the claim between them; `closedAt` once they put it away. */
+    review: v.optional(v.object({ ...weekReviewFields, closedAt: v.optional(v.number()) })),
     suggestions: v.optional(v.array(briefSuggestionValidator)),
     /** What memory says is done or not theirs, from the lists the brief read. */
     settled: v.optional(briefSettledValidator),
@@ -161,6 +164,34 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_owner_updated", ["ownerAccountId", "updatedAt"]),
+
+  /** One person's suggested edits in one artifact: how many wait, and when Spectra last worked ahead there. */
+  suggestedEditSets: defineTable({
+    ownerAccountId: v.id("accounts"),
+    schoolId: v.id("schools"),
+    artifactId: v.id("spectraArtifacts"),
+    waiting: v.number(),
+    why: v.optional(v.string()),
+    source: suggestedSource,
+    preparedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_artifact_owner", ["artifactId", "ownerAccountId"])
+    .index("by_owner_waiting", ["ownerAccountId", "waiting"]),
+
+  /** A change waiting in an artifact for its person to accept or decline. */
+  suggestedEdits: defineTable({
+    setId: v.id("suggestedEditSets"),
+    ownerAccountId: v.id("accounts"),
+    artifactId: v.id("spectraArtifacts"),
+    ...suggestedChange,
+    order: v.number(),
+    status: v.union(v.literal("waiting"), v.literal("accepted"), v.literal("declined")),
+    createdAt: v.number(),
+  })
+    .index("by_set_status", ["setId", "status"])
+    .index("by_artifact", ["artifactId"])
+    .index("by_owner", ["ownerAccountId"]),
 
   /** Something Spectra would make or tidy. Nothing changes until the person accepts it. */
   proposals: defineTable({

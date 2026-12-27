@@ -92,6 +92,8 @@ import {
 } from "../data/api";
 import { AiRegionDecoration, aiRegionDecorationKey, type AiRegionDecorationTarget } from "../editor/ai-region-decoration";
 import { AiSpeculationDecoration, aiSpeculationKey, type SpeculativeBlockText } from "../editor/ai-speculation-decoration";
+import { SuggestedEditDecoration, acceptSuggestions, showSuggestions, suggestedEditKey } from "../editor/suggested-edit-decoration";
+import type { DocumentSuggestions } from "../suggested/use-suggested-edits";
 import { WordConflictDecoration, wordConflictKey, type InPlaceConflict, type WordConflictChoice } from "../editor/word-conflict-decoration";
 import { AiTextResolve } from "../editor/ai-text-resolve";
 import { TEXT_COLUMN_EMU, resizedImageAttrs } from "../editor/document-image";
@@ -768,6 +770,15 @@ function paintFindMatches(ranges: readonly (Range | null)[], current: number) {
   };
 }
 
+/** Runs now, or as soon as the editor has drawn its page: it says so without a render of its own. */
+function whenDrawn(editor: Editor | null, run: (editor: Editor) => void) {
+  if (!editor || editor.isDestroyed) return;
+  if (editor.isInitialized) return void run(editor);
+  const start = () => run(editor);
+  editor.on("create", start);
+  return () => void editor.off("create", start);
+}
+
 /**
  * Drawn again only when something it is given changes: the studio around it is
  * redrawn by every keystroke, save and presence beat, and a long document must not be.
@@ -789,6 +800,7 @@ export const DocumentStudio = memo(function DocumentStudio({
   header,
   mode = "tab",
   wordConflicts,
+  suggestions,
 }: {
   artifactId: string;
   title: string;
@@ -813,6 +825,8 @@ export const DocumentStudio = memo(function DocumentStudio({
     application: string;
     onChoose: (regionId: string, choice: WordConflictChoice) => void;
   };
+  /** Edits Spectra suggests, drawn where they would go. */
+  suggestions?: DocumentSuggestions;
 }) {
   const studioContract = useStudioContract();
   const strictNative = studioContract.compatibilityProfile === "strict-native";
@@ -1179,6 +1193,10 @@ export const DocumentStudio = memo(function DocumentStudio({
   useEffect(() => {
     wordConflictChoose.current = onWordConflictChoose ?? null;
   }, [onWordConflictChoose, wordConflictChoose]);
+  const [suggestionHands] = useState<{ current: DocumentSuggestions | undefined }>(() => ({ current: undefined }));
+  useEffect(() => {
+    suggestionHands.current = suggestions;
+  }, [suggestionHands, suggestions]);
   // Selected text, so the status rail counts what is selected instead of the whole document.
   const [selectedText, setSelectedText] = useState<string | null>(null);
   const [formatBarHost] = useState(createFormatBarHost);
@@ -1228,6 +1246,7 @@ export const DocumentStudio = memo(function DocumentStudio({
         PageFlow,
         AiRegionDecoration,
         AiSpeculationDecoration,
+        SuggestedEditDecoration.configure({ answer: (id, given) => suggestionHands.current?.onAnswer(id, given), fits: (ids) => suggestionHands.current?.onFits(ids) }),
         WordConflictDecoration.configure({ choose: (regionId, choice) => wordConflictChoose.current?.(regionId, choice) }),
         FormatPainter.configure({ allowed: () => formatPainterAllowed.current }),
         AiTextResolve,
@@ -1946,17 +1965,41 @@ export const DocumentStudio = memo(function DocumentStudio({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collaborationDocument, editor, speculationKey]);
 
+  // Drawn once the whole document is here and can be edited; answered in the editor, as the person's own edit.
+  const suggesting = suggestions && !opening && !binding && !readOnly ? suggestions : undefined;
+  const suggestedChanges = suggesting?.changes;
+  const suggestedCurrent = suggesting?.current ?? null;
+  useEffect(() => {
+    return whenDrawn(editor, (ready) => showSuggestions(ready.view, { changes: suggestedChanges ?? [], current: suggestedCurrent }));
+  }, [editor, suggestedChanges, suggestedCurrent]);
+  const suggestionApply = suggesting?.apply;
+  useEffect(() => {
+    if (!editor || !suggestionApply) return;
+    suggestionApply.current = (ids) => {
+      const shown = suggestedEditKey.getState(editor.state)?.shown.changes.filter((change) => ids.includes(change.id)) ?? [];
+      const { tr, ids: made } = acceptSuggestions(editor.state, shown);
+      const before = editor.state.doc;
+      if (tr.docChanged) editor.view.dispatch(tr);
+      // Where the document may not be changed, the editor turns the edit away.
+      return tr.docChanged && editor.state.doc === before ? [] : made;
+    };
+    return () => {
+      suggestionApply.current = null;
+    };
+  }, [editor, suggestionApply]);
+
   const wordConflictKeyText = JSON.stringify([wordConflicts?.application, wordConflicts?.conflicts]);
   useEffect(() => {
-    if (!editor || editor.isDestroyed || !editor.isInitialized || !editor.view) return;
-    editor.view.dispatch(
-      editor.state.tr
-        .setMeta(wordConflictKey, { conflicts: wordConflicts?.conflicts ?? [], application: wordConflicts?.application ?? "Word" })
-        .setMeta("addToHistory", false),
+    return whenDrawn(editor, (ready) =>
+      ready.view.dispatch(
+        ready.state.tr
+          .setMeta(wordConflictKey, { conflicts: wordConflicts?.conflicts ?? [], application: wordConflicts?.application ?? "Word" })
+          .setMeta("addToHistory", false),
+      ),
     );
     // wordConflictKeyText stands for the conflicts' contents.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor, editor?.isInitialized, wordConflictKeyText]);
+  }, [editor, wordConflictKeyText]);
 
   // While only the first screens are drawn, the whole document's words are read from its saved copy.
   const savedCounts = useMemo(

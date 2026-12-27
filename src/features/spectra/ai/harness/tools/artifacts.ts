@@ -7,7 +7,10 @@ import { changeCount } from "../authoring/changes";
 import { formatCheatSheet } from "../authoring/formats";
 import { openQuizForPractice } from "../authoring/items";
 import { healStrings } from "../authoring/locate";
-import { ToolInputError, type HarnessContentPart, type HarnessTool } from "../types";
+import { suggestedChanges } from "../authoring/suggest";
+import { canSuggestIn } from "../../../../../../shared/suggested-edits";
+import type { ArtifactSnapshot } from "../backend";
+import { ToolInputError, type HarnessContentPart, type HarnessTool, type ToolOutcome } from "../types";
 import {
   errorText,
   optionalNumber,
@@ -169,7 +172,29 @@ export function createArtifactTool(session: HarnessSession): HarnessTool<CreateA
   };
 }
 
-type EditArgs = { id: string; operations: unknown[]; title?: string };
+type EditArgs = { id: string; operations: unknown[]; title?: string; suggest?: boolean; why?: string };
+
+/** The edit, waiting in the artifact as one suggestion per part it touches. */
+async function suggestEdit(session: HarnessSession, current: ArtifactSnapshot, authored: AuthoredContent, args: EditArgs, signal: AbortSignal): Promise<ToolOutcome> {
+  if (!canSuggestIn(current.type) || !session.backend.suggestEdits)
+    return { ok: false, content: `Suggestions can wait in documents, slides, spreadsheets, flashcards and quizzes, not in a ${typeName(current.type)}. Nothing was changed: say in your reply what you would change, and offer to do it.` };
+  const { changes, rest } = suggestedChanges(current.type, current.content, authored.content, session.prompt);
+  if (!changes.length) return { ok: false, content: `Nothing was changed in *${current.title}*. ${rest ? "Its order, look or charts can't wait as a suggestion: say what you would change, and offer to do it." : "These operations leave it as it is."}` };
+  const { offered, left } = await session.backend.suggestEdits({ id: current.id, changes, ...(args.why ? { why: args.why } : {}) }, signal);
+  const said = `${offered} ${offered === 1 ? "suggestion" : "suggestions"}`;
+  return {
+    ok: true,
+    content: [
+      offered ? `Put ${said} in *${current.title}*, each with Accept and Decline where it applies. The artifact itself has not changed: say they are waiting there, not that it is done.` : `Nothing new to suggest in *${current.title}*: they turned these down before.`,
+      left && offered ? `${left} left out: turned down before, too long, or too many waiting already.` : "",
+      rest ? "Changes to its order, look or charts can't wait as a suggestion and were left out: name them if they matter." : "",
+      args.title ? "It was not renamed." : "",
+      failuresNote(authored).trim(),
+    ].filter(Boolean).join("\n"),
+    ...(offered ? { artifacts: [{ id: current.id, type: current.type, title: current.title, action: "edited" as const, change: `Suggested ${offered === 1 ? "a change" : `${offered} changes`}`, region: changes[0]!.regionId }] } : {}),
+    doneLabel: `Suggested changes in *${current.title}*`,
+  };
+}
 
 export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs> {
   return {
@@ -179,6 +204,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
       "Operations by type:",
       formatCheatSheet("edit"),
       "Read the artifact first unless you have just created or read it, or know its exact text. Edits merge with what collaborators are typing. A result that says saved means it is saved: nothing needs reading again to check it.",
+      "suggest: true leaves the artifact as it is and puts the change in it for the user to accept or decline, part by part. Use it when they ask for suggestions, corrections to look over or feedback in the text itself, not when they ask you to make the change.",
     ].join("\n"),
     parameters: {
       type: "object",
@@ -190,6 +216,8 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
           description: 'Each item is {"op": "...", ...fields}.',
         },
         title: { type: "string", description: "A new title, only when renaming." },
+        suggest: { type: "boolean", description: "Put the change in the artifact to accept or decline, instead of making it." },
+        why: { type: "string", description: "With suggest: one short sentence on what the changes do." },
       },
       required: ["id", "operations"],
       additionalProperties: false,
@@ -202,7 +230,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
       const operations = raw.operations;
       if (!Array.isArray(operations) || !operations.length)
         throw new ToolInputError('operations must be a non-empty list of {"op": ...} objects.');
-      return { id: requireString(raw, "id", 200), operations, title: optionalString(raw, "title", 200) };
+      return { id: requireString(raw, "id", 200), operations, title: optionalString(raw, "title", 200), ...(raw.suggest === true ? { suggest: true } : {}), why: optionalString(raw, "why", 300) };
     },
     execute: async (args, ctx) => {
       const current = await session.backend.getArtifact(args.id, ctx.signal);
@@ -225,6 +253,9 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
       } catch (error) {
         return { ok: false, content: `edit_artifact: ${errorText(error)}` };
       }
+      // What this run made itself is still being written, so it is never a suggestion.
+      const waits = args.suggest || (session.suggestEdits && canSuggestIn(current.type));
+      if (waits && ![...session.created.values()].includes(current.id)) return suggestEdit(session, current, authored, args, ctx.signal);
       const wipe = classifyArtifactContentWipe(current.type, current.content, authored.content);
       const removesPages = removedArtifactPageNames(current.type, current.content, authored.content).length > 0;
       const prepareFromLive = removesPages || (current.type === "whiteboard" && wipe.fullContentDeletion);

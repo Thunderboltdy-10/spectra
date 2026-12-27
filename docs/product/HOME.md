@@ -16,6 +16,22 @@ From the top:
    artifacts and the threads still going can be added from Edit view. News and setup always show when there are any.
 5. **Suggested for your Library,** when Spectra has something to propose ([PROPOSALS.md](PROPOSALS.md)).
 
+## The Sunday review
+
+On Sunday a sheet opens over the day: **Your week**, what they got done, and **Next week**, two or three goals. It does
+not replace the day's suggestions. They stay under it, at most three that day, chosen as small ways to begin.
+
+- **What it says:** the week in two or three sentences, up to four things made in it, each one press from open, and the
+  goals. A goal is a result to reach by the end of the week, not a task: what, why, by when and where to start.
+- **Taking one on** makes it a work ([WORK.md](WORK.md)) with its day, its next step and the artifacts it goes on from,
+  so it is under Continue from then. A goal about a work already going picks that work up instead. Nothing is made for
+  a goal nobody takes on.
+- **When:** it is part of Sunday's brief, written in the same single call. It stays through Monday, headed Last week
+  and This week, for whoever wasn't here on Sunday; when Sunday had no brief, Monday's writes it. The cross puts it
+  away until the next one. It goes with "Your day" in Edit view.
+- **How:** `shared/week-review.ts` says which week a day reviews. `dailyBriefs.review` keeps it across Monday's claim.
+  Without the model it is written from the lists: what was finished, what was worked on and what is due.
+
 ## The morning brief
 
 The brief is waiting when the student wakes: a sun rising over the time they wake, yesterday in a few lines, and the

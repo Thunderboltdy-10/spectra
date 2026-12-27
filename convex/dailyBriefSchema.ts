@@ -26,5 +26,26 @@ export const briefSuggestionValidator = v.object({
   doneId: v.optional(v.string()),
 });
 
+/** The Sunday review (WeekReview in daily-brief.ts): the week that ended and what the next one is for. */
+export const weekReviewFields = {
+  /** The Monday, "YYYY-MM-DD", the reviewed week began. */
+  week: v.string(),
+  done: v.string(),
+  made: v.array(v.object({ id: v.string(), title: v.string(), type: v.optional(v.string()) })),
+  goals: v.array(
+    v.object({
+      title: v.string(),
+      why: v.string(),
+      dueDay: v.optional(v.string()),
+      first: v.optional(v.string()),
+      uses: v.optional(v.array(v.string())),
+      /** The work it is, once it is one. */
+      workUnitId: v.optional(v.string()),
+      /** They took it on for the week. */
+      taken: v.optional(v.boolean()),
+    }),
+  ),
+};
+
 /** Deadlines the student told Spectra are done, cancelled or not theirs (BriefSettled): Home stops counting them. */
 export const briefSettledValidator = v.array(v.object({ id: v.string(), title: v.string() }));

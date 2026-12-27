@@ -224,6 +224,8 @@ import type * as spectraUiObservation from "../spectraUiObservation.js";
 import type * as spectraUiObservationSchema from "../spectraUiObservationSchema.js";
 import type * as spectraWorkspaces from "../spectraWorkspaces.js";
 import type * as stagedUploads from "../stagedUploads.js";
+import type * as suggestedEditSchema from "../suggestedEditSchema.js";
+import type * as suggestedEdits from "../suggestedEdits.js";
 import type * as sweepMarks from "../sweepMarks.js";
 import type * as sweeper from "../sweeper.js";
 import type * as syllabusContent from "../syllabusContent.js";
@@ -468,6 +470,8 @@ declare const fullApi: ApiFromModules<{
   spectraUiObservationSchema: typeof spectraUiObservationSchema;
   spectraWorkspaces: typeof spectraWorkspaces;
   stagedUploads: typeof stagedUploads;
+  suggestedEditSchema: typeof suggestedEditSchema;
+  suggestedEdits: typeof suggestedEdits;
   sweepMarks: typeof sweepMarks;
   sweeper: typeof sweeper;
   syllabusContent: typeof syllabusContent;

@@ -402,7 +402,7 @@ describe("placing by meaning", () => {
     const { nodeId } = await world.ana.mutation(api.orgTree.createFolder, { name: "Green", parentId: null });
     await world.t.run(async (ctx) => {
       for (const node of await ctx.db.query("orgNodes").collect())
-        if ([world.ids["a-cell-notes"], world.ids["a-cells-deck"]].includes(node.sourceId)) await ctx.db.patch(node._id, { parentId: nodeId });
+        if ([world.ids["a-cell-notes"], world.ids["a-cells-deck"]].includes(node.sourceId as never)) await ctx.db.patch(node._id, { parentId: nodeId });
     });
     const guesses = await world.ana.action(api.placement.guess, { items: [{ name: "Mitochondria powerhouse of the cell.docx" }, { name: "zzqx.docx" }] });
     expect(guesses[0]).toMatchObject({ nodeId, name: "Green", like: expect.any(String) });

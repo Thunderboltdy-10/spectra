@@ -102,6 +102,7 @@ export const PERMISSION_CATEGORY_LABELS: Record<PermissionCategory, string> = {
 export const AI_PERMISSION_PREFERENCE_KEYS = [
   "permissionAskFirst",
   "permissionReadOff",
+  "suggestEdits",
   // Older choices, no longer read. The AI may not write them either.
   "permissionFullControl",
   "permissionAllow",

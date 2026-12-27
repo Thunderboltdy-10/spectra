@@ -152,6 +152,31 @@ function ConversationSettings({ p, update }: SectionProps<"ai">) {
  * Settings → Spectra AI → Permissions. Only the user changes these: the AI's
  * settings command refuses any patch that touches them (see ai-permissions.ts).
  */
+const EDIT_CHOICES = [
+  { value: "make", label: "Make the edit" },
+  { value: "suggest", label: "Suggest it first" },
+] as const;
+
+function EditSettings({ p, update }: SectionProps<"ai">) {
+  return (
+    <SettingGroup title="Edits" description="A suggested edit waits in the artifact, where only you see it, until you accept or decline it.">
+      <SelectRow
+        label="When you ask for a change"
+        description="Either way you can undo it. This covers documents, slides, spreadsheets, flashcards and quizzes."
+        value={p.suggestEdits ? "suggest" : "make"}
+        options={EDIT_CHOICES}
+        onChange={(choice) => update({ suggestEdits: choice === "suggest" })}
+      />
+      <ToggleRow
+        label="Look ahead at your work"
+        description="Once a day, Spectra reads the work you're in the middle of and suggests a few edits in it. It changes nothing itself, and stops while you're away."
+        checked={p.prepareWork}
+        onCheckedChange={(prepareWork) => update({ prepareWork })}
+      />
+    </SettingGroup>
+  );
+}
+
 function PermissionSettings({ p, update }: SectionProps<"ai">) {
   const stored = { permissionAskFirst: p.permissionAskFirst, permissionReadOff: p.permissionReadOff };
   return (
@@ -549,6 +574,7 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
           <AiAllowanceRow />
         </SettingGroup>
         <ConversationSettings p={preferences.ai} update={updateSection("ai")} />
+        <EditSettings p={preferences.ai} update={updateSection("ai")} />
         <PermissionSettings p={preferences.ai} update={updateSection("ai")} />
         <RuntimeSettings />
       </div>

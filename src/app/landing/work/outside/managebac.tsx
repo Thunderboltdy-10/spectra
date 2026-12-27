@@ -19,7 +19,7 @@ const Workspace = () => (
 );
 
 type Tag = "Formative" | "Summative" | "HL" | "SL" | "Test" | "Exhibition";
-export type Task = { title: string; when: string; of: string; tags: Tag[]; hue: "red" | "navy" | "amber" };
+type Task = { title: string; when: string; of: string; tags: Tag[]; hue: "red" | "navy" | "amber" };
 
 export function TaskLine({ task }: { task: Task }) {
   return (
@@ -52,8 +52,7 @@ const LATER: [string, Task][] = [
 
 const Waiting = () => <span className="wx-mb-state"><Web icon="clockFull" size={19} />Not Assessed Yet</span>;
 
-/** `days` puts other tasks on it, under the days they are due. */
-export function ManageBac({ subject, name, os, days }: { subject: Subject; name: string; os?: Os; days?: { day: string; id: string; task: Task }[] }) {
+export function ManageBac({ subject, name, os }: { subject: Subject; name: string; os?: Os }) {
   return (
     <Chrome tab="Tasks & Deadlines | ManageBac" mark={<ManageBacMark />} host="yourschool.managebac.com" path="/student/tasks_and_deadlines" os={os}>
       <div className="wx-mb">
@@ -82,13 +81,6 @@ export function ManageBac({ subject, name, os, days }: { subject: Subject; name:
               <span className="wx-mb-tabs"><b data-on="">Upcoming</b><b>Past</b><b>Overdue</b></span>
               <span className="wx-mb-select">All Classes and Year Groups<Web icon="caret" size={20} /></span>
             </div>
-            {days ? (
-              <div className="wx-mb-list">
-                {days.map(({ day, id, task }) => (
-                  <div key={id} data-task={id}><p>{day}</p><div className="wx-mb-task"><TaskLine task={task} /><Waiting /></div></div>
-                ))}
-              </div>
-            ) : (
             <div className="wx-mb-list">
               <p>Friday, Mar 12</p>
               <div className="wx-mb-task" data-k="mb-row" data-ours=""><TaskLine task={taskOf(subject, name)} /><Waiting /></div>
@@ -99,7 +91,6 @@ export function ManageBac({ subject, name, os, days }: { subject: Subject; name:
                 </div>
               ))}
             </div>
-            )}
           </section>
         </main>
         <span className="wx-mb-side"><Web icon="reader" size={20} /></span>

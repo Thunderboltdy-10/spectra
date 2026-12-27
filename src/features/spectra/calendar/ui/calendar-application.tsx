@@ -933,7 +933,7 @@ export function CalendarApplication({
   const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
   // Other calendars lie beside Spectra's own, each in its layer's colour (04, "Layers and their truth").
   const layers = useCalendarLayers();
-  const outsideItems = useOutsideItems(visibleRange.from, visibleRange.to, layers.state?.layers);
+  const outsideItems = useOutsideItems(visibleRange.from, visibleRange.to, still ? undefined : layers.state?.layers);
   // A deadline, and time given to one, wears its class's ink; so does a lesson.
   const classOf = useDeadlineClasses();
   const book = useClassBook();

@@ -433,6 +433,13 @@
     0 0 0 1px var(--card-border),
     0 8px 14px -10px color-mix(in oklab, var(--text-primary) 55%, transparent);
 }
+/* A row off the rail is not laid out until it nears: a deck of three hundred cards opens like one of ten. */
+.spectra-artifact-studio .spectra-item-rail-list > li[data-pictured] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+  overflow-clip-margin: 14px;
+  flex-shrink: 0;
+}
 /* The drag grip sits under the number, clear of the picture. */
 .spectra-artifact-studio .spectra-item-rail-row[data-has-preview] > :last-child:not(.spectra-item-rail-copy) {
   top: auto;

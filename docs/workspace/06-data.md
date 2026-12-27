@@ -233,7 +233,15 @@ the PDF. They count toward the person's storage.
   1,028 KB after, the Library 1,450 and 1,032, the Calendar 1,363 and 779, the other app pages 1,308 to 1,349 and 715
   to 875, the landing page 933 and 643, a shared public page 826 and 651, sign-in 467 and 388. Whatever only some
   pages or some people need is a part of its own (`shell/ready-part.tsx`): it is read once the page has settled, so it
-  is there before it is asked for and no page waits for it.
+  is there before it is asked for and no page waits for it. Several parts are read one at a time, each waiting for the
+  page to be idle (`readInSteps`), so reading ahead never freezes the page someone is already using.
+- **What opening a large artifact does** (production build, laptop slowed four times, December 27, 2026; how long the
+  page cannot answer, first opening and opening again): a board of 400 objects 2.4 and 3.1 s before, 0.9 and 0.5 s
+  after; 300 cards 1.4 and 0.9 s before, 0.8 and 0.3 s after; 60 slides 1.0 and 1.2 s before, 0.8 and 0.5 s after; 80
+  questions 1.0 and 0.5 s before, 0.7 and 0.2 s after. The rules behind it: a picture in the contents rail is laid
+  out only as it nears the screen, and nothing asks the browser for the place of something it has not laid out; the
+  content is written out for comparison once per version; changes that arrive together are applied as one; and a
+  picture at rest is still.
 
 ## What everything costs, measured
 

@@ -85,6 +85,7 @@ export function StudioItemRail({
           <li
             key={item.id}
             data-studio-item={item.id}
+            data-pictured={item.preview ? "" : undefined}
             draggable={canDrag}
             onDragStart={(event) => {
               skipClickRef.current = true;

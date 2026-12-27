@@ -4523,6 +4523,12 @@ function ArtifactStudioEditor({
     },
     [live.transport],
   );
+  const editedPlaceRef = useRef<{ from: { content: unknown }; tell: (from: unknown) => void } | null>(null);
+  const editedPlaceTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (editedPlaceTimerRef.current !== null) window.clearTimeout(editedPlaceTimerRef.current);
+    editedPlaceTimerRef.current = null;
+  }, []);
   const presenceFrameRef = useRef<number | null>(null);
   const pendingCursorRef = useRef<{
     x: number;
@@ -5243,11 +5249,14 @@ function ArtifactStudioEditor({
       if (!nativeFallbackEditedRef.current) nativeFallbackSeedRef.current = previousContent;
       nativeFallbackEditedRef.current = true;
     }
-    if (isArtifactTypeKey(artifact.blueprintKey)) {
+    // Where the edit landed is for the others to see, and finding it reads the
+    // whole artifact twice: once for a run of keys, a moment after the first.
+    editedPlaceRef.current = { from: editedPlaceRef.current?.from ?? { content: previousContent }, tell: (from) => {
+      if (!isArtifactTypeKey(artifact.blueprintKey)) return;
       try {
         const regions = changedArtifactRegionIds(
           artifact.blueprintKey,
-          content,
+          from,
           next,
         );
         setActivePresence(regions[0] ?? "artifact:structure", {
@@ -5264,7 +5273,13 @@ function ArtifactStudioEditor({
       } catch {
         setActivePresence("artifact:structure", { mode: "typing" });
       }
-    }
+    } };
+    editedPlaceTimerRef.current ??= window.setTimeout(() => {
+      const edited = editedPlaceRef.current;
+      editedPlaceRef.current = null;
+      editedPlaceTimerRef.current = null;
+      edited?.tell(edited.from.content);
+    }, 120);
     setContent(next);
   }
 

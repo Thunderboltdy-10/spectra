@@ -50,5 +50,13 @@ export function isStoredHtml(value: string) {
 
 /** A stored text field's words, for a label, a rail row or a search. */
 export function plainTextFromStored(value: string): string {
-  return value.trim() ? richContentToPlainText(richContentFromStored(value)) : "";
+  if (!value.trim()) return "";
+  // A deck asks for every card's words each time it draws; each is read once.
+  const known = PLAIN.get(value);
+  if (known !== undefined) return known;
+  const plain = richContentToPlainText(richContentFromStored(value));
+  if (PLAIN.size >= 2_000) PLAIN.clear();
+  if (value.length < 4_000) PLAIN.set(value, plain);
+  return plain;
 }
+const PLAIN = new Map<string, string>();

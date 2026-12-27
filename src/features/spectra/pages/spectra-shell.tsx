@@ -20,8 +20,8 @@ import {
 } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
-import { readyPart, whenSettled } from "../shell/ready-part";
-import { ArtifactStudio, prepareStudio } from "../components/artifact-studio-part";
+import { readInSteps, readyPart, whenSettled } from "../shell/ready-part";
+import { ArtifactStudio, readStudioAhead } from "../components/artifact-studio-part";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { toast } from "@/components/ui/toast";
@@ -901,9 +901,7 @@ export function SpectraShell({
   useEffect(
     () =>
       whenSettled(() => {
-        void prepareStudio();
-        void RunDetailPanel.prepare();
-        void ShareDialog.prepare();
+        void readStudioAhead().then(() => readInSteps([RunDetailPanel.prepare, ShareDialog.prepare]));
       }),
     [],
   );

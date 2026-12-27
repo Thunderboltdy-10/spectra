@@ -1923,6 +1923,7 @@ export function WhiteboardStudio({
   // Board nodes are memoised, so they get one set of functions for life; each
   // call reads the studio's handlers as of the latest render.
   const nodeActionsRef = useRef<BoardNodeActions | null>(null);
+  const fitsRef = useRef<Map<string, number> | null>(null);
   useEffect(() => {
     nodeActionsRef.current = {
       select: (nodeId, additive, compact, focus) => {
@@ -1955,10 +1956,18 @@ export function WhiteboardStudio({
       // with the typing it answers instead of taking an undo step.
       fit: (nodeId, height) => {
         if (dragRef.current?.boxes?.has(nodeId)) return;
-        mutate((draft) => {
-          const candidate = draft.nodes.find((item) => item.id === nodeId);
-          if (candidate && Math.abs(candidate.height - height) > 1) candidate.height = height;
-        }, false);
+        // A board that opens fits every box it draws: they are one change to the board, not one each.
+        if (fitsRef.current) return void fitsRef.current.set(nodeId, height);
+        const fits = new Map([[nodeId, height]]);
+        fitsRef.current = fits;
+        queueMicrotask(() => {
+          fitsRef.current = null;
+          const taller = (node: WhiteboardNode) => Math.abs(node.height - (fits.get(node.id) ?? node.height)) > 1;
+          if (!boardRef.current.nodes.some(taller)) return;
+          mutate((draft) => {
+            for (const node of draft.nodes) if (taller(node)) node.height = fits.get(node.id)!;
+          }, false);
+        });
       },
       text: (nodeId, value) =>
         mutate((draft) => {

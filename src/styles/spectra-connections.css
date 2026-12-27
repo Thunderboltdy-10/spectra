@@ -312,7 +312,6 @@
 }
 .cx-line[data-line="needs-you"] .cx-line-glow {
   stroke-opacity: 0.22;
-  animation: cx-breathe 1.6s var(--ease-standard) infinite;
 }
 .cx-line[data-line="no-access"] {
   color: var(--danger);
@@ -397,13 +396,6 @@
   background: conic-gradient(var(--hue-red), var(--hue-orange), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet), var(--hue-red));
   filter: blur(22px);
   opacity: 0.18;
-  animation: cx-turn 24s linear infinite;
-}
-
-@keyframes cx-turn {
-  to {
-    transform: rotate(1turn);
-  }
 }
 
 .cx-node {
@@ -496,7 +488,8 @@
   inset: 0;
   border-radius: inherit;
   background: inherit;
-  animation: cx-ping 1.8s var(--ease-standard) infinite;
+  /* It asks twice as it arrives, then waits still. */
+  animation: cx-ping 1.8s var(--ease-standard) 2 both;
 }
 @keyframes cx-ping {
   70%,

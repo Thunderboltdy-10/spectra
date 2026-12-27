@@ -325,9 +325,9 @@ function TaskFace({ task }: { task: Extract<WorkPreview, { kind: "task" }> }) {
 /** The shape of a preview, held while the work is read (LIFE.md: never a blank, never a jump). */
 function PreviewGhost() {
   return (
-    <span data-life-ghost className="block space-y-2 pt-1">
+    <span data-life-ghost className="block animate-pulse space-y-2 pt-1">
       {[92, 78, 86, 54].map((width, index) => (
-        <span key={index} data-life-ghost-bar className="block h-2 animate-pulse rounded-full bg-[var(--bg-tertiary)]" style={{ width: `${width}%` }} />
+        <span key={index} data-life-ghost-bar className="block h-2 rounded-full bg-[var(--bg-tertiary)]" style={{ width: `${width}%` }} />
       ))}
     </span>
   );

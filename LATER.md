@@ -7,7 +7,8 @@ Decided, not yet done. Each says what sets it off.
 - **Convex Pro** ($25 a developer a month) when the canary or the bill says the
   Starter allowances are close. It brings log streams, which feed the
   telemetry worker (`workers/telemetry`), daily backups and the Management API.
-- Until then the morning canary and `npm run ops:health` are the telemetry.
+- Until then the canary (an email only when something is unexpected) and
+  `npm run ops:health` are the telemetry.
 
 ## Gmail and Google
 

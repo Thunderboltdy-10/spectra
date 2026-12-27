@@ -1,7 +1,7 @@
 import { EMAIL_INK, EMAIL_SANS, emailPage, escapeHtml } from "../shared/email-layout";
 
 /**
- * The cost canary's morning email, drawn from real numbers, on the page every
+ * The cost canary's email, sent when a day had something unexpected, drawn from real numbers, on the page every
  * Spectra email uses. Mail clients drop SVG, scripts and most CSS, so every
  * chart is a table of sized cells with inline styles; it reads the same in
  * Gmail, Outlook and Apple Mail.
@@ -194,7 +194,7 @@ export function renderCanaryEmail(digest: CanaryDigest) {
     preheader: verdict,
     title: verdict,
     body,
-    footer: "Sent every morning at 05:15 UTC to Spectra's superadmins.",
+    footer: "Sent to Spectra's superadmins only when a day has something unexpected.",
     origin: digest.adminUrl,
     width: 640,
   });

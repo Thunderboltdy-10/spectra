@@ -71,6 +71,29 @@ it("builds the digest from a stored report", async () => {
   expect(await t.query(internal.costCanary.digest, { day: "2026-12-04" })).toBeNull();
 });
 
+it("emails only when something is unexpected, and an account at its AI allowance once a month", async () => {
+  const t = setup();
+  const emails = () => t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).filter((job) => job.name.includes("costCanary")).length);
+  const morning = (day: string, jobTallies: { name: string; runs: number; failures: number }[] = []) =>
+    t.mutation(internal.costCanary.record, { now: Date.parse(`${day}T05:15:00Z`), jobTallies });
+
+  expect((await morning("2026-12-05")).lines).toBe(0);
+  expect(await emails()).toBe(0);
+  expect((await morning("2026-12-06", [{ name: "nativeOutbox:claim", runs: 100_000, failures: 0 }])).lines).toBe(1);
+  expect(await emails()).toBe(1);
+
+  await t.run(async (ctx) => {
+    const at = Date.parse("2026-12-06T12:00:00Z");
+    const accountId = await ctx.db.insert("accounts", { clerkId: "canary", email: "canary@example.test", emailVerified: true, name: "Canary", status: "active", createdAt: at, updatedAt: at });
+    const none = { input: 0, cachedInput: 0, output: 0, reasoning: 0 };
+    await ctx.db.insert("aiUsageMonth", { accountId, month: "2026-12", costMicros: 1_000_000_000, reportedCostMicros: 0, tokens: none, ownCostMicros: 0, ownTokens: none, runs: 1, updatedAt: at });
+  });
+  expect((await morning("2026-12-07")).lines).toBe(1);
+  expect(await emails()).toBe(2);
+  expect((await morning("2026-12-08")).lines).toBe(1);
+  expect(await emails()).toBe(2);
+});
+
 it("counts a day of background jobs a page at a time, however many ran", async () => {
   const calls: number[] = [];
   const total = 3_400;

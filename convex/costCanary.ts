@@ -13,7 +13,8 @@ import { allowanceMicros } from "./aiCost";
  * The daily cost canary. Each morning it lists the computers and accounts whose
  * use the day before is more than their own work explains, so a bug that makes
  * one computer ask Spectra all day is one line in the operator's console (and
- * one email) the first morning, not a bill at the month's end.
+ * one email) the first morning, not a bill at the month's end. A morning with
+ * nothing unexpected sends nothing.
  *
  * It never compares people with each other: with a handful of students the
  * median is whoever is quietest, and the busiest real student always looked
@@ -181,6 +182,21 @@ export const run = internalAction({
   },
 });
 
+/**
+ * Whether a day's lines are worth an email. An account at its AI allowance
+ * stays there until the month ends, so it counts only the first time.
+ */
+async function unexpected(ctx: Pick<QueryCtx, "db">, day: string, lines: CanaryLine[]) {
+  if (lines.some((line) => line.kind !== "model_tokens")) return true;
+  if (!lines.length) return false;
+  const earlier = await ctx.db
+    .query("costCanaryReports")
+    .withIndex("by_day", (q) => q.gte("day", `${day.slice(0, 7)}-01`).lt("day", day))
+    .take(31);
+  const told = new Set(earlier.flatMap((report) => report.lines.filter((line) => line.kind === "model_tokens").map((line) => line.accountId)));
+  return lines.some((line) => !told.has(line.accountId));
+}
+
 export const record = internalMutation({
   args: { now: v.number(), jobTallies: v.array(vJobTally) },
   handler: async (ctx, args) => {
@@ -244,8 +260,8 @@ export const record = internalMutation({
     for (const row of await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.lt("day", before)).take(50))
       await ctx.db.delete(row._id);
 
-    // Every morning, quiet or not: the charts are the point on a quiet day too.
-    await ctx.scheduler.runAfter(0, internal.costCanary.email, { day });
+    // Only a morning with something new to look at sends an email; a quiet one is in Superadmin.
+    if (await unexpected(ctx, day, lines)) await ctx.scheduler.runAfter(0, internal.costCanary.email, { day });
     return { day, lines: lines.length };
   },
 });
@@ -274,7 +290,7 @@ export const reportFor = query({
   },
 });
 
-/** Everything the morning email shows, from the day's report and counts. */
+/** Everything the email shows, from the day's report and counts. */
 export const digest = internalQuery({
   args: { day: v.string() },
   handler: async (ctx, args): Promise<CanaryDigest | null> => {

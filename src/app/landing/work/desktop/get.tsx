@@ -108,7 +108,9 @@ function Becoming() {
       for (let index = next.current ?? 0; index < TURNS.length && !signal.aborted; index += 1) {
         next.current = null;
         await become(index, beat);
-        const pane = roomRef.current?.querySelector<HTMLElement>("[data-open]");
+        // It is drawn in by now, whether or not it has been turned to yet.
+        await wait(60);
+        const pane = roomRef.current?.querySelector<HTMLElement>(`.dk-became[data-kind="${TURNS[index]!.key}"]`);
         const gone = new Promise<void>((resolve) => (skip.current = resolve));
         const play = KINDS[SPOT[index]!]!.play;
         const watch: Beat = { ...beat, wait: (ms) => Promise.race([wait(ms), gone.then(() => new Promise<void>(() => undefined))]) };

@@ -18,8 +18,11 @@ export const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)
 /**
  * Takes the page down to where Spectra is downloaded. It sets off, and comes
  * in from just above it: what is between them is not drawn for passing by.
+ * `ready` has the place put in, if it is not yet.
  */
-export function toDownload() {
+export async function toDownload(ready: () => void) {
+  ready();
+  for (let tries = 0; !document.getElementById("dk-yours") && tries < 40; tries += 1) await new Promise((done) => setTimeout(done, 50));
   const place = () => (document.getElementById("download")?.getBoundingClientRect().top ?? 0) + window.scrollY - 40;
   const go = (top: number) => window.scrollTo({ top, behavior: "instant" });
   if (reduced()) return go(place());
@@ -43,8 +46,9 @@ export function toDownload() {
 }
 
 export function DownloadNow() {
+  const { ready } = useWhich();
   return (
-    <button type="button" className="dk-download" onClick={toDownload}>
+    <button type="button" className="dk-download" onPointerEnter={ready} onFocus={ready} onClick={() => void toDownload(ready)}>
       <Glyph of="down" size={21} />
       <span>Download now</span>
     </button>

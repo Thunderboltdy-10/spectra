@@ -16,6 +16,8 @@ type Which = {
   /** The page is open on a phone or a tablet, which Spectra for desktop is not for. */
   away: boolean;
   choose: (os: Os) => void;
+  /** Has the place Spectra is downloaded put in before it is near. */
+  ready: () => void;
 };
 export const WhichContext = createContext<Which | null>(null);
 export const useWhich = () => useContext(WhichContext)!;

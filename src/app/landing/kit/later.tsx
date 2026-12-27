@@ -16,7 +16,8 @@ export function later(load: () => Promise<{ default: ComponentType }>, room: num
   return { Scene: lazy(fetchOnce), fetch: fetchOnce, room };
 }
 
-export function LaterScene({ scene }: { scene: ReturnType<typeof later> }) {
+/** `now` puts it in before the reader is near, for a scene that can be gone to at once. */
+export function LaterScene({ scene, now = false }: { scene: ReturnType<typeof later>; now?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -34,7 +35,7 @@ export function LaterScene({ scene }: { scene: ReturnType<typeof later> }) {
     return () => observer.disconnect();
   }, []);
   const room = <div ref={ref} className="sp-later" style={{ ["--sp-later" as string]: `${scene.room}px` }} aria-hidden />;
-  if (!near) return room;
+  if (!near && !now) return room;
   return (
     <Suspense fallback={room}>
       <scene.Scene />

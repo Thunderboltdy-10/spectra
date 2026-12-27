@@ -6,7 +6,7 @@ import "../../../../styles/spectra-landing-work-outside.css";
 import "../../../../styles/spectra-landing-how.css";
 import "../../../../styles/spectra-landing-chats.css";
 import "../../../../styles/spectra-landing-desktop.css";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ShowcaseProvider } from "@/features/spectra/showcase/showcase-provider";
 import { LaterScene, later, useWarm } from "../../kit/later";
 import { WorldContext } from "../../kit/world-context";
@@ -51,11 +51,18 @@ export function DesktopPage({ here, away: phone }: { here: Os; away: boolean }) 
   const [away, setAway] = useState(phone);
   useWarm(ALL);
 
+  const [getting, setGetting] = useState(false);
+  const ready = useCallback(() => setGetting(true), []);
+  // It can be gone to from the top, so it is put in while they look at the top.
+  useEffect(() => {
+    const timer = window.setTimeout(ready, 4500);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
   // An iPad says it is a Mac.
   useEffect(() => {
     if (here !== "windows" && navigator.maxTouchPoints > 1 && window.matchMedia("(pointer: coarse)").matches) setAway(true);
-    if (window.location.hash === "#download") toDownload();
-  }, [here]);
+    if (window.location.hash === "#download") void toDownload(ready);
+  }, [here, ready]);
 
   // The paper takes the colours of the scene being read.
   useEffect(() => {
@@ -84,10 +91,10 @@ export function DesktopPage({ here, away: phone }: { here: Os; away: boolean }) 
       <main className="sp-main hw-main" onWheelCapture={(event) => event.stopPropagation()}>
         <ShowcaseProvider world={showcase}>
           <WorldContext.Provider value={world}>
-            <WhichContext.Provider value={{ os, away, choose: setOs }}>
+            <WhichContext.Provider value={{ os, away, choose: setOs, ready }}>
               <Hero />
               {SCENES.map((scene, index) => <LaterScene key={index} scene={scene} />)}
-              <div id="download"><LaterScene scene={GET} /></div>
+              <div id="download"><LaterScene scene={GET} now={getting} /></div>
             </WhichContext.Provider>
           </WorldContext.Provider>
         </ShowcaseProvider>

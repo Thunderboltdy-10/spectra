@@ -48,6 +48,16 @@ describe("account preferences before joining a school", () => {
     expect(await other.query(api.accountPreferences.layers, { deviceId: "device-one" })).toEqual([]);
   });
 
+  it("makes a change for the account hold on a computer that kept its own", async () => {
+    const { account } = await fixture();
+    await account.mutation(api.identity.registerSelf, {});
+    const own = { appearance: { density: "compact", theme: "light" } };
+    await account.mutation(api.accountPreferences.writeLayer, { ...args, values: own });
+    await account.mutation(api.accountPreferences.writeLayer, { scope: "account", scopeKey: "account", values: { appearance: { theme: "dark" } } });
+    const kept = async () => (await account.query(api.accountPreferences.layers, { deviceId: "device-one" }))?.find((layer) => layer.scope === "device")?.values;
+    expect(await kept()).toEqual({ appearance: { density: "compact" } });
+  });
+
   it("still rejects unregistered and inactive accounts", async () => {
     const { t, account } = await fixture();
     await expect(account.mutation(api.accountPreferences.writeLayer, args)).rejects.toThrow("AUTH_ACCOUNT_REQUIRED");

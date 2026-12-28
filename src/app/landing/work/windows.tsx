@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronLeft, ChevronRight, FilePenLine, MessagesSquare, Paperclip, Plus } from "@/components/icons/glyph-icons";
 import type { CSSProperties } from "react";
 import { Icon } from "@/components/icons";
+import { SchoolTaskHead } from "@/features/spectra/school/school-task-head";
 import { LivePrism } from "../spectra/prism/live-prism";
 import { WEEK } from "./film/script";
 import type { Subject } from "./film/subjects";
@@ -23,7 +24,7 @@ export function IslandField({ thread, agent = false }: { thread: string; agent?:
       <div className="wk-island-field">
         <LivePrism width="46px" />
         <span data-k={agent ? "call-text" : "island-text"} />
-        <Paperclip className="size-5" />
+        <Paperclip className="wk-island-clip size-5" />
         <Icon name="mic" size={20} />
         <b><ArrowUp className="size-5" /></b>
       </div>
@@ -37,12 +38,7 @@ export function IslandField({ thread, agent = false }: { thread: string; agent?:
 export function SchoolTask({ subject, name }: { subject: Subject; name: string }) {
   return (
     <div className="wk-task school-task" style={{ "--class-ink": subject.colours[0], "--task-ink": subject.colours[0] } as CSSProperties}>
-      <p className="school-task-class"><span className="school-task-dot" />{subject.course}</p>
-      <div className="school-task-top">
-        <span className="task-check school-task-check" />
-        <h2 className="school-task-title"><span>{name}</span></h2>
-      </div>
-      <p className="school-task-when">Due Friday 12 March, 23:59 <span className="school-task-away">In 5 days</span></p>
+      <SchoolTaskHead place={subject.course} title={name} tick={<span className="task-check school-task-check" />} when="Due Friday 12 March, 23:59" away="In 5 days" />
       <section className="task-brief school-task-brief">
         <p className="task-brief-head">What your teacher asked</p>
         <p className="task-brief-text">{subject.brief.task}</p>

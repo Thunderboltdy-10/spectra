@@ -7,6 +7,7 @@ import { BRIDGE_EXCLUSION_CHOICES, bridgeExclusionGlobs, type StructureMode } fr
 import type { NativeWrites } from "../devices-model";
 import { useHub } from "../hub-context";
 import { NativeWritesChoice } from "../native-writes-choice";
+import { FindHereChoice } from "../find-here-choice";
 import { NewFilesChoice } from "../new-files-choice";
 import { WorkHomeChoice } from "../work-home-choice";
 
@@ -41,6 +42,7 @@ export function SettingsSection({
       </div>
       <div>
         <h2 className="hub-heading">Syncing</h2>
+        <FindHereChoice />
         <NewFilesChoice on={newFilesOn} disabled={!policyReady} onChange={onNewFiles} />
         <NativeWritesChoice value={nativeWrites} disabled={!policyReady} onChange={onNativeWrites} />
         <StructureChoice />

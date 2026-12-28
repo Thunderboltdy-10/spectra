@@ -2,6 +2,7 @@
 
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
+import { BlockFace } from "@/features/spectra/calendar/ui/block-face";
 import { LibraryNote } from "@/features/spectra/organization/library-note";
 import type { MailSummary } from "@/features/spectra/mail/mail-types";
 import { MailRows } from "@/features/spectra/mail/ui/mail-list";
@@ -21,17 +22,16 @@ export const WorkCard = ({ card, where }: { card: Card; where?: string }) => (
     <LibraryNote node={card.node} place={null} where={where} now={dayAt(0, 20)} onOpen={noop} onMenu={noop} />
   </div>
 );
-export const Cards = ({ cards, where }: { cards: Card[]; where?: string }) => <div className="cn-cards">{cards.map((each) => <WorkCard key={each.id} card={each} where={where} />)}</div>;
 
 const FIRST = 15;
 const HOUR = 46;
 const clock = (hour: number) => new Date(dayAt(1, Math.floor(hour), (hour % 1) * 60)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
 /** Four days of the week after school, with what the account has on them. */
-export function Days({ items, icon, ink }: { items: Happening[]; icon: IconName; ink: string }) {
+export function Days({ items, provider, ink, days = DAYS.length, hour = HOUR }: { items: Happening[]; provider: "google" | "microsoft"; ink: string; days?: number; /** How tall an hour is. */ hour?: number }) {
   return (
-    <div className="cn-days cal-sheet" style={{ "--hour": `${HOUR}px` } as CSSProperties}>
-      {DAYS.map((day, on) => {
+    <div className="cn-days cal-sheet" style={{ "--hour": `${hour}px`, "--days": days } as CSSProperties}>
+      {DAYS.slice(0, days).map((day, on) => {
         const date = new Date(dayAt(day, 12));
         return (
           <div key={day} className="cn-day">
@@ -44,11 +44,9 @@ export function Days({ items, icon, ink }: { items: Happening[]; icon: IconName;
                   className="spectra-calendar-block group absolute overflow-hidden text-left"
                   data-thing={id}
                   data-outside=""
-                  style={{ top: (from - FIRST) * HOUR, height: hours * HOUR - 3, left: 3, right: 3, "--block-ink": ink } as CSSProperties}
+                  style={{ top: (from - FIRST) * hour, height: hours * hour - 3, left: 3, right: 3, "--block-ink": ink } as CSSProperties}
                 >
-                  <span className="spectra-calendar-block-time">{clock(from)}</span>
-                  <span className="spectra-calendar-block-title">{title}</span>
-                  <Icon name={icon} size={11} className="cal-block-source" />
+                  <BlockFace from={clock(from)} title={title} provider={provider} />
                 </button>
               ))}
             </div>

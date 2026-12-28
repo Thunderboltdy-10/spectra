@@ -67,7 +67,7 @@ awkward to open together. Menus list every action rather than the likely ones.
    [the same picker the assistant uses](../MCP.md#questions-people-answer-in-place). Starting empty is fine.
 
 An open work suggests what else belongs, several at once. Its **Add** searches by meaning without leaving the page.
-A work has its own row of tabs, which tile. This replaces any return of a general rail in Spectra.
+A work has its own row of tabs, for what was opened full screen in it, which tile. This replaces any return of a general rail in Spectra.
 
 ### Stacks go, folders are the default
 
@@ -184,7 +184,9 @@ material behind **All items**. Avoid a second folder tree, nested units or a man
 - Keep the layout stable between visits. Respect pins, manual reordering, renamed groups and dismissed
   links. Change the arrangement when the task changes, never on every read. A new recommendation
   cannot quietly remove a source. Combine duplicate links to the same target within one unit.
-- **Remove from this work** affects that link only. **Mark complete** removes the unit from Home's
+- **Take out of this work** (on the card in the work's page and in its list, and in the menu of a tab, a card or a
+  sheet standing out of the work) affects that link only: the artifact stays in the Library, there is an Undo, and it is
+  not offered for this work again. **Mark complete** removes the unit from Home's
   Continue and every In progress section, including pinned placements, while preserving it under
   Completed and in search. Edits to a reused source, a new tab or a scheduled check cannot reopen it.
   Leave the source assignment and its real deadline intact.
@@ -534,12 +536,27 @@ of their colours. On it are the title and due day, two or three lines saying wha
 **Continue**, **Other ideas** and how many more artifacts it holds. It has one description, never two, and no invented
 percentages.
 
-- **Continue** opens the best next step in the panel beside the page. Full screen moves it into the work.
+- **Continue** opens the work's own page in the Library, from wherever it was pressed, with the best next step in the
+  panel beside it. That is the same panel every artifact opens in, with its tabs, its edge to pull and its
+  **Open full screen**. In a window too narrow for both it lies over the work, below the work's own row, so the way back
+  stays in sight. On a phone it opens in the work.
+- **Only full screen gives something a tab in the work.** Being in a work, or being looked at beside it, adds nothing to
+  its row. A tab closes with its ×, and what it showed stays in the work. What was laid side by side comes back when the
+  work is opened again; one alone doesn't, since it is a press away.
 - **Other ideas** opens the same suggestion rows Home uses. When there is only one way forward, it isn't shown.
 - Resting on the card shows everything in the work, at most three across and two down, with the ways to go on above.
 - Pressing the title opens the work's own page. Pressing an artifact opens it beside.
 - Right click offers Continue, Open the whole work, Rename, Mark complete and Remove. Removing never deletes what is
   in it.
+
+### Finishing a work
+
+A finished work is celebrated once, on its own card, when the person can see it (`work-units/finish/`). Finished inside
+the work or from another page, its open artifacts and the rest of its papers lift off the page, the app goes back to the
+Library, and they glide into the sleeve. Finished on the card, its papers come from there. The flap folds over, the seal
+is pressed on it, and light and small papers go out from it. If the card isn't in view, it waits until it is. With less
+motion asked for, the card is simply shown closed and sealed. The landing page plays the same ceremony with the same
+parts.
 
 ### Home answers what to do next
 

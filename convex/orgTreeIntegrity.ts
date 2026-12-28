@@ -3,6 +3,9 @@ import { internalMutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { suggestFolderName } from "../shared/folder-name";
+import { UNDATED } from "../shared/work-edit";
+import { internal } from "./_generated/api";
+import { contentSize, fileSize } from "./nodeSize";
 import { diskPlaceOf } from "./bridgeFolders";
 import {
   GENERAL_STARTER_KEY,
@@ -342,6 +345,38 @@ export const backfillBoardFacets = internalMutation({
     };
   },
 });
+
+/**
+ * Works from before imports kept their own date, and before rows had a size.
+ * One that was brought in and never edited stands undated, after everything
+ * the person worked on; every work gets its size. Run once: it continues by
+ * itself, and running it again changes nothing.
+ */
+export const settleImports = internalMutation({
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const result = await ctx.db.query("orgNodes").paginate({ cursor: args.cursor ?? null, numItems: 30 });
+    let patched = 0;
+    for (const node of result.page) {
+      const artifactId = node.kind === "work" && node.sourceId ? ctx.db.normalizeId("spectraArtifacts", node.sourceId) : null;
+      const artifact = artifactId ? await ctx.db.get(artifactId) : null;
+      if (!artifact) continue;
+      const size = node.size ?? contentSize(artifact) ?? (await fileSize(ctx.db, artifact._id));
+      const broughtIn = Boolean(artifact.nativeFormat) || artifact.tags.some((tag) => IMPORT_TAGS.has(tag));
+      const untouched = broughtIn && artifact.updatedAt > UNDATED && artifact.updatedAt - artifact.createdAt < IMPORT_SETTLES_MS;
+      if (size !== node.size || untouched) {
+        await ctx.db.patch(node._id, { ...(size === undefined ? {} : { size }), ...(untouched ? { activityAt: UNDATED } : {}) });
+        patched += 1;
+      }
+      if (untouched) await ctx.db.patch(artifact._id, { updatedAt: UNDATED });
+    }
+    if (!result.isDone) await ctx.scheduler.runAfter(0, internal.orgTreeIntegrity.settleImports, { cursor: result.continueCursor });
+    return { patched, done: result.isDone };
+  },
+});
+const IMPORT_TAGS = new Set(["imported", "onedrive", "google", "notion", "copied"]);
+/** Its file and first reading land within this; an edit comes later. */
+const IMPORT_SETTLES_MS = 3 * 60_000;
 
 /**
  * Repair pass for workspaces that have no node. Every creation path places one

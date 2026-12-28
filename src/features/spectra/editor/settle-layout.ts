@@ -13,16 +13,27 @@ import { useEffect, type RefObject } from "react";
  *
  * The progress is a stylesheet, never a change to the editor's own elements:
  * the editor watches those.
+ *
+ * A document made of very many parts (hundreds of equations are tens of
+ * thousands of boxes) is then skipped where it is out of view, each block at
+ * the exact size it was laid out at: nothing moves, and scrolling costs what
+ * is on screen. On sheets every block is laid out first, to place the breaks,
+ * so there only this second half applies (`data-parked`).
  */
 
 const BLOCKS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "blockquote", "pre", ".tableWrapper"];
 const FIRST_STEP = 24;
 const STEP = 48;
-/** Longer than this, blocks out of view stay unpainted, at the exact size they were measured. */
-const KEEP_ALL = 1_500;
+/** Made of more boxes than this, blocks out of view are skipped, at the exact size they were laid out at. */
+const KEEP_ALL = 5_000;
+/** The breaks between sheets have settled by then; a block is skipped only after. */
+const SHEETS_QUIET_MS = 900;
 /** Shorter than this, a change of width is cheap enough to lay out whole, every frame. */
 const CHEAP = 120;
 const RESIZE_QUIET_MS = 180;
+
+/** The parts of a document, counted by the browser rather than by walking them. */
+const isLarge = (prose: HTMLElement) => prose.getElementsByTagName("*").length > KEEP_ALL;
 
 let sequence = 0;
 
@@ -48,6 +59,11 @@ export function useSettledLayout(editor: Editor | null, root: RefObject<HTMLElem
         cancel = () => window.clearTimeout(handle);
       }
     };
+    // Emptying the element's text leaves the rules `insertRule` added: they are taken out one by one.
+    const clear = () => {
+      const rules = sheet.sheet;
+      while (rules?.cssRules.length) rules.deleteRule(rules.cssRules.length - 1);
+    };
     const step = () => {
       const from = laidOut + 1;
       laidOut += laidOut ? STEP : FIRST_STEP;
@@ -61,13 +77,13 @@ export function useSettledLayout(editor: Editor | null, root: RefObject<HTMLElem
         idle(step);
         return;
       }
-      if (total <= KEEP_ALL) host.dataset.settled = "true";
-      sheet.textContent = "";
+      if (!isLarge(prose)) host.dataset.settled = "true";
+      clear();
     };
     const start = () => {
       cancel?.();
       laidOut = 0;
-      sheet.textContent = "";
+      clear();
       idle(step);
     };
     start();
@@ -82,7 +98,7 @@ export function useSettledLayout(editor: Editor | null, root: RefObject<HTMLElem
       width = next;
       if (prose.childElementCount <= CHEAP) return;
       delete host.dataset.settled;
-      sheet.textContent = "";
+      clear();
       cancel?.();
       window.clearTimeout(quiet);
       quiet = window.setTimeout(start, RESIZE_QUIET_MS);
@@ -105,6 +121,32 @@ export function useSettledLayout(editor: Editor | null, root: RefObject<HTMLElem
       sheet.remove();
       delete host.dataset.settle;
       delete host.dataset.settled;
+    };
+  }, [editor, enabled, root]);
+}
+
+/** On sheets: a large document's blocks are skipped out of view once the breaks have come to rest. */
+export function useParkedSheets(editor: Editor | null, root: RefObject<HTMLElement | null>, enabled: boolean) {
+  useEffect(() => {
+    const host = root.current;
+    if (!editor || editor.isDestroyed || !host || !enabled) return;
+    const prose = editor.view.dom as HTMLElement;
+    let quiet: number | undefined;
+    const rest = () => {
+      window.clearTimeout(quiet);
+      quiet = window.setTimeout(() => {
+        if (isLarge(prose)) host.dataset.parked = "true";
+        else delete host.dataset.parked;
+      }, SHEETS_QUIET_MS);
+    };
+    rest();
+    // Equations and pictures still arriving, and breaks moving, change the paper's height.
+    const observer = new ResizeObserver(rest);
+    observer.observe(prose);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(quiet);
+      delete host.dataset.parked;
     };
   }, [editor, enabled, root]);
 }

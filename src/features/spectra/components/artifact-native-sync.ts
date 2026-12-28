@@ -693,6 +693,7 @@ export function useArtifactNativeSync({
       }
       const result = (await response.json().catch(() => null)) as {
         state?: string;
+        settled?: boolean;
         durableNative?: boolean;
         projection?: unknown;
         attribution?: string;
@@ -722,6 +723,9 @@ export function useArtifactNativeSync({
           result.projection,
           result.attribution ?? `Edited in ${nativeOfficeApplication}`,
         );
+        setNativeConflict(null);
+      } else if (result?.settled) {
+        // Both copies already agree: the question was about one that is gone.
         setNativeConflict(null);
       } else if (result?.state === "current" && result.projection && resolution) {
         await applyExternalProjection(

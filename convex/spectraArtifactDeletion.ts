@@ -1,6 +1,7 @@
 import { query } from "./functions";
 import { dropAttachmentBytes } from "./runAttachmentBytes";
 import { internalMutation, mutation } from "./orgNodeMutation";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -103,6 +104,7 @@ export async function scheduleDeletion(ctx: MutationCtx, artifactId: Id<"spectra
   }
   const generation = Math.max(existing?.generation ?? 0, artifact.deletionGeneration ?? 0) + 1;
   await ctx.db.patch(artifactId, { status: "deleted", deletionGeneration: generation, deletionRequestedAt: artifact.deletionRequestedAt ?? now, updatedAt: now });
+  if (artifact.blueprintKey === "code") await ctx.scheduler.runAfter(0, internal.codeBackups.drop, { artifactId });
   await tombstoneArtifactEmbeds(ctx, artifactId, ownerAccountId, now);
   const initial = stateFor({ artifactId, generation }, "embeds", null, { embedScope: "source" });
   const initialCursor = encode(initial);

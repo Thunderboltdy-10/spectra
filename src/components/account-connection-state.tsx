@@ -52,7 +52,7 @@ function Unavailable({ message }: { message: string }) {
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-2 text-sm text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+        className="rounded-control px-4 font-medium py-2 text-sm text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
       >
         Try again
       </button>

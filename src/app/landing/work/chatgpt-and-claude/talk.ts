@@ -32,7 +32,7 @@ export function useTalk() {
         typing.current = true;
         for (let length = 1; length <= text.length && typing.current; length += 1) {
           setDraft(text.slice(0, length));
-          await wait(text[length - 1] === " " ? 44 : 27);
+          await wait(text[length - 1] === " " ? 20 : 11);
         }
       },
       take: () => {
@@ -52,7 +52,7 @@ export function useTalk() {
         for (let length = 1; length <= words.length; length += 1) {
           const line: Line = { id, who: "it", text: words.slice(0, length).join(""), done: length === words.length };
           setLines((was) => (length === 1 ? [...settled(was), line] : was.map((each) => (each.id === id ? line : each))));
-          await wait(38);
+          await wait(20);
         }
       },
       put: (node) => setLines((was) => [...settled(was), { id: count.current++, who: "app", node }]),

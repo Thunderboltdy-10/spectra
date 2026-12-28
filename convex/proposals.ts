@@ -14,7 +14,7 @@ import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
 import { makeWorkspace } from "./spectraWorkspaces";
 import { startUnit } from "./workUnits";
 import { motifShown } from "./workspaceMotifs";
-import { MAX_MOVES, MAX_PLACES, MAX_RENAMES, MAX_WAITING, filingBySubject, readProposedRef, sameEvidence } from "../shared/proposals";
+import { MAX_MOVES, MAX_PLACES, MAX_RENAMES, MAX_WAITING, MAX_WORKS, filingBySubject, readProposedRef, sameEvidence } from "../shared/proposals";
 
 /*
  * What Spectra would make or tidy, drawn before it exists
@@ -120,7 +120,7 @@ const placeId = (place: Place) => (!place ? "library" : "node" in place ? `node:
 
 async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row) {
   const setUp = row.source === "setup" ? readSetUp(row) : null;
-  type Item = { id: string; title: string; kind: OrgNode["kind"]; typeKey?: string; from: string | null; fromId: Id<"orgNodes"> | null };
+  type Item = { id: string; title: string; kind: OrgNode["kind"]; typeKey?: string; /** The artifact it is, so its first lines can be read. */ artifactId?: string; updatedAt?: number; from: string | null; fromId: Id<"orgNodes"> | null };
   type PlaceRead = { id: string; /** The key it is left out by; none for a place that exists already. */ key?: string; kind: "workspace" | "folder" | "library"; name: string; color?: string; motif?: string; isNew: boolean; /** Another proposal would make it. */ waiting?: true; nodeId?: Id<"orgNodes">; into: string | null; intoName?: string; has: number; shared?: true; items: Item[] };
   const places = new Map<string, PlaceRead>();
   const needs = new Map<string, Row>();
@@ -152,8 +152,8 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
   };
 
   const top = { moves: 0, live: 0 };
-  let work: { title: string; goal: string; dueDay?: string; artifacts: Array<{ artifactId: Id<"spectraArtifacts">; title: string; type: string; updatedAt: number }> } | null = null;
-  const renames: Array<{ id: string; kind: OrgNode["kind"]; typeKey?: string; from: string; name: string }> = [];
+  const works: Array<{ /** The key it is left out by, where there are several. */ key?: string; title: string; goal: string; dueDay?: string; next?: string; artifacts: Array<{ artifactId: Id<"spectraArtifacts">; title: string; type: string; updatedAt: number }> }> = [];
+  const renames: Array<{ id: string; kind: OrgNode["kind"]; typeKey?: string; artifactId?: string; from: string; name: string }> = [];
 
   for (const step of setUp ? [] : row.steps) {
     if (step.kind === "workspace") {
@@ -171,11 +171,11 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
       const place = places.get(placeId(step.into)) ?? (await exists(step.into));
       if (!place) continue;
       const from = step.from ? await read.node(step.from) : null;
-      place.items.push({ id: node._id, title: node.name, kind: node.kind, ...(node.typeKey ? { typeKey: node.typeKey } : {}), from: from?.name ?? null, fromId: step.from });
+      place.items.push({ id: node._id, title: node.name, kind: node.kind, ...(node.typeKey ? { typeKey: node.typeKey } : {}), ...(node.kind === "work" && node.sourceId ? { artifactId: node.sourceId, updatedAt: node.updatedAt } : {}), from: from?.name ?? null, fromId: step.from });
       top.live += 1;
     } else if (step.kind === "rename") {
       const node = await read.node(step.nodeId);
-      if (node && node.name === step.from) renames.push({ id: node._id, kind: node.kind, ...(node.typeKey ? { typeKey: node.typeKey } : {}), from: step.from, name: step.name });
+      if (node && node.name === step.from) renames.push({ id: node._id, kind: node.kind, ...(node.typeKey ? { typeKey: node.typeKey } : {}), ...(node.kind === "work" && node.sourceId ? { artifactId: node.sourceId } : {}), from: step.from, name: step.name });
     } else if (step.kind === "work") {
       const artifacts = (
         await Promise.all(
@@ -187,14 +187,14 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
           }),
         )
       ).filter((artifact) => artifact !== null);
-      if (artifacts.length || !step.artifactIds.length) work = { title: step.title, goal: step.goal, ...(step.dueDay ? { dueDay: step.dueDay } : {}), artifacts };
+      if (artifacts.length || !step.artifactIds.length) works.push({ ...(step.key ? { key: step.key } : {}), title: step.title, goal: step.goal, ...(step.dueDay ? { dueDay: step.dueDay } : {}), ...(step.next ? { next: step.next.text } : {}), artifacts });
     }
   }
 
   const drawn = [...places.values()];
   const made = drawn.filter((place) => place.isNew);
   // Everything it was about has gone or been put somewhere else since.
-  const alive = Boolean(setUp) || Boolean(work) || renames.length > 0 || top.live > 0 || (top.moves === 0 && made.length > 0);
+  const alive = Boolean(setUp) || works.length > 0 || renames.length > 0 || top.live > 0 || (top.moves === 0 && made.length > 0);
   const lead = made[0] ?? drawn.find((place) => place.items.length);
   const applied = row.applied;
   /** Sorting into several places at once has no one place to be called by. */
@@ -202,13 +202,16 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
   const firstMade = applied?.made[0];
   const placed = firstMade ? await read.node(firstMade.nodeId) : null;
   const unit = applied?.workUnitId ? await ctx.db.get(applied.workUnitId) : null;
+  const started = applied?.workUnitIds?.length ?? (unit ? 1 : 0);
+  /** Several works at once, with whatever is sorted beside them: a card of everything, called by none of it. */
+  const several = row.steps.filter((step) => step.kind === "work").length > 1;
   // Once accepted, everything has left where it was and nothing is drawn: where it went still names it.
   const moved = applied && !lead ? row.steps.find((step) => step.kind === "move") : undefined;
   const went = moved?.kind === "move" ? await exists(moved.into) : null;
   return {
     proposalId: row._id,
     /** What it is called wherever it is named: its new place, the work it starts, or where things would go. */
-    title: setUp ? "Set up Spectra" : unit?.title ?? placed?.name ?? work?.title ?? (apart ? "where they belong" : undefined) ?? ((lead ?? went)?.kind === "library" ? "your Library" : (lead ?? went)?.name) ?? renames[0]?.name ?? "Your Library",
+    title: setUp ? "Set up Spectra" : several ? "What you're working on" : unit?.title ?? placed?.name ?? works[0]?.title ?? (apart ? "where they belong" : undefined) ?? ((lead ?? went)?.kind === "library" ? "your Library" : (lead ?? went)?.name) ?? renames[0]?.name ?? "Your Library",
     ...(row.why ? { why: row.why } : {}),
     source: row.source,
     ...(row.threadId ? { threadId: row.threadId } : {}),
@@ -217,7 +220,7 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
     alive,
     places: drawn,
     renames,
-    work,
+    works,
     /** The first setup from ChatGPT or Claude, which has a card of its own. */
     ...(setUp ? { setUp } : {}),
     /** Others still waiting that this one builds on. */
@@ -236,6 +239,8 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
             ...(placed ? { nodeId: placed._id, kind: placed.kind, ...(placed.sourceId ? { sourceId: placed.sourceId } : {}) } : {}),
             ...(unit && !unit.removedAt ? { workUnitId: unit._id } : {}),
             ...(setUp ? { added: addedBy(applied) } : {}),
+            /** How many works it started, where one card held several. */
+            ...(several ? { works: started } : {}),
             moved: applied.moved.length,
             renamed: applied.renamed.length,
           },
@@ -246,6 +251,7 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
 
 const nameOf = (row: Row) => {
   if (row.source === "setup") return "Set up Spectra";
+  if (row.steps.filter((each) => each.kind === "work").length > 1) return "What you're working on";
   const step = row.steps.find((each) => each.kind === "workspace" || each.kind === "folder" || each.kind === "work");
   return step?.kind === "work" ? step.title : step && "name" in step ? step.name : "the last one";
 };
@@ -296,11 +302,13 @@ export const inThread = query({
     const rows = (await latest(ctx, actor.accountId)).filter((row) => row.threadId === threadId && row.schoolId === actor.schoolId && (row.status === "offered" || row.status === "accepted")).slice(0, MAX_WAITING);
     const proposals = await Promise.all(rows.reverse().map((row) => readProposal(ctx, read, row)));
     // Accepted and taken away since: the conversation says nothing about it any more.
-    return proposals.filter((proposal) => (proposal.status === "offered" ? proposal.alive : proposal.done && (proposal.done.added || proposal.done.nodeId || proposal.done.workUnitId || proposal.done.moved || proposal.done.renamed)));
+    return proposals.filter((proposal) => (proposal.status === "offered" ? proposal.alive : proposal.done && (proposal.done.added || proposal.done.nodeId || proposal.done.workUnitId || proposal.done.works || proposal.done.moved || proposal.done.renamed)));
   },
 });
 
 /* -------------------------------------------------------------- offering one */
+
+const offeredWork = v.object({ title: v.string(), goal: v.optional(v.string()), artifactIds: v.array(v.string()), dueDay: v.optional(v.string()), next: v.optional(v.object({ text: v.string(), why: v.optional(v.string()) })) });
 
 const offerFields = {
   why: v.optional(v.string()),
@@ -308,7 +316,9 @@ const offerFields = {
   make: v.optional(v.array(v.object({ key: v.optional(v.string()), kind: v.union(v.literal("workspace"), v.literal("folder")), name: v.string(), color: v.optional(v.string()), into: v.optional(v.string()) }))),
   move: v.optional(v.array(v.object({ ids: v.array(v.string()), into: v.optional(v.string()) }))),
   rename: v.optional(v.array(v.object({ id: v.string(), name: v.string() }))),
-  work: v.optional(v.object({ title: v.string(), goal: v.optional(v.string()), artifactIds: v.array(v.string()), dueDay: v.optional(v.string()) })),
+  work: v.optional(offeredWork),
+  /** Several at once: what someone is in the middle of, on one card. */
+  works: v.optional(v.array(offeredWork)),
   threadId: v.optional(v.string()),
   runId: v.optional(v.string()),
 };
@@ -395,17 +405,31 @@ async function stepsOf(ctx: MutationCtx, actor: Actor, args: Offer): Promise<Ste
     const name = tidy(each.name, 120);
     if (node && name && node.kind !== "link" && node.name !== name) steps.push({ kind: "rename", nodeId: node._id, from: node.name, name });
   }
-  if (args.work) {
-    const title = tidy(args.work.title, 120);
+  const wanted = [...(args.work ? [args.work] : []), ...(args.works ?? [])].slice(0, MAX_WORKS);
+  // On a card of several, one that is there already is left out rather than started twice.
+  const going = wanted.length > 1 ? (await ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", actor.accountId)).order("desc").take(60)).filter((unit) => !unit.removedAt) : [];
+  for (const [index, work] of wanted.entries()) {
+    const title = tidy(work.title, 120);
     if (!title) throw new Error("PROPOSAL_INVALID: The work needs a title.");
     const artifactIds: Id<"spectraArtifacts">[] = [];
-    for (const id of [...new Set(args.work.artifactIds)].slice(0, MAX_ARTIFACTS)) {
+    for (const id of [...new Set(work.artifactIds)].slice(0, MAX_ARTIFACTS)) {
       const artifactId = ctx.db.normalizeId("spectraArtifacts", id);
       if (!artifactId) throw new Error("PROPOSAL_INVALID: A work is about artifacts: use their ids.");
       await requireArtifactAuthority(ctx, artifactId);
       artifactIds.push(artifactId);
     }
-    steps.push({ kind: "work", title, goal: tidy(args.work.goal ?? "", 400) || title, artifactIds, ...(/^\d{4}-\d{2}-\d{2}$/.test(args.work.dueDay ?? "") ? { dueDay: args.work.dueDay } : {}) });
+    if (going.some((unit) => sameName(unit.title, title) || (artifactIds.length > 0 && artifactIds.every((id) => unit.links.some((link) => link.artifactId === id))))) continue;
+    const next = tidy(work.next?.text ?? "", 240);
+    const why = tidy(work.next?.why ?? "", 240);
+    steps.push({
+      kind: "work",
+      ...(wanted.length > 1 ? { key: `work${index + 1}` } : {}),
+      title,
+      goal: tidy(work.goal ?? "", 400) || title,
+      artifactIds,
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(work.dueDay ?? "") ? { dueDay: work.dueDay } : {}),
+      ...(next ? { next: { text: next, ...(why ? { why } : {}) } } : {}),
+    });
   }
   return steps;
 }
@@ -509,16 +533,65 @@ export const setUp = mutation({
     const actor = await requireSpectraActor(ctx);
     const grant = await ctx.db.get(grantId);
     if (!grant || grant.ownerAccountId !== actor.accountId || grant.revokedAt) throw new Error("ASSISTANT_GRANT_ENDED: This assistant no longer has access to Spectra.");
-    const now = Date.now();
-    await ctx.db.patch(grantId, { setUpAt: grant.setUpAt ?? now });
-    const steps = await setUpSteps(ctx, actor, given);
-    if (!steps.length) return { proposalId: null };
-    const before = await latest(ctx, actor.accountId);
-    for (const row of before) if (row.source === "setup" && row.status === "offered") await ctx.db.patch(row._id, { status: "replaced", steps: [] });
-    for (const old of before.slice(KEPT - 1)) await ctx.db.delete(old._id);
-    return {
-      proposalId: await ctx.db.insert("proposals", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, source: "setup", assistantName: grant.assistantName, steps, evidence: [], status: "offered", createdAt: now }),
-    };
+    await ctx.db.patch(grantId, { setUpAt: grant.setUpAt ?? Date.now() });
+    return { proposalId: await keepSetUp(ctx, actor, grant.assistantName, await setUpSteps(ctx, actor, given)) };
+  },
+});
+
+/** One card with all of it. A newer one from the same place takes the place of one that still waits. */
+async function keepSetUp(ctx: MutationCtx, actor: Actor, assistantName: string, steps: Step[]) {
+  if (!steps.length) return null;
+  const before = await latest(ctx, actor.accountId);
+  for (const row of before) if (row.source === "setup" && row.status === "offered" && (row.assistantName ?? "ChatGPT") === assistantName) await ctx.db.patch(row._id, { status: "replaced", steps: [] });
+  for (const old of before.slice(KEPT - 1)) await ctx.db.delete(old._id);
+  // What Spectra found itself is remembered by name once it is turned down; what an outside assistant knew isn't kept.
+  const evidence = assistantName === "Spectra" ? steps.flatMap((step) => (step.kind === "work" ? [`called:${step.title}`] : [])) : [];
+  return await ctx.db.insert("proposals", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, source: "setup", assistantName, steps, evidence, status: "offered", createdAt: Date.now() });
+}
+
+const vFrom = v.union(v.literal("school"), v.literal("memory"), v.literal("library"));
+
+/**
+ * What a look through something new found (contextLooks.ts, src/features/spectra/proposals/look-server.ts).
+ * `make`: where it came from says it may be made at once (Setup's switch); the
+ * rest is offered. Outside Setup everything is offered, one work at a time, so
+ * Home never fills with cards.
+ */
+export const keepLook = mutation({
+  args: {
+    setup: v.boolean(),
+    make: v.array(vFrom),
+    workspaces: v.array(v.object({ name: v.string(), color: v.optional(v.string()), from: vFrom })),
+    works: v.array(v.object({ title: v.string(), goal: v.string(), dueDay: v.optional(v.string()), next: v.optional(v.string()), artifactIds: v.array(v.string()), from: vFrom })),
+  },
+  handler: async (ctx, args): Promise<{ made: number; offered: number }> => {
+    const actor = await requireSpectraActor(ctx);
+    if (!args.setup) {
+      let offered = 0;
+      for (const { title, goal, dueDay, next, artifactIds } of args.works.slice(0, 2)) {
+        const answered = await offerOne(ctx, { work: { title, goal, artifactIds, ...(dueDay ? { dueDay } : {}), ...(next ? { next: { text: next } } : {}) }, why: "It came in with what is new in your Spectra." }, "look");
+        if (answered.proposalId) offered += 1;
+      }
+      return { made: 0, offered };
+    }
+    const at = (made: boolean) => ({
+      subjects: args.workspaces.filter(({ from }) => args.make.includes(from) === made),
+      works: args.works.filter(({ from }) => args.make.includes(from) === made),
+      dates: [],
+      facts: [],
+    });
+    let made = 0;
+    const now = await setUpSteps(ctx, actor, at(true));
+    const making = await keepSetUp(ctx, actor, "Spectra", now);
+    const row = making ? await ctx.db.get(making) : null;
+    if (row) {
+      await accept(ctx, actor, row, {}, new Set());
+      made = now.length;
+    }
+    // Read after those are made, so nothing made is offered too.
+    const rest = await setUpSteps(ctx, actor, at(false));
+    await keepSetUp(ctx, actor, "Spectra", rest);
+    return { made, offered: rest.length };
   },
 });
 
@@ -563,7 +636,7 @@ async function accept(ctx: MutationCtx, actor: Actor, row: Row, choice: { leaveO
     named = undefined;
     return chosen;
   };
-  const wanted = row.steps.filter((step) => (step.kind === "workspace" || step.kind === "folder" ? !out.has(step.key) : step.kind === "move" || step.kind === "rename" ? !out.has(step.nodeId) : true));
+  const wanted = row.steps.filter((step) => (step.kind === "workspace" || step.kind === "folder" ? !out.has(step.key) : step.kind === "move" || step.kind === "rename" ? !out.has(step.nodeId) : step.kind === "work" && step.key ? !out.has(step.key) : true));
   const into = new Map<string, { parentId: Id<"orgNodes"> | null; nodeIds: Id<"orgNodes">[] }>();
   for (const step of wanted) {
     if (step.kind === "workspace") {
@@ -598,11 +671,14 @@ async function accept(ctx: MutationCtx, actor: Actor, row: Row, choice: { leaveO
       const renamed = await renameOwnNode(ctx, actor.accountId, node._id, step.name);
       applied.renamed.push({ nodeId: node._id, from: step.from, name: renamed.name });
     } else if (step.kind === "work") {
-      applied.workUnitId = await startUnit(
+      const workUnitId = await startUnit(
         ctx,
         { title: nameNext(step.title), goal: step.goal, links: step.artifactIds.filter((id) => !out.has(id)).map((artifactId) => ({ artifactId })), ...(step.dueDay ? { dueDay: step.dueDay } : {}) },
-        `proposal:${row._id}`,
+        `proposal:${row._id}${step.key ? `:${step.key}` : ""}`,
       );
+      if (step.next) await ctx.db.patch(workUnitId, { next: step.next });
+      applied.workUnitId ??= workUnitId;
+      if (step.key) applied.workUnitIds = [...(applied.workUnitIds ?? []), workUnitId];
     }
   }
   if (!applied.made.length && !applied.moved.length && !applied.renamed.length && !applied.workUnitId)
@@ -665,7 +741,7 @@ export const undo = mutation({
         }
       }
       if (applied?.setUp) await undoSetUp(ctx, actor, applied.setUp);
-      if (applied?.workUnitId && (await ctx.db.get(applied.workUnitId))) await ctx.db.patch(applied.workUnitId, { removedAt: Date.now() });
+      for (const id of applied?.workUnitIds ?? (applied?.workUnitId ? [applied.workUnitId] : [])) if (await ctx.db.get(id)) await ctx.db.patch(id, { removedAt: Date.now() });
       await ctx.db.patch(row._id, { status: "offered", applied: undefined });
     }
     return null;

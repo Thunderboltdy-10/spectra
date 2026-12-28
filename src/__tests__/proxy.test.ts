@@ -65,7 +65,7 @@ describe("what costs a call to the proxy", () => {
 
   it.each([
     "/legal/privacy", "/landing", "/public", "/overlay", "/request-access", "/desktop/latest", "/desktop/sign-in", "/logo.svg", "/_next/static/a.js",
-    "/api/health", "/api/contact", "/api/webhooks/clerk", "/api/assistants/mcp", "/api/spectra/native/outbox", "/api/spectra/connectors/sync",
+    "/api/health", "/api/contact", "/api/contact/school", "/api/webhooks/clerk", "/api/assistants/mcp", "/api/spectra/native/outbox", "/api/spectra/connectors/sync",
     "/api/spectra/public/calendar/secret.ics", "/api/spectra/runtime/python/pyodide.mjs", "/api/spectra/runtime/build/esbuild.wasm",
   ])("leaves %s alone", (url) => {
     expect(asks(url)).toBe(false);

@@ -14,6 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { useFloatingLayer } from "@/components/ui/layer-context";
 import { LAYER_CLASS } from "@/components/ui/layers";
 import { cn } from "@/lib/utils";
@@ -313,6 +314,6 @@ function ItemList({
         ) : null}
       </div>
     </div>,
-    document.body,
+    layerRoot(),
   );
 }

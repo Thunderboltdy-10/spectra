@@ -8,14 +8,19 @@ import { PrismLoader } from "@/components/spectra-prism-optic";
 /* The pages' own bar. */
 
 const PLACES = [
+  { name: "Home", href: "/landing" },
   { name: "How it works", href: "/landing/work/how-it-works" },
   { name: "I already use ChatGPT or Claude", href: "/landing/work/chatgpt-and-claude" },
   { name: "Desktop app", href: "/landing/work/desktop" },
   { name: "Connectors", href: "/landing/work/connectors" },
 ];
 
-export function Header({ at }: { at?: string }) {
+export function Header({ at = "Home" }: { at?: string }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    document.documentElement.dataset.landing = "";
+    return () => void delete document.documentElement.dataset.landing;
+  }, []);
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);

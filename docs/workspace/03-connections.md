@@ -33,9 +33,10 @@ Sub-pages (addresses under `/connections`):
 
 ### The map
 
-- Nodes: the prism in the centre; each computer (left) with its name and a laptop or desktop glyph; each account
-  (right) with the provider's mark, the nickname and the account's colour; the School (bottom) when the person has
-  one; calendar links as small nodes.
+- Nodes: the prism in the centre and a column on either side, close to it at any width; each computer (left) with its
+  name and a laptop or desktop glyph; each account (right) with the provider's mark, the nickname and the account's
+  colour; the School on whichever side is shorter. When one side is much longer its last nodes cross over. The page
+  lays the columns out, so nodes never overlap.
 - Chips under each node: the abilities switched on. An ability the provider offers but that is off shows as a faint
   chip; pressing it switches it on (the Connect sheet at step 2).
 - Lines show the six states (01): solid for Synced, a dot travelling along it while Syncing (only after 2 s), a clock
@@ -45,7 +46,9 @@ Sub-pages (addresses under `/connections`):
 - Any node can be dragged anywhere on the map (Alt+arrows from the keyboard). Its line follows live and leaves from
   the side facing the prism. The place is kept with the account (`integrations.mapPlaces`, an offset from the node's
   own spot), written once when the node is put down, never during the drag, and with no "saved" sign. "Put everything
-  back" (top right, only when something was moved) returns every node to its spot.
+  back" (top right, only when something was moved) returns every node to its spot. One let go on top of another lands
+  beside it; one kept where another now stands goes back to its own spot.
+- At rest the map draws nothing: no blur, no masks, and the syncing dot moves by transform.
 - Marks stand alone, with no tile behind them: Google's G, Microsoft's squares and Notion's N in their own colours;
   an account's colour is the small dot at its mark's foot.
 - On narrow screens the map becomes a vertical list with the prism at the top and lines drawn down the left.

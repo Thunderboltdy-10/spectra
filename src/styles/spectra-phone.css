@@ -160,7 +160,7 @@ html[data-spectra-composing] .phone-bar {
     color var(--motion-fast) var(--ease-standard),
     scale var(--motion-fast) var(--ease-standard);
 }
-.phone-bar-item > span:last-of-type {
+:is(.phone-bar-item > span):last-of-type {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;

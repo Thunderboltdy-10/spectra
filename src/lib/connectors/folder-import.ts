@@ -63,6 +63,8 @@ const pauseOf = (error: unknown) => {
   return seconds ? Math.max(15_000, Number(seconds) * 1_000) : undefined;
 };
 
+const linesOf = (text: string | undefined) => (text ? text.split("\n") : []);
+
 const codeOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).split(":")[0]!.slice(0, 60) || "FAILED";
 
 /**
@@ -93,13 +95,15 @@ export async function continueFolderImport(input: {
   let state: WalkState | null;
   let known = new Set<string>();
   let marks: Record<string, string> = {};
+  let bringIn: ReadonlySet<string> | undefined;
   if (input.sourceMountId) {
-    const claimed = await convexMutation<Record<string, unknown>, { state: string } | null>("sourceMounts:claimWalk", { sourceMountId: input.sourceMountId });
+    const claimed = await convexMutation<Record<string, unknown>, { state: string; bringIn?: string[] } | null>("sourceMounts:claimWalk", { sourceMountId: input.sourceMountId });
     if (!claimed) return { busy: true, added: 0, failed: 0, more: false, folderNodeId: null };
     state = walkStateOf(claimed.state);
-    const seen = await convexQuery<Record<string, unknown>, { linked: string[]; marks?: Record<string, string> } | null>("sourceMounts:known", { sourceMountId: input.sourceMountId });
-    known = new Set(seen?.linked ?? []);
-    marks = seen?.marks ?? {};
+    bringIn = new Set(claimed.bringIn ?? []);
+    const seen = await convexQuery<Record<string, unknown>, { linkedText: string; marksText: string } | null>("sourceMounts:known", { sourceMountId: input.sourceMountId });
+    known = new Set(linesOf(seen?.linkedText));
+    marks = Object.fromEntries(linesOf(seen?.marksText).map((line) => [line.slice(0, line.indexOf("\t")), line.slice(line.indexOf("\t") + 1)]));
   } else {
     state = walkStateOf(input.walk);
   }
@@ -108,7 +112,7 @@ export async function continueFolderImport(input: {
   let round: Awaited<ReturnType<typeof walkRound>>;
   try {
     round = await walkRound(state, input.port(marks), known, {
-      ...(input.budget ?? WALK_ROUND), lanes: WALK_LANES, saveEvery: SAVE_EVERY_MS,
+      ...(input.budget ?? WALK_ROUND), lanes: WALK_LANES, saveEvery: SAVE_EVERY_MS, bringIn,
       // Kept as it goes. A folder let go of or paused meanwhile ends the round.
       ...(input.sourceMountId ? {
         onProgress: async (at) => (await convexMutation<Record<string, unknown>, { going: boolean }>("sourceMounts:saveWalk", {
@@ -124,7 +128,7 @@ export async function continueFolderImport(input: {
   if (input.sourceMountId) {
     if (stuck) await convexMutation("sourceMounts:walkFailed", { sourceMountId: input.sourceMountId, code: "FILES_FAILED", state: JSON.stringify(state) });
     else if (round.more) await convexMutation("sourceMounts:saveWalk", { sourceMountId: input.sourceMountId, state: JSON.stringify(state), startedAt: state.startedAt, round: true });
-    else await convexMutation("sourceMounts:saveWalk", { sourceMountId: input.sourceMountId, note: leftOutNote(state.left) ?? "", startedAt: state.startedAt, taken: state.taken, round: true });
+    else await convexMutation("sourceMounts:saveWalk", { sourceMountId: input.sourceMountId, note: leftOutNote(state.left) ?? "", aside: state.aside ?? [], startedAt: state.startedAt, taken: state.taken, round: true });
   }
   return {
     busy: false,
@@ -133,7 +137,8 @@ export async function continueFolderImport(input: {
     more: round.more,
     stuck,
     folderNodeId,
-    note: round.more ? undefined : leftOutNote(state.left),
+    // A copy is never asked about: its note says what stayed out.
+    note: round.more ? undefined : leftOutNote(state.left, input.sourceMountId ? [] : state.aside),
     /** Every file this walk brought in so far, over all its rounds. */
     taken: state.taken,
     // A copy has no row to keep its walk: the page carries it to the next round.

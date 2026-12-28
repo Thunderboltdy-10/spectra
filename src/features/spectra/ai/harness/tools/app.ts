@@ -4,7 +4,7 @@ import { patchTouchesAiPermissions } from "../../../settings/schema/ai-permissio
 import { normalizeAiPreferencePatch } from "../../../settings/schema/ai-preference-patch";
 import { preferenceLayerValuesSchema } from "../../../settings/schema/preferences";
 import { applicationCommandCategory } from "../../../../../../shared/ai-application-approval";
-import { MAX_MOVES, MAX_PLACES, MAX_RENAMES } from "../../../../../../shared/proposals";
+import { MAX_MOVES, MAX_PLACES, MAX_RENAMES, MAX_WORKS } from "../../../../../../shared/proposals";
 import { AI_SYNC_PURPOSES, SCHOOL_SYNC_KINDS, SCHOOL_SYNC_MODES } from "../../../../../../shared/school-sync";
 import { calendarLocalTimeToEpoch } from "../../../../../../shared/calendar-time";
 import { refusePastCalendarStart } from "../../../calendar/domain/past-start";
@@ -140,15 +140,44 @@ type ProposeArgs = {
   make?: Array<{ key?: string; kind: "workspace" | "folder"; name: string; color?: string; into?: string }>;
   move?: Array<{ ids: string[]; into?: string }>;
   rename?: Array<{ id: string; name: string }>;
-  work?: { title: string; goal?: string; artifactIds: string[]; dueDay?: string };
+  work?: ProposedWork;
+  works?: ProposedWork[];
 };
+type ProposedWork = { title: string; goal?: string; artifactIds: string[]; dueDay?: string; next?: { text: string; why?: string } };
 
 /** What a proposal is about, in a few words. */
-function proposalWords({ make, work, move, rename }: ProposeArgs) {
+function proposalWords({ make, work, works, move, rename }: ProposeArgs) {
+  if (works?.length) return "what they're working on";
   const named = make?.[0]?.name ?? work?.title;
   if (named) return `*${named}*`;
   const count = (move ?? []).reduce((total, each) => total + (each.ids?.length ?? 0), 0);
-  return count ? `a place for ${plural(count, "item")}` : `${plural(rename?.length ?? 0, "new name")}`;
+  if (count) return `a place for ${plural(count, "item")}`;
+  // Still being written: what it is about isn't known yet.
+  return rename?.length ? plural(rename.length, "new name") : "a suggestion";
+}
+const PROPOSED_WORK = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    goal: { type: "string", description: "What finished looks like." },
+    artifactIds: { type: "array", items: { type: "string" } },
+    dueDay: { type: "string", description: "YYYY-MM-DD" },
+    next: { type: "object", properties: { text: { type: "string", description: "The next step, one short line." }, why: { type: "string" } }, required: ["text"], additionalProperties: false },
+  },
+  required: ["title", "artifactIds"],
+  additionalProperties: false,
+};
+function proposedWork(work: Record<string, unknown>): ProposedWork {
+  const dueDay = optionalString(work, "dueDay", 10)?.trim();
+  if (dueDay && !/^\d{4}-\d{2}-\d{2}$/.test(dueDay)) throw new ToolInputError("dueDay is a day such as 2027-01-15.");
+  const [next] = objects([work.next], 1);
+  return {
+    title: requireString(work, "title", 120),
+    ...optionalOf(work, "goal", 400),
+    artifactIds: Array.isArray(work.artifactIds) && work.artifactIds.length ? stringList(work, "artifactIds", 24) : [],
+    ...(dueDay ? { dueDay } : {}),
+    ...(next ? { next: { text: requireString(next, "text", 240), ...optionalOf(next, "why", 240) } } : {}),
+  };
 }
 const PROPOSE_LABELS: Record<ProposeArgs["action"], (args: ProposeArgs) => [string, string]> = {
   offer: (args) => [`Drawing up ${proposalWords(args)}`, `Proposed ${proposalWords(args)}`],
@@ -840,7 +869,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "works",
       description:
-        "Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. A work links artifacts and never moves, copies or shares them; a folder is where something lives, a work is what it is for. list (active ones, or finished: true), read {workId}, open {workId} brings it back as they left it. start {title, goal?, add?, dueDay?, message?} makes one: only when they ask for it. When a conversation has clearly become one piece of work with two or more artifacts and no work holds them, show it with propose instead. update {workId, ...} changes only the fields given: title, goal, message (one line on its card: where it stands), dueDay (YYYY-MM-DD, or none), add, remove (artifact ids), next {text, why?, artifactId?, region?} (the next step: what Continue does), options (up to 4 other steps worth taking instead, each like next, best first; only real alternatives), decision {text, reason?} (something they settled). When you have changed what is in an open work, update its next step, options and message in the same reply, in their words and without inventing progress: message is one sentence of at most 90 characters on the last thing done, next is one short step. finish, reopen, delete {workId} (its artifacts stay). Find artifacts with search first and add them all in one call; roles are draft, evidence, criteria, practice, material.",
+        "Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. A work links artifacts and never moves, copies or shares them; a folder is where something lives, a work is what it is for. list (active ones, or finished: true), read {workId}, open {workId} brings it back as they left it. start {title, goal?, add?, dueDay?, message?} makes one: when they ask for it or say they are starting or in the middle of something that takes more than one sitting, in whatever words. When a conversation has clearly become one piece of work with two or more artifacts and no work holds them, show it with propose instead. update {workId, ...} changes only the fields given: title, goal, message (one line on its card: where it stands), dueDay (YYYY-MM-DD, or none), add, remove (artifact ids), next {text, why?, artifactId?, region?} (the next step: what Continue does), options (up to 4 other steps worth taking instead, each like next, best first; only real alternatives), decision {text, reason?} (something they settled). When you have changed what is in an open work, update its next step, options and message in the same reply, in their words and without inventing progress: message is one sentence of at most 90 characters on the last thing done, next is one short step. finish, reopen, delete {workId} (its artifacts stay). Find artifacts with search first and add them all in one call; roles are draft, evidence, criteria, practice, material.",
       parameters: {
         type: "object",
         properties: {
@@ -907,7 +936,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "propose",
       description:
-        "Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. This is how you suggest: show it, never as a table, a list of new names or a folder tree in words. Use it when they ask what you would do with their Library or how to tidy it, starting with the part you are surest of, and when you notice something worth it that they didn't ask for: loose artifacts that belong together, a subject with no workspace, a folder that has become a jumble, a conversation that has become one piece of work with two or more artifacts. When they tell you to do it, do it with the other tools; never use this to ask permission. One per reply is usually enough, and never for a quick question. offer (the default) {why: one short sentence, in their words} with any of: make [{key, kind: workspace or folder, name, color?, into?}], move [{ids, into}], rename [{id, name}], work {title, goal?, artifactIds, dueDay?}. into is a key made earlier in the same call, a folder or workspace id, or the into value an earlier proposal gave you, so one can build on another; leave it out for the top of the Library. ids are library item, artifact, folder or thread ids: find them with search or list_library first. accept or decline {proposalId, leaveOut?: ids or keys} only when they answer one in words.",
+        "Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. This is how you suggest: show it, never as a table, a list of new names or a folder tree in words. Use it when they ask what you would do with their Library or how to tidy it, starting with the part you are surest of, and when you notice something worth it that they didn't ask for: loose artifacts that belong together, a subject with no workspace, a folder that has become a jumble, a conversation that has become one piece of work with two or more artifacts. When they tell you to do it, do it with the other tools; never use this to ask permission. One per reply is usually enough, and never for a quick question. offer (the default) {why: one short sentence, in their words} with any of: make [{key, kind: workspace or folder, name, color?, into?}], move [{ids, into}], rename [{id, name}], work {title, goal?, artifactIds, dueDay?, next?}, or works [the same, up to 8] when you have looked through their things for what they are in the middle of: one card holds all of it, with what is sorted beside it. into is a key made earlier in the same call, a folder or workspace id, or the into value an earlier proposal gave you, so one can build on another; leave it out for the top of the Library. ids are library item, artifact, folder or thread ids: find them with search or list_library first. accept or decline {proposalId, leaveOut?: ids or keys} only when they answer one in words.",
       parameters: {
         type: "object",
         properties: {
@@ -925,12 +954,8 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           },
           move: { type: "array", items: { type: "object", properties: { ids: { type: "array", items: { type: "string" } }, into: { type: "string" } }, required: ["ids"], additionalProperties: false } },
           rename: { type: "array", maxItems: MAX_RENAMES, items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } }, required: ["id", "name"], additionalProperties: false } },
-          work: {
-            type: "object",
-            properties: { title: { type: "string" }, goal: { type: "string", description: "What finished looks like." }, artifactIds: { type: "array", items: { type: "string" } }, dueDay: { type: "string", description: "YYYY-MM-DD" } },
-            required: ["title", "artifactIds"],
-            additionalProperties: false,
-          },
+          work: PROPOSED_WORK,
+          works: { type: "array", maxItems: MAX_WORKS, items: PROPOSED_WORK },
           proposalId: { type: "string" },
           leaveOut: { type: "array", items: { type: "string" } },
         },
@@ -945,17 +970,17 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         const make = objects(raw.make, MAX_PLACES).map((place) => ({ kind: oneOf(place, "kind", ["workspace", "folder"] as const), name: requireString(place, "name", 80), ...optionalOf(place, "key", 40), ...optionalOf(place, "color", 20), ...optionalOf(place, "into", 260) }));
         const move = objects(raw.move, 20).map((each) => ({ ids: stringList(each, "ids", MAX_MOVES), ...optionalOf(each, "into", 260) }));
         const rename = objects(raw.rename, MAX_RENAMES).map((each) => ({ id: requireString(each, "id", 200), name: requireString(each, "name", 120) }));
-        const [work] = objects([raw.work], 1);
-        const dueDay = work ? optionalString(work, "dueDay", 10)?.trim() : undefined;
-        if (dueDay && !/^\d{4}-\d{2}-\d{2}$/.test(dueDay)) throw new ToolInputError("dueDay is a day such as 2027-01-15.");
-        if (!make.length && !move.length && !rename.length && !work) throw new ToolInputError("Say what it would do: make, move, rename or work.");
+        const [work] = objects([raw.work], 1).map(proposedWork);
+        const works = objects(raw.works, MAX_WORKS).map(proposedWork);
+        if (!make.length && !move.length && !rename.length && !work && !works.length) throw new ToolInputError("Say what it would do: make, move, rename or work.");
         return {
           action,
           ...optionalOf(raw, "why", 160),
           ...(make.length ? { make } : {}),
           ...(move.length ? { move } : {}),
           ...(rename.length ? { rename } : {}),
-          ...(work ? { work: { title: requireString(work, "title", 120), ...optionalOf(work, "goal", 400), artifactIds: Array.isArray(work.artifactIds) && work.artifactIds.length ? stringList(work, "artifactIds", 24) : [], ...(dueDay ? { dueDay } : {}) } } : {}),
+          ...(work ? { work } : {}),
+          ...(works.length ? { works } : {}),
         };
       },
       command: (args) => ({ command: "propose", args }),
@@ -1287,19 +1312,20 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "open_in_spectra",
       description:
-        "Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a workspace or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). Use it only when they ask to see something; it opens straight away. Say it opened at a passage only when you gave that passage's region; otherwise name the section.",
+        "Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a workspace or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). highlight: what to point out there, and a light runs round it: a setting's name as Settings writes it (\"Theme\", which also opens the right part of Settings), an item's id, or a section or command id from describe_app (\"work.create\"). Give it whenever you show where something is or how to do it, and say in the same words what they are looking at. Use it only when they ask to see something or where something is; it opens straight away. Say it opened at a passage only when you gave that passage's region; otherwise name the section.",
       parameters: {
         type: "object",
         properties: {
           destination: { type: "string", enum: [...OPEN_IN_SPECTRA_DESTINATIONS] },
           targetId: { type: "string" },
           region: { type: "string" },
+          highlight: { type: "string" },
         },
         required: ["destination"],
         additionalProperties: false,
       },
       effect: "read",
-      label: (args: { destination: string; targetId?: string; region?: string }) =>
+      label: (args: { destination: string; targetId?: string; region?: string; highlight?: string }) =>
         args.destination === "artifact" ? `Opening ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opening ${titled(session, args.targetId, "the conversation")}` : `Opening ${args.destination}`,
       doneLabel: (args: { destination: string; targetId?: string }) =>
         args.destination === "artifact" ? `Opened ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opened ${titled(session, args.targetId, "the conversation")}` : `Opened ${args.destination}`,
@@ -1308,7 +1334,8 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         const targetId = optionalString(raw, "targetId", 200);
         if ((destination === "artifact" || destination === "workspace" || destination === "thread") && !targetId) throw new ToolInputError("targetId is required.");
         const region = destination === "artifact" ? optionalString(raw, "region", 400) : undefined;
-        return { destination, ...(targetId ? { targetId } : {}), ...(region ? { region } : {}) };
+        const highlight = destination === "artifact" ? undefined : optionalString(raw, "highlight", 200);
+        return { destination, ...(targetId ? { targetId } : {}), ...(region ? { region } : {}), ...(highlight ? { highlight } : {}) };
       },
       command: (args) => ({ command: "navigate_spectra", args }),
       after: (args) => {

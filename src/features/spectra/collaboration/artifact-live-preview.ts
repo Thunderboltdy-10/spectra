@@ -355,6 +355,8 @@ export function buildArtifactLivePreviewFrames(
 export type ArtifactLivePreviewPatch = {
   path: string;
   value: unknown;
+  /** The list items on the path that have an id: which step of it, and the item's id before and after. A place in a list moves; an id does not. */
+  items?: ReadonlyArray<readonly [step: number, before: string, after: string]>;
 };
 
 export function pointer(path: readonly (string | number)[]) {

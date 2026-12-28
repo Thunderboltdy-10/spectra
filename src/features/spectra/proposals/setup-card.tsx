@@ -54,7 +54,7 @@ export function SetUpCard({ proposal, setUp, onAnswered }: { proposal: ProposalR
         <h3 id={`setup-${proposal.proposalId}`} className="setup-card-title">
           Your schoolwork, ready to add
         </h3>
-        <p className="proposal-why">From what {assistantName} already knows. Press anything to leave it out.</p>
+        <p className="proposal-why">{assistantName === "Spectra" ? "From what you brought in." : `From what ${assistantName} already knows.`} Press anything to leave it out.</p>
       </header>
       {subjects.length ? (
         <ul className="setup-subjects" aria-label="Workspaces">

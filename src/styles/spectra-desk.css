@@ -93,13 +93,13 @@
 
 /* Cards laid on a desk sit by hand, not on a grid line: each a little off its
    neighbour, as sheets put down one by one are. */
-:is(.library-notes, .work-desk) > :nth-child(4n + 2) {
+:is(.library-notes > li, .work-desk > .work-card):nth-child(4n + 2) {
   translate: 2px 3px;
 }
-:is(.library-notes, .work-desk) > :nth-child(4n + 3) {
+:is(.library-notes > li, .work-desk > .work-card):nth-child(4n + 3) {
   translate: -1px -2px;
 }
-:is(.library-notes, .work-desk) > :nth-child(4n) {
+:is(.library-notes > li, .work-desk > .work-card):nth-child(4n) {
   translate: 1px 2px;
 }
 

@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
   authorize.searchParams.set("client_id", clientId);
   authorize.searchParams.set("response_type", "code");
   const browse = request.nextUrl.searchParams.get("browse") === "1";
-  authorize.searchParams.set("scope", googleScopes(abilities, { browse }).join(" "));
+  authorize.searchParams.set("scope", googleScopes(abilities, { browse, email: account.email }).join(" "));
   authorize.searchParams.set("access_type", "offline");
   // Choose the account each time (a second one can be added), and consent, so Google sends the refresh token a lasting link needs.
   authorize.searchParams.set("prompt", "select_account consent");

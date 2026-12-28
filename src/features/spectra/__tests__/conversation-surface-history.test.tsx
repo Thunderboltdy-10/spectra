@@ -401,7 +401,7 @@ describe("ConversationSurface history and saved results", () => {
       cards: options.family === "cards"
         ? options.cardsBefore
           ? []
-          : [{ _id: "card-1", runId: "run-1", status: "completed", variant: "artifact", title: "Saved result", actions: [], updatedAt: 1 }]
+          : [{ _id: "card-1", runId: "run-1", status: "completed", variant: "artifact", title: "Saved result", actions: [{ key: "open", label: "Open", targetType: "artifact", targetId: "work-1" }], updatedAt: 1 }]
         : [],
       events: [],
       artifacts: [],
@@ -545,7 +545,8 @@ describe("saved answer cards after loading details", () => {
     for (const name of ["Open", "Retry", "Apply changes", "Reject"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
-    expect(screen.getByText("Checked editable content")).toBeTruthy();
+    // What only says it finished is not said again under the reply.
+    expect(screen.queryByText("Checked editable content")).toBeNull();
   });
 });
 

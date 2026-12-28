@@ -284,30 +284,6 @@ html[data-spectra-phone] .home-lead > .today-frame {
   padding-inline: 0;
 }
 
-/* ------------------------------------------------------------------ a page's intro */
-
-/* The picture small beside the words, and Got it under them at the edge. */
-html[data-spectra-phone] .guide-intro:not([data-kinds]) {
-  --guide-size: 28px;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 14px 16px 10px;
-}
-html[data-spectra-phone] .guide-intro:not([data-kinds]) .guide-picture:not(.guide-glyph) {
-  display: none;
-}
-html[data-spectra-phone] .guide-intro-done {
-  height: 36px;
-}
-html[data-spectra-phone] .guide-intro:not([data-kinds]):has(.guide-intro-chips) .guide-intro-done {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-}
-html[data-spectra-phone] .guide-intro:not([data-kinds]):not(:has(.guide-intro-chips)) .guide-intro-done {
-  align-self: center;
-}
-
 /* ------------------------------------------------------------------ a thread */
 
 html[data-spectra-phone] .chat-thread-title {

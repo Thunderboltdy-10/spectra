@@ -26,6 +26,7 @@ import { attachmentsToSend, type CommandAttachment } from "../components/command
 import { rememberSentFiles, shownFiles, type ShownFile } from "../components/message-files";
 import { getRunLedger, recordRunEvent } from "../collaboration/run-ledger";
 import { endFollowedRun, noteAiLocation } from "../collaboration/follow-ai";
+import { endHand, playStep } from "../hand/play";
 import {
   handleSpectraAiUiEvent,
   rememberCommittedArtifactResult,
@@ -72,7 +73,7 @@ function touchNote(touch: { title: string; action: "created" | "edited" | "refer
 /**
  * Every parsed run event feeds the client ledger, whichever path delivered it
  * (the live SSE stream or the durable event poll). The ledger is what lets
- * Quick Chat, cards and follow mode tell one story about the run.
+ * Quick Chat, cards and watching tell one story about the run.
  */
 function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
   const runId = "runId" in event ? event.runId : undefined;
@@ -96,6 +97,7 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
         endRunVisualDrafts(runId);
         stopObservingUiRun(runId, true);
         if (event.type !== "interrupted") endFollowedRun(runId);
+        endHand(runId);
       }
       break;
     case "operation_preview":
@@ -108,7 +110,7 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
       });
       // Existing targets are already readable; pending create shells are not.
       // Keep their activity visible in cards, but wait for operation_result
-      // before trying to open a newly created artifact in Follow AI.
+      // before trying to open a newly created artifact for someone watching.
       if (event.preview?.targetId) {
         noteAiLocation({
           actorId: runId,
@@ -142,7 +144,8 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
       break;
     case "step":
       if (event.status !== "running") endVisualDraft(event.id);
-      // Where the run is: a followed view opens the work as Spectra starts reading or editing it, so the edit lands in sight.
+      else if (event.hand) playStep(runId, event.hand, event.label.replace(/\*/g, ""));
+      // Where the run is: a watched view opens the work as Spectra starts reading or editing it, so the edit lands in sight.
       if (event.status === "running" && event.work) {
         noteAiLocation({ actorId: runId, artifactId: event.work, note: event.label.replace(/\*/g, "") });
         const published = runFeedArtifacts.get(runId) ?? new Set<string>();
@@ -152,7 +155,8 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
       }
       break;
     case "artifact_touched":
-      // Work made or changed without a step that named it (a new artifact).
+      // Work made or changed without a step that named it (a new artifact). An event or a task is on its own page.
+      if (event.artifact.type === "calendar_event" || event.artifact.type === "planner_task") break;
       noteAiLocation({ actorId: runId, artifactId: event.artifact.id, note: touchNote(event.artifact) });
       break;
     case "operation_commit":
@@ -1430,8 +1434,6 @@ export function useSpectraRun({
         choiceKey?: string;
         choiceMessageId?: string;
         executionId?: string;
-        /** Setup's island: a real thread and message, answered with a practice note. */
-        practice?: boolean;
         /** A passport for the Memory agent to read, in a new thread. */
         passport?: { kind: "everything" | "project" | "export"; app: string };
         batchSelections?: Array<{
@@ -1468,7 +1470,7 @@ export function useSpectraRun({
         const previousExchange = liveExchangeRef.current;
         // What is written to a run that waits is its answer: the reply so far stays, with the answer in it.
         const waitingFor = previousExchange?.status === "waiting" && previousExchange.runId && previousExchange.input?.kind === "question" &&
-          continuedThreadId && previousExchange.threadId === continuedThreadId && !options?.practice
+          continuedThreadId && previousExchange.threadId === continuedThreadId
           ? previousExchange.input
           : undefined;
         // A message that never gets through leaves the question open as it was.
@@ -1559,7 +1561,6 @@ export function useSpectraRun({
             batchSelections: options?.batchSelections,
             ...(options?.steerRunId ? { steerRunId: options.steerRunId } : {}),
             ...(options?.agentId !== undefined ? { agentId: options.agentId } : {}),
-            ...(options?.practice ? { practice: true } : {}),
             ...(options?.passport ? { passport: options.passport } : {}),
             ...(open?.length ? { open } : {}),
             ...(selection?.text.trim() ? { selection } : {}),

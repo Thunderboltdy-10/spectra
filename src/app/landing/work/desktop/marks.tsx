@@ -70,10 +70,10 @@ const Tile = ({ size, id, from, to, children }: { size: number; id: string; from
   </svg>
 );
 export const FinderIcon = ({ size = 46 }: { size?: number }) => (
-  <Tile size={size} id="dk-finder" from="#e9f3fc" to="#d3e6f8">
-    <path d="M26.5 2H12.5A10.5 10.5 0 0 0 2 12.5v23A10.5 10.5 0 0 0 12.5 46h16.3c-1.6-4.7-2.4-9.6-2.5-14.5H20C20.3 20.5 22.8 10.3 26.5 2z" fill="#1f9bf4" />
-    <path d="M13.5 16v4.5M34.5 16v4.5" stroke="#10243c" strokeWidth="2.2" strokeLinecap="round" />
-    <path d="M11 31.5c7.5 6.5 18.5 6.5 26 0M26.5 2C22.8 10.3 20.3 20.5 20 31.5h6.3c.1 4.9.9 9.8 2.5 14.5" fill="none" stroke="#10243c" strokeWidth="1.8" strokeLinecap="round" />
+  <Tile size={size} id="dk-finder" from="#17c3ff" to="#0a9bf7">
+    <path d="M31.500 6.500h3.200c4 0 6.800 2.800 6.800 6.800v21.400c0 4-2.800 6.800-6.800 6.800h-4.900c-1.300-3.400-2-6.600-2.200-9.800h-5.400c0-9.600 3.200-19.300 9.300-25.200z" fill="#fff" />
+    <path d="M14.500 15.500v4.200M34 15.500v4.2" stroke="#0c1c2c" strokeWidth="2.2" strokeLinecap="round" />
+    <path d="M11.500 32c7 6.400 18 6.400 25 0" fill="none" stroke="#0c1c2c" strokeWidth="1.9" strokeLinecap="round" />
   </Tile>
 );
 export const SafariIcon = ({ size = 46 }: { size?: number }) => (

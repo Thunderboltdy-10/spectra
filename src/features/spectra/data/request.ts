@@ -10,24 +10,29 @@ export const SPECTRA_REQUEST_UNREACHABLE =
 
 import { STAGED_BODY_HEADER } from "@/lib/staged-body-header";
 import { answerDirectly } from "./direct-reads";
+import { practised } from "./practice";
 
 /** The hosted server takes request bodies up to about 4.5 MB; anything near that goes through storage. */
 const LARGE_BODY_BYTES = 3_500_000;
 
-/** A body as bytes when it may be too large; a form keeps the boundary in its type. */
-async function bodyBlob(body: BodyInit): Promise<Blob | null> {
-  if (typeof body === "string") return body.length * 3 > LARGE_BODY_BYTES ? new Blob([body]) : null;
-  if (body instanceof Blob) return body;
-  if (body instanceof ArrayBuffer) return new Blob([body]);
+/**
+ * A body as bytes when it may be too large. A form's type goes beside its
+ * bytes: a Blob writes its own type in lower case, and a form can only be
+ * read with its boundary letter for letter.
+ */
+async function bodyBlob(body: BodyInit): Promise<{ blob: Blob; type?: string } | null> {
+  if (typeof body === "string") return body.length * 3 > LARGE_BODY_BYTES ? { blob: new Blob([body]) } : null;
+  if (body instanceof Blob) return { blob: body };
+  if (body instanceof ArrayBuffer) return { blob: new Blob([body]) };
   if (body instanceof FormData) {
     let bytes = 0;
     body.forEach((value) => (bytes += typeof value === "string" ? value.length : value.size));
     if (bytes <= LARGE_BODY_BYTES) return null;
     const form = new Response(body);
     const type = form.headers.get("content-type") ?? "";
-    return new Blob([await form.arrayBuffer()], { type });
+    return { blob: new Blob([await form.arrayBuffer()]), type };
   }
-  return ArrayBuffer.isView(body) ? new Blob([body as Uint8Array<ArrayBuffer>]) : null;
+  return ArrayBuffer.isView(body) ? { blob: new Blob([body as Uint8Array<ArrayBuffer>]) } : null;
 }
 
 /**
@@ -36,12 +41,13 @@ async function bodyBlob(body: BodyInit): Promise<Blob | null> {
  */
 async function withStagedBody(input: RequestInfo | URL, init?: RequestInit): Promise<RequestInit | undefined> {
   if (typeof window === "undefined" || !init?.body || typeof input !== "string" || !input.startsWith("/api/spectra")) return init;
-  const blob = await bodyBlob(init.body);
-  if (!blob || blob.size <= LARGE_BODY_BYTES) return init;
+  const large = await bodyBlob(init.body);
+  if (!large || large.blob.size <= LARGE_BODY_BYTES) return init;
+  const { blob } = large;
   const begun = await globalThis.fetch("/api/spectra/staged", { method: "POST", signal: init.signal });
   if (!begun.ok) throw new Error(`The upload could not start (${begun.status}).`);
   const { stagedId, uploadUrl } = (await begun.json()) as { stagedId: string; uploadUrl: string };
-  const type = new Headers(init.headers).get("content-type") ?? (blob.type || "application/octet-stream");
+  const type = new Headers(init.headers).get("content-type") ?? large.type ?? (blob.type || "application/octet-stream");
   const sent = await globalThis.fetch(uploadUrl, { method: "POST", headers: { "Content-Type": type }, body: blob, signal: init.signal });
   if (!sent.ok) throw new Error(`The upload did not finish (${sent.status}).`);
   const { storageId } = (await sent.json()) as { storageId: string };
@@ -56,6 +62,8 @@ export async function requestSpectra(
   init?: RequestInit,
 ) {
   try {
+    const practice = await practised(input, init);
+    if (practice) return practice;
     const direct = await answerDirectly(input, init);
     if (direct) return direct;
     return await globalThis.fetch(input, await withStagedBody(input, init));

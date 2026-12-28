@@ -23,6 +23,7 @@ import { useAuthedArgs } from "../../data/use-authed-args";
 import { requestSpectra } from "../../data/request";
 import { useBackCloses, usePhone } from "../../shell/phone";
 import { goConnect } from "../connect-mail";
+import { outlookKeptElsewhere } from "../inbox-words";
 import { cleanEmail } from "../clean-email";
 import { boxInk } from "../ink";
 import {
@@ -720,6 +721,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   const openEnvelope = (row: EnvelopeWire) => show(row.state === "sent" ? { kind: "sent", id: row.id } : { kind: "compose", id: row.id });
   const openId = open?.kind === "mail" || open?.kind === "sent" || open?.kind === "compose" ? open.id : null;
 
+  const elsewhere = outlookKeptElsewhere(inScope);
   const providerList =
     listing.error && !shown.length ? (
       <Empty
@@ -737,7 +739,20 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     ) : (listing.loading && !listing.items.length) || (searching && !found) ? (
       <MailGhost />
     ) : !shown.length ? (
-      envelopeFolder && envelopes?.length ? null : (
+      envelopeFolder && envelopes?.length ? null : standard === "inbox" && !found && !chip && elsewhere ? (
+        <Empty
+          icon="outlook"
+          title="No emails in this Outlook account"
+          action={
+            <Button variant="secondary" onClick={() => goConnect("microsoft")}>
+              <Icon name="outlook" />
+              Add another Outlook account
+            </Button>
+          }
+        >
+          {elsewhere.address} is a Gmail address, so its emails arrive in Gmail and this Microsoft account&apos;s own inbox stays empty.
+        </Empty>
+      ) : (
         <Empty
           icon={found ? "search" : chip ? "filter" : standard === "inbox" ? "done" : "inbox"}
           title={found ? "No emails match" : chip ? "Nothing matches this filter" : standard === "inbox" ? "All caught up" : `Nothing in ${folderName}`}

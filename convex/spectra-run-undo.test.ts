@@ -34,6 +34,17 @@ describe("run Undo lookup and receipt fences", () => {
     await f.actor.mutation(api.spectraRuns.updateStatus, { runId: f.currentId, executionId: "current-exec", status: "completed", outcome: "canonical_saved" });
     expect(await f.t.run(async (ctx) => (await ctx.db.get(f.currentId))?.status)).toBe("completed");
   });
+  it("puts back what one computer had kept for itself", async () => {
+    const { actor } = await fixture();
+    const own = { appearance: { density: "compact", theme: "light" } };
+    const layer = { scope: "device" as const, scopeKey: "device-one", values: own };
+    await actor.mutation(api.accountPreferences.writeLayer, layer);
+    await actor.mutation(api.accountPreferences.writeLayer, { scope: "account", scopeKey: "account", values: { appearance: { theme: "dark" } } });
+    await actor.mutation(api.spectraRunUndo.restoreSettingsLayer, { values: null, devices: [{ scopeKey: "device-one", values: own }] });
+    const layers = await actor.query(api.accountPreferences.layers, { deviceId: "device-one" });
+    expect(layers?.find((entry) => entry.scope === "device")?.values).toEqual(own);
+  });
+
   it("returns only the immediate predecessor metadata, excluding newer runs", async () => {
     const f = await fixture();
     await f.t.run(async (ctx) => { const current = (await ctx.db.get(f.currentId))!; const { _id, _creationTime, ...row } = current; void _id; void _creationTime; await ctx.db.insert("spectraAiRuns", row); });

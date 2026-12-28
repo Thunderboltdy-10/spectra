@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Icon } from "@/components/icons";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -219,6 +220,6 @@ export function TaskPeek({
         </footer>
       ) : null}
     </div>,
-    document.body,
+    layerRoot(),
   );
 }

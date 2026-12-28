@@ -767,11 +767,8 @@ export function CollaborationPresenceIndicator({
           type="button"
           data-spectra-follow-control=""
           onClick={() => followState.disengage("explicit")}
-          className="spectra-follow-chip flex h-9 items-center gap-1.5 rounded-full border pl-2 pr-2.5 text-micro font-semibold"
+          className="spectra-follow-chip flex h-9 items-center gap-1.5 rounded-full pl-2 pr-2.5 text-micro font-semibold"
           style={{
-            borderColor: followedPerson
-              ? `color-mix(in oklab, ${presenceColor(followedPerson)} 45%, var(--border-default))`
-              : "var(--border-default)",
             backgroundColor: followedPerson
               ? `color-mix(in oklab, ${presenceColor(followedPerson)} 7%, var(--bg-primary))`
               : "var(--bg-hover)",
@@ -801,11 +798,10 @@ export function CollaborationPresenceIndicator({
           <button
             type="button"
             aria-label={`${collaborators.length} collaborator${collaborators.length === 1 ? "" : "s"} present`}
-            className={`group flex h-9 items-center gap-2 rounded-control border px-2 shadow-[var(--shadow-sm)] transition ${activeAi ? "" : "border-[var(--border-subtle)] bg-[color-mix(in_oklab,var(--bg-primary)_84%,transparent)] hover:border-[var(--border-default)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"}`}
+            className={`group flex h-9 items-center gap-2 rounded-control px-2 transition ${activeAi ? "" : "hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"}`}
             style={
               activeAiColor
                 ? {
-                    borderColor: `color-mix(in oklab, ${activeAiColor} 38%, var(--border-default))`,
                     backgroundColor: `color-mix(in oklab, ${activeAiColor} 6%, var(--bg-primary))`,
                   }
                 : undefined
@@ -887,6 +883,7 @@ export function CollaborationPresenceIndicator({
               const followable = person.interactionState != null;
               const aiActorId =
                 person.actorKind === "ai" ? aiActorIdForPerson(person) : null;
+              const verb = person.actorKind === "ai" ? "Watch" : "Follow";
               const isFollowed =
                 person.actorKind === "ai"
                   ? Boolean(
@@ -942,21 +939,21 @@ export function CollaborationPresenceIndicator({
                     <button
                       type="button"
                       data-spectra-follow-control=""
-                      className={`spectra-follow-row-action mx-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-control border transition ${
+                      className={`spectra-follow-row-action mx-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-control transition ${
                         isFollowed
-                          ? "border-[color-mix(in_oklab,var(--brand-primary)_35%,var(--border-default))] bg-[color-mix(in_oklab,var(--brand-primary)_8%,var(--bg-primary))] text-[var(--brand-primary)]"
-                          : "border-transparent text-[var(--text-tertiary)] hover:border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] max-lg:opacity-100 lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100"
+                          ? "bg-[color-mix(in_oklab,var(--brand-primary)_8%,var(--bg-primary))] text-[var(--brand-primary)]"
+                          : "text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] max-lg:opacity-100 lg:opacity-0 lg:group-hover/row:opacity-100 lg:group-focus-within/row:opacity-100"
                       }`}
                       aria-label={
                         isFollowed
-                          ? `Stop following ${label}`
-                          : `Follow ${label}`
+                          ? `Stop ${verb.toLowerCase()}ing ${label}`
+                          : `${verb} ${label}`
                       }
                       aria-pressed={isFollowed}
                       title={
                         isFollowed
-                          ? `Stop following ${label}`
-                          : `Follow ${label}`
+                          ? `Stop ${verb.toLowerCase()}ing ${label}`
+                          : `${verb} ${label}`
                       }
                       onClick={() => {
                         if (isFollowed) {
@@ -994,7 +991,7 @@ export function CollaborationPresenceIndicator({
           onClick={() => {
             resumeFollow();
           }}
-          className="spectra-return-pill spectra-composer-above fixed left-1/2 z-panel flex -translate-x-1/2 items-center gap-2 rounded-full border border-[color-mix(in_oklab,var(--brand-primary)_30%,var(--border-default))] bg-[color-mix(in_oklab,var(--bg-elevated)_92%,transparent)] py-1.5 pl-2.5 pr-3 text-caption font-medium text-[var(--text-secondary)] shadow-card backdrop-blur-md transition hover:border-[color-mix(in_oklab,var(--brand-primary)_45%,var(--border-default))] hover:text-[var(--text-primary)]"
+          className="spectra-return-pill spectra-composer-above fixed left-1/2 z-panel flex -translate-x-1/2 items-center gap-2 rounded-full bg-[color-mix(in_oklab,var(--bg-elevated)_92%,transparent)] py-1.5 pl-2.5 pr-3 text-caption font-medium text-[var(--text-secondary)] shadow-card backdrop-blur-md transition hover:text-[var(--text-primary)]"
         >
           <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--brand-primary)_12%,transparent)] text-[var(--brand-primary)]">
             <CornerUpLeft className="h-3 w-3" />

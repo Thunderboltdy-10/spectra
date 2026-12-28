@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { toast, type ToastAction } from "@/components/ui/toast";
+import { somethingNew } from "../proposals/look-ahead";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ConnectorRequestError, folderRound, importNotionTree, notionTreeRound } from "./cloud-links";
@@ -234,9 +235,13 @@ export function SourceWalksMount() {
       if (!mount) continue;
       const found = Math.max(0, mount.fileCount - walk.from);
       if (walk.rescan) {
-        if (found) toast.success(`${found.toLocaleString()} new ${found === 1 ? "file" : "files"} in “${walk.title}”`, { id: `done:${key}`, action: show(walk.nodeId) });
+        if (found) {
+          somethingNew("connection");
+          toast.success(`${found.toLocaleString()} new ${found === 1 ? "file" : "files"} in “${walk.title}”`, { id: `done:${key}`, action: show(walk.nodeId) });
+        }
         continue;
       }
+      somethingNew("connection");
       toast.success(`“${walk.title}” is in your Library`, {
         id: `done:${key}`,
         description: [mount.fileCount ? `${mount.fileCount.toLocaleString()} ${mount.fileCount === 1 ? "file" : "files"} synced.` : "", mount.note ?? ""].filter(Boolean).join(" ") || undefined,
@@ -319,6 +324,7 @@ async function runJob(job: ImportJob, show: (nodeId: string | null | undefined) 
         return;
       }
       importJobs.remove(job.id);
+      if (added) somethingNew("import");
       toast.success(`“${job.title}” is in your Library`, {
         id: `done:${key}`,
         description: [`${added.toLocaleString()} ${added === 1 ? "file" : "files"} came in.`, round.note].filter(Boolean).join(" "),
@@ -336,6 +342,7 @@ async function runJob(job: ImportJob, show: (nodeId: string | null | undefined) 
       return;
     }
     importJobs.remove(job.id);
+    if (added) somethingNew("import");
     toast.success(`“${job.title}” is in your Library`, {
       id: `done:${key}`,
       description: `${added.toLocaleString()} ${added === 1 ? "page" : "pages"} came in.`,

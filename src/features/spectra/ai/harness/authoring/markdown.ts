@@ -530,6 +530,11 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
       index += 1;
       continue;
     }
+    // A table's look with no table above it is no text of the document.
+    if (tableLook(trimmed)) {
+      index += 1;
+      continue;
+    }
     const keep = KEEP_MARKER.exec(trimmed);
     if (keep) {
       nodes.push({ type: "__keep", attrs: { id: keep[1] } });
@@ -649,8 +654,10 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
         rows.push(tableCells(lines[index]!));
         index += 1;
       }
-      const look = tableLook(lines[index]);
-      if (look) index += 1;
+      // Its look may stand a blank line below it.
+      const below = lines.findIndex((entry, at) => at >= index && entry.trim());
+      const look = below < 0 ? null : tableLook(lines[below]);
+      if (look) index = below + 1;
       const width = Math.max(...rows.map((row) => row.length));
       nodes.push({
         type: "table",

@@ -307,6 +307,17 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
       durationMs: z.number().optional(),
       /** The artifact a running step works in. */
       work: z.string().optional(),
+      /** What it does, for Spectra's cursor to press as it happens (app-map/hand-places.ts). */
+      hand: z
+        .object({
+          command: z.string(),
+          target: z.string().optional(),
+          to: z.string().optional(),
+          way: z.string().optional(),
+          setting: z.string().optional(),
+          choice: z.string().optional(),
+        })
+        .optional(),
       /** Why, in a few words, shown on hover ("Codex stopped responding"). */
       detail: z.string().max(200).optional(),
       /** Lines a write added and removed. */

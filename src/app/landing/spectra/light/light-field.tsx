@@ -164,27 +164,28 @@ type Layer = {
   uniforms: Record<string, WebGLUniformLocation | null>;
 };
 
-function layer(canvas: HTMLCanvasElement): Layer | null {
+/** The browser makes the program ready beside the page where it can: waited for here, it held the page up as it opened. */
+async function layer(canvas: HTMLCanvasElement): Promise<Layer | null> {
   const gl = canvas.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!gl) return null;
   const compile = (type: number, source: string) => {
     const shader = gl.createShader(type)!;
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      console.warn(gl.getShaderInfoLog(shader));
-      return null;
-    }
     return shader;
   };
   const vs = compile(gl.VERTEX_SHADER, VERTEX);
   const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT);
-  if (!vs || !fs) return null;
   const program = gl.createProgram()!;
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+  const beside = gl.getExtension("KHR_parallel_shader_compile");
+  while (beside && !gl.isContextLost() && !gl.getProgramParameter(program, beside.COMPLETION_STATUS_KHR)) await new Promise((done) => window.setTimeout(done, 40));
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    if (!gl.isContextLost()) console.warn(gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(program));
+    return null;
+  }
   gl.useProgram(program);
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -198,7 +199,7 @@ function layer(canvas: HTMLCanvasElement): Layer | null {
   return { gl, canvas, uniforms };
 }
 
-function paint(target: Layer, drawn: Drawn[], time: number, rects: Float32Array, rectCount: number, front: boolean, pad: number) {
+function paint(target: Layer, drawn: Drawn[], time: number, rects: Float32Array, rectCount: number, front: boolean, pad: number, across: number) {
   const { gl, canvas, uniforms } = target;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 0);
@@ -213,7 +214,7 @@ function paint(target: Layer, drawn: Drawn[], time: number, rects: Float32Array,
     if (source.box) box.set([...source.box, 0], index * 4);
   });
   gl.uniform2f(uniforms.u_res!, canvas.width, canvas.height);
-  gl.uniform1f(uniforms.u_scale!, canvas.width / Math.max(1, canvas.clientWidth));
+  gl.uniform1f(uniforms.u_scale!, canvas.width / Math.max(1, across));
   gl.uniform1f(uniforms.u_time!, time);
   gl.uniform1i(uniforms.u_count!, Math.min(MAX_SOURCES, drawn.length));
   gl.uniform4fv(uniforms.u_src!, src);
@@ -231,83 +232,20 @@ export function LightField() {
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const back = backRef.current ? layer(backRef.current) : null;
-    const front = frontRef.current ? layer(frontRef.current) : null;
-    if (!back) return;
-    document.documentElement.dataset.light = "on";
-
-    let raf = 0;
-    let last = performance.now();
-    const started = last;
-    const rects = new Float32Array(MAX_TEXT * 4);
-
-    // The canvases lie on the page, not on the screen, and reach past the view
-    // above and below: between two paints they scroll with what they light, so
-    // a quick scroll never leaves colour behind where it was.
-    let pad = 0;
-    // Washes have no detail to lose: a third of the page's resolution, smoothed up, is enough and cheap.
-    const size = () => {
-      pad = Math.round(window.innerHeight * 0.4);
-      // The ink layer is cut to the headings' boxes, so it keeps a finer edge.
-      for (const [target, ratio] of [[back, 0.34], [front, 0.6]] as const) {
-        if (!target) continue;
-        target.canvas.style.height = `${window.innerHeight + pad * 2}px`;
-        target.canvas.width = Math.round(window.innerWidth * ratio);
-        target.canvas.height = Math.round((window.innerHeight + pad * 2) * ratio);
-      }
-    };
-    const pin = (scrollY: number) => {
-      for (const target of [back, front]) if (target) target.canvas.style.transform = `translate3d(0, ${scrollY - pad}px, 0)`;
-    };
-
-    const tick = (now: number) => {
-      raf = 0;
-      const dt = Math.min(64, now - last);
-      last = now;
-      const view = { width: window.innerWidth, height: window.innerHeight, scrollY: window.scrollY };
-      const { drawn, moving } = frame(now, dt, view);
-      const time = (now - started) / 1000;
-      paint(back, drawn, time, rects, 0, false, pad);
-      if (front) {
-        let count = 0;
-        for (const element of document.querySelectorAll("[data-light-text]")) {
-          if (count >= MAX_TEXT) break;
-          const box = element.getBoundingClientRect();
-          if (box.bottom < 0 || box.top > view.height) continue;
-          rects.set([box.left, box.top + pad, box.width, box.height], count * 4);
-          count += 1;
-        }
-        paint(front, drawn, time, rects, count, true, pad);
-      }
-      pin(view.scrollY);
-      if (moving) raf = requestAnimationFrame(tick);
-    };
-
-    const start = () => {
-      if (raf || document.hidden) return;
-      last = performance.now();
-      raf = requestAnimationFrame(tick);
-    };
-
-    size();
-    const stop = onLight(start);
-    const onResize = () => {
-      size();
-      start();
-    };
-    const onScroll = () => start();
-    const onVisible = () => (document.hidden ? (cancelAnimationFrame(raf), (raf = 0)) : start());
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    document.addEventListener("visibilitychange", onVisible);
-    start();
+    let gone = false;
+    let leave = () => {};
+    const { current: under } = backRef;
+    const { current: over } = frontRef;
+    if (!under || !over) return;
+    // One after the other: they are the same program, so the second is ready at once and neither waits behind the other.
+    void (async () => {
+      const back = await layer(under);
+      const front = back && !gone ? await layer(over) : null;
+      if (!gone && back) leave = draw(back, front);
+    })();
     return () => {
-      stop();
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", onScroll);
-      document.removeEventListener("visibilitychange", onVisible);
-      delete document.documentElement.dataset.light;
+      gone = true;
+      leave();
     };
   }, []);
 
@@ -317,4 +255,94 @@ export function LightField() {
       <canvas ref={frontRef} className="sp-light" data-layer="front" aria-hidden />
     </>
   );
+}
+
+function draw(back: Layer, front: Layer | null) {
+  document.documentElement.dataset.light = "on";
+
+  let raf = 0;
+  let last = performance.now();
+  const started = last;
+  const rects = new Float32Array(MAX_TEXT * 4);
+
+  // The canvases lie on the page, not on the screen, and reach past the view
+  // above and below: between two paints they scroll with what they light, so
+  // a quick scroll never leaves colour behind where it was.
+  let pad = 0;
+  // Kept from the last time the window changed: asking on every frame would lay the page out for it.
+  let across = 0;
+  let clear = false;
+  // Washes have no detail to lose: a third of the page's resolution, smoothed up, is enough and cheap.
+  const size = () => {
+    pad = Math.round(window.innerHeight * 0.4);
+    across = 0;
+    clear = false;
+    // The ink layer is cut to the headings' boxes, so it keeps a finer edge.
+    for (const [target, ratio] of [[back, 0.34], [front, 0.6]] as const) {
+      if (!target) continue;
+      across ||= target.canvas.clientWidth;
+      target.canvas.style.height = `${window.innerHeight + pad * 2}px`;
+      target.canvas.width = Math.round(window.innerWidth * ratio);
+      target.canvas.height = Math.round((window.innerHeight + pad * 2) * ratio);
+    }
+  };
+  const pin = (scrollY: number) => {
+    for (const target of [back, front]) if (target) target.canvas.style.transform = `translate3d(0, ${scrollY - pad}px, 0)`;
+  };
+
+  const tick = (now: number) => {
+    raf = 0;
+    const dt = Math.min(64, now - last);
+    last = now;
+    const view = { width: window.innerWidth, height: window.innerHeight, scrollY: window.scrollY };
+    const { drawn, moving } = frame(now, dt, view);
+    // A page without light on it costs nothing to scroll.
+    if (!drawn.length && clear) {
+      if (moving) raf = requestAnimationFrame(tick);
+      return;
+    }
+    clear = !drawn.length;
+    const time = (now - started) / 1000;
+    paint(back, drawn, time, rects, 0, false, pad, across);
+    if (front) {
+      let count = 0;
+      for (const element of drawn.length ? document.querySelectorAll("[data-light-text]") : []) {
+        if (count >= MAX_TEXT) break;
+        const box = element.getBoundingClientRect();
+        if (box.bottom < 0 || box.top > view.height) continue;
+        rects.set([box.left, box.top + pad, box.width, box.height], count * 4);
+        count += 1;
+      }
+      paint(front, drawn, time, rects, count, true, pad, across);
+    }
+    pin(view.scrollY);
+    if (moving) raf = requestAnimationFrame(tick);
+  };
+
+  const start = () => {
+    if (raf || document.hidden) return;
+    last = performance.now();
+    raf = requestAnimationFrame(tick);
+  };
+
+  size();
+  const stop = onLight(start);
+  const onResize = () => {
+    size();
+    start();
+  };
+  const onScroll = () => start();
+  const onVisible = () => (document.hidden ? (cancelAnimationFrame(raf), (raf = 0)) : start());
+  window.addEventListener("resize", onResize);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  document.addEventListener("visibilitychange", onVisible);
+  start();
+  return () => {
+    stop();
+    cancelAnimationFrame(raf);
+    window.removeEventListener("resize", onResize);
+    window.removeEventListener("scroll", onScroll);
+    document.removeEventListener("visibilitychange", onVisible);
+    delete document.documentElement.dataset.light;
+  };
 }

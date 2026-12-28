@@ -5,6 +5,7 @@ import { noteHomeThread } from "../components/page-sides";
 import { ArtifactStudio, readStudioAhead } from "../components/artifact-studio-part";
 import { leaveBeside } from "../panes/pane-drop";
 import { usePanes } from "../panes/pane-store";
+import { useSetupScene } from "../onboarding/setup-scene";
 import { rememberFullViewOrigin, requestFullView } from "../components/full-view-origin";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -59,7 +60,6 @@ import {
 } from "../data/api";
 import { cachedThread, readThread } from "../data/thread-cache";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { useSetupDue } from "../onboarding/setup-state";
 import { expectLanding } from "../anchors/open-anchor";
 import {
   acknowledgeViewportReady,
@@ -516,7 +516,9 @@ export function ChatShell() {
   const besideWork = studio.mode === "split" ? studio.activeArtifact : null;
   useWorkBeside("home", besideWork, studio.closeStudio);
   const phone = usePhone();
-  const sideTucked = usePanes((state) => state.sideTucked) || phone;
+  // Setup stands beside the page itself: what was open beside it waits.
+  const { on: settingUp } = useSetupScene();
+  const sideTucked = usePanes((state) => state.sideTucked) || phone || settingUp;
   usePhoneScene("thread", phone && Boolean(threadId));
 
 
@@ -664,20 +666,16 @@ export function ChatShell() {
   }, [runEngine.activeRunId]);
   const activeCards = useMemo(() => runEngine.cards, [runEngine.cards]);
   // The island is this page's composer: it rests as the reply bar for the open thread.
-  // While Setup is over Home, the island stays the everyday one: what is sent
-  // there runs on its rail and answers as a peek, without Home opening a thread
-  // behind Setup.
-  const inSetup = useSetupDue(preferences.integrations);
   useProvideIslandEngine(
     useMemo(
-      () => inSetup ? null : ({
+      () => ({
         engine: runEngine,
         focus: composerThread ? { threadId: composerThread.id, title } : null,
         bindsThread: true,
         startNewThread: () => selectThread(null),
         openThread: (_runId: string, id: string, threadTitle: string) => selectThread(id, threadTitle),
       }),
-      [composerThread, inSetup, runEngine, selectThread, title],
+      [composerThread, runEngine, selectThread, title],
     ),
   );
 

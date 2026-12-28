@@ -1133,7 +1133,7 @@ function SyncTable({
                     type="button"
                     disabled={syncBusy}
                     onClick={onResolveIdentity}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 text-micro font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-micro font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   >
                     <Fingerprint size={11} />
                     Resolve identity
@@ -1143,7 +1143,7 @@ function SyncTable({
                     type="button"
                     disabled={syncBusy}
                     onClick={onRetry}
-                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 text-micro font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
+                    className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-micro font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   >
                     <RefreshCw size={11} />
                     Retry sync

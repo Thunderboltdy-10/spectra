@@ -1,0 +1,119 @@
+/*
+ * A finished work (src/features/spectra/work-units/finish): the flap and the
+ * seal that close its sleeve, and the papers and light of closing it. The app's
+ * cards and the public pages wear the same ones. How far along each is comes
+ * from --tuck, --fold and --seal, 0 to 1.
+ */
+
+.work-flap {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--flap-height, 92px);
+  pointer-events: none;
+}
+.work-flap-leaf {
+  position: absolute;
+  inset: 0;
+  transform: perspective(1500px) rotateX(calc(360deg * (var(--fold, 0) - 1)));
+  transform-origin: 50% 0;
+  opacity: min(1, calc(var(--fold, 0) * 40));
+  filter: drop-shadow(0 0 0.7px rgb(52 40 28 / 0.6)) drop-shadow(0 6px 8px rgb(52 40 28 / calc(0.22 * var(--fold, 0))));
+}
+.work-flap-leaf::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.work-flap-leaf > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: color-mix(in oklab, var(--sleeve-a) 24%, var(--card-paper));
+}
+.work-seal {
+  position: absolute;
+  bottom: calc(var(--seal-size, 38px) * -0.32);
+  left: 50%;
+  display: grid;
+  width: var(--seal-size, 38px);
+  height: var(--seal-size, 38px);
+  place-items: center;
+  margin-left: calc(var(--seal-size, 38px) / -2);
+  color: #fffdf8;
+  opacity: min(1, calc(var(--seal, 0) * 5));
+  scale: calc(3.4 - 2.4 * var(--seal, 0));
+  rotate: calc(-24deg + 24deg * var(--seal, 0));
+}
+.work-seal > svg:first-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: color-mix(in oklab, var(--sleeve-a) 82%, #241c30);
+  filter: drop-shadow(0 2px 3px rgb(52 40 28 / 0.45));
+}
+.work-seal > svg:first-child circle {
+  fill: color-mix(in oklab, var(--sleeve-a) 92%, #241c30);
+  stroke: rgb(255 255 255 / 0.32);
+  stroke-width: 2.4;
+}
+.work-seal > :last-child { position: relative; width: 48%; height: 48%; }
+
+/* ---- On a card of the Library -------------------------------------------- */
+
+.unit-card { --tuck: 0; --fold: 0; --seal: 0; --flap-height: 92px; }
+.unit-card[data-done]:not([data-waiting]) { --tuck: 1; --fold: 1; --seal: 1; }
+.dark .unit-card { --sleeve-glint: rgb(255 255 255 / 0.16); }
+.unit-card > .work-flap { top: 26px; z-index: 0; }
+.unit-card[data-done]:not([data-waiting]) > .work-flap { z-index: 3; }
+.unit-card[data-done] .unit-card-paper { translate: 0 calc(var(--tuck) * 104px); pointer-events: none; }
+.unit-card[data-done]:is(:hover, :focus-within) .unit-card-paper { translate: 0 calc(var(--tuck) * 104px); }
+.unit-card[data-done] .unit-card-words { padding-top: calc(12px + var(--tuck) * 16px); }
+.unit-card[data-done] .unit-card-line { -webkit-line-clamp: 2; }
+.unit-card[data-sealing] :is(.unit-card-paper, .unit-card-words) { transition: none; }
+.unit-card[data-sealing] { pointer-events: none; will-change: transform; }
+.unit-card-sleeve::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 14px 14px 16px 16px;
+  background: linear-gradient(105deg, transparent 38%, var(--sleeve-glint, rgb(255 255 255 / 0.9)) 49%, color-mix(in oklab, var(--sleeve-b) 30%, var(--sleeve-glint, #fff)) 54%, transparent 64%) calc(130% - var(--shine, 0) * 260%) 0 / 240% 100% no-repeat;
+  opacity: calc(4 * var(--shine, 0) * (1 - var(--shine, 0)));
+}
+
+/* ---- Over the page while it happens -------------------------------------- */
+
+.work-flights, .work-burst {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  pointer-events: none;
+}
+.work-burst { z-index: 71; width: 100vw; height: 100vh; }
+.work-flights { overflow: clip; transition: opacity 0.3s ease; }
+.work-flights[data-leaving] { opacity: 0; }
+.work-flight {
+  position: absolute !important;
+  margin: 0 !important;
+  overflow: hidden;
+  border-radius: var(--round, 10px) !important;
+  background-color: var(--bg-elevated);
+  box-shadow: 0 0 0 1px var(--card-border), 0 40px 80px -30px rgb(52 40 28 / 0.55);
+  will-change: transform;
+}
+.work-flight-slip {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 16px 14px;
+  border-top: 4px solid var(--work-hue);
+  color: var(--text-primary);
+  font: 500 17px/1.25 var(--font-display);
+}
+.work-flight-slip::after {
+  content: "";
+  flex: 1;
+  background: repeating-linear-gradient(180deg, color-mix(in oklab, var(--text-primary) 13%, transparent) 0 2px, transparent 2px 13px);
+  mask-image: linear-gradient(100deg, #000 62%, transparent 92%);
+}

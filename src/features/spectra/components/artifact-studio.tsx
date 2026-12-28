@@ -1,6 +1,8 @@
 "use client";
 
-import { ClipboardPaste, Layers, Scissors } from "@/components/icons/glyph-icons";
+import { About, ClipboardPaste, Computer, Layers, Scissors } from "@/components/icons/glyph-icons";
+import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { useSuggestionsFor } from "../proposals/suggestions";
 import { AiTextReveal } from "../editor/ai-reveal";
 import { runIsLiveFor } from "../collaboration/run-ledger";
 import { GhostLines } from "@/components/ui/skeleton";
@@ -23,7 +25,7 @@ import {
   type StudioMenuGroup,
   useLatest,
 } from "./studio-context-menu";
-import { WorkConversations, WorkDetails } from "./work-companion";
+import { AboutArtifact, ArtifactThreads, type AboutPart } from "./about-artifact";
 import { WorkOrigin } from "./work-origin";
 import { useWorkAvailability } from "./use-work-availability";
 
@@ -32,6 +34,7 @@ import { commandTarget } from "@/components/ui/spectra-targets";
 import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
 import { StudioNote, StudioNoteSlot, StudioNoteTray } from "./studio-note";
 import { ConflictStage } from "./conflict-stage";
+import { takeSettleAsk, useSettleAsk } from "../sync/settle-beside";
 import { useSideQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
 import { toast } from "@/components/ui/toast";
@@ -74,7 +77,6 @@ import {
   Maximize2,
   MessageSquare,
   MessageSquarePlus,
-  MessagesSquare,
   Play,
   RotateCcw,
   Share2,
@@ -84,7 +86,6 @@ import {
   Underline as UnderlineIcon,
   X,
   ArrowLeft,
-  Info,
 } from "lucide-react";
 import { readyPart } from "../shell/ready-part";
 import NextLink from "next/link";
@@ -106,6 +107,7 @@ import {
   type ReactNode,
 } from "react";
 import { isArtifactTypeKey } from "../artifacts/identity";
+import { besideFloor } from "../work/registry/responsive";
 import { summaryWorthShowing } from "./artifact-summary";
 import { StudioExitContext } from "./studio-exit";
 import { ResourceSurface } from "../bridge/resource-surface";
@@ -201,10 +203,9 @@ import { useJoinLateArrival } from "../collaboration/presentation-lane";
 import { targetAttrs } from "../collaboration/target-attributes";
 import type { AdmittedUpdateDescriptor, CollaborationPresence } from "../collaboration/types";
 import { useArtifactLiveModel } from "../collaboration/use-artifact-live-model";
-import { useLocalOnlyCollaboration } from "../collaboration/local-only";
+import { useLocalOnlyCollaboration, useShowcaseWatch } from "../collaboration/local-only";
 import { usePresencePreview } from "../collaboration/scoped-hooks";
 import type { SpeculativeBlockText } from "../editor/ai-speculation-decoration";
-import { documentPerformancePreview } from "../collaboration/document-performance-preview";
 import { committedPerformancesFor } from "../collaboration/committed-performances";
 import { boxOf, carryWork } from "../collaboration/carry-work";
 import { useInteractionPresence } from "../collaboration/use-interaction-presence";
@@ -220,6 +221,7 @@ import {
 } from "../data/api";
 import type { SpectraSandboxAsset } from "../embed/sandbox-protocol";
 import { spectraBus } from "../events";
+import { openShare } from "./share/share-anywhere";
 import { SharedPeopleButton } from "./share/shared-people";
 import { AssignDialog } from "../sharing/assign-dialog";
 import { HandInBar } from "../sharing/hand-in-bar";
@@ -272,7 +274,7 @@ import {
   type ArtifactCommentRegion,
 } from "./artifact-comments-panel";
 import { InlineReferencePicker } from "./inline-reference-picker";
-import { ArtifactEmbedsPanel } from "./artifact-embeds-panel";
+import { GoesWith } from "./goes-with";
 import { ArtifactDraftRecovery, describeLocalRecoveryFailure } from "./artifact-draft-recovery";
 import {
   WorkbarMenuAction,
@@ -333,6 +335,8 @@ const DocumentStudio = readyPart(
 );
 /** A computer reports in once a minute while Spectra for desktop runs. */
 const BRIDGE_SEEN_MS = 4 * 60_000;
+/** The longest a work just written waits, still empty, for its document to arrive and be written on screen. */
+const OPENING_WAIT_MS = 10_000;
 const AI_MARK_LIFETIME_MS = 60_000;
 /** A run this device knows is still going may think for longer between touches. */
 const AI_LIVE_MARK_LIFETIME_MS = 10 * 60_000;
@@ -717,7 +721,7 @@ function ReadonlyCodeSnapshot({
           type="button"
           onClick={() => void rebuild()}
           disabled={state === "building" || code.runtime === "none"}
-          className="code-small-action border border-[var(--border-default)] disabled:opacity-40"
+          className="code-small-action disabled:opacity-40"
         >
           {state === "building" ? (
             <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
@@ -1518,8 +1522,6 @@ const SHELL_HISTORY_TYPES = new Set([
 /** A removed button leaves focus on <body>; undo belongs to the last studio used. */
 let lastInteractedStudioSurface: HTMLElement | null = null;
 
-const ignoreChange = () => undefined;
-
 export function documentJsonFromContent(
   content: unknown,
   title: string,
@@ -2076,13 +2078,13 @@ export function ArtifactStudio({
   panelWidth,
   panelOverlay,
   sourceLabel,
+  panelReserve,
   onPanelWidthChange,
   onPaneRoomChange,
   onClose,
   onCloseTab,
   onExpand,
   onArchive,
-  onShare,
   onDirtyChange,
   onContinueThread,
   onOpenThread,
@@ -2101,6 +2103,8 @@ export function ArtifactStudio({
   /** Workbench-row controlled presentation (`resolveWorkbenchPanes`). */
   panelOverlay?: boolean;
   sourceLabel: string;
+  /** What the page beside the panel keeps, however wide the panel is pulled. */
+  panelReserve?: number;
   onPanelWidthChange?: (width: number) => void;
   /** The extra width the work's own pane (comments, history…) needs beside the page; 0 when shut. */
   onPaneRoomChange?: (room: number) => void;
@@ -2109,7 +2113,6 @@ export function ArtifactStudio({
   onActivateTab: (artifactId: string) => void;
   onCloseTab: (artifactId: string) => void;
   onArchive?: (artifact: SpectraArtifact) => Promise<void> | void;
-  onShare?: (artifact: SpectraArtifact) => void;
   onDirtyChange: (artifactId: string, dirty: boolean) => void;
   onContinueThread?: (threadId: string, title: string) => void;
   /** Opens a conversation about this work where the surface keeps conversations. */
@@ -2326,9 +2329,15 @@ export function ArtifactStudio({
               (candidate) => candidate._id === artifactId,
             );
             if (source) onExpand(source);
+            else void spectraBus.command("work.open", { workId: artifactId, surface: "full" });
           }}
           onArchive={handleArchive}
-          onShare={onShare ? () => onShare(artifact) : undefined}
+          onShare={artifact.ownership === "shared" ? undefined : () => openShare({
+            resourceType: artifact.blueprintKey === "agent" ? "agent" : "artifact",
+            resourceId: artifact._id,
+            title: artifact.title,
+            storageHome: artifact.storageHome,
+          })}
           onDirtyChange={handleDirtyChange}
           onOpenThread={onOpenThread}
           onPaneRoomChange={onPaneRoomChange}
@@ -2370,14 +2379,11 @@ export function ArtifactStudio({
       ariaLabel="Artifact studio"
       cssWidthVariable="--spectra-studio-width"
       overlay={panelOverlay}
+      contentReserve={panelReserve}
       // The registry states how narrow this type can get before it stops
       // working; the panel floor comes from there rather than from one number
       // that has to suit a flashcard and a spreadsheet equally.
-      minWidth={
-        isArtifactTypeKey(artifact.blueprintKey)
-          ? getWorkDefinition(artifact.blueprintKey).responsive.minInlineSize
-          : 560
-      }
+      minWidth={besideFloor(artifact.blueprintKey)}
     >
       {contextualBody}
     </StudioSplitShell>
@@ -2639,6 +2645,9 @@ function ArtifactStudioEditor({
   const [dirty, setDirty] = useState(false);
   /** The one pane everything about this work opens in (see studio-pane). */
   const [paneKind, setPaneKind] = useState<StudioPaneKind | null>(null);
+  /** The part of About it was opened for. */
+  const [aboutPart, setAboutPart] = useState<AboutPart | null>(null);
+  const suggestedHere = useSuggestionsFor(artifact._id).length;
   const historyOpen = paneKind === "history";
   const [requestedComment, setRequestedComment] = useState<{
     id: string;
@@ -4004,7 +4013,7 @@ function ArtifactStudioEditor({
   );
 
   /* ---------------------------------------------------------------- *
-   * Follow AI (spectator mode)
+   * Watching Spectra work
    * ---------------------------------------------------------------- */
 
   const followAi = useFollowAi();
@@ -4017,7 +4026,7 @@ function ArtifactStudioEditor({
     [remoteInteractionStates],
   );
 
-  // Publish where the AI is so Follow AI can find it from the thread panel.
+  // Publish where the AI is, for the island and for someone watching it.
   useEffect(() => {
     if (!aiInteractionState?.target) return;
     noteAiLocation({
@@ -4033,16 +4042,16 @@ function ArtifactStudioEditor({
 
   useEffect(() => () => clearAiLocation(artifact._id), [artifact._id]);
 
-  // While spectating, keep the exact working target on screen: give the studio
-  // a beat to switch to the right view, then scroll the control into view.
-  // Beside a chat the change was asked for there, so it is shown the same way
+  // While watching, the studio shows the slide, card or file it works in, and
+  // its cursor scrolls the rest of the way (hand/hand.ts). Beside a chat the change was asked for there, so it is shown the same way
   // while nobody is using the page.
   const lastRevealedPathRef = useRef<string | null>(null);
   const besideChat = !useLayoutProfile().ownWindow;
   const handsOff = useHandsOff(besideChat);
   useEffect(() => {
     const target = aiInteractionState?.target;
-    if (!followAi.following && !(target && handsOff())) {
+    const watching = followAi.following && (!followAi.followedActorId || followAi.followedActorId === stableAiActorId(aiInteractionState?.actor));
+    if (!watching && !(target && handsOff())) {
       if (!target || !besideChat) lastRevealedPathRef.current = null;
       return;
     }
@@ -4052,12 +4061,13 @@ function ArtifactStudioEditor({
       workId: artifact._id,
       path: target.path,
     });
+    if (watching) return;
     return scheduleRevealTarget(() => presenceSurfaceRef.current, target, {
       reducedMotion: getSpectraMotionSnapshot().reduced,
     });
     // `handsOff` only reads a ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [followAi.following, aiInteractionState, artifact._id, besideChat]);
+  }, [followAi.following, followAi.followedActorId, aiInteractionState, artifact._id, besideChat]);
 
   // What was written can be longer than the place it went into, so once it is
   // all there it is brought into view again.
@@ -4100,7 +4110,7 @@ function ArtifactStudioEditor({
   );
 
   // Publish the followed actor's location and keep their working target on
-  // screen — the same contract as Follow AI, without touching focus.
+  // screen — without touching focus.
   const lastFollowRevealRef = useRef<string | null>(null);
   useEffect(() => {
     if (!followedClientId) {
@@ -4199,59 +4209,36 @@ function ArtifactStudioEditor({
    * on its own if their operation never lands.
    */
   // The first opening of a work the AI just wrote plays it being written. The
-  // finished text must not show first, nor between one performance and the
-  // next: the page stays on the performance from opening until the hand has
-  // finished, since every swap would rebuild the editor and flash the document.
-  const [replayingFirstOpening, setReplayingFirstOpening] = useState(
-    () =>
-      artifact.blueprintKey === "document" &&
-      committedPerformancesFor(artifact._id).length > 0,
-  );
-  const replayBodySeenRef = useRef(false);
-  const performanceBodyPresent =
-    (followAi.following || replayingFirstOpening) && Boolean(presencePreview);
+  // finished work must not show first: until its hand is here, the page is as
+  // it was before the first of those edits.
+  const [opening, setOpening] = useState(() => committedPerformancesFor(artifact._id));
+  const openingSeenRef = useRef(false);
   useEffect(() => {
-    if (!replayingFirstOpening) return;
+    if (!opening.length) return;
     if (presencePreview) {
-      replayBodySeenRef.current = true;
+      openingSeenRef.current = true;
       return;
     }
-    const timer = window.setTimeout(
-      () => setReplayingFirstOpening(false),
-      replayBodySeenRef.current ? 700 : 2_500,
-    );
+    // Its document can take a while to arrive; until it has, these are still waiting to be played.
+    const until = Date.now() + OPENING_WAIT_MS;
+    let timer = 0;
+    const look = () => {
+      const waiting = !openingSeenRef.current && Date.now() < until && committedPerformancesFor(artifact._id).length > 0;
+      if (waiting) timer = window.setTimeout(look, 200);
+      else timer = window.setTimeout(() => setOpening([]), 700);
+    };
+    look();
     return () => window.clearTimeout(timer);
-  }, [presencePreview, replayingFirstOpening]);
-  const [performanceHeld, setPerformanceHeld] = useState(false);
-  useEffect(() => {
-    if (performanceBodyPresent) {
-      setPerformanceHeld(true);
-      return;
-    }
-    const timer = window.setTimeout(() => setPerformanceHeld(false), 450);
-    return () => window.clearTimeout(timer);
-  }, [performanceBodyPresent]);
-  const showingDocumentPerformance =
-    artifact.blueprintKey === "document" &&
-    (replayingFirstOpening || performanceBodyPresent || performanceHeld);
-  const lastPerformanceContentRef = useRef<unknown>(null);
-  const documentPerformanceContent = useMemo(() => {
-    if (!showingDocumentPerformance) {
-      lastPerformanceContentRef.current = null;
-      return null;
-    }
-    if (!performanceBodyPresent) {
-      // Between performances: what was last on the page, never the room's text.
-      return (
-        lastPerformanceContentRef.current ??
-        documentPerformancePreview({ ...record(durableEditorContent), blocks: [] })
-      );
-    }
-    const preview = documentPerformancePreview(durableEditorContent);
-    lastPerformanceContentRef.current = preview;
-    return preview;
-  }, [performanceBodyPresent, showingDocumentPerformance, durableEditorContent]);
+  }, [artifact._id, presencePreview, opening]);
+  const openingHeld = opening.length > 0 && !presencePreview && !openingSeenRef.current;
   const editorContent = useMemo(() => {
+    if (openingHeld && artifact.blueprintKey !== "document") {
+      const before = [...opening].reverse().flatMap((performance) => performance.before);
+      return setAtPointers(durableEditorContent, before.flatMap((patch) => {
+        const pointer = livePreviewContentPointer(patch.path);
+        return pointer && !(pointer === "/" && patch.value == null) ? [[pointer, patch.value] as const] : [];
+      }));
+    }
     if (remoteSpeculation.size === 0) return durableEditorContent;
     let documentBlocksAreSpeculative = false;
     const patches: Array<readonly [string, unknown]> = [];
@@ -4285,7 +4272,7 @@ function ArtifactStudioEditor({
       return blockProjection;
     }
     return next;
-  }, [artifact.blueprintKey, durableEditorContent, remoteSpeculation]);
+  }, [artifact.blueprintKey, durableEditorContent, opening, openingHeld, remoteSpeculation]);
 
   /** How far the AI's hand has got through the blocks it is adding or rewriting here. */
   const aiDocumentStage = artifact.blueprintKey === "document" ? activeAiCollaborator?.documentStage : undefined;
@@ -4304,7 +4291,7 @@ function ArtifactStudioEditor({
               blockId: block.id,
               text: block.text,
               paced: true,
-              ...(block.from !== undefined && block.to !== undefined ? { over: [block.from, block.to] } : {}),
+              ...(block.from !== undefined && block.to !== undefined ? { over: [block.from, block.to, ...(block.later ?? [])] } : {}),
             }
           : { blockId: block.id, text: "", arrival: block.state },
       );
@@ -4613,16 +4600,17 @@ function ArtifactStudioEditor({
             label: "Insert",
             icon: Plus,
             onSelect: () => undefined,
-            items: [{ key: "reference", label: "Artifact embed", icon: Layers, onSelect: () => setReferencePicker({ at: { x, y } }) }],
+            items: [{ key: "reference", label: "Embed an artifact", icon: Layers, onSelect: () => setReferencePicker({ at: { x, y } }) }],
           }]
         : []),
       {
         key: "artifact",
         label: "This artifact",
-        icon: Info,
+        icon: About,
         onSelect: () => undefined,
         items: [
-          { key: "about", label: "About", icon: Info, onSelect: () => setPaneKind("about") },
+          ...(onShare ? [{ key: "share", label: "Share…", icon: Share2, onSelect: () => onShare() }] : []),
+          { key: "about", label: "About", icon: About, onSelect: () => (setAboutPart(null), setPaneKind("about")) },
           { key: "history", label: "Version history", icon: History, onSelect: () => setPaneKind("history") },
         ],
       },
@@ -4652,7 +4640,18 @@ function ArtifactStudioEditor({
   // Clashes with the file are compared over the page, the way a version is.
   const [conflictStageOpen, setConflictStageOpen] = useState(false);
   const [conflictBusy, setConflictBusy] = useState<"spectra" | "word" | "parts" | null>(null);
-  const showConflicts = nativeConflict?.previews?.length ? conflictStageOpen : false;
+  const conflictToShow = Boolean(nativeConflict?.previews?.length);
+  const showConflicts = conflictToShow && conflictStageOpen;
+  // Opened from Needs you to settle its clash: the two versions are what it opens on.
+  const settleAsked = useSettleAsk((ask) => ask.workId === artifact._id);
+  const [choiceAsked, setChoiceAsked] = useState(false);
+  const clashed = Boolean(nativeConflict);
+  useEffect(() => {
+    if (!settleAsked || !clashed || !takeSettleAsk(artifact._id)) return;
+    if (conflictToShow) setConflictStageOpen(true);
+    // Nothing to lay side by side (the file's copy isn't here): the choice itself opens.
+    else setChoiceAsked(true);
+  }, [artifact._id, clashed, conflictToShow, settleAsked]);
   const [stageTop, setStageTop] = useState(0);
   useLayoutEffect(() => {
     if (!historyOpen && !showConflicts) return;
@@ -5134,6 +5133,7 @@ function ArtifactStudioEditor({
     !readOnly && SHELL_HISTORY_TYPES.has(artifact.blueprintKey);
   const changeContentRef = useRef(changeContent);
   changeContentRef.current = changeContent;
+  useShowcaseWatch(artifact._id, content);
   useDeckReading({
     artifactId: artifact._id,
     content,
@@ -5894,33 +5894,32 @@ function ArtifactStudioEditor({
   };
   const statusDetails = null;
   const togglePane = (kind: StudioPaneKind) => setPaneKind((shown) => (shown === kind ? null : kind));
+  const openAbout = (part: AboutPart | null) => {
+    setAboutPart(part);
+    if (part) setPaneKind("about");
+    else togglePane("about");
+  };
   const paneKinds: StudioPaneKind[] = [
-    ...(detailsEligible ? (["about"] as const) : []),
+    "about",
     "comments",
-    ...(detailsEligible ? (["threads"] as const) : []),
-    "references",
     ...(historyIsMine ? (["history"] as const) : []),
   ];
-  // A work on its own page has room for these in the row; held in a side panel
-  // they join the rest under More.
-  const paneInRow = mode === "tab" && !compact;
-  // Share comes first, so it is the last to step into More when the name needs the room.
-  const shareCommand: HeaderCommand[] = onShare
-    ? [{ id: "share", label: "Share", icon: Share2, onSelect: () => onShare(), attrs: commandTarget("sharing.change") as Record<string, string> }]
-    : [];
-  const headerCommands: HeaderCommand[] = [...shareCommand, ...(paneInRow
-    ? [
-        { id: "comments", label: "Comments", icon: MessageSquare, pressed: paneKind === "comments", onSelect: () => togglePane("comments") },
-        ...(detailsEligible
-          ? [
-              { id: "threads", label: "Threads about this artifact", icon: MessagesSquare, pressed: paneKind === "threads", onSelect: () => togglePane("threads") },
-              { id: "about", label: "About this artifact", icon: Info, pressed: paneKind === "about", onSelect: () => togglePane("about") },
-            ]
-          : []),
-      ]
-    : mode === "split" && !compact && !tabbed
-      ? [{ id: "open-full", label: "Open full", icon: Maximize2, onSelect: onExpand }]
-      : [])];
+  /* The same buttons in the same order wherever the artifact is: Share, About,
+     Comments. Beside something there is Open full as well. What the name needs
+     the room of steps into More, the last one first. */
+  const headerCommands: HeaderCommand[] = [
+    ...(onShare ? [{ id: "share", label: "Share", icon: Share2, onSelect: () => onShare(), attrs: commandTarget("sharing.change") as Record<string, string> }] : []),
+    {
+      id: "about",
+      label: "About this artifact",
+      icon: About,
+      pressed: paneKind === "about",
+      waiting: suggestedHere ? (suggestedHere === 1 ? "1 suggestion" : `${suggestedHere} suggestions`) : undefined,
+      onSelect: () => openAbout(null),
+    },
+    ...(mode === "split" && !compact && !tabbed ? [{ id: "open-full", label: "Open full", icon: Maximize2, onSelect: onExpand }] : []),
+    { id: "comments", label: "Comments", icon: MessageSquare, pressed: paneKind === "comments", onSelect: () => togglePane("comments") },
+  ];
   const syncTruth = useMemo(
     () => ({ state: presentation.state, label: presentation.label }),
     [presentation.label, presentation.state],
@@ -5939,11 +5938,12 @@ function ArtifactStudioEditor({
   );
   const studioDensity = useStudioDensity(studioSurfaceRef, responsiveContract);
   const showInspector = useCallback((panel: StudioInspectorPanel) => {
-    setPaneKind(panel === "details" ? "about" : panel);
+    setAboutPart(panel === "references" ? "goes-with" : null);
+    setPaneKind(panel === "details" || panel === "references" ? "about" : panel);
   }, []);
   const hideInspector = pane.close;
   const openInspector: StudioInspectorPanel | null =
-    paneKind === "about" ? "details" : paneKind === "history" || paneKind === "comments" || paneKind === "references" ? paneKind : null;
+    paneKind === "about" ? (aboutPart === "goes-with" ? "references" : "details") : paneKind;
   const inspector = useMemo(
     () => ({ open: openInspector, show: showInspector, hide: hideInspector }),
     [hideInspector, openInspector, showInspector],
@@ -6255,72 +6255,43 @@ function ArtifactStudioEditor({
                 onAction={handleStatusAction}
                 busy={syncBusy || statusActionBusy}
                 details={statusDetails}
+                asked={choiceAsked}
               />
             }
             commands={headerCommands}
             moreLabel="More artifact actions"
             more={
               <>
-                {nativePortableArtifact ? (
-                  <>
-                    <WorkbarMenuAction
-                      disabled={nativeRecoveryBusy !== null}
-                      onSelect={() => void downloadNativeCopy()}
-                    >
-                      <FileDown className="h-4 w-4" />{" "}
-                      {nativeRecoveryBusy === "download"
-                        ? "Preparing copy…"
-                        : "Download original file"}
-                    </WorkbarMenuAction>
-                    {phone ? null : (
-                      <WorkbarMenuAction
-                        disabled={nativeRecoveryBusy !== null}
-                        onSelect={requestNativeCopy}
-                      >
-                        <Download className="h-4 w-4" />{" "}
-                        {nativeRecoveryBusy === "materialize"
-                          ? "Queueing local copy…"
-                          : "Keep a copy on this computer"}
-                      </WorkbarMenuAction>
-                    )}
-                  </>
-                ) : null}
+                {/* What a card's menu offers in the Library, the artifact's own menu offers too. */}
+                {artifact.storageHome !== "device" ? <FavoriteAction workId={artifact._id} /> : null}
+                <WorkbarMenuAction onSelect={() => void makeCopy()}>
+                  <Copy className="h-4 w-4" /> Make a copy
+                </WorkbarMenuAction>
                 {onShare && artifact.storageHome !== "device" && ASSIGNABLE(artifact.blueprintKey) ? (
                   <WorkbarMenuAction onSelect={() => setAssigning(true)}>
                     <ClipboardCheck className="h-4 w-4" /> Assign to a class
                   </WorkbarMenuAction>
                 ) : null}
-                {paneInRow ? null : (
-                  <>
-                    <WorkbarMenuAction onSelect={() => togglePane("comments")}>
-                      <MessageSquare className="h-4 w-4" /> Comments
-                    </WorkbarMenuAction>
-                    {detailsEligible ? (
-                      <>
-                        <WorkbarMenuAction onSelect={() => togglePane("threads")}>
-                          <MessagesSquare className="h-4 w-4" /> Threads about this artifact
-                        </WorkbarMenuAction>
-                        <WorkbarMenuAction onSelect={() => togglePane("about")}>
-                          <Info className="h-4 w-4" /> About this artifact
-                        </WorkbarMenuAction>
-                      </>
-                    ) : null}
-                  </>
-                )}
-                <WorkbarMenuAction onSelect={() => togglePane("references")}>
-                  <Link2 className="h-4 w-4" /> Embeds and links
-                </WorkbarMenuAction>
-                {cloudLinks.items}
-                {/* What a card's menu offers in the Library, the work's own menu offers too. */}
+                {exportable(artifact.blueprintKey) || nativePortableArtifact || cloudLinks.items ? <DropdownMenuSeparator /> : null}
                 {exportable(artifact.blueprintKey) ? (
                   <WorkbarMenuAction onSelect={() => setExporting(true)}>
                     <Download className="h-4 w-4" /> Export…
                   </WorkbarMenuAction>
                 ) : null}
-                <WorkbarMenuAction onSelect={() => void makeCopy()}>
-                  <Copy className="h-4 w-4" /> Make a copy
-                </WorkbarMenuAction>
-                {artifact.storageHome !== "device" ? <FavoriteAction workId={artifact._id} /> : null}
+                {nativePortableArtifact ? (
+                  <>
+                    <WorkbarMenuAction disabled={nativeRecoveryBusy !== null} onSelect={() => void downloadNativeCopy()}>
+                      <FileDown className="h-4 w-4" /> {nativeRecoveryBusy === "download" ? "Preparing copy…" : "Download original file"}
+                    </WorkbarMenuAction>
+                    {phone ? null : (
+                      <WorkbarMenuAction disabled={nativeRecoveryBusy !== null} onSelect={requestNativeCopy}>
+                        <Computer className="h-4 w-4" /> {nativeRecoveryBusy === "materialize" ? "Queueing local copy…" : "Keep a copy on this computer"}
+                      </WorkbarMenuAction>
+                    )}
+                  </>
+                ) : null}
+                {cloudLinks.items}
+                <DropdownMenuSeparator />
                 {/* History, and who changed what, is the author's alone. */}
                 {historyIsMine ? (
                   <WorkbarMenuAction onSelect={() => togglePane("history")}>
@@ -6331,9 +6302,12 @@ function ArtifactStudioEditor({
                   <RotateCcw className="h-4 w-4" /> Local drafts
                 </WorkbarMenuAction>
                 {onArchive ? (
-                  <WorkbarMenuAction onSelect={() => void onArchive()}>
-                    <Archive className="h-4 w-4" /> Archive
-                  </WorkbarMenuAction>
+                  <>
+                    <DropdownMenuSeparator />
+                    <WorkbarMenuAction onSelect={() => void onArchive()}>
+                      <Archive className="h-4 w-4" /> Archive
+                    </WorkbarMenuAction>
+                  </>
                 ) : null}
               </>
             }
@@ -6444,6 +6418,7 @@ function ArtifactStudioEditor({
         data-spectra-type={artifact.blueprintKey}
         data-spectra-surface="artifact"
         data-ai-preview={visibleAiWorking || undefined}
+        data-ai-opening={(openingHeld && artifact.blueprintKey === "document") || undefined}
         data-ai-effect-count={activeAiEffects.length || undefined}
         data-ai-activity={
           activeAiEffects.at(-1)?.activity ??
@@ -6457,37 +6432,37 @@ function ArtifactStudioEditor({
         {/* The presence layer is a sticky zero-height node, so it pins to the
             scroll viewport instead of scrolling away with the content. It must
             stay the first child of the scroll container. */}
-        <StudioInteractionLayer transport={live.transport} />
+        <StudioInteractionLayer transport={live.transport} currentAccountId={live.accountId} />
         <div className={`spectra-editor-layout ${editorLayoutClass}`}>
           <section className="min-w-0">
             <StudioViewportContext.Provider value={viewportContext}>
             <StudioContractProvider value={studioContract}>
               {artifact.blueprintKey === "document" ? (
                 <DocumentStudio
-                  key={`${artifact._id}:${showingDocumentPerformance ? "performance" : "document"}`}
+                  key={`${artifact._id}:document`}
                   artifactId={artifact._id}
                   title={title}
-                  content={documentPerformanceContent ?? editorContent}
+                  content={editorContent}
                   contentIsProvisional={streamingSource !== "local" || remoteSpeculation.size > 0}
-                  speculation={showingDocumentPerformance ? arrivalsOnly(speculativeBlockTexts) : pacedSpeculativeBlockTexts}
-                  onChange={showingDocumentPerformance ? ignoreChange : editorChange}
+                  speculation={pacedSpeculativeBlockTexts}
+                  onChange={editorChange}
                   onBeforeNativeExport={saveBeforeExport}
                   aiChangedPaths={highlightPaths}
-                  readOnly={readOnly || showingDocumentPerformance}
+                  readOnly={readOnly}
                   nativeReadOnlyRegionIds={nativeReadOnlyRegionIds}
                   collaborationDocument={
-                    !showingDocumentPerformance && live.modelSnapshot.initialized
+                    live.modelSnapshot.initialized
                       ? live.transport?.document
                       : undefined
                   }
-                  binding={!showingDocumentPerformance && bodyRoomBinding}
+                  binding={bodyRoomBinding}
                   onLocalCollaborativeChange={
                     markLocalCollaborativeDocumentChange
                   }
                   header={null}
                   mode={contentMode}
-                  wordConflicts={showingDocumentPerformance ? undefined : wordConflicts}
-                  suggestions={showingDocumentPerformance ? undefined : suggested.document}
+                  wordConflicts={wordConflicts}
+                  suggestions={suggested.document}
                 />
               ) : null}
               {artifact.blueprintKey === "flashcard_deck" ? (
@@ -6787,16 +6762,34 @@ function ArtifactStudioEditor({
       <StudioPane pane={pane} kinds={paneKinds} onKind={setPaneKind}>
         {paneKind === "about" ? (
           <SuggestionsProvider value={knownTags}>
-          <WorkDetails
+          <AboutArtifact
             work={artifact}
-            summary={summaryWorthShowing(summary, artifact.blueprintKey) ? summary : ""}
-            onSummaryChange={readOnly ? undefined : (next) => changeBase({ summary: next })}
+            at={aboutPart}
+            summary={detailsEligible && summaryWorthShowing(summary, artifact.blueprintKey) ? summary : ""}
+            onSummaryChange={readOnly || !detailsEligible ? undefined : (next) => changeBase({ summary: next })}
             tags={tagsFromDraft(tagDraft)}
             onTagsChange={readOnly ? undefined : (tags) => changeBase({ tagDraft: tags.join(", ") })}
-            onArchive={onArchive ? () => void onArchive() : undefined}
+            onShare={onShare}
+            stored={<FileStorageControls artifactId={artifact._id} artifactTitle={artifact.title} row />}
           >
-            <FileStorageControls artifactId={artifact._id} artifactTitle={artifact.title} embedded />
-          </WorkDetails>
+            <GoesWith
+              containerId={artifact._id}
+              containerWorkType={isArtifactTypeKey(artifact.blueprintKey) ? artifact.blueprintKey : undefined}
+              compatibilityProfile={studioContract.compatibilityProfile}
+              artifact={artifact}
+              artifacts={artifacts}
+              regions={commentRegions}
+              activeRegionId={activeCommentRegionId}
+              onOpenSource={onOpenArtifact}
+            />
+            {detailsEligible ? (
+              <ArtifactThreads
+                work={artifact}
+                onOpenThread={(thread) => (onOpenThread ? onOpenThread(thread) : router.push(threadHref(thread.id)))}
+                onAsk={() => spectraBus.emit("island.compose", { text: "", references: [{ id: artifact._id, type: artifact.blueprintKey, title: artifact.title }] })}
+              />
+            ) : null}
+          </AboutArtifact>
           </SuggestionsProvider>
         ) : paneKind === "comments" ? (
           <ArtifactCommentsPanel
@@ -6819,23 +6812,6 @@ function ArtifactStudioEditor({
                   data: { artifactId: artifact._id },
                 });
             }}
-          />
-        ) : paneKind === "threads" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
-            <WorkConversations
-              work={artifact}
-              onOpenThread={(thread) => (onOpenThread ? onOpenThread(thread) : router.push(threadHref(thread.id)))}
-            />
-          </div>
-        ) : paneKind === "references" ? (
-          <ArtifactEmbedsPanel
-            containerId={artifact._id}
-            containerWorkType={isArtifactTypeKey(artifact.blueprintKey) ? artifact.blueprintKey : undefined}
-            compatibilityProfile={studioContract.compatibilityProfile}
-            artifact={artifact}
-            artifacts={artifacts}
-            regions={commentRegions}
-            onOpenSource={onOpenArtifact}
           />
         ) : paneKind === "history" ? (
           <VersionTimeline
@@ -7182,12 +7158,6 @@ function ThreadReferenceStudio({ content }: { content: unknown }) {
       </div>
     </div>
   );
-}
-
-/** A followed page is built from the performance itself; only a work being set down still needs telling. */
-function arrivalsOnly(texts: readonly SpeculativeBlockText[]): readonly SpeculativeBlockText[] {
-  const placed = texts.filter((text) => text.arrival === "placed");
-  return placed.length ? placed : NO_SPECULATIVE_BLOCKS;
 }
 
 const AI_FORM_CONTROL_TAGS = new Set(["input", "textarea", "select", "button"]);

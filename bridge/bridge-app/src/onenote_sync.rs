@@ -1008,6 +1008,7 @@ async fn notebook_pass(
                 size: bytes.as_ref().map(|bytes| bytes.len() as u64).unwrap_or(0),
                 content_hash: hash,
                 native_format: FAMILY_FORMAT.into(),
+                modified_at: None,
             },
             bytes,
         ));

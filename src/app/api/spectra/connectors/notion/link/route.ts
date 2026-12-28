@@ -8,7 +8,7 @@ import { notionPalette } from "@/lib/connectors/notion/lens";
 import { ownNotionConnection } from "@/lib/connectors/notion/owned";
 import { mediaUrl, remoteError, seedNotionLink } from "@/lib/connectors/notion/sync";
 import { readRegions } from "@/lib/connectors/notion/write";
-import { createImportedArtifact } from "@/lib/connectors/create-imported";
+import { createImportedArtifact, dateOf } from "@/lib/connectors/create-imported";
 import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "@/lib/connectors/link-guard";
 
 /*
@@ -102,6 +102,7 @@ export async function POST(request: NextRequest) {
         source: "manual",
         contextSummary: options.copy ? "Copied from a Notion page." : "Imported from a Notion page the student linked.",
         ...(options.parentNodeId ? { parentNodeId: options.parentNodeId } : {}),
+        modifiedAt: dateOf(page.last_edited_time),
       });
       if (options.copy) return { workId: created.artifactId };
       let bindingId: string;
@@ -179,9 +180,9 @@ export async function POST(request: NextRequest) {
       if (!rootNodeId) throw new Error("CONNECTOR_REQUEST_INVALID");
       const linked = new Set<string>();
       if (sourceMountId) {
-        const known = await convexQuery<Record<string, unknown>, { linked: string[] } | null>("sourceMounts:known", { sourceMountId });
+        const known = await convexQuery<Record<string, unknown>, { linkedText: string } | null>("sourceMounts:known", { sourceMountId });
         if (!known) throw new Error("SOURCE_MOUNT_NOT_FOUND");
-        for (const id of known.linked) linked.add(id);
+        for (const id of known.linkedText.split("\n")) if (id) linked.add(id);
       }
       let added = 0;
       let skipped = 0;

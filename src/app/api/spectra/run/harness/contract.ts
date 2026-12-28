@@ -85,8 +85,6 @@ export type Body = {
   submissionKey?: string;
   /** Runtimes this computer said it can't reach as the person sent. */
   unreachable?: unknown;
-  /** Sent from Setup's island: the thread and message are real, the answer is Spectra's practice note, no model runs. */
-  practice?: boolean;
   /** A passport the person brought: a new thread the Memory agent reads it in, with a longer budget. */
   passport?: unknown;
   /**

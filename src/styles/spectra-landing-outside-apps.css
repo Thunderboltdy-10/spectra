@@ -1,0 +1,246 @@
+/*
+ * Google's and Microsoft's programs in a browser, in pieces (src/app/landing/
+ * work/outside/google.tsx, microsoft.tsx). Sizes and colours are theirs, not
+ * Spectra's. Every selector starts with .gx or .ms.
+ */
+
+.gx, .ms { position: absolute; inset: 0; overflow: hidden; }
+.gx :is(p, h5, ol, ul), .ms :is(p, h5, ol, ul) { margin: 0; padding: 0; list-style: none; }
+.gx svg, .ms svg { flex: none; }
+.gx { display: flex; flex-direction: column; background: #f9fbfd; color: #1f1f1f; font: 400 14px/1.4 var(--font-google), Roboto, Arial, sans-serif; }
+.ms { display: flex; flex-direction: column; background: #fff; color: #242424; font: 400 14px/1.4 "Segoe UI Variable Text", "Segoe UI", var(--font-web), sans-serif; }
+
+/* What happens in them as they are looked at. */
+@keyframes gx-grow { from { clip-path: inset(0 0 96% 0 round 6px); opacity: 0; } 12% { opacity: 1; } }
+@keyframes gx-in { from { height: 0; opacity: 0; } }
+@keyframes gx-show { from { opacity: 0; scale: 0.4; } }
+
+/* ---- Docs, Sheets and Slides -------------------------------------------- */
+
+.gx-head { display: flex; padding: 9px 14px 6px; align-items: center; gap: 9px; }
+.gx-head > div { min-width: 0; }
+.gx-head p { display: flex; align-items: center; gap: 9px; color: #444746; }
+.gx-head p b { color: #1f1f1f; font-size: 17px; font-weight: 400; line-height: 22px; white-space: nowrap; }
+.gx-head .gx-menus { gap: 13px; color: #1f1f1f; font-size: 13.5px; line-height: 19px; }
+.gx-tools { display: flex; height: 38px; flex: none; margin: 0 12px 8px; padding: 0 14px; align-items: center; gap: 13px; overflow: hidden; border-radius: 19px; background: #edf2fa; color: #444746; white-space: nowrap; }
+.gx-tools > span { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; }
+.gx-tools > i { width: 1px; height: 20px; flex: none; background: #c7c7c7; }
+.gx-tools em { padding: 0 7px; border: 1px solid #747775; border-radius: 4px; font-size: 13px; font-style: normal; line-height: 20px; }
+.gx-desk { flex: 1; overflow: hidden; padding: 0 34px; }
+.gx-desk article { height: 400px; padding: 24px 40px; border: 1px solid #c7c7c7; background: #fff; color: #000; font: 400 13.5px/1.5 var(--font-arial), Arial, sans-serif; }
+.gx-desk h5 { margin-bottom: 9px; font-size: 19px; font-weight: 400; line-height: 1.25; }
+
+.gx-sheets .gx-formula { display: flex; height: 26px; flex: none; align-items: center; border-block: 1px solid #e1e3e6; background: #fff; font: 400 13px/1 var(--font-arial), Arial, sans-serif; }
+.gx-formula > span { display: flex; width: 74px; padding-left: 12px; align-items: center; justify-content: space-between; border-right: 1px solid #dadce0; }
+.gx-formula > i { padding: 0 12px; color: #80868b; font: italic 400 14px/1 Georgia, serif; }
+.gx-formula > b { font-weight: 400; }
+.gx-sheets table { width: 760px; flex: none; border-collapse: collapse; background: #fff; font: 400 13px/1 var(--font-arial), Arial, sans-serif; table-layout: fixed; }
+.gx-sheets th { width: 46px; height: 23px; border: 1px solid #c0c0c0; border-top: 0; border-left: 0; background: #fff; color: #444746; font-size: 11.5px; font-weight: 400; text-align: center; }
+.gx-sheets thead th:not(:first-child) { width: 118px; background: #f8f9fa; }
+.gx-sheets th[data-on] { background: #d3e3fd; color: #041e49; }
+.gx-sheets td { position: relative; height: 23px; padding: 0 4px; border: 1px solid #e2e3e3; }
+.gx-sheets td[data-number] { text-align: right; }
+.gx-sheets tbody tr:first-child td { font-weight: 700; }
+.gx-sheets td[data-at]::after { position: absolute; inset: -1px; border: 2px solid #0b57d0; content: ""; }
+.gx-sheets td[data-at]::before { position: absolute; right: -4px; bottom: -4px; z-index: 1; width: 7px; height: 7px; border: 1px solid #fff; border-radius: 50%; background: #0b57d0; content: ""; }
+
+.gx-show { display: grid; min-height: 0; flex: 1; grid-template-columns: 128px minmax(0, 1fr); border-top: 1px solid #e1e3e6; background: #fff; }
+.gx-show ol { padding: 8px 10px 0 8px; border-right: 1px solid #e1e3e6; }
+.gx-show li { display: flex; margin-bottom: 7px; padding: 3px; gap: 6px; border-radius: 6px; }
+.gx-show li[data-on] { background: #d3e3fd; }
+.gx-show li small { width: 10px; font-size: 11px; }
+.gx-show li > div { width: 86px; overflow: hidden; border: 1px solid #c7c7c7; border-radius: 4px; }
+.gx-show li[data-on] > div { box-shadow: 0 0 0 1.5px #0b57d0; }
+.gx-show > div { padding: 14px 18px 0; background: #f0f4f9; }
+
+/* ---- Calendar ----------------------------------------------------------- */
+
+.gx-top { display: flex; height: 52px; flex: none; padding: 0 16px; align-items: center; gap: 10px; color: #444746; }
+.gx-top > b { margin-right: 14px; color: #1f1f1f; font-size: 20px; font-weight: 400; }
+.gx-top strong { color: #1f1f1f; font-size: 19px; font-weight: 400; white-space: nowrap; }
+.gx-today { display: inline-flex; height: 32px; padding: 0 15px; align-items: center; border: 1px solid #747775; border-radius: 16px; color: #1f1f1f; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.gx-end { display: flex; margin-left: auto; align-items: center; gap: 14px; }
+.gx-end .gx-today { padding-right: 6px; }
+.gx-calendar { background: #f8fafd; }
+.gx-week { display: grid; min-height: 0; flex: 1; margin: 0 16px 0 8px; border-radius: 22px 22px 0 0; background: #fff; grid-template-columns: 56px repeat(var(--days), minmax(0, 1fr)); }
+.gx-hours { position: relative; margin-top: 58px !important; }
+.gx-hours span { position: absolute; top: calc(var(--at) * 100% / var(--hours)); right: 9px; color: #444746; font-size: 11px; line-height: 1; translate: 0 -50%; }
+.gx-day { display: grid; grid-template-rows: 58px minmax(0, 1fr); }
+.gx-day > p { display: grid; align-content: center; justify-items: center; }
+.gx-day small { color: #444746; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; line-height: 14px; text-transform: uppercase; }
+.gx-day > p b { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 50%; font-size: 23px; font-weight: 400; line-height: 1; }
+.gx-day > div { position: relative; border-top: 1px solid #dde3ea; border-left: 1px solid #dde3ea; background: repeating-linear-gradient(#0000 0 calc(100% / var(--hours) - 1px), #dde3ea calc(100% / var(--hours) - 1px) calc(100% / var(--hours))); }
+.gx-event { position: absolute; top: calc(var(--at) * 100% / var(--hours)); right: 10px; left: 1px; display: grid; height: calc(var(--long) * 100% / var(--hours) - 2px); padding: 4px 9px; align-content: start; overflow: hidden; border-radius: 6px; background: var(--ink); color: #fff; font-size: 12px; line-height: 15px; }
+.gx-event b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.gx-event small { color: inherit; font-size: 11.500px; font-weight: 400; letter-spacing: 0; line-height: 14px; text-transform: none; }
+[data-seen]:not([data-ours]) .gx-event[data-fresh] { animation: gx-grow 0.7s 1.1s cubic-bezier(0.3, 0.8, 0.3, 1) backwards; }
+
+/* ---- Gmail -------------------------------------------------------------- */
+
+.gx-gmail { background: #fff; }
+.gx-gmail > p { display: flex; min-height: 34px; flex: none; margin: 0 14px; align-items: center; border-bottom: 1px solid #e8eaed; }
+.gx-gmail > .gx-gmail-head { min-height: 38px; margin: 0; padding: 0 14px; gap: 14px; border: 0; background: #f2f6fc; color: #444746; }
+.gx-gmail-head b { flex: 1; color: #041e49; font-size: 14px; font-weight: 500; }
+.gx-to { display: inline-flex; height: 24px; padding-right: 10px; align-items: center; gap: 7px; border: 1px solid #747775; border-radius: 12px; font-size: 13px; }
+.gx-to i { display: grid; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: #7b1fa2; color: #fff; font-size: 12px; font-style: normal; }
+.gx-gmail > div { flex: 1; padding: 9px 14px; font: 400 13.5px/1.5 var(--font-arial), Arial, sans-serif; }
+.gx-gmail > .gx-gmail-foot { margin-bottom: 11px; gap: 14px; border: 0; color: #444746; }
+.gx-gmail-foot > :last-child { margin-left: auto; }
+.gx-send { display: inline-flex; height: 34px; padding: 0 9px 0 19px; align-items: center; gap: 9px; border-radius: 17px; background: #0b57d0; color: #fff; font-size: 14px; font-weight: 500; }
+.gx-send i { width: 1px; height: 34px; background: #fff; }
+
+/* ---- Tasks -------------------------------------------------------------- */
+
+.gx-tasks { padding: 0 14px; background: #f8fafd; }
+.gx-tasks-top { display: flex; height: 44px; flex: none; align-items: center; gap: 9px; font-size: 18px; }
+.gx-tasks-top b { font-weight: 400; }
+.gx-tasks section { flex: 1; padding: 9px 14px; border-radius: 18px 18px 0 0; background: #fff; box-shadow: 0 0 0 1px #e8ebf0; }
+.gx-tasks section > p { display: flex; height: 30px; align-items: center; justify-content: space-between; color: #444746; }
+.gx-tasks section > p b { color: #1f1f1f; font-size: 15px; font-weight: 500; }
+.gx-tasks section > .gx-tasks-add { justify-content: flex-start; gap: 13px; color: #0b57d0; font-size: 13.5px; font-weight: 500; }
+.gx-tasks li { display: flex; padding: 6px 0; gap: 13px; color: #444746; line-height: 20px; }
+.gx-tasks li > div { display: flex; flex-wrap: wrap; color: #1f1f1f; gap: 2px 10px; }
+.gx-tasks li em { padding: 0 9px; border: 1px solid #c4c7c5; border-radius: 9px; color: #444746; font-size: 12px; font-style: normal; line-height: 18px; }
+.gx-tasks li > span, .ms-todo li > span { position: relative; display: grid; place-items: center; align-self: start; }
+.gx-tasks li > span > * { grid-area: 1 / 1; }
+.gx-tasks li svg + svg { opacity: 0; }
+
+/* ---- Drive -------------------------------------------------------------- */
+
+.gx-drive { background: #f8fafd; }
+.gx-drive .gx-top > b { margin-right: 4px; }
+.gx-find { display: flex; height: 38px; flex: 1; padding: 0 14px; align-items: center; gap: 10px; border-radius: 19px; background: #e9eef6; font-size: 14px; white-space: nowrap; }
+.gx-drive section { min-height: 0; flex: 1; margin: 0 12px; padding: 8px 16px; border-radius: 16px 16px 0 0; background: #fff; }
+.gx-drive-at { display: flex; height: 32px; align-items: center; gap: 4px; }
+.gx-drive-at b { font-size: 19px; font-weight: 400; }
+.gx-drive-folders, .gx-drive-files { display: grid; margin-top: 6px; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gx-drive-folders span { display: flex; height: 42px; padding: 0 10px 0 14px; align-items: center; gap: 12px; border-radius: 12px; background: #f0f4f9; }
+.gx-drive b { overflow: hidden; flex: 1; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.gx-drive-files > span { padding: 0 8px 8px; border-radius: 12px; background: #f0f4f9; }
+.gx-drive-files b { display: flex; height: 38px; align-items: center; gap: 9px; }
+.gx-drive-files i { overflow: hidden; flex: 1; font-style: normal; text-overflow: ellipsis; }
+.gx-drive-files > span > div { overflow: hidden; border-radius: 8px; }
+
+/* ---- Word, Excel and PowerPoint ----------------------------------------- */
+
+.ms-head { display: flex; height: 40px; flex: none; padding: 0 14px; align-items: center; gap: 9px; background: #f0f0f0; white-space: nowrap; }
+.ms-head b { font-size: 14px; font-weight: 600; }
+.ms-head span { color: #616161; font-size: 12.5px; }
+.ms-tabs { display: flex; height: 32px; flex: none; padding: 0 14px !important; align-items: center; gap: 17px; background: #f0f0f0; font-size: 13.5px; white-space: nowrap; }
+.ms-tabs [data-on] { position: relative; font-weight: 600; }
+.ms-tabs [data-on]::after { position: absolute; right: 0; bottom: -4px; left: 0; height: 3px; border-radius: 2px; background: var(--brand); content: ""; }
+.ms-word { --brand: #185abd; }
+.ms-excel { --brand: #107c41; }
+.ms-point { --brand: #c43e1c; }
+.ms-ribbon { display: flex; height: 40px; flex: none; margin: 3px 8px 8px; padding: 0 12px; align-items: center; gap: 13px; overflow: hidden; border-radius: 8px; background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 0.16), 0 2px 4px rgb(0 0 0 / 0.14); color: #424242; white-space: nowrap; }
+.ms:is(.ms-word, .ms-excel, .ms-point) { background: #f0f0f0; }
+.ms-ribbon > i { width: 1px; height: 22px; flex: none; background: #d1d1d1; }
+.ms-pick { display: inline-flex; height: 26px; padding: 0 6px 0 9px; align-items: center; gap: 8px; border: 1px solid #d1d1d1; border-radius: 4px; font-size: 13px; }
+.ms-new { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.ms-desk { flex: 1; overflow: hidden; padding: 8px 30px 0; }
+.ms-desk article { height: 700px; padding: 46px 44px; background: #fff; box-shadow: 0 0 0 1px #e0e0e0, 0 2px 6px rgb(0 0 0 / 0.1); color: #000; font: 400 15px/1.55 Aptos, Calibri, var(--font-word), sans-serif; }
+.ms-desk h5 { margin-bottom: 12px; color: #0f4761; font: 400 25px/1.2 "Aptos Display", Aptos, "Calibri Light", var(--font-word), sans-serif; }
+.ms-desk p { margin-bottom: 11px; }
+
+.ms-formula { display: flex; height: 26px; flex: none; align-items: center; border-block: 1px solid #e0e0e0; background: #fff; font-size: 13px; }
+.ms-formula > span { display: flex; width: 70px; padding: 0 6px 0 12px; align-items: center; justify-content: space-between; border-right: 1px solid #e0e0e0; }
+.ms-formula > i { padding: 0 12px; color: #616161; font: italic 400 14px/1 Georgia, serif; }
+.ms-formula > b { font-weight: 400; }
+.ms-excel table { width: 640px; flex: none; border-collapse: collapse; background: #fff; font: 400 14px/1 "Aptos Narrow", Calibri, var(--font-word), sans-serif; table-layout: fixed; }
+.ms-excel th { width: 32px; height: 22px; border: 1px solid #e1e1e1; border-top: 0; border-left: 0; background: #f5f5f5; color: #424242; font-weight: 400; text-align: center; }
+.ms-excel thead th:not(:first-child) { width: 100px; }
+.ms-excel th[data-on] { background: #caead8; color: #0e700e; }
+.ms-excel td { position: relative; height: 22px; padding: 0 4px; border: 1px solid #e1e1e1; }
+.ms-excel td[data-number] { text-align: right; }
+.ms-excel tbody tr:first-child td { font-weight: 700; }
+.ms-excel td[data-at]::after { position: absolute; inset: -1px; border: 2px solid #107c41; content: ""; }
+.ms-excel td[data-at]::before { position: absolute; right: -4px; bottom: -4px; z-index: 1; width: 6px; height: 6px; border: 1px solid #fff; background: #107c41; content: ""; }
+
+.ms-show { display: grid; min-height: 0; flex: 1; grid-template-columns: 126px minmax(0, 1fr); }
+.ms-show ol { padding: 2px 8px 0 12px; }
+.ms-show li { display: flex; margin-bottom: 9px; gap: 7px; }
+.ms-show li small { width: 9px; color: #424242; font-size: 12px; }
+.ms-show li > div { width: 86px; overflow: hidden; border-radius: 4px; box-shadow: 0 0 0 1px #d1d1d1; }
+.ms-show li[data-on] > div { box-shadow: 0 0 0 1px #fff, 0 0 0 3px #c43e1c; }
+.ms-show > div { padding: 4px 18px 0 10px; }
+
+/* ---- Outlook ------------------------------------------------------------ */
+
+.ms-suite { display: flex; height: 46px; flex: none; padding: 0 15px; align-items: center; gap: 13px; background: #0f6cbd; color: #fff; }
+.ms-suite b { font-size: 16px; font-weight: 600; }
+.ms-suite span { display: flex; height: 32px; flex: 1; margin-left: 6px; padding: 0 11px; align-items: center; gap: 9px; border-radius: 4px; background: #ebf3fc; color: #0c3b5e; font-size: 13.5px; }
+.ms:is(.ms-mail, .ms-calendar) { background: #f5f5f5; }
+.ms-mail-tools { display: flex; height: 40px; flex: none; margin: 8px 10px; padding: 0 10px 0 5px; align-items: center; gap: 15px; overflow: hidden; border-radius: 8px; background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 0.12), 0 1px 3px rgb(0 0 0 / 0.14); color: #424242; white-space: nowrap; }
+.ms-blue { display: inline-flex; height: 31px; padding: 0 9px 0 11px; align-items: center; gap: 7px; border-radius: 4px; background: #0f6cbd; color: #fff; font-size: 13.5px; font-weight: 600; }
+.ms-flat { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; }
+.ms-mail-tools strong { font-size: 15px; font-weight: 600; }
+.ms-mail section { min-height: 0; flex: 1; margin: 0 10px; border-radius: 8px 8px 0 0; background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 0.14); }
+.ms-mail-tabs { display: flex; height: 44px; padding: 0 15px !important; align-items: center; gap: 19px; border-bottom: 1px solid #e0e0e0; }
+.ms-mail-tabs b { position: relative; font-weight: 600; }
+.ms-mail-tabs b::after { position: absolute; right: 0; bottom: -9px; left: 0; height: 3px; border-radius: 2px; background: #0f6cbd; content: ""; }
+.ms-mail-tabs span { color: #616161; }
+.ms-mail-tabs i { display: flex; margin-left: auto; gap: 14px; color: #424242; }
+.ms-mail li { height: 78px; overflow: hidden; }
+.ms-mail li > div { position: relative; display: flex; height: 77px; padding: 10px 14px 0; gap: 12px; border-bottom: 1px solid #ededed; }
+.ms-mail li i { display: grid; width: 34px; height: 34px; flex: none; place-items: center; border-radius: 50%; background: var(--ink); color: #fff; font-size: 13px; font-style: normal; font-weight: 600; }
+.ms-mail li p { min-width: 0; flex: 1; }
+.ms-mail li :is(b, small, strong) { display: block; overflow: hidden; font-size: 14px; font-weight: 400; line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
+.ms-mail li small { color: #616161; font-size: 13px; }
+.ms-mail li p > span { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.ms-mail li em { flex: none; color: #616161; font-size: 12px; font-style: normal; }
+.ms-mail li[data-unread] > div::before { position: absolute; top: 3px; bottom: 3px; left: 0; width: 3px; border-radius: 2px; background: #0f6cbd; content: ""; }
+.ms-mail li[data-unread] b { font-weight: 700; }
+.ms-mail li[data-unread] :is(strong, em) { color: #0f6cbd; font-weight: 700; }
+[data-seen]:not([data-ours]) .ms-mail li[data-fresh] { animation: gx-in 0.5s 0.9s cubic-bezier(0.3, 0.8, 0.3, 1) backwards; }
+
+.ms-week { display: grid; min-height: 0; flex: 1; margin: 0 10px; border-radius: 8px 8px 0 0; background: #fff; box-shadow: 0 0 2px rgb(0 0 0 / 0.14); grid-template-columns: 48px repeat(var(--days), minmax(0, 1fr)); }
+.ms-hours { position: relative; margin-top: 38px !important; }
+.ms-hours span { position: absolute; top: calc(var(--at) * 100% / var(--hours) + 4px); right: 7px; color: #616161; font-size: 11px; line-height: 1; }
+.ms-day { display: grid; grid-template-rows: 38px minmax(0, 1fr); border-left: 1px solid #e0e0e0; }
+.ms-day > p { display: flex; padding: 0 9px; align-items: baseline; gap: 6px; border-top: 3px solid #0000; }
+.ms-day > p b { font-size: 17px; font-weight: 600; line-height: 33px; }
+.ms-day > p small { color: #424242; font-size: 12px; }
+.ms-day[data-today] > p { border-color: #0f6cbd; color: #0f6cbd; }
+.ms-day[data-today] > p small { color: inherit; }
+.ms-day > div { position: relative; border-top: 1px solid #e0e0e0; background: repeating-linear-gradient(#0000 0 calc(100% / var(--hours) - 1px), #e0e0e0 calc(100% / var(--hours) - 1px) calc(100% / var(--hours))); }
+.ms-event { position: absolute; top: calc(var(--at) * 100% / var(--hours)); right: 6px; left: 1px; height: calc(var(--long) * 100% / var(--hours) - 2px); padding: 3px 7px 0 10px; overflow: hidden; border: 1px solid #b4d6fa; border-left: 4px solid #0f6cbd; border-radius: 4px; background: #ebf3fc; color: #0c3b5e; font-size: 12px; font-weight: 600; line-height: 16px; }
+[data-seen]:not([data-ours]) .ms-event[data-fresh] { animation: gx-grow 0.7s 1.3s cubic-bezier(0.3, 0.8, 0.3, 1) backwards; }
+
+/* ---- To Do -------------------------------------------------------------- */
+
+.ms-todo { padding: 0 14px; background: #788cde; color: #fff; }
+.ms-todo > p { display: flex; height: 50px; flex: none; align-items: center; gap: 10px; }
+.ms-todo > p b { flex: 1; font-size: 21px; font-weight: 600; }
+.ms-todo li { display: flex; height: 46px; margin-bottom: 3px; padding: 0 13px; align-items: center; gap: 13px; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.14); color: #5c70be; }
+.ms-todo li > span { align-self: center; }
+.ms-todo li > span > * { grid-area: 1 / 1; }
+.ms-todo li > span svg + svg { opacity: 0; }
+.ms-todo li > div { flex: 1; color: #292827; line-height: 18px; }
+.ms-todo li small { display: flex; align-items: center; gap: 4px; color: #605e5c; font-size: 12px; line-height: 15px; }
+.ms-todo > .ms-todo-add { position: absolute; right: 14px; bottom: 9px; left: 14px; height: 44px; padding: 0 13px !important; border-radius: 4px; background: rgb(74 91 165 / 0.94); }
+
+@media (prefers-reduced-motion: reduce) {
+  .gx *, .ms * { animation: none !important; }
+}
+
+/* ---- Notion ------------------------------------------------------------- */
+
+.nx { position: absolute; inset: 0; display: flex; overflow: hidden; background: #fff; color: #37352f; font: 400 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", var(--font-mac), sans-serif; }
+.nx svg { flex: none; }
+.nx nav { width: 226px; flex: none; padding: 8px; background: #f9f8f7; box-shadow: inset -1px 0 0 #eeeeec; color: #5f5e5b; }
+.nx nav > :is(p, button) { display: flex; width: 100%; height: 30px; margin: 0; padding: 0 8px; align-items: center; gap: 9px; overflow: hidden; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-weight: 500; text-align: left; white-space: nowrap; }
+.nx nav > button { cursor: pointer; }
+.nx nav > button:hover { background: rgb(0 0 0 / 0.04); }
+.nx nav > button[aria-current] { background: rgb(0 0 0 / 0.06); color: #37352f; }
+.nx nav > button span { width: 19px; font-size: 15px; }
+.nx nav small { display: block; margin: 17px 8px 5px; color: #91918e; font-size: 12px; font-weight: 500; }
+.nx nav > .nx-who { height: 36px; margin-bottom: 5px; color: #37352f; }
+.nx-who b { flex: 1; font-weight: 600; }
+.nx-who i { display: grid; width: 21px; height: 21px; place-items: center; border-radius: 4px; background: #e9e8e6; color: #5f5e5b; font-size: 13px; font-style: normal; }
+.nx-main { position: relative; min-width: 0; flex: 1; }
+.nx-bar { display: flex; height: 44px; margin: 0; padding: 0 14px; align-items: center; gap: 9px; white-space: nowrap; }
+.nx-bar small { margin-left: auto; color: #a5a29a; font-size: 14px; }
+.nx-bar b { margin: 0 5px; font-weight: 400; }
+.nx-page { position: absolute; inset: 0; pointer-events: none; }
+.nx-page > * { pointer-events: auto; }
+.nx-icon { position: absolute; font-size: 58px; line-height: 1; }

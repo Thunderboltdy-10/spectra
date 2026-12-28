@@ -16,6 +16,7 @@ import { getSpectraMotionSnapshot } from "../motion/motion-level";
 import { useLifeArrival } from "../life/use-life";
 import type { TreeNode } from "./tree-client";
 import { nodeIdentity, relativeTime } from "./node-identity";
+import { formatByteCount } from "../../../../shared/human-format";
 import { trashGoesAt } from "../../../../shared/trash";
 import { FromCell } from "./from-source";
 import type { ConnectedSource } from "./connected-section";
@@ -285,8 +286,14 @@ export const OrganizerRow = memo(function OrganizerRow({
         {identity.label}
       </span>
 
+      {sources ? (
+        <span className="hidden w-[64px] shrink-0 text-right text-caption text-[var(--text-tertiary)] tabular-nums @2xl/rows:block">
+          {node.size ? formatByteCount(node.size) : null}
+        </span>
+      ) : null}
+
       <span className="hidden w-[76px] shrink-0 text-right text-caption text-[var(--text-tertiary)] tabular-nums @lg/rows:block">
-        {relativeTime(node.trashedAt ?? node.source?.updatedAt ?? node.updatedAt, now)}
+        {relativeTime(node.trashedAt ?? node.activityAt, now)}
       </span>
 
       {node.trashedAt !== undefined ? (

@@ -20,6 +20,7 @@ hex.workspace = true
 http.workspace = true
 keyring.workspace = true
 notify.workspace = true
+portable-pty.workspace = true
 rand.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
@@ -35,7 +36,7 @@ yrs.workspace = true
 flate2.workspace = true
 uuid.workspace = true
 walkdir.workspace = true
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading"] }
 roxmltree = "0.20"
 regex = "1"
 crc32fast = "1"

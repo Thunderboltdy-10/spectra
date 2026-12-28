@@ -658,6 +658,8 @@ export type OffSurfaceEdge = "top" | "bottom" | "left" | "right";
  * that made cursors appear to hover over unrelated controls.
  */
 export type InteractionPlacement = {
+  /** The control itself. */
+  element: HTMLElement;
   /** Box of the control itself. */
   box: SurfaceBox;
   /** Anchor point for the cursor glyph. */
@@ -721,6 +723,7 @@ export function resolvePlacement(
 
   const box = toSurfaceBox(frame, resolved.element.getBoundingClientRect());
   const placement: InteractionPlacement = {
+    element: resolved.element,
     box,
     point: { left: box.left, top: box.top },
     precision: resolved.precision,

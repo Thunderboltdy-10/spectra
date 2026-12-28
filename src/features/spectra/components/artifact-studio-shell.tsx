@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -208,12 +209,18 @@ export function useArtifactStudioState(
   };
 }
 
+const rowOf = (panel: HTMLElement) => panel.parentElement?.closest<HTMLElement>("[data-split-host], .spectra-global-stage") ?? null;
+
 /** Sibling panels that still hold in-flow width: overlays and the loading
- *  placeholder take none, so they must not squeeze fitting or resizing. */
+ *  placeholder take none, so they must not squeeze fitting or resizing. Nor
+ *  does a panel inside the page beside this one, such as an artifact open in a
+ *  work: counted, it left an overlay a strip at the wrong edge. */
 function inFlowSiblingPanels(host: HTMLElement, panel: HTMLElement) {
+  const row = rowOf(panel);
   return Array.from(host.querySelectorAll<HTMLElement>("[data-studio-panel]")).filter(
     (candidate) =>
       candidate !== panel &&
+      rowOf(candidate) === row &&
       !candidate.hasAttribute("data-split-overlay") &&
       !candidate.hasAttribute("aria-hidden"),
   );
@@ -492,82 +499,55 @@ export function StudioSplitShell({
       window.removeEventListener("resize", fitPanel);
     };
   }, [contentReserve, controlledOverlay, minWidth, onWidthChange, width]);
-  useEffect(() => {
-    function onMove(event: globalThis.PointerEvent) {
-      if (!resizingRef.current || !onWidthChange) return;
-      if (overlayRef.current) return;
-      const panel = panelRef.current;
-      if (!panel) return;
-      const host = splitSizingHost(panel);
-      const panelLeft = panel.getBoundingClientRect().left;
-      const siblings = host ? inFlowSiblingPanels(host, panel) : [];
-      const rightSiblingWidth = siblings
-        .filter(
-          (candidate) => candidate.getBoundingClientRect().left > panelLeft,
-        )
-        .reduce(
-          (total, candidate) => total + candidate.getBoundingClientRect().width,
-          0,
-        );
-      const allSiblingWidth = siblings.reduce(
-        (total, candidate) => total + candidate.getBoundingClientRect().width,
-        0,
-      );
-      const bounds = splitSizingBounds(host);
-      const hostRight = bounds.right;
-      const floor = siblings.length > 0 ? Math.min(minWidth, 300) : minWidth;
-      /* Controlled panels are budgeted by the row allocator
-         (`allocateWorkbenchPanes`): the drag reports the raw desired width
-         and the allocator applies the budget in the same pass, so a drag
-         can never push a sibling under its floor or the library under its
-         reserve. Uncontrolled panels (route previews) keep the local caps. */
-      const dragged =
-        controlledOverlay !== undefined
-          ? Math.max(
-              floor,
-              Math.min(
-                Math.round(hostRight - event.clientX - rightSiblingWidth),
-                PANEL_MAX_WIDTH,
-              ),
-            )
-          : (() => {
-              const reserve = contentReserve;
-              const hostWidth = bounds.width;
-              const available = Math.max(
-                floor,
-                hostWidth - allSiblingWidth - reserve,
-              );
-              const fairCap =
-                siblings.length > 0
-                  ? Math.max(floor, Math.floor(hostWidth * 0.52))
-                  : available;
-              const responsiveCap =
-                siblings.length === 0 && hostWidth < 1920
-                  ? Math.max(floor, Math.floor(hostWidth * 0.5))
-                  : available;
-              return Math.max(
-                floor,
-                Math.min(
-                  Math.round(hostRight - event.clientX - rightSiblingWidth),
-                  Math.min(PANEL_MAX_WIDTH, available, fairCap, responsiveCap),
-                ),
-              );
-            })();
-      intentWidthRef.current = dragged;
-      onWidthChange(dragged);
-    }
-    function onUp() {
-      resizingRef.current = false;
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    }
-    document.addEventListener("pointermove", onMove);
-    document.addEventListener("pointerup", onUp);
-    return () => {
-      document.removeEventListener("pointermove", onMove);
-      document.removeEventListener("pointerup", onUp);
-    };
-  }, [contentReserve, controlledOverlay, minWidth, onWidthChange]);
+  /*
+   * The edge is held by the pointer that took it, so a figure or a page inside
+   * the panel can't swallow the drag. While it lasts only this panel's own
+   * width moves, once a frame; the page around it hears where it came to rest.
+   * Told at every step, the whole page was drawn again for each one.
+   */
+  const drag = useRef<{ from: number; floor: number; most: number; at: number; frame: number } | null>(null);
+  const follow = useCallback(() => {
+    const now = drag.current;
+    const panel = panelRef.current;
+    if (!now || !panel) return;
+    now.frame = 0;
+    panel.style.width = panel.style.flexBasis = `${now.at}px`;
+  }, []);
+  const takeEdge = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const panel = panelRef.current;
+    if (!panel || !onWidthChange || event.button !== 0) return;
+    event.preventDefault();
+    const host = splitSizingHost(panel);
+    const bounds = splitSizingBounds(host);
+    const box = panel.getBoundingClientRect();
+    const siblings = host ? inFlowSiblingPanels(host, panel) : [];
+    const widths = siblings.map((sibling) => sibling.getBoundingClientRect());
+    const floor = siblings.length > 0 ? Math.min(minWidth, 300) : minWidth;
+    const available = bounds.width - widths.reduce((total, sibling) => total + sibling.width, 0) - contentReserve;
+    /* A controlled row deals its own widths out again once the edge is let go
+       (`allocateWorkbenchPanes`); on its own, the panel never takes more than half. */
+    const share = controlledOverlay !== undefined ? PANEL_MAX_WIDTH : siblings.length > 0 ? bounds.width * 0.52 : bounds.width < 1920 ? bounds.width * 0.5 : PANEL_MAX_WIDTH;
+    drag.current = { from: box.width + event.clientX, floor, most: Math.max(floor, Math.floor(Math.min(PANEL_MAX_WIDTH, available, share))), at: Math.round(box.width), frame: 0 };
+    resizingRef.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const pullEdge = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const now = drag.current;
+    if (!now) return;
+    now.at = Math.max(now.floor, Math.min(now.most, Math.round(now.from - event.clientX)));
+    now.frame ||= window.requestAnimationFrame(follow);
+  };
+  const leaveEdge = () => {
+    const now = drag.current;
+    if (!now) return;
+    window.cancelAnimationFrame(now.frame);
+    follow();
+    drag.current = null;
+    resizingRef.current = false;
+    if (now.at === width) return;
+    intentWidthRef.current = now.at;
+    onWidthChange?.(now.at);
+  };
   // Drawn over the whole page there is nothing beside it, so the island keeps the page's own middle and width.
   const covers = overlay && insetRight === 0;
   useEffect(() => {
@@ -617,14 +597,11 @@ export function StudioSplitShell({
       {!overlay ? (
         <button
           type="button"
-          className="absolute -left-1 top-0 z-chrome h-full w-2 cursor-ew-resize bg-transparent transition-colors hover:bg-[color-mix(in_oklab,var(--text-tertiary)_18%,transparent)]"
+          className="absolute left-0 top-0 z-chrome h-full w-2 cursor-ew-resize touch-none bg-transparent transition-colors hover:bg-[color-mix(in_oklab,var(--text-tertiary)_18%,transparent)] active:bg-[color-mix(in_oklab,var(--text-tertiary)_18%,transparent)]"
           aria-label={`Resize ${ariaLabel}`}
-          onPointerDown={(event) => {
-            event.preventDefault();
-            resizingRef.current = true;
-            document.body.style.cursor = "ew-resize";
-            document.body.style.userSelect = "none";
-          }}
+          onPointerDown={takeEdge}
+          onPointerMove={pullEdge}
+          onLostPointerCapture={leaveEdge}
         />
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

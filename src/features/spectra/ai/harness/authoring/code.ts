@@ -3,6 +3,7 @@ import {
   languageForPath,
   normalizeCodeContent,
   unescapeFlattenedSource,
+  keptCodePath,
   normalizeCodePath,
   preferredEntry,
   reconcileLineIds,
@@ -25,6 +26,7 @@ export type CodeEditOp =
   | { op: "delete_file"; path: string }
   | { op: "rename_file"; path: string; to: string }
   | { op: "set_entry"; path: string }
+  | { op: "set_shown"; path?: string | null }
   | { op: "set_accessibility"; title: string; description: string; reducedMotion?: boolean };
 
 export type CodeSpec = {
@@ -37,9 +39,9 @@ export type CodeSpec = {
 
 const RUNTIMES = new Set(["browser", "react", "python", "none"]);
 
-function path(value: unknown, label: string, field = "path") {
+function path(value: unknown, label: string, field = "path", kept = false) {
   try {
-    return normalizeCodePath(typeof value === "string" ? value : "");
+    return (kept ? keptCodePath : normalizeCodePath)(typeof value === "string" ? value : "");
   } catch (error) {
     throw new AuthoringError(`${label}: ${field} ${error instanceof Error ? error.message.toLowerCase() : "is invalid"}`);
   }
@@ -66,6 +68,7 @@ export function applyCodeEdits(content: unknown, ops: CodeEditOp[], ids: IdFacto
   let files = [...code.files];
   let entryFileId = code.entryFileId;
   let accessibility = code.accessibility;
+  let { shows } = code;
   if (!Array.isArray(ops) || !ops.length) throw new AuthoringError("No operations were given.");
   ops.forEach((op, index) => {
     const label = `Edit ${index + 1} (${String(op?.op)})`;
@@ -77,7 +80,7 @@ export function applyCodeEdits(content: unknown, ops: CodeEditOp[], ids: IdFacto
         break;
       }
       case "write_file": {
-        const target = path(op.path, label);
+        const target = path(op.path, label, "path", true);
         if (typeof op.source !== "string") throw new AuthoringError(`${label}: source must be the whole file as text.`);
         const existing = files.find((entry) => entry.path.toLowerCase() === target.toLowerCase());
         if (existing) files = files.map((entry) => (entry.id === existing.id ? { ...withSource(entry, op.source), ...(op.language ? { language: op.language } : {}) } : entry));
@@ -104,14 +107,18 @@ export function applyCodeEdits(content: unknown, ops: CodeEditOp[], ids: IdFacto
       }
       case "rename_file": {
         const file = findFile(files, op.path, label, "path");
-        const to = path(op.to, label, "to");
+        const to = path(op.to, label, "to", true);
         if (files.some((entry) => entry.id !== file.id && entry.path.toLowerCase() === to.toLowerCase()))
           throw new AuthoringError(`${label}: ${to} already exists.`);
+        if (shows === file.path) shows = to;
         files = files.map((entry) => (entry.id === file.id ? { ...entry, path: to, language: languageForPath(to) } : entry));
         break;
       }
       case "set_entry":
         entryFileId = findFile(files, op.path, label, "path").id;
+        break;
+      case "set_shown":
+        shows = op.path ? findFile(files, op.path, label, "path").path : undefined;
         break;
       case "set_accessibility":
         if (typeof op.title !== "string" || !op.title.trim() || typeof op.description !== "string" || !op.description.trim())
@@ -119,10 +126,10 @@ export function applyCodeEdits(content: unknown, ops: CodeEditOp[], ids: IdFacto
         accessibility = { ...accessibility, title: op.title.trim(), description: op.description.trim(), ...(typeof op.reducedMotion === "boolean" ? { reducedMotion: op.reducedMotion } : {}) };
         break;
       default:
-        throw new AuthoringError(`${label}: unknown operation. Use replace, write_file, delete_file, rename_file, set_entry or set_accessibility.`);
+        throw new AuthoringError(`${label}: unknown operation. Use replace, write_file, delete_file, rename_file, set_entry, set_shown or set_accessibility.`);
     }
   });
-  return normalizeCodeContent({ ...code, files, entryFileId, ...(accessibility ? { accessibility } : {}) });
+  return normalizeCodeContent({ ...code, files, entryFileId, shows, ...(accessibility ? { accessibility } : {}) });
 }
 
 export function codeFromSpec(spec: CodeSpec, ids: IdFactory = defaultIdFactory()): CodeContent {

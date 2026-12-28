@@ -200,6 +200,14 @@ export type HarnessTool<A = Record<string, unknown>> = {
    * the next run starts with its result in history instead of reading it again.
    */
   carry?: boolean;
+  /**
+   * How many of these reads go into the thread's next message, latest first (the
+   * artifacts being worked on). They are read again as that message starts, so
+   * what is carried is how the thing stands now, never an old copy.
+   */
+  carryLatest?: number;
+  /** Carried only where the thread was given it to begin with (setup's guide), never because a run made the read. */
+  carryGiven?: boolean;
 };
 
 /** A carried read: the call to replay into the next run's history. */

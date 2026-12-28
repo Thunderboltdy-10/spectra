@@ -137,12 +137,10 @@ export const IslandComposer = forwardRef<
     pageAgentId?: string;
     /** Resolves false when Spectra refused the message: the field gets it back. */
     onSend: (send: ComposerSend) => void | Promise<boolean>;
-    /** Only these words may go (Setup's first message): anything else stays in the field. */
-    accepts?: (text: string) => boolean;
     onStop?: () => void;
     onCancel: () => void;
   }
->(function IslandComposer({ draftKey, threadId, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, accepts, onStop, onCancel }, forwarded) {
+>(function IslandComposer({ draftKey, threadId, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, onStop, onCancel }, forwarded) {
   const [fieldFocused, setFieldFocused] = useState(false);
   const placeholder = fieldFocused && focusedPlaceholder ? focusedPlaceholder : restingPlaceholder;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -293,14 +291,6 @@ export const IslandComposer = forwardRef<
   const edgeAgent = choice === null ? null : agent?.agentId ?? (fresh ? null : threadAgentId ?? null);
   const edgeInk = edgeAgent && !isSpectra(edgeAgent) ? agentInk(edgeAgent) : null;
 
-  const [refused, setRefused] = useState(0);
-  useEffect(() => {
-    if (!refused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    rootRef.current?.animate(
-      [{ translate: "0 0" }, { translate: "-7px 0" }, { translate: "6px 0" }, { translate: "-4px 0" }, { translate: "2px 0" }, { translate: "0 0" }],
-      { duration: 380, easing: "ease-out" },
-    );
-  }, [refused]);
   const sending = useRef(false);
   // Each send turns the prism once: the message has gone to Spectra.
   const [sends, setSends] = useState(0);
@@ -312,11 +302,6 @@ export const IslandComposer = forwardRef<
     dictation.stop();
     if (!canSend) return;
     const clean = text.trim() || wordsForFiles(ready);
-    if (accepts && !accepts(clean)) {
-      // Not the words asked for: the field shakes once and keeps them to fix.
-      setRefused((count) => count + 1);
-      return;
-    }
     const field = fieldRef.current;
     const wordsRect = field?.getBoundingClientRect() ?? null;
     const lineCount = Math.max(1, Math.round((field?.scrollHeight ?? LINE) / LINE));
@@ -473,7 +458,7 @@ export const IslandComposer = forwardRef<
       >
         <AgentSwitch label={agentLabel} agent={agent} chosen={shown ?? null} agents={agents} sends={sends} working={working} unread={unread} threadId={threadId} onChoose={setPicked} />
         <div className={cn("relative grid min-w-0", stacked ? "order-first basis-full" : "flex-1")}>
-          {!text ? <PlaceholderLine text={placeholder} /> : null}
+          {!text ? <PlaceholderLine text={placeholder} oneLine={working} /> : null}
           <textarea
             ref={fieldRef}
             data-composer-text
@@ -494,12 +479,14 @@ export const IslandComposer = forwardRef<
           />
         </div>
         <input ref={fileRef} type="file" multiple hidden onChange={(event) => void addFiles(event.target.files).then(() => (event.target.value = ""))} />
+        {/* On their own row the actions stay at the right end. A button's own margin can't push it: its tooltip wraps it. */}
+        {stacked ? <span aria-hidden className="flex-1" /> : null}
         <IconButton
           icon={<Icon name="attach" size={21} />}
           label="Attach files"
           onClick={() => fileRef.current?.click()}
           disabled={ready.length >= MAX_ATTACHMENTS}
-          className={cn("size-10 rounded-full", stacked && "ml-auto")}
+          className="size-10 rounded-full"
         />
         {dictation.available ? (
           <IconButton
@@ -534,7 +521,7 @@ export const IslandComposer = forwardRef<
         </p>
       ) : null}
       {picker && picker.results.length ? (
-        <div role="listbox" aria-label="Point Spectra at" className="absolute inset-x-2 bottom-[calc(100%+6px)] rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
+        <div role="listbox" data-island-picker aria-label="Point Spectra at" className="absolute inset-x-2 bottom-[calc(100%+6px)] rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
           {picker.results.map((artifact, index) => {
             const meta = presentArtifact(artifact);
             return (
@@ -824,7 +811,7 @@ function ComposerChip({ id, departs, ...props }: HTMLAttributes<HTMLSpanElement>
  * changes, the old words fade out as the new fade in over them, so two are
  * never readable at once.
  */
-function PlaceholderLine({ text }: { text: string }) {
+function PlaceholderLine({ text, oneLine }: { text: string; /** What a thread is doing changes by the second: one line, fading out where it runs past the field. */ oneLine?: boolean }) {
   const [lines, setLines] = useState<{ current: string; leaving: string | null }>({ current: text, leaving: null });
   if (lines.current !== text) setLines({ current: text, leaving: lines.current });
   useEffect(() => {
@@ -832,8 +819,11 @@ function PlaceholderLine({ text }: { text: string }) {
     const timer = window.setTimeout(() => setLines((state) => ({ ...state, leaving: null })), 200);
     return () => window.clearTimeout(timer);
   }, [lines.leaving]);
-  // The line wraps rather than cutting its words: three lines at most, with no ellipsis.
-  const line = "pointer-events-none col-start-1 row-start-1 max-h-[80px] overflow-hidden break-words px-1.5 py-[7px] text-ui leading-[22px] text-[var(--text-tertiary)]";
+  // Any other line wraps rather than cutting its words: three lines at most, with no ellipsis.
+  const line = cn(
+    "pointer-events-none col-start-1 row-start-1 min-w-0 overflow-hidden px-1.5 py-[7px] text-ui leading-[22px] text-[var(--text-tertiary)]",
+    oneLine ? "max-h-9 whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%-48px),transparent)]" : "max-h-[80px] break-words",
+  );
   return (
     <span aria-hidden data-composer-placeholder className="contents">
       {lines.leaving ? (

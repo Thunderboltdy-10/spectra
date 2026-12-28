@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ALREADY_READ_RESULT,
+  UNCHANGED_RESULT,
   FAILED_TURNS_LIMIT,
   SAME_FAILURE_LIMIT,
   emptyLoopState,
@@ -489,6 +490,21 @@ describe("runHarnessLoop", () => {
     expect(results[0]).toContain("read_syllabus failed");
     expect(results).toContain("Guide");
     expect(results.filter((content) => content === "fresh")).toHaveLength(2);
+  });
+
+  it("says a long read is unchanged instead of sending it whole again, and sends it when it has changed", async () => {
+    const page = (word: string) => `${word} `.repeat(300);
+    const pages = [page("one"), page("one"), page("two")];
+    const look = tool({ name: "look", execute: async () => ({ ok: true, content: pages.shift()! }) });
+    const model = scripted([
+      { text: "", toolCalls: [call("a", "look", { id: 1 })] },
+      { text: "", toolCalls: [call("b", "look", { id: 1, whole: true })] },
+      { text: "", toolCalls: [call("c", "look", { id: 1 })] },
+      { text: "Done.", toolCalls: [] },
+    ]);
+    const outcome = await runHarnessLoop(emptyLoopState([user("go")]), deps({ callModel: model.caller, tools: [look] }));
+    const results = outcome.state.messages.filter((m) => m.role === "tool").map((m) => (m as { content: string }).content);
+    expect(results).toEqual([page("one"), UNCHANGED_RESULT, page("two")]);
   });
 
   it("gives the model one final turn without tools when the turn budget runs out", async () => {

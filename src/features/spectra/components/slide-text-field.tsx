@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type Ref } from "react";
 import { cleanOfficeHtml } from "../rich-content/clipboard";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { SpectraTiptapAutocomplete } from "../compute/autocomplete";
@@ -301,7 +302,7 @@ export function SlideTextField({
                 unavailable={native ? { labels: NATIVE_UNAVAILABLE_COMMANDS, reason: NATIVE_REASON } : undefined}
               />
             </div>,
-            document.body,
+            layerRoot(),
           )
         : null}
     </div>

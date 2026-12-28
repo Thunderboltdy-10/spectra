@@ -1,8 +1,8 @@
 /*
- * The page is one shot, and the scroll plays it. Everything on the stage is a
- * plain function of a single playhead `t` (in beats), so it runs backwards as
- * well as forwards, never falls out of step and looks the same at any speed.
- * This module is the arithmetic: easing, tracks of keys, and the playhead.
+ * The page is one shot. Everything on the stage is a plain function of a
+ * single playhead `t` (in beats), so it runs backwards as well as forwards,
+ * never falls out of step and looks the same at any speed. This module is the
+ * arithmetic: easing, and tracks of keys.
  */
 
 export const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low, value));
@@ -89,49 +89,3 @@ export function pose(x: number, y: number, scale: number, turn = 0, leanX = 0, l
 export const stillness = () =>
   typeof window !== "undefined" &&
   (window.matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.spectraMotion === "none");
-
-/**
- * Follows the scroll with a little weight, so a wheel's steps become one
- * movement. A jump (the End key, a link) is not replayed at speed: the
- * playhead is set down close to where it is going.
- */
-export function follow(section: HTMLElement, beats: number, rests: readonly number[], draw: (t: number, now: number) => void) {
-  let at = -1;
-  let raf = 0;
-  let last = 0;
-  const still = stillness();
-  const target = () => {
-    const box = section.getBoundingClientRect();
-    const t = clamp(-box.top / Math.max(1, box.height - window.innerHeight)) * beats;
-    return still ? rests.reduce((best, rest) => (Math.abs(rest - t) < Math.abs(best - t) ? rest : best)) : t;
-  };
-  const step = (now: number) => {
-    raf = 0;
-    const to = target();
-    const dt = Math.min(64, last ? now - last : 16);
-    last = now;
-    if (at < 0 || still) at = to;
-    if (Math.abs(to - at) > 2.6) at = to - Math.sign(to - at) * 0.7;
-    at += (to - at) * (1 - Math.exp(-dt / 95));
-    if (Math.abs(to - at) < 0.0006) at = to;
-    draw(at, now);
-    if (at !== to) wake();
-    else last = 0;
-  };
-  const wake = () => {
-    if (!raf) raf = requestAnimationFrame(step);
-  };
-  window.addEventListener("scroll", wake, { passive: true });
-  wake();
-  return {
-    /** The same instant again: something other than the scroll changed. */
-    redraw() {
-      if (at < 0) at = target();
-      draw(at, performance.now());
-    },
-    stop() {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("scroll", wake);
-    },
-  };
-}

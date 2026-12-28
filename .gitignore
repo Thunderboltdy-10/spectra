@@ -63,7 +63,6 @@ storage-state-*.json
 
 # Local film projects, recording stages and their supporting tools.
 /film/
-/src/app/landing/film/
 /.claude/skills/remotion*/
 
 # Local-only: pre-migration Convex snapshots and scratch working files.

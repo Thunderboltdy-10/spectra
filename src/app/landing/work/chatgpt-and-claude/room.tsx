@@ -32,8 +32,9 @@ export function useRoom(id: string) {
     running.current?.abort();
     const own = new AbortController();
     running.current = own;
+    const gone = new Promise<void>((resolve) => own.signal.addEventListener("abort", () => resolve()));
     const wait: Wait = async (ms) => {
-      await (outer?.wait ?? pause)(ms);
+      await Promise.race([(outer?.wait ?? pause)(ms), gone]);
       if (own.signal.aborted || outer?.signal.aborted) throw new Stopped();
     };
     try {
@@ -82,9 +83,9 @@ export function useRoom(id: string) {
       {face}
     </SpectraHere>
   ) : null;
-  return { lines, draft, setDraft, talk, beside, open, shut, play, take, stop, ask, reset, answering };
+  return { lines, draft, setDraft, talk, beside, work, setFront, open, shut, play, take, stop, ask, reset, answering };
 }
 
-export function Room({ app, title, room, bare, onSend = (text) => void room.ask(text) }: { app: AppId; title: string; room: ReturnType<typeof useRoom>; bare?: "sheet" | "loose"; onSend?: (text: string) => void }) {
-  return <Chat app={app} title={title} bare={bare} lines={room.lines} draft={room.draft} onDraft={room.setDraft} onSend={onSend} onTake={room.take} beside={room.beside} open={room.open} onShut={room.shut} />;
+export function Room({ app, title, room, bare, alone, onSend = (text) => void room.ask(text) }: { app: AppId; title: string; room: ReturnType<typeof useRoom>; bare?: "sheet"; /** The chat is away, and Spectra has the whole window. */ alone?: boolean; onSend?: (text: string) => void }) {
+  return <Chat app={app} title={title} bare={bare} alone={alone} lines={room.lines} draft={room.draft} onDraft={room.setDraft} onSend={onSend} onTake={room.take} beside={room.beside} open={room.open} onShut={room.shut} />;
 }

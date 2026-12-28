@@ -38,6 +38,8 @@ export type LifeCommand =
   | { type: "theme"; dark: boolean; ink: Rgb }
   | { type: "pointer"; x: number; y: number; inside: boolean }
   | { type: "pulse"; x: number; y: number; strength: number; colour?: LightColour }
+  /** A ring of light leaves a point and crosses the whole page, its colours going round it. */
+  | { type: "shine"; x: number; y: number; strength: number }
   | { type: "wake"; x: number; y: number; vx: number; vy: number; colour?: Rgb }
   | { type: "glow"; id: number; rect: Rect; colour: LightColour; intensity: number }
   | { type: "glowMove"; id: number; rect: Rect }
@@ -129,6 +131,9 @@ type FormationEntry = {
 
 const REVEAL_RADIUS = 120;
 const POINTER_RADIUS = 44;
+/** How fast a ring of light goes out, px/s, and how wide it is to either side of its brightest line. */
+const RING_SPEED = 430;
+const RING_BAND = 110;
 /** Formed figures hold this long before the real element takes over. */
 /** Below this a dot is still loose and draws as a dot. */
 const LOOSE = 0.5;
@@ -155,6 +160,7 @@ export class LifeEngine {
   private dark = false;
   private pointer = { x: -1e4, y: -1e4, inside: false, reveal: 0, speed: 0 };
   private glows = new Map<number, Glow>();
+  private rings: { x: number; y: number; strength: number; radius: number; turn: number }[] = [];
   private formations = new Map<number, FormationEntry>();
   private signals: Signal[] = [];
   private absorbing = new Map<number, { arrived: boolean; rect: Rect }>();
@@ -229,6 +235,9 @@ export class LifeEngine {
         }
         break;
       }
+      case "shine":
+        this.rings.push({ x: command.x, y: command.y, strength: command.strength, radius: 40, turn: this.time * 0.05 });
+        break;
       case "wake":
         this.wakeTrail(command);
         break;
@@ -586,6 +595,35 @@ export class LifeEngine {
     this.emit({ type: "asleep" });
   };
 
+  /** Rings of light on their way out: the dots they pass surface, light up and lean outward, and it fades with distance. */
+  private stepRings(dt: number) {
+    const lattice = this.lattice;
+    for (let n = this.rings.length - 1; n >= 0; n -= 1) {
+      const ring = this.rings[n];
+      ring.radius += RING_SPEED * dt;
+      const reach = Math.hypot(Math.max(ring.x, lattice.width - ring.x), Math.max(ring.y, lattice.height - ring.y));
+      if (ring.radius > reach + RING_BAND) {
+        this.rings.splice(n, 1);
+        continue;
+      }
+      const strength = ring.strength * (1 - 0.72 * Math.min(1, ring.radius / reach));
+      const inner = Math.max(0, ring.radius - RING_BAND);
+      lattice.forEachNear(ring.x, ring.y, ring.radius + RING_BAND, (index, d, ux, uy) => {
+        if (d < inner) return;
+        const k = 1 - Math.abs(d - ring.radius) / RING_BAND;
+        const [r, g, b] = spectrumAt((((Math.atan2(uy, ux) / (Math.PI * 2) + ring.turn) % 1) + 1) % 1);
+        const light = strength * k * k * dt * 3.4;
+        lattice.lr[index] = Math.min(1, lattice.lr[index] + (r / 255) * light);
+        lattice.lg[index] = Math.min(1, lattice.lg[index] + (g / 255) * light);
+        lattice.lb[index] = Math.min(1, lattice.lb[index] + (b / 255) * light);
+        const shown = Math.min(1, strength * 1.4) * k;
+        if (shown > lattice.presence[index]) lattice.presence[index] = shown;
+        lattice.fx[index] += ux * k * strength * 900;
+        lattice.fy[index] += uy * k * strength * 900;
+      });
+    }
+  }
+
   private stepSignals(dt: number) {
     const lattice = this.lattice;
     for (let s = this.signals.length - 1; s >= 0; s -= 1) {
@@ -726,6 +764,7 @@ export class LifeEngine {
       this.lattice.addRectLight(x, y, width, height, 56, (px, py) => this.colourAt(glow.colour, px, py), glow.intensity * rise * dt * 5);
     }
 
+    this.stepRings(dt);
     this.stepSignals(dt);
     this.stepFormations(dt);
     const latticeAwake = this.lattice.step(dt);
@@ -736,6 +775,7 @@ export class LifeEngine {
       latticeAwake ||
       this.particles.live > 0 ||
       this.glows.size > 0 ||
+      this.rings.length > 0 ||
       p.reveal > 0 ||
       this.signals.length > 0 ||
       this.formations.size > 0

@@ -31,6 +31,8 @@ import { callSpectraModel, configuredContextWindow, createOpenRouterCaller, spec
 import { permissionDecision, permissionSummary, type PermissionPrefs } from "./permissions";
 import { environmentChange, environmentPrompt, sharedPrompt, type EnvironmentInput } from "./prompt";
 import { SUMMARY_INSTRUCTIONS } from "./compaction";
+import { handStep } from "./hand-step";
+import type { HandStep } from "../../app-map/hand-places";
 import { buildHarnessTools, createSession } from "./tools";
 import { rememberTitle } from "./tools/shared";
 import type { RunSource } from "./sources";
@@ -60,7 +62,7 @@ import type {
 export type HarnessEvent =
   | { type: "text"; delta: string }
   | { type: "text_reset"; text: string }
-  | { type: "step_start"; id: string; label: string; effect: ToolEffect; work?: string; detail?: string }
+  | { type: "step_start"; id: string; label: string; effect: ToolEffect; work?: string; detail?: string; hand?: HandStep }
   | { type: "step_end"; id: string; ok: boolean; label: string; durationMs: number; detail?: string; change?: { added: number; removed: number } }
   | { type: "reasoning"; id: string; delta: string; done?: boolean }
   | { type: "artifact"; artifact: ArtifactTouch }
@@ -444,7 +446,8 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
           if (step.tool?.quiet) return;
           endThinking();
           const work = step.args ? step.tool?.shows?.(step.args) : undefined;
-          emit({ type: "step_start", id: step.call.id, label: step.label, effect: step.effect, ...(work ? { work } : {}) });
+          const hand = step.refused ? undefined : handStep(step.call.name, step.args);
+          emit({ type: "step_start", id: step.call.id, label: step.label, effect: step.effect, ...(work ? { work } : {}), ...(hand ? { hand } : {}) });
         },
         onToolLabel: (step) => {
           if (!step.tool?.quiet) emit({ type: "step_start", id: step.call.id, label: step.label, effect: step.effect });
@@ -532,7 +535,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     durationMs: now() - started,
     titling,
     memoryWritten: session.memoryWritten === true,
-    carriedReads: carriedReadsOf(tools, outcome.state.messages),
+    carriedReads: carriedReadsOf(tools, outcome.state.messages, outcome.state.artifacts),
     readDigest: readDigestOf(tools, outcome.state.messages),
     finishedWith: chain?.finishedWith() ?? (provider ?? "spectra"),
     moved: Boolean(chain && chain.finishedWith() !== provider),
@@ -606,12 +609,19 @@ export function readDigestOf(tools: readonly AnyHarnessTool[], messages: readonl
 }
 
 const MAX_CARRIED_READS = 4;
+const CARRIED = "carried-";
 const CARRIED_RESULT_CHARS = 24_000;
+/** A carried artifact is read as the message starts; one that takes longer is left for the model to read. */
+const CARRIED_READ_MS = 2_500;
+const AS_IT_IS_NOW = "(Read just before this message, so this is how it stands now.)\n";
 
 /** The carried reads this run's transcript holds, newest last, each once. */
-export function carriedReadsOf(tools: readonly AnyHarnessTool[], messages: readonly HarnessMessage[]): CarriedRead[] {
-  const carried = new Set(tools.filter((tool) => tool.carry).map((tool) => tool.name));
-  if (!carried.size) return [];
+export function carriedReadsOf(tools: readonly AnyHarnessTool[], messages: readonly HarnessMessage[], touched: readonly ArtifactTouch[] = []): CarriedRead[] {
+  const latest = new Map(tools.flatMap((tool) => (tool.carryLatest ? [[tool.name, tool.carryLatest] as const] : [])));
+  const carried = new Set([...tools.filter((tool) => tool.carry).map((tool) => tool.name), ...latest.keys()]);
+  // What the thread was given to begin with stays with it; the same read made by a run does not.
+  const given = new Set(tools.filter((tool) => tool.carryGiven).map((tool) => tool.name));
+  if (!carried.size && !given.size) return [];
   const calls = new Map<string, CarriedRead>();
   const answered = new Set<string>();
   for (const message of messages) {
@@ -621,7 +631,8 @@ export function carriedReadsOf(tools: readonly AnyHarnessTool[], messages: reado
   for (const message of messages) {
     if (message.role !== "assistant") continue;
     for (const call of message.tool_calls ?? []) {
-      if (!carried.has(call.function.name) || !answered.has(call.id)) continue;
+      const kept = carried.has(call.function.name) || (given.has(call.function.name) && call.id.startsWith(CARRIED));
+      if (!kept || !answered.has(call.id)) continue;
       calls.set(call.id, { name: call.function.name, arguments: call.function.arguments });
     }
   }
@@ -633,7 +644,23 @@ export function carriedReadsOf(tools: readonly AnyHarnessTool[], messages: reado
     if (at >= 0) reads.splice(at, 1);
     reads.push(read);
   }
-  return reads.slice(-MAX_CARRIED_READS);
+  // What it made or changed is what the next message is most likely about, whether or not it read it back.
+  if (latest.has("read_artifact"))
+    for (const artifact of touched) {
+      if (artifact.action === "referenced") continue;
+      const whole = JSON.stringify({ id: artifact.id });
+      const at = reads.findIndex((read) => read.name === "read_artifact" && read.arguments === whole);
+      if (at >= 0) reads.splice(at, 1);
+      reads.push({ name: "read_artifact", arguments: whole });
+    }
+  const left = new Map(latest);
+  const kept = reads.toReversed().filter((read) => {
+    const room = left.get(read.name);
+    if (room === undefined) return true;
+    left.set(read.name, room - 1);
+    return room > 0;
+  });
+  return kept.slice(0, MAX_CARRIED_READS).toReversed();
 }
 
 /**
@@ -646,27 +673,30 @@ async function replayCarriedReads(
   runId: string,
   signal: AbortSignal,
 ): Promise<HarnessMessage[]> {
-  const messages: HarnessMessage[] = [];
-  for (const [index, read] of (reads ?? []).slice(-MAX_CARRIED_READS).entries()) {
-    const tool = tools.find((candidate) => candidate.name === read.name && candidate.carry);
-    if (!tool) continue;
+  const replays = (reads ?? []).slice(-MAX_CARRIED_READS).map(async (read, index): Promise<HarnessMessage[]> => {
+    const tool = tools.find((candidate) => candidate.name === read.name && (candidate.carry || candidate.carryLatest || candidate.carryGiven));
+    if (!tool) return [];
+    const now = Boolean(tool.carryLatest);
     try {
       const raw = JSON.parse(read.arguments) as Record<string, unknown>;
       const args = tool.parse ? tool.parse(raw) : raw;
-      const id = `carried-${index}`;
-      const outcome = await tool.execute(args, { signal, runId, toolCallId: id });
-      if (!outcome.ok || !outcome.content) continue;
-      const content = outcome.content.length > CARRIED_RESULT_CHARS ? `${outcome.content.slice(0, CARRIED_RESULT_CHARS)}
+      const id = `${CARRIED}${index}`;
+      const outcome = await tool.execute(args, { signal: now ? AbortSignal.any([signal, AbortSignal.timeout(CARRIED_READ_MS)]) : signal, runId, toolCallId: id });
+      if (!outcome.ok || !outcome.content) return [];
+      // A long artifact is read part by part, as the question needs it.
+      if (now && outcome.content.length > CARRIED_RESULT_CHARS) return [];
+      const content = now ? `${AS_IT_IS_NOW}${outcome.content}` : outcome.content.length > CARRIED_RESULT_CHARS ? `${outcome.content.slice(0, CARRIED_RESULT_CHARS)}
 … (cut short)` : outcome.content;
-      messages.push(
+      return [
         { role: "assistant", content: "", tool_calls: [{ id, type: "function", function: { name: read.name, arguments: read.arguments } }] },
         { role: "tool", tool_call_id: id, content },
-      );
+      ];
     } catch {
       // A read that no longer parses or runs is simply not carried.
+      return [];
     }
-  }
-  return messages;
+  });
+  return (await Promise.all(replays)).flat();
 }
 
 /**

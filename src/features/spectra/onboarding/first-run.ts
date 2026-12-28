@@ -6,9 +6,8 @@ export { GAINS, MOMENTS, isMilestone, type Gain, type Milestone, type Moment } f
 
 /*
  * First run (docs/workspace/08-first-run.md), as plain data and rules: what
- * each gained ability unlocks (New for you), what the Finish setup card asks
- * for, and which open hint is due. The mounts and cards read these; nothing
- * here touches React.
+ * each gained ability unlocks (New for you) and its first-time moments. The
+ * mounts and cards read these; nothing here touches React.
  */
 
 /** What Convex says the person has gained (convex/firstRun.ts, `status`). */
@@ -138,67 +137,5 @@ export function newForYouDue(status: FirstRunStatus | null | undefined, seen: re
     .map((gain) => newForYouCard(gain, status));
 }
 
-export type FinishItemId = "add" | "make" | "desktop" | "island" | "passport" | "send" | "assign";
-
-export type FinishItem = {
-  id: FinishItemId;
-  title: string;
-  glyph: IconName;
-  done: boolean;
-  href: string;
-  /** Played on arrival: Spectra's cursor does the item's first step there. */
-  show?: string;
-};
-
-/** Windows and macOS get the desktop app; a Chromebook, iPad or phone does not. */
-export function desktopCapable(userAgent: string) {
-  if (/CrOS|iPhone|iPad|Android|Mobile/i.test(userAgent)) return false;
-  return /Windows|Macintosh|Mac OS X/i.test(userAgent);
-}
-
-/**
- * The Finish setup card's items (08, "Finish setup"): only those that apply,
- * each done when what it asks for is true.
- */
-export function finishItems(input: {
-  status: FirstRunStatus | null | undefined;
-  reached: readonly string[];
-  desktopCapable: boolean;
-}): FinishItem[] {
-  const { status, reached } = input;
-  const items: FinishItem[] = [
-    { id: "add", title: "Add your first files", glyph: "upload", done: reached.includes("first_add"), href: "/library", show: "library.import" },
-    { id: "make", title: "Make something", glyph: "add", done: reached.includes("first_new"), href: "/library", show: "work.create" },
-  ];
-  if (input.desktopCapable || status?.desktop)
-    items.push({ id: "desktop", title: "Install Spectra for desktop", glyph: "devices", done: Boolean(status?.desktop) || reached.includes("desktop_paired"), href: "/connections/computers", show: "devices.pair" });
-  items.push(
-    { id: "island", title: "Try the island", glyph: "send", done: reached.includes("first_island_message"), href: "/home", show: "conversation.send" },
-    { id: "passport", title: "Bring your memory", glyph: "memory", done: reached.includes("passport_stamped"), href: "/profile#passport" },
-  );
-  if (status?.leads) {
-    // Both start from an artifact: its Share sends a copy to the class, its menu sets an assignment.
-    items.push(
-      { id: "send", title: "Send something to a class", glyph: "share", done: status.leads.sent, href: "/library?view=recent" },
-      { id: "assign", title: "Create an assignment", glyph: "task", done: status.leads.assigned, href: "/library?view=recent" },
-    );
-  }
-  return items;
-}
-
-/** A first message for the island, made from what was added in setup (08, screen 5). */
-export function firstMessage(input: { school: boolean; leader: boolean; files: boolean; calendar: boolean; className?: string | null }) {
-  if (input.leader) return input.className ? `Make a quiz for ${input.className} from my notes` : "Make a quiz for my class from my notes";
-  if (input.school) return "What's due this week?";
-  if (input.files) return input.className ? `What's in my ${input.className} folder?` : "What did I add today?";
-  if (input.calendar) return "What do I have tomorrow?";
-  return "Help me plan my week";
-}
-
-/** How still the page must be before a hint opens. */
+/** How still the page must be before a tip opens. */
 export const HINT_SETTLE_MS = 1_500;
-
-/** The hint due on a page: the first of its hints not used and not closed. Inline hints are shown by their own control. */
-export function hintDue<T extends { command: string; inline?: boolean }>(hints: readonly T[] | undefined, done: readonly string[]): T | null {
-  return hints?.find((hint) => !hint.inline && !done.includes(hint.command)) ?? null;
-}

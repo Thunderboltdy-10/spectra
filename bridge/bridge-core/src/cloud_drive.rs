@@ -236,6 +236,17 @@ pub fn in_cloud_drive(path: &Path) -> bool {
     named_place(path).is_some() || known_place(&plain(path), &known_drives()).is_some()
 }
 
+/// Which drive keeps a folder here, said the same way everywhere:
+/// "onedrive/personal", "onedrive/colegio", "google", "dropbox/personal".
+pub fn drive_of(path: &Path) -> Option<String> {
+    let path = plain(path);
+    if let Some((drive, _)) = known_place(&path, &known_drives()) {
+        let personal = drive.account.to_lowercase().contains("docs.live.net");
+        return Some(if personal { "onedrive/personal".into() } else { "onedrive/work".into() });
+    }
+    named_place(&path).map(|(drive, _)| drive)
+}
+
 pub fn cloud_place(path: &Path) -> Option<CloudPlace> {
     place_among(path, &known_drives())
 }

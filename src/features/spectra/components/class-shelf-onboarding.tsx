@@ -163,7 +163,7 @@ export function ClassShelfChoice({
     }
   }
 
-  /* The first sync runs after the dialog has gone: a slow or failed sync
+  /* A later choice syncs after the dialog has gone: a slow or failed sync
      never holds the page. A failure says so, with a retry, and School keeps
      the same Sync now. */
   function syncInBackground() {
@@ -205,7 +205,8 @@ export function ClassShelfChoice({
         classShelfRecordIds: recordIds,
       };
       if (saveChoice) update("integrations", choice);
-      if (!unchanged && status === "chosen" && recordIds.length > 0) syncInBackground();
+      // The first choice starts the account's first sync by itself (school-login-sync.tsx): asked for here too, everything was read twice.
+      if (selectionConfirmed && !unchanged && status === "chosen" && recordIds.length > 0) syncInBackground();
       await onCompleted(choice);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -259,8 +260,8 @@ export function ClassShelfChoice({
           canChoose ? selectedIds : [],
         )
       }
-      skipLabel={canChoose ? "Skip" : undefined}
-      onSkip={canChoose ? () => void finish("skipped", []) : undefined}
+      skipLabel={canChoose && selectedIds.length > 0 ? "Skip" : undefined}
+      onSkip={canChoose && selectedIds.length > 0 ? () => void finish("skipped", []) : undefined}
       retention={retention}
       onRetentionChange={setRetention}
       onResolveIdentity={() => void resolveIdentity()}

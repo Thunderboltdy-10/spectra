@@ -682,7 +682,12 @@ async function handlePost(request: Request) {
         { artifactId: workId },
       ),
     ]);
-    if (cloud.truth.hash === local.truth.hash && !input.resolution) return NextResponse.json({ state: "current" });
+    if (cloud.truth.hash === local.truth.hash) {
+      if (!input.resolution) return NextResponse.json({ state: "current" });
+      // The versions already agree (the copy that clashed was replaced or deleted): nothing is left to choose.
+      const { open } = await convexMutation<{ workId: Id<"spectraArtifacts"> }, { open: number }>("replicas:settleConflicts", { workId });
+      if (!open) return NextResponse.json({ state: "current", settled: true });
+    }
     const [baseOpened, externalOpened] = await Promise.all([
       storedDocxBase(workId, local.truth, cloud.payload),
       docxLens.open(local.payload, "strict-native"),

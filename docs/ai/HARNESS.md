@@ -327,6 +327,22 @@ Notes the table can't carry:
 
 - `search` is semantic and hybrid across everything the user can see (see [Semantic layer](#semantic-layer)).
   `read_artifact` takes ranges, for example sections, slides or a sheet range.
+- **Nothing is sent twice.** A read that finds exactly what the conversation already holds answers in one line that says
+  so (`sameAsAbove` in `loop.ts`); the same call once more brings it in full, for when it has left the context. The last
+  two artifacts read go with the thread's next message as they stand then (`carryLatest`), so a follow-up doesn't
+  begin by reading them again.
+- **Pointing at something.** `open_in_spectra` takes `highlight`: a setting's name, an item's id, or a section or command
+  id from the App Map. The page opens and a light runs once round that part, then fades
+  ([MOTION.md](../design/MOTION.md#the-highlight), `highlight/highlight.ts`).
+- **A figure in a reply** is a fenced `svg` or `html` block, drawn as it streams. `<icon name="flask" …/>` puts one of
+  Spectra's own icons in it (`components/figure-icons.ts`; the names the model is offered are in `figure-icon-names.ts`),
+  so none is drawn by hand. Setup's figures are made of the same parts. The layout rules and a worked example are in
+  the system prompt.
+- **Works are noticed in normal use.** Before it ends a reply, a run looks once at whether something they will come back
+  to until it is finished isn't a work yet, and proposes it then, once. What counts is in the system prompt; what is
+  offered when something new comes in is in [PROPOSALS.md](../product/PROPOSALS.md#when-something-new-comes-in).
+- **`propose` can hold several works** beside the places and moves, each with its pieces, due day and next step
+  ([PROPOSALS.md](../product/PROPOSALS.md)).
 - `web_search` runs Parallel through OpenRouter: ten results with short excerpts, fast depth (deep asks for advanced),
   at most six searches per message, carried by `SPECTRA_SEARCH_MODEL_ID` when it is set. There is no `web_fetch`.
 - `create_artifact` takes the content in the type's authoring format, never a giant JSON schema; `edit_artifact` uses
@@ -599,6 +615,8 @@ Skills follow Claude Code's progressive disclosure.
   - The model loads a skill with `load_skill` when it decides the skill is relevant.
   - There are no guide ids to guess.
   - Skills are never all fed in at once.
+  - A thread can come with one as a read it already made (`replayCarriedReads`), so the run has it from its first turn.
+    A guide given this way stays with the thread (`carryGiven`); one a run loaded itself doesn't.
 - **The set.**
   - One skill per artifact type. Today's `src/features/spectra/artifacts/skills/*.ts` strings are rewritten as craft
     guides with worked examples of excellent output.
@@ -607,6 +625,8 @@ Skills follow Claude Code's progressive disclosure.
     and keep the attribution.
   - `teaching`: how to make explanations, quizzes and flashcards that actually teach.
   - `research`: sources and citations.
+  - `first-tidy`: when asked to put everything in order, one card with what they are in the middle of
+    ([PROPOSALS.md](../product/PROPOSALS.md)).
 - **Quality.** The descriptions decide when a skill gets loaded. Tune them with the eval suite.
 
 ## Latency targets

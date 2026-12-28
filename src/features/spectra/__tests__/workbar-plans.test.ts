@@ -171,11 +171,13 @@ const SMALL_EDITORS: Partial<Record<WorkType, CommandBinding[]>> = {
     button("format", "Format"),
     button("settings", "Settings"),
     button("publish", "Publish update", { keepLabel: true }),
+    button("open-in-code", "Open in Code", { priority: "advanced" }),
     ...[
       ["file-new", "New file"],
       ["file-rename", "Rename"],
       ["file-duplicate", "Duplicate"],
       ["file-entry", "Run this first"],
+      ["file-show", "Show in the Library"],
       ["file-delete", "Delete file"],
       ["import-files", "Import files"],
       ["import-folder", "Import a folder"],

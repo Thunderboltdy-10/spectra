@@ -33,11 +33,17 @@ export type GoogleAbility = keyof typeof GOOGLE_ABILITY_SCOPES;
 /**
  * Reading Gmail (05, "Stage B"): folders, bodies, attachments, archive, trash
  * and read marks, straight from Google to the page. A restricted scope:
- * Google's own review is needed before a public launch, so a deployment can
- * switch it off with SPECTRA_GMAIL_READ=0 and Gmail stays "Sending only".
+ * Google's own review is needed before a public launch, so a deployment says
+ * who is asked for it: SPECTRA_GMAIL_READ=1 for everyone, a list of the emails
+ * people sign in to Spectra with for only them, and unset or 0 for nobody
+ * (Gmail then only sends).
  */
 export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
-export const gmailReadAsked = () => process.env.SPECTRA_GMAIL_READ === "1";
+export function gmailReadAsked(email?: string | null) {
+  const asked = process.env.SPECTRA_GMAIL_READ?.trim().toLowerCase();
+  if (asked === "1") return true;
+  return Boolean(email && asked?.split(/[\s,]+/).includes(email.trim().toLowerCase()));
+}
 
 /**
  * Browsing the whole Drive inside Spectra's Add sheet, without Google's
@@ -50,8 +56,8 @@ export const GOOGLE_DRIVE_ALL_SCOPE = "https://www.googleapis.com/auth/drive";
 export const driveBrowseOffered = () => process.env.SPECTRA_DRIVE_BROWSE === "1";
 export const driveBrowseAllowed = (scopes: readonly string[] | undefined) => !!scopes?.includes(GOOGLE_DRIVE_ALL_SCOPE);
 
-export function googleScopes(abilities: readonly GoogleAbility[], options: { browse?: boolean } = {}) {
-  const read = abilities.includes("mail") && gmailReadAsked() ? [GMAIL_READ_SCOPE] : [];
+export function googleScopes(abilities: readonly GoogleAbility[], options: { browse?: boolean; email?: string | null } = {}) {
+  const read = abilities.includes("mail") && gmailReadAsked(options.email) ? [GMAIL_READ_SCOPE] : [];
   const browse = options.browse && driveBrowseOffered() ? [GOOGLE_DRIVE_ALL_SCOPE] : [];
   return [...new Set([...GOOGLE_SCOPES.slice(0, 3), ...abilities.flatMap((ability) => GOOGLE_ABILITY_SCOPES[ability]), ...read, ...browse])];
 }

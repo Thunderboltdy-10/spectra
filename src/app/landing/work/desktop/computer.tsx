@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Buttons, Lights } from "../outside/chrome";
 import type { Os } from "../outside/os";
 import appIcon from "./app-icon.svg";
-import { Glyph, type GlyphName } from "./glyphs";
+import { Glyph } from "./glyphs";
 import { Apple, BinIcon, CalendarIcon, EdgeIcon, FileIcon, FinderIcon, FolderIcon, NotesIcon, SafariIcon, Windows, WordIcon, type FileKind } from "./marks";
 import { Hills, Petals } from "./pictures";
 import { TrayMenu, Tray, useTray } from "./tray";
@@ -22,12 +22,14 @@ type Size = { from: number; width: number; height: number };
 /** Draws the widest of `sizes` that its room has space for, scaled to fit. */
 export function Fit({ sizes, children, className }: { sizes: Size[]; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState(false);
   const [room, setRoom] = useState(sizes[0]!.width);
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
     const read = () => setRoom(node.clientWidth);
     read();
+    setMeasured(true);
     const sized = new ResizeObserver(read);
     sized.observe(node);
     return () => sized.disconnect();
@@ -35,7 +37,7 @@ export function Fit({ sizes, children, className }: { sizes: Size[]; children: R
   const size = sizes.find(({ from }) => room >= from) ?? sizes.at(-1)!;
   const scale = room / size.width;
   return (
-    <div ref={ref} className={className} data-fit={sizes.indexOf(size)} style={{ height: size.height * scale }}>
+    <div ref={ref} className={className} data-measured={measured || undefined} data-fit={sizes.indexOf(size)} style={{ height: size.height * scale }}>
       <div className="dk-fit" style={{ width: size.width, height: size.height, transform: `scale(${scale})` }}>{children}</div>
     </div>
   );
@@ -117,35 +119,23 @@ export function OwnWindow({ os, children }: { os: Os; children: ReactNode }) {
   );
 }
 
-export type OnDisk = { id: string; name: string; kind: FileKind; fresh?: boolean };
-const SIDE: Record<Os, [GlyphName, string][]> = {
-  mac: [["airdrop", "AirDrop"], ["clock", "Recents"], ["apps", "Applications"], ["screen", "Desktop"], ["doc", "Documents"], ["down", "Downloads"]],
-  windows: [["home", "Home"], ["picture", "Gallery"], ["screen", "Desktop"], ["down", "Downloads"], ["doc", "Documents"], ["picture", "Pictures"]],
-};
+export type OnDisk = { id: string; name: string; kind: FileKind | "folder" };
 
-/** A folder open in Finder or File Explorer. Each file is there to be opened. */
-export function FolderWindow({ os, name, files, chosen, onOpen, onClose }: { os: Os; name: string; files: OnDisk[]; chosen?: string | null; onOpen?: (file: OnDisk) => void; onClose?: () => void }) {
+/** A folder open in Finder or File Explorer, its list of places put away. Each file is there to be opened. */
+export function FolderWindow({ os, name, files, chosen, onOpen, onClose }: { os: Os; name: string; files: OnDisk[]; chosen?: string | readonly string[] | null; onOpen?: (file: OnDisk) => void; onClose?: () => void }) {
   const mac = os === "mac";
-  const side = (
-    <div className="dk-folder-side">
-      {mac ? <small>Favourites</small> : null}
-      {SIDE[os].map(([glyph, words]) => (
-        <span key={words} data-on={words === "Documents" ? "" : undefined}><Glyph of={glyph} size={16} />{words}</span>
-      ))}
-    </div>
-  );
+  const on = (id: string) => (typeof chosen === "string" ? chosen === id : chosen?.includes(id));
   return (
     <div className="dk-folder" data-os={os}>
       {mac ? (
-        <>
-          <div className="dk-folder-lights"><Lights /></div>
-          {side}
-          <div className="dk-folder-bar">
-            <Glyph of="back" size={17} /><i><Glyph of="forward" size={17} /></i>
-            <b>{name}</b>
-            <Glyph of="grid" size={17} /><Glyph of="list" size={17} /><Glyph of="share" size={17} /><Glyph of="tag" size={17} /><Glyph of="find" size={17} />
-          </div>
-        </>
+        <div className="dk-folder-bar">
+          <Lights />
+          <span><Glyph of="chevronBack" size={17} /><i><Glyph of="chevron" size={17} /></i></span>
+          <b>{name}</b>
+          <span><u><Glyph of="grid" size={16} /></u><Glyph of="list" size={17} /></span>
+          <span><Glyph of="shareUp" size={17} /><Glyph of="more" size={17} /></span>
+          <span><Glyph of="find" size={16} /></span>
+        </div>
       ) : (
         <>
           <div className="dk-folder-tabs">
@@ -160,18 +150,17 @@ export function FolderWindow({ os, name, files, chosen, onOpen, onClose }: { os:
           </div>
           <div className="dk-folder-bar">
             <span><Glyph of="addRound" size={17} />New<Glyph of="chevronDown" size={12} /></span><i />
-            <Glyph of="cut" size={17} /><Glyph of="paste" size={17} /><Glyph of="rename" size={17} /><Glyph of="share" size={17} /><Glyph of="bin" size={17} /><i />
+            <Glyph of="cut" size={17} /><Glyph of="copy" size={17} /><Glyph of="paste" size={17} /><Glyph of="rename" size={17} /><Glyph of="share" size={17} /><Glyph of="bin" size={17} /><i />
             <span><Glyph of="sort" size={17} />Sort<Glyph of="chevronDown" size={12} /></span><span><Glyph of="list" size={17} />View<Glyph of="chevronDown" size={12} /></span><Glyph of="more" size={17} />
           </div>
-          {side}
         </>
       )}
       <ul className="dk-folder-files">
         {files.map((file) => (
-          <li key={file.id} data-file={file.id} data-on={chosen === file.id ? "" : undefined} data-fresh={file.fresh || undefined}>
+          <li key={file.id} data-file={file.id} data-on={on(file.id) ? "" : undefined}>
             <button type="button" onClick={() => onOpen?.(file)}>
-              <FileIcon kind={file.kind} />
-              <span>{file.name}<wbr />.{file.kind}</span>
+              {file.kind === "folder" ? <FolderIcon mac={mac} /> : <FileIcon kind={file.kind} />}
+              <span>{file.name}{file.kind === "folder" ? null : <><wbr />.{file.kind}</>}</span>
             </button>
           </li>
         ))}

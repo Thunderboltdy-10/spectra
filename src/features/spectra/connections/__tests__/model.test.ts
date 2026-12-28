@@ -4,14 +4,18 @@ import {
   accountNode,
   accountSentence,
   computerNode,
-  polygonCorner,
+  curveTo,
+  freePlace,
+  mapSides,
   prismOptics,
   schoolLine,
   schoolNode,
+  settlePlaces,
   stateSentence,
   usedIn,
   type AccountOverview,
   type ComputerSource,
+  type Spot,
 } from "../model";
 
 /*
@@ -134,22 +138,36 @@ describe("Used in", () => {
   });
 });
 
-describe("polygonCorner", () => {
-  it("spaces nodes evenly around the prism, from the left over the top", () => {
-    const five = Array.from({ length: 5 }, (_, index) => polygonCorner(index, 5));
-    const angles = five.map(({ cos, sin }) => Math.atan2(sin, cos));
-    for (let index = 0; index < 5; index += 1) {
-      const step = (angles[(index + 1) % 5]! - angles[index]! + 2 * Math.PI) % (2 * Math.PI);
-      expect(step).toBeCloseTo((2 * Math.PI) / 5, 2);
-    }
-    expect(five[0]).toMatchObject({ cos: -1, face: "left" });
-    // Second goes up (screen y is down), not down.
-    expect(five[1]!.sin).toBeLessThan(0);
+describe("the map's layout", () => {
+  const of = (side: "left" | "right" | "bottom", count: number) => Array.from({ length: count }, (_, index) => ({ side, id: `${side}${index}` }));
+  const spot = (left: number, top: number): Spot => ({ left, top, width: 200, height: 80, markX: left + 28, markY: top + 28, reach: 20 });
+  const size = { w: 900, h: 400 };
+
+  it("keeps the two columns about as long as each other", () => {
+    const { left, right } = mapSides([...of("left", 1), ...of("right", 6), ...of("bottom", 1)]);
+    expect(left.length + right.length).toBe(8);
+    expect(Math.abs(left.length - right.length)).toBeLessThanOrEqual(1);
+    expect(left[0]!.id).toBe("left0");
+    expect(right[0]!.id).toBe("right0");
   });
 
-  it("puts two on either side and faces the cards towards the prism", () => {
-    expect(polygonCorner(0, 2)).toMatchObject({ face: "left" });
-    expect(polygonCorner(1, 2)).toMatchObject({ cos: 1, face: "right" });
-    expect(polygonCorner(1, 4)).toMatchObject({ face: "middle" });
+  it("sends a moved node home when another stands there now, and keeps the rest", () => {
+    const spots = { a: spot(0, 0), b: spot(0, 100), c: spot(600, 0) };
+    expect(settlePlaces(spots, { a: { x: 0, y: 90 }, c: { x: -200, y: 200 } }, size)).toEqual({ c: { x: -200, y: 200 } });
+    // Off the map, on a smaller window.
+    expect(settlePlaces(spots, { c: { x: 400, y: 0 } }, size)).toEqual({});
+  });
+
+  it("puts one let go on top of another beside it", () => {
+    const spots = { a: spot(0, 0), b: spot(300, 100) };
+    const place = freePlace("a", { x: 290, y: 95 }, spots, {}, size)!;
+    expect(settlePlaces(spots, { a: place }, size)).toEqual({ a: place });
+    expect(Math.hypot(place.x - 290, place.y - 95)).toBeLessThan(120);
+  });
+
+  it("draws the line from the prism's side to the mark's near side", () => {
+    const [start, , , end] = curveTo(spot(600, 160), { x: 0, y: 0 }, { x: 450, y: 200, reach: 50 });
+    expect(start[0]).toBeGreaterThan(450);
+    expect(end[0]).toBeLessThan(628);
   });
 });

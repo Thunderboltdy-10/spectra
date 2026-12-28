@@ -707,6 +707,66 @@ export async function syncBridgeNamedPath(path: string): Promise<{ grantId: stri
   return selected.grantId ? { grantId: selected.grantId, relativePath: selected.relativePath } : null;
 }
 
+const foundSchema = z.object({
+  /** Opaque: Bridge maps it back to the file while the sheet is open. */
+  handle: z.string(),
+  name: z.string(),
+  /** The folders it is in, nearest last. */
+  within: z.array(z.string()).default([]),
+  folder: z.boolean().default(false),
+  changedAt: z.number().nullable().optional(),
+  size: z.number().default(0),
+  /** A folder or an Office file stays in step; anything else comes in as a copy. */
+  syncs: z.boolean().default(false),
+  /** Syncing already: the grant that carries it, and its place in it. */
+  grantId: z.string().nullable().optional(),
+  relativePath: z.string().nullable().optional(),
+});
+export type BridgeFound = z.infer<typeof foundSchema>;
+
+async function findRequest(path: string, body: unknown, timeout?: number) {
+  const response = await authorizedBridgeRequest(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, timeout);
+  if (!response) throw new Error("Reconnect this computer before searching it.");
+  return response;
+}
+
+/**
+ * Files and folders of this computer by name, from the index its Bridge keeps.
+ * `covered` names the cloud drives a connected account answers for already.
+ * Until the person has said yes on this computer it answers `allowed: false`.
+ */
+export async function findOnBridge(query: string, covered: readonly string[]) {
+  const response = await findRequest("/v1/find", { query, covered });
+  return z.object({ allowed: z.boolean(), searching: z.boolean().default(false), hits: z.array(foundSchema).default([]) }).parse(await response.json());
+}
+
+/** Asks on this computer, once, or takes the permission back. What holds afterwards. */
+export async function allowBridgeFind(on: boolean) {
+  const response = await findRequest("/v1/find/allow", { on }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  return z.object({ allowed: z.boolean() }).parse(await response.json()).allowed;
+}
+
+/** Syncs a found file or folder. */
+export async function addFoundOnBridge(handle: string): Promise<BridgeFile> {
+  const revision = accountStorageRevision();
+  const response = await findRequest("/v1/find/add", { handle }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  const added = z.object({ grantId: z.string(), relativePath: z.string().default("") }).parse(await response.json());
+  assertAccountStorageRevision(revision);
+  return added;
+}
+
+/** What Spectra can take from a found folder, each by its path in it. */
+export async function filesFoundOnBridge(handle: string) {
+  const response = await findRequest("/v1/find/files", { handle }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  return z.object({ files: z.array(z.object({ handle: z.string(), path: z.string(), size: z.number() })), more: z.boolean().default(false) }).parse(await response.json());
+}
+
+/** A found file itself, to bring in as a copy. */
+export async function readFoundOnBridge(handle: string, name: string) {
+  const response = await findRequest("/v1/find/read", { handle }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  return new File([await response.blob()], name);
+}
+
 const notebookSchema = z.object({
   id: z.string(),
   name: z.string(),

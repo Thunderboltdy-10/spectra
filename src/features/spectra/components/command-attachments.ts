@@ -111,9 +111,9 @@ async function readImage(file: Blob, mime: string) {
 
 /** The pages worth seeing: every page of a short PDF, the first ones of a scan. */
 async function readPdfPages(id: string, name: string, bytes: Uint8Array): Promise<CommandAttachment[]> {
-  const { loadPdfjs } = await import("@/lib/pdfjs");
+  const { loadPdfjs, pdfParts } = await import("@/lib/pdfjs");
   const pdfjs = await loadPdfjs();
-  const document_ = await pdfjs.getDocument({ data: bytes, enableScripting: false } as Parameters<typeof pdfjs.getDocument>[0]).promise;
+  const document_ = await pdfjs.getDocument({ data: bytes, enableScripting: false, ...pdfParts(pdfjs.version) } as Parameters<typeof pdfjs.getDocument>[0]).promise;
   try {
     const total = document_.numPages;
     if (total > SHORT_PDF_PAGES) {

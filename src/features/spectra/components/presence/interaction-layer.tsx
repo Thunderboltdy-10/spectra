@@ -2,7 +2,9 @@
 
 /**
  * The interaction layer: one overlay that paints every collaborator's presence
- * natively, human and AI alike.
+ * natively. People are drawn here; an AI's cursor is Spectra's hand
+ * (ai-hands.ts), and here only what it holds is drawn: its selection, where a
+ * drag would land, and the menu it has open while someone watches it.
  *
  * Design intent. One actor has one visible body, and that body *travels*:
  * nearby controls are a quick hop, distant controls a short sweep that
@@ -20,6 +22,7 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { layerRoot } from "@/components/ui/layer-root";
 import {
   actIsDrag,
   actIsResize,
@@ -38,9 +41,7 @@ import {
   resolveSurfaceFrame,
   SURFACE_ATTRIBUTE,
   type InteractionPlacement,
-  type OffSurfaceEdge,
   type SurfaceBox,
-  type SurfaceFrame,
 } from "../../collaboration/interaction-geometry";
 import {
   CursorTravel,
@@ -51,8 +52,10 @@ import {
   type FrameTravel,
 } from "../../collaboration/presentation-lane";
 import { coveredAt } from "../../collaboration/visible-page";
-import { islandTop } from "../composer-safe-area";
-import { currentWorkSpeed } from "../../collaboration/work-speed";
+import { stableAiActorId } from "../../collaboration/ai-actor-id";
+import { useFollowAi } from "../../collaboration/follow-ai";
+import { useAiHands } from "./ai-hands";
+import { placementRequest } from "./placement-request";
 import { useSpectraMotion } from "../../motion";
 
 /** Presence for an actor whose last frame is older than this is dropped. */
@@ -60,8 +63,6 @@ const STALE_AFTER_MS = 20_000;
 /** Settled chrome lingers this long, then fades out completely. */
 const SETTLE_FADE_MS = 480;
 
-/** How far an AI's hand follows its writing directly before it has to travel. */
-const HAND_STEP_PX = 96;
 /** Activity bucket that restarts the presence-label lifecycle while moving. */
 const PRESENCE_LABEL_BUCKET_MS = 800;
 /** Window in which the completion ring plays after an act completes. */
@@ -84,13 +85,6 @@ type ActorVisual = {
   departing: boolean;
   /** Fires one completion ring on the finished target (completion grammar). */
   justCompleted: boolean;
-  /** Spectra writing: the caret stands at the words, its name keeps beside them. */
-  writing: boolean;
-  /** How far left the name moves so that it stays on the page. */
-  nameShift: number;
-  /** Where the off-screen chip sits, and what pressing it does: scrolls the page there. */
-  edgeAt?: { left: number; top: number };
-  reveal?: () => void;
 };
 
 type TravelKind = FrameTravel["kind"];
@@ -99,9 +93,8 @@ type ActorRuntime = {
   lane: PresentationLane;
   travel: CursorTravel;
   lastSignature: string;
-  /** The act shown before the current one, to tell a drag from a click. */
-  previousActKind: InteractionState["act"]["kind"] | null;
-  currentActKind: InteractionState["act"]["kind"] | null;
+  /** An AI is where its last frame says; only a person is played through the lane. */
+  latest: InteractionState;
   departingAt: number | null;
   /** When the current act transitioned into a completed/settled lifecycle. */
   completedAt: number | null;
@@ -129,26 +122,6 @@ function useSimplifiedPresence(): boolean {
     };
   }, []);
   return simplified;
-}
-
-function placementRequest(state: InteractionState) {
-  const act = state.act;
-  switch (act.kind) {
-    case "caret":
-    case "type":
-    case "insert":
-      return { point: act.point };
-    case "select":
-    case "delete":
-    case "replace":
-      return { span: act.span };
-    case "hover":
-      return { fraction: act.at };
-    case "dragMove":
-      return { fraction: act.at };
-    default:
-      return {};
-  }
 }
 
 /** Semantic identity of a frame: position changes without a signature change
@@ -184,6 +157,7 @@ export const InteractionLayer = memo(function InteractionLayer({
   /** Set while the local user has scrolled; suppresses travel to avoid smearing. */
   quiet = false,
   anchor = "sticky",
+  ownAccountId,
 }: {
   states: readonly InteractionState[];
   localClientId?: string;
@@ -197,6 +171,8 @@ export const InteractionLayer = memo(function InteractionLayer({
    * a transformed canvas, a fixed panel, a pinned stage.
    */
   anchor?: "sticky" | "static";
+  /** Whose page this is: their own AI is Spectra, anyone else's wears their colour. */
+  ownAccountId?: string;
 }) {
   const anchorRef = useRef<HTMLDivElement>(null);
   const runtimesRef = useRef(new Map<string, ActorRuntime>());
@@ -223,6 +199,11 @@ export const InteractionLayer = memo(function InteractionLayer({
       }),
     [states, localClientId],
   );
+
+  useAiHands(anchorRef, actors, ownAccountId);
+  const { followedActorId } = useFollowAi();
+  const watchedRef = useRef(followedActorId);
+  watchedRef.current = followedActorId;
 
   /** Above this many visible actors, rooms shed velocity ornaments so a busy
    *  workspace stays calm; identity, carets and selections stay exact. */
@@ -267,15 +248,9 @@ export const InteractionLayer = memo(function InteractionLayer({
         if (!runtime) {
           runtime = {
             lane: new PresentationLane(key),
-            // An AI body moves with a hand; a person's real path arrives
-            // with their own frames.
-            travel: new CursorTravel(
-              () => reducedRef.current,
-              state.actor.kind === "ai" ? key : undefined,
-            ),
+            travel: new CursorTravel(() => reducedRef.current),
             lastSignature: "",
-            previousActKind: null,
-            currentActKind: null,
+            latest: state,
             departingAt: null,
             completedAt: null,
             completedForSignature: null,
@@ -294,6 +269,11 @@ export const InteractionLayer = memo(function InteractionLayer({
           state.lifecycle !== "settled";
         if (stale || terminal) {
           if (runtime.departingAt === null) runtime.departingAt = now;
+          continue;
+        }
+        runtime.latest = state;
+        if (state.actor.kind === "ai") {
+          runtime.departingAt = null;
           continue;
         }
         const signature = frameSignature(state);
@@ -322,6 +302,12 @@ export const InteractionLayer = memo(function InteractionLayer({
 
       const next: ActorVisual[] = [];
       for (const [key, runtime] of runtimes) {
+        if (runtime.latest.actor.kind === "ai") {
+          const visual = runtime.departingAt === null ? aiVisual(key, runtime.latest, surfaceFrame, watchedRef.current) : null;
+          if (runtime.departingAt !== null) runtimes.delete(key);
+          else if (visual) next.push(visual);
+          continue;
+        }
         const laneFrame = runtime.lane.current();
         if (!laneFrame) {
           if (runtime.departingAt === null) runtimes.delete(key);
@@ -354,64 +340,21 @@ export const InteractionLayer = memo(function InteractionLayer({
         let moving = false;
         const settled =
           state.lifecycle === "settled" || state.lifecycle === "completed";
-        // Words being written past the fold are out of view even when their
-        // paragraph is not, and so are words behind the island.
-        if (aiWritesText(state) && placement.caret) {
-          const hidden = caretOutOfView(surfaceFrame, placement.caret);
-          if (hidden) placement.offSurface = hidden;
-          else delete placement.offSurface;
-        }
-        // Followed at a hand's pace, the hand reaches, drags and types. At any
-        // other pace the words come too fast for that: it keeps beside them.
-        const writesText = aiWritesText(state) && Boolean(placement.caret) && currentWorkSpeed() !== "slow";
-
-        if (state.act.kind !== runtime.currentActKind) {
-          runtime.previousActKind = runtime.currentActKind;
-          runtime.currentActKind = state.act.kind;
-        }
-        if (!placement.offSurface && writesText) {
-          if (quietRef.current || reducedRef.current || effectsMutedRef.current)
-            runtime.travel.snapTo(point.left, point.top);
-          else if (runtime.travel.glideTo(point.left, point.top, now)) keepAnimating = true;
-          const sample: TravelSample = runtime.travel.sample(now);
-          point = { left: sample.x, top: sample.y };
-          if (occluded(surface, anchor, { left: placement.point.left, top: placement.point.top })) opacity = 0;
-        } else if (!placement.offSurface) {
+        if (!placement.offSurface) {
           const act = state.act.kind;
-          // A person's caret tracks the glyph. A hand reaches for the word it
-          // will click (caret), drags a selection out across a phrase, and
-          // only then snaps: typing advances glyph by glyph, a double-click
-          // selects at once.
+          // A person's caret tracks the glyph; their pointer travels.
           const writing =
             act === "type" || act === "insert" || act === "delete" || act === "replace";
-          const reaching =
-            state.actor.kind === "ai" &&
-            (act === "caret" || (act === "select" && runtime.previousActKind === "select"));
           const isCaretAct =
             cursorModeForAct(state.act) === "caret" ||
             cursorModeForAct(state.act) === "selection";
-          // A hand writing fast must not flick back across the page at every
-          // line end: past a short step it travels, at its own pace, to wherever
-          // the words have got to.
-          const handAt = runtime.travel.position;
-          const handLeftBehind =
-            state.actor.kind === "ai" &&
-            writing &&
-            !settled &&
-            Boolean(
-              handAt && Math.hypot(point.left - handAt.x, point.top - handAt.y) > HAND_STEP_PX,
-            );
           if (quietRef.current || reducedRef.current || effectsMutedRef.current) {
             runtime.travel.snapTo(point.left, point.top);
-          } else if (handLeftBehind) {
-            runtime.travel.moveTo(point.left, point.top, now, travel.crossesScope);
-          } else if (state.actor.kind === "ai" && writing && !settled && runtime.travel.travelling) {
-            // Still on its way; the next frame says where to.
           } else if (
             settled ||
             writing ||
-            (isCaretAct && !reaching) ||
-            (travel.kind === "stay" && !reaching)
+            isCaretAct ||
+            travel.kind === "stay"
           ) {
             runtime.travel.snapTo(point.left, point.top);
           } else {
@@ -440,7 +383,7 @@ export const InteractionLayer = memo(function InteractionLayer({
         next.push({
           key,
           state,
-          label: writesText ? nameByTheWords(state) : actorLabel(state.actor),
+          label: actorLabel(state.actor),
           color: presenceColor(state.actor),
           mode: cursorModeForAct(state.act),
           placement,
@@ -451,21 +394,6 @@ export const InteractionLayer = memo(function InteractionLayer({
           moving,
           departing: runtime.departingAt !== null,
           justCompleted,
-          writing: writesText,
-          nameShift: writesText
-            ? Math.min(0, surfaceFrame.rect.width / surfaceFrame.scale - 8 - (point.left + NAME_GAP_PX + nameWidth(nameByTheWords(state))))
-            : 0,
-          ...(placement.offSurface
-            ? {
-                edgeAt: edgeChipPlace(surfaceFrame, placement.offSurface),
-                reveal: () => {
-                  surface.scrollBy({
-                    top: (placement.caret ?? placement.box).top - surface.clientHeight / 3,
-                    behavior: reducedRef.current ? "auto" : "smooth",
-                  });
-                },
-              }
-            : {}),
         });
       }
 
@@ -497,6 +425,7 @@ export const InteractionLayer = memo(function InteractionLayer({
     // collaborator's spot hides it, and it reappears when closed.
     const overlays = new MutationObserver(scheduleMeasure);
     overlays.observe(document.body, { childList: true });
+    overlays.observe(layerRoot(), { childList: true });
     document.addEventListener("focusin", scheduleMeasure);
     scheduleMeasure();
     return () => {
@@ -633,8 +562,6 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
     travel,
     departing,
     justCompleted,
-    writing,
-    nameShift,
   } = visual;
 
   if (!placement) {
@@ -644,21 +571,11 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
     return null;
   }
 
-  if (placement.offSurface) {
-    // Someone out of view is in the people list at the top; a tag pinned to the
-    // page's edge would sit over its header. Only Spectra writing gets a way there.
-    if (!aiWritesText(state)) return null;
-    return (
-      <EdgeMarker
-        edge={placement.offSurface}
-        at={visual.edgeAt}
-        color={color}
-        label={nameByTheWords(state)}
-        opacity={opacity}
-        onReveal={visual.reveal}
-      />
-    );
-  }
+  // Someone out of view is in the people list at the top; a tag pinned to the
+  // page's edge would sit over its header.
+  if (placement.offSurface) return null;
+
+  if (state.actor.kind === "ai") return <AiHolds visual={visual} />;
 
   const style = {
     "--presence-color": color,
@@ -683,7 +600,6 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
   const settled =
     state.lifecycle === "settled" || state.lifecycle === "completed";
   const provisional = Boolean(state.speculation) && !settled;
-  const reachingText = moving && (mode === "caret" || mode === "selection");
   return (
     <div
       className="spectra-presence-actor"
@@ -792,47 +708,22 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
         />
       )}
 
-      {/* Caret, positioned on the exact glyph. While a hand is still reaching
-          for the word, the body is the I-beam a pointer is over text. */}
+      {/* Caret, positioned on the exact glyph. */}
       {placement.caret &&
         (mode === "caret" || mode === "selection") &&
         !moving && (
         <span
           className="spectra-presence-caret"
           data-typing={typing ? "true" : undefined}
-          data-writing={writing ? "true" : undefined}
           style={{
-            left: writing ? placement.caret.left : point.left,
+            left: point.left,
             top: placement.caret.top,
             height: Math.max(placement.caret.height, 12),
           }}
         />
       )}
 
-      {/* Observed menu. Rendered as a read-only mirror: it explains the peer's
-          action and never takes focus or opens the local control. */}
-      {state.menu && mode === "menu" && (
-        <div
-          className="spectra-presence-menu"
-          style={{
-            left: placement.box.left,
-            top: placement.box.top + placement.box.height + 6,
-          }}
-        >
-          <div className="spectra-presence-menu-head">{state.menu.label}</div>
-          {state.menu.options.map((option) => (
-            <div
-              key={option.value}
-              className="spectra-presence-menu-option"
-              data-highlighted={
-                option.value === state.menu?.highlighted ? "true" : undefined
-              }
-            >
-              {option.label}
-            </div>
-          ))}
-        </div>
-      )}
+      {state.menu && mode === "menu" && <MenuMirror menu={state.menu} box={placement.box} />}
 
       {/* Cursor and flag. The flag's key restarts its CSS lifecycle while the
           actor is actively moving (new 800 ms activity bucket ⇒ restart), so a
@@ -840,29 +731,21 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
           decays away ~3.6 s after the last movement — no JS timer needed. */}
       <div
         className="spectra-presence-cursor"
-        data-mode={reachingText ? "text" : mode}
+        data-mode={mode}
         data-travelling={travel === "journey" ? "true" : undefined}
-        data-writing={writing ? "true" : undefined}
         // Positioned by transform: the body moves every frame of a journey,
         // and a transform never re-lays out the layer.
         style={{
-          transform: `translate3d(${point.left + nameShift}px, ${point.top}px, 0)`,
-          ...(writing ? { height: Math.max(placement.caret?.height ?? 0, 12) } : {}),
+          transform: `translate3d(${point.left}px, ${point.top}px, 0)`,
         }}
       >
-        {reachingText ? (
-          <TextBeam height={placement.caret?.height ?? 16} />
-        ) : (
-          mode !== "caret" &&
-          mode !== "selection" &&
-          mode !== "hidden" && <CursorGlyph mode={mode} pressed={pressing} />
-        )}
+        {mode !== "caret" && mode !== "selection" && mode !== "hidden" && <CursorGlyph mode={mode} pressed={pressing} />}
         <span
-          key={writing ? "writing" : Math.floor(state.at / PRESENCE_LABEL_BUCKET_MS)}
+          key={Math.floor(state.at / PRESENCE_LABEL_BUCKET_MS)}
           className="spectra-presence-flag"
         >
           <span className="spectra-presence-flag-name">{label}</span>
-          {!writing && description && description !== "Present" && (
+          {description && description !== "Present" && (
             <>
               <span className="spectra-presence-flag-rule" />
               <span className="spectra-presence-flag-action">
@@ -876,21 +759,6 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
   );
 }
 
-/** Spectra with its hand in some words: placing the caret, selecting, clearing or writing. */
-function aiWritesText(state: InteractionState) {
-  return state.actor.kind === "ai" && !describeLifecycle(state.lifecycle) && TEXT_VERBS[state.act.kind] !== undefined;
-}
-
-/** Beside the words there is room for a first name: "Ada's AI". */
-function nameByTheWords(state: InteractionState) {
-  const owner = state.actor.ownerName?.trim().split(/\s+/)[0];
-  return actorLabel(owner ? { ...state.actor, ownerName: owner } : state.actor);
-}
-
-const NAME_GAP_PX = 6;
-/** About how wide the name is drawn, to keep it on the page near the end of a line. */
-const nameWidth = (name: string) => 16 + name.length * 6;
-
 /** At the text itself the place is plain to see: the flag says only what is happening. */
 const TEXT_VERBS: Partial<Record<InteractionState["act"]["kind"], string>> = {
   caret: "Editing", select: "Selecting", type: "Typing", insert: "Writing", delete: "Deleting", replace: "Rewriting",
@@ -899,6 +767,56 @@ const TEXT_VERBS: Partial<Record<InteractionState["act"]["kind"], string>> = {
 function flagDescription(state: InteractionState) {
   const verb = TEXT_VERBS[state.act.kind];
   return verb && !describeLifecycle(state.lifecycle) ? verb : describeState(state);
+}
+
+/** What an AI holds on this page now, if anything: the hand itself is drawn over the page. */
+function aiVisual(key: string, state: InteractionState, frame: Parameters<typeof resolvePlacement>[0], watched: string | null): ActorVisual | null {
+  if (!state.target || state.lifecycle === "settled" || TERMINAL_LIFECYCLES.has(state.lifecycle)) return null;
+  const mode = cursorModeForAct(state.act);
+  const menu = mode === "menu" && state.menu && watched !== null && watched === stableAiActorId(state.actor);
+  const selects = state.act.kind === "select" || state.act.kind === "delete" || state.act.kind === "replace";
+  if (!menu && !selects && !(actIsDrag(state.act) && state.dropTarget)) return null;
+  const placement = resolvePlacement(frame, { target: state.target, ...placementRequest(state) });
+  if (!placement) return null;
+  return {
+    key,
+    state,
+    label: "",
+    color: presenceColor(state.actor),
+    mode: menu ? "menu" : mode === "menu" ? "pointer" : mode,
+    placement,
+    description: `${state.menu?.highlighted ?? ""}`,
+    travel: "stay",
+    point: placement.point,
+    opacity: 1,
+    moving: false,
+    departing: false,
+    justCompleted: false,
+  };
+}
+
+function AiHolds({ visual: { placement, state, color, mode } }: { visual: ActorVisual }) {
+  return (
+    <div className="spectra-presence-actor" data-actor-kind="ai" style={{ "--presence-color": color } as React.CSSProperties}>
+      {placement?.selection?.map((box, index) => <div key={index} className="spectra-presence-selection" style={boxStyle(box)} />)}
+      {actIsDrag(state.act) && state.dropTarget && <DropTargetOutline dropTarget={state.dropTarget} />}
+      {state.menu && mode === "menu" && placement && <MenuMirror menu={state.menu} box={placement.box} />}
+    </div>
+  );
+}
+
+/** A menu someone else has open, as they see it. It explains what they do and never takes focus or opens the control here. */
+function MenuMirror({ menu, box }: { menu: NonNullable<InteractionState["menu"]>; box: SurfaceBox }) {
+  return (
+    <div className="spectra-presence-menu" style={{ left: box.left, top: box.top + box.height + 6 }}>
+      <div className="spectra-presence-menu-head">{menu.label}</div>
+      {menu.options.map((option) => (
+        <div key={option.value} className="spectra-presence-menu-option" data-highlighted={option.value === menu.highlighted ? "true" : undefined}>
+          {option.label}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function boxStyle(box: SurfaceBox): React.CSSProperties {
@@ -954,61 +872,6 @@ function DropTargetOutline({
     <div ref={ref} className="spectra-presence-drop-anchor">
       {box && <div className="spectra-presence-drop" style={boxStyle(box)} />}
     </div>
-  );
-}
-
-const EDGE_CHIP_PX = 24;
-/** The line of counts and views along a page's foot. */
-const STATUS_LINE_PX = 26;
-
-function caretOutOfView({ rect, origin, scale }: SurfaceFrame, caret: SurfaceBox): OffSurfaceEdge | null {
-  const top = origin.top + caret.top * scale;
-  if (top + caret.height * scale < rect.top) return "top";
-  return top > Math.min(rect.bottom, islandTop()) ? "bottom" : null;
-}
-
-/**
- * The chip's place in the layer, which has no height of its own: the middle of
- * the page's edge, and above the island where that stands over the page.
- */
-function edgeChipPlace(frame: SurfaceFrame, edge: OffSurfaceEdge) {
-  const { rect, origin, scale } = frame;
-  const left = Math.round((rect.left - origin.left + rect.width / 2) / scale);
-  const floor = Math.min(rect.bottom - STATUS_LINE_PX, islandTop());
-  const top = edge === "top" ? rect.top + 8 : floor - EDGE_CHIP_PX - 8;
-  return { left, top: Math.round((top - origin.top) / scale) };
-}
-
-/** Spectra writing past the page's edge: says so, and scrolls there. */
-function EdgeMarker({
-  edge,
-  at,
-  color,
-  label,
-  opacity,
-  onReveal,
-}: {
-  edge: OffSurfaceEdge;
-  at?: { left: number; top: number };
-  color: string;
-  label: string;
-  opacity: number;
-  onReveal?: () => void;
-}) {
-  if ((edge !== "top" && edge !== "bottom") || !onReveal || !at) return null;
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      className="spectra-presence-edge spectra-presence-edge--writing"
-      data-edge={edge}
-      style={{ "--presence-color": color, opacity, left: at.left, top: at.top } as unknown as React.CSSProperties}
-      onClick={onReveal}
-    >
-      <span className="spectra-presence-edge-name">
-        {label} is writing {edge === "bottom" ? "below ↓" : "above ↑"}
-      </span>
-    </button>
   );
 }
 
@@ -1076,36 +939,6 @@ function CursorGlyph({
       {pressed ? (
         <circle cx="11.8" cy="11.6" r="2.2" fill="currentColor" opacity="0.3" />
       ) : null}
-    </svg>
-  );
-}
-
-/** The text pointer, sized to the line it is over; its centre is the hotspot. */
-function TextBeam({ height }: { height: number }) {
-  const h = Math.max(12, Math.min(28, height + 2));
-  const path = `M1 0.8c1.6 0 2.6.5 3 1.4.4-.9 1.4-1.4 3-1.4M4 2.2V${h - 2.2}M1 ${h - 0.8}c1.6 0 2.6-.5 3-1.4.4.9 1.4 1.4 3 1.4`;
-  return (
-    <svg
-      className="spectra-presence-beam"
-      viewBox={`0 0 8 ${h}`}
-      width="8"
-      height={h}
-      style={{ top: -h / 2 + 4 }}
-    >
-      <path
-        d={path}
-        fill="none"
-        stroke="var(--bg-elevated)"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      />
-      <path
-        d={path}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-      />
     </svg>
   );
 }

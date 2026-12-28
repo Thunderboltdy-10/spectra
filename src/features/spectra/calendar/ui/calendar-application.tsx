@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ProductEmptyState, ProductErrorState } from "../../components/product-state";
 import { spectraBus } from "../../events";
+import { registerInPageNavigation } from "../../collaboration/follow-navigation";
 import { syncSpectraManageBac } from "../../data/api";
 import {
   CALENDAR_LAYERS,
@@ -54,6 +55,7 @@ import { layoutTimedLanes, type TimedLane } from "../domain/timed-lanes";
 import { useClassBook } from "../../school/use-class-book";
 import { useDeadlineClasses, type DeadlineClass } from "../../school/use-deadline-classes";
 import { planWorkId } from "./calendar-plans";
+import { BlockFace } from "./block-face";
 import { TaskPeek } from "./task-peek";
 import { isPeekable, schoolRecordOf, useTaskPeek } from "./use-task-peek";
 import { CalendarSchoolChanges } from "../../school/school-change";
@@ -607,14 +609,19 @@ export function CalendarApplication({
   const [calendarsUp, setCalendarsUp] = useState(false);
   const { picked, pick } = useCalendarPicks();
   // Read as the page renders (not after it), so opening the Calendar never shows the column open and then folds it away.
-  const sideOpen = useSyncExternalStore(subscribeSide, readSide, () => true);
+  const sideKept = useSyncExternalStore(subscribeSide, readSide, () => true);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  /** Where the calendars would float over the week (spectra-calendar.css, "narrow"), they wait to be asked for each time. */
+  const floats = useNarrowerThan(bodyRef, 1041);
+  const [floating, setFloating] = useState(false);
+  const sideOpen = floats ? floating : sideKept;
   const toggleSide = () => {
+    if (floats) return setFloating(!floating);
     writeStored(SIDE_OPEN, sideOpen ? "0" : "1");
     for (const listener of sideListeners) listener();
   };
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
   /** A slip of a window, or Spectra beside a chat: a week's columns would run off its edge. */
   const slim = useNarrowerThan(bodyRef, 560) && !still;
   // Until the first frame is up the column moves without animating (a reload may open it closed).
@@ -1455,6 +1462,22 @@ export function CalendarApplication({
     else if (mode === "timetable" || daySpan === 7) jumpTo(new Date(startOfLocalWeek(day)));
     else jumpTo(new Date(day));
   }
+
+  // Taken to a day from elsewhere (Spectra showing what it added): the calendar goes there as it is, in its own view.
+  const goToRef = useRef(goTo);
+  goToRef.current = goTo;
+  useEffect(
+    () =>
+      still
+        ? undefined
+        : registerInPageNavigation((detail) => {
+            if (detail.route !== "calendar" || !detail.at) return false;
+            const day = startOfLocalDay(detail.at);
+            if (modeRef.current === "month" || day < focusedStartRef.current || day >= addLocalDays(focusedStartRef.current, daySpanRef.current)) goToRef.current(day);
+            return true;
+          }),
+    [still],
+  );
 
   const showsToday = (() => {
     const today = startOfLocalDay(Date.now());
@@ -2604,13 +2627,13 @@ function TimedBlock({
           className="absolute inset-x-1 top-0 z-chrome h-2 cursor-ns-resize rounded-t opacity-0 transition-opacity hover:bg-[var(--bg-hover)] group-hover:opacity-100"
         />
       ) : null}
-      <span className="spectra-calendar-block-time">
-        {formatTime(item.startAt!, timezone)}
-        {item.endAt && !due && !short ? <span className="spectra-calendar-block-until"> – {formatTime(item.endAt, timezone)}</span> : null}
-        {item.sourceLocked && !short && !item.outside ? <LockKeyhole className="ml-1 inline size-2.5" /> : null}
-      </span>
-      <span className="spectra-calendar-block-title">{item.title}</span>
-      {item.outside?.provider && !short ? <Icon name={item.outside.provider === "google" ? "google" : "outlook"} size={11} className="cal-block-source" /> : null}
+      <BlockFace
+        from={formatTime(item.startAt!, timezone)}
+        until={item.endAt && !due && !short ? formatTime(item.endAt, timezone) : null}
+        title={item.title}
+        provider={short ? null : item.outside?.provider}
+        mark={item.sourceLocked && !short && !item.outside ? <LockKeyhole className="ml-1 inline size-2.5" /> : null}
+      />
       {item.outside?.also.length ? <span className="cal-stack-mark" title={`Also in ${item.outside.also.map((other) => other.layerName).join(", ")}`}>{item.outside.also.length + 1}</span> : null}
       {canMove && !due ? (
         <span

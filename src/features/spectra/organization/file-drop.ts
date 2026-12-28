@@ -7,7 +7,8 @@ import { bringEach } from "./import-kinds";
 /*
  * Files dragged in from the computer onto the Library (Library, "Drag and
  * drop"): onto the list they land in the folder on screen, onto a folder or a
- * place (in the list or the rail) they land in it. The target lights up while
+ * place (in the list or the rail) they land in it. A folder comes with what is
+ * in it, as a folder of the same name. The target lights up while
  * the files are held over it. Anywhere else the window's guard says where
  * files go.
  */
@@ -30,12 +31,15 @@ export function useFileDrop({
   here,
   nameOf,
   upload,
+  makeFolder,
   onOpen,
 }: {
   /** The folder on screen (null at the top), or undefined where the list isn't a folder. */
   here: string | null | undefined;
   nameOf: (nodeId: string | null) => string;
   upload?: (file: File, parentNodeId: string | null) => Promise<string | null>;
+  /** Makes a folder and gives its id, for a folder let go here. */
+  makeFolder: (name: string, parentNodeId: string | null) => Promise<string>;
   onOpen: (nodeId: string | null) => void;
 }) {
   /** The target lit up: a node id, "root" for the top, null when nothing is held. */
@@ -72,13 +76,20 @@ export function useFileDrop({
     const target = dropTarget(event, here);
     if (target === undefined) return;
     event.preventDefault();
-    const { kept: files, left } = deviceFiles(Array.from(event.dataTransfer.files));
-    if (!files.length) return;
-    if (left) toast.warning(leftOutWords(left));
+    // Read before anything is awaited: what was let go can only be asked for now.
+    const held = droppedFiles(event.dataTransfer);
     const place = nameOf(target);
-    const id = toast.info(files.length === 1 ? `Adding ${files[0]!.name} to ${place}…` : `Adding ${files.length} files to ${place}…`, { duration: Infinity });
     void (async () => {
-      const added = (await bringEach(files, (file) => upload(file, target).catch(() => null))).filter(Boolean).length;
+      const { kept, left } = deviceFiles(await held);
+      if (!kept.length) return;
+      if (left) toast.warning(leftOutWords(left));
+      const files = kept.map(({ file }) => file);
+      const id = toast.info(files.length === 1 ? `Adding ${files[0]!.name} to ${place}…` : `Adding ${files.length} files to ${place}…`, { duration: Infinity });
+      const folders = await foldersFor(kept.map(({ folder }) => folder), target, makeFolder);
+      const added = (await bringEach(kept, ({ file, folder }) => {
+        const parent = folders.get(folder);
+        return parent === undefined ? Promise.resolve(null) : upload(file, parent).catch(() => null);
+      })).filter(Boolean).length;
       if (!added) {
         toast.error(files.length === 1 ? `${files[0]!.name} couldn't be added. Check the file type and try again.` : "Those files couldn't be added. Check their types and try again.", { id, duration: 6000 });
         return;
@@ -88,9 +99,55 @@ export function useFileDrop({
         : `${added} of ${files.length} files added to ${place}. The others couldn't be read.`;
       toast.success(message, target === here ? { id, duration: 4000 } : { id, action: { label: "Open", onClick: () => onOpen(target) } });
     })();
-  }, [here, nameOf, onOpen, upload]);
+  }, [here, makeFolder, nameOf, onOpen, upload]);
 
   return { over, handlers: { onDragEnter, onDragOver, onDragLeave, onDrop } };
+}
+
+/** A file let go here, and the folder it was in ("Practicals/Week 1"), empty when it was let go by itself. */
+export type Dropped = { name: string; file: File; folder: string };
+
+/** Every file that was let go, those inside a folder too. */
+export async function droppedFiles(transfer: Pick<DataTransfer, "items" | "files">): Promise<Dropped[]> {
+  const entries = Array.from(transfer.items ?? []).flatMap((item) => (item.kind === "file" ? [item.webkitGetAsEntry?.() ?? null] : []));
+  const loose = Array.from(transfer.files, (file): Dropped => ({ name: file.name, file, folder: "" }));
+  if (!entries.some((entry) => entry?.isDirectory)) return loose;
+  const found: Dropped[] = [];
+  const read = async (entry: FileSystemEntry | null, folder: string): Promise<void> => {
+    // One past the limit is enough to say that some were left.
+    if (!entry || entry.name.startsWith(".") || found.length > DEVICE_ADD_LIMIT) return;
+    if (entry.isFile) {
+      const file = await new Promise<File | null>((resolve) => (entry as FileSystemFileEntry).file(resolve, () => resolve(null)));
+      if (file) found.push({ name: file.name, file, folder });
+      return;
+    }
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    const path = folder ? `${folder}/${entry.name}` : entry.name;
+    // A folder is read in parts, until a part comes back empty.
+    for (;;) {
+      const part = await new Promise<FileSystemEntry[]>((resolve) => reader.readEntries(resolve, () => resolve([])));
+      if (!part.length) return;
+      for (const each of part) await read(each, path);
+    }
+  };
+  for (const entry of entries) await read(entry, "");
+  return found;
+}
+
+/** The folder each path goes in, made one level at a time. One that couldn't be made has no place. */
+export async function foldersFor(paths: readonly string[], root: string | null, make: (name: string, parent: string | null) => Promise<string>) {
+  const made = new Map<string, string | null>([["", root]]);
+  for (const path of new Set(paths)) {
+    const names = path ? path.split("/") : [];
+    for (let depth = 1; depth <= names.length; depth += 1) {
+      const here = names.slice(0, depth).join("/");
+      const parent = made.get(names.slice(0, depth - 1).join("/"));
+      if (made.has(here) || parent === undefined) continue;
+      const id = await make(names[depth - 1]!, parent).catch(() => null);
+      if (id) made.set(here, id);
+    }
+  }
+  return made;
 }
 
 /** Files one add takes from a device; a larger choice is added in parts, and the rest is said. */

@@ -1,8 +1,9 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { textHunks } from "../collaboration/hand/text";
+import { isLocalCollaborativeDocumentChange } from "./collaboration-change";
 
 /*
  * Someone else's words while they are still writing them.
@@ -152,7 +153,41 @@ function hunksByLine(held: string, text: string) {
   });
 }
 
-function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlockText[]) {
+/** A word that has just been written: where it is in its block, and when it is dry. */
+type Ink = { block: string; from: number; word: string; delay: number; until: number };
+/** One word follows another by this long, however many arrive at once. */
+const INK_STEP_MS = 16;
+/** As long as the ink takes to dry (spectra-hand.css). */
+const INK_MS = 440;
+
+const blockKey = (target: SpeculativeBlockText) => target.blockId ?? `at:${target.index ?? -1}`;
+
+/** The words each block has now and had not before, added to those still wet. */
+function inkOf(targets: readonly SpeculativeBlockText[], written: ReadonlyMap<string, string>, wet: readonly Ink[], now: number): Ink[] {
+  const ink = wet.filter((entry) => entry.until > now);
+  for (const target of targets) {
+    if (target.arrival) continue;
+    const block = blockKey(target);
+    const before = written.get(block) ?? target.over?.[0] ?? "";
+    const { text } = target;
+    if (text.length <= before.length) continue;
+    let from = 0;
+    while (from < before.length && before[from] === text[from]) from += 1;
+    let tail = 0;
+    while (tail < before.length - from && before[before.length - 1 - tail] === text[text.length - 1 - tail]) tail += 1;
+    // Words of a moment ago that are still to appear come first, so a sentence never fills in from its end.
+    const waits = Math.max(0, ...ink.filter((entry) => entry.block === block && entry.from < from).map((entry) => entry.until - INK_MS + INK_STEP_MS - now));
+    let nth = 0;
+    for (const match of text.slice(from, text.length - tail).matchAll(/\S+/g)) {
+      const delay = Math.round(waits) + nth * INK_STEP_MS;
+      ink.push({ block, from: from + match.index, word: match[0], delay, until: now + delay + INK_MS });
+      nth += 1;
+    }
+  }
+  return ink;
+}
+
+function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlockText[], wet: readonly Ink[] = []) {
   const decorations: Decoration[] = [];
   for (const target of targets) {
     const block = findBlock(doc, target);
@@ -168,12 +203,20 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
     }
     const glyphs = glyphsOf(block.node, block.pos);
     const held = glyphs.map((glyph) => glyph.char).join("");
+    // Reworded in the room already, the words are drawn in instead: ink on some of them only would look torn.
+    for (const ink of (target.over?.length ?? 0) > 2 ? [] : wet) {
+      // Only where the page has the same words at the same place: anything else is someone's own.
+      if (ink.block !== blockKey(target) || held.slice(ink.from, ink.from + ink.word.length) !== ink.word || !target.text.startsWith(held.slice(0, ink.from + ink.word.length))) continue;
+      const [first, last] = [glyphs[ink.from]?.pos, glyphs[ink.from + ink.word.length - 1]?.pos];
+      if (first !== null && first !== undefined && last !== null && last !== undefined && last - first === ink.word.length - 1)
+        decorations.push(Decoration.inline(first, last + 1, { class: "spectra-ink", ...(ink.delay ? { style: `animation-delay:${ink.delay}ms` } : {}) }));
+    }
     if (held === target.text || (target.over && !target.over.includes(held))) continue;
     // Written so far, word by word to its end: everything after that point is still to come.
     const reaching = held.startsWith(target.text);
-    const hunks = reaching ? [{ start: target.text.length, removed: held.slice(target.text.length), inserted: "" }] : hunksByLine(held, target.text);
     // A table gaining or losing cells is shown as the room has it: words drawn in would land in the wrong cell.
-    if (!hunks && block.node.type.name === "table") continue;
+    if (!reaching && block.node.type.name === "table" && held.split("\n").length !== target.text.split("\n").length) continue;
+    const hunks = reaching ? [{ start: target.text.length, removed: held.slice(target.text.length), inserted: "" }] : hunksByLine(held, target.text);
     const end = block.pos + block.node.nodeSize - 1;
     if (!hunks) {
       // Rewritten through and through (a paragraph turned into a list, say):
@@ -244,23 +287,56 @@ function decorationsFor(doc: ProseMirrorNode, targets: readonly SpeculativeBlock
   return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
 }
 
-type SpeculationState = { targets: readonly SpeculativeBlockText[]; decorations: DecorationSet };
+/** A block the person here typed in is theirs for this long: nothing is drawn over their words or under their caret. */
+const OWN_MS = 10_000;
+/** The block the person is writing in on this screen, and until when it is theirs. */
+type Own = { block: string; until: number };
+type SpeculationState = { targets: readonly SpeculativeBlockText[]; decorations: DecorationSet; written: ReadonlyMap<string, string>; wet: readonly Ink[]; own: Own | null };
 
-export const AiSpeculationDecoration = Extension.create({
+/** Who is writing where, after a change: only the person's own typing makes a block theirs. */
+function ownAfter(transaction: Transaction, own: Own | null, now: number): Own | null {
+  if (!isLocalCollaborativeDocumentChange(transaction)) return own && own.until > now ? own : null;
+  const { $head } = transaction.selection;
+  const block = $head.depth ? $head.node(1).attrs.blockId : undefined;
+  return typeof block === "string" && block ? { block, until: now + OWN_MS } : own;
+}
+
+const besides = (targets: readonly SpeculativeBlockText[], own: Own | null) =>
+  own ? targets.filter((target) => target.arrival || target.blockId !== own.block) : targets;
+const writtenIn = (targets: readonly SpeculativeBlockText[]) => new Map(targets.filter((target) => !target.arrival).map((target) => [blockKey(target), target.text]));
+const NOTHING_WRITTEN: Pick<SpeculationState, "written" | "wet"> = { written: new Map(), wet: [] };
+
+export type AiSpeculationOptions = {
+  /** What is being written as the editor opens: its first frame must not show the finished words. */
+  initial: () => readonly SpeculativeBlockText[];
+};
+
+export const AiSpeculationDecoration = Extension.create<AiSpeculationOptions>({
   name: "spectraAiSpeculation",
+  addOptions() {
+    return { initial: () => [] };
+  },
   addProseMirrorPlugins() {
+    const { initial } = this.options;
     const key = new PluginKey<SpeculationState>("spectraAiSpeculationState");
     return [
       new Plugin<SpeculationState>({
         key,
         state: {
-          init: () => ({ targets: [], decorations: DecorationSet.empty }),
+          init: (_config, state) => {
+            const targets = initial();
+            return { targets, decorations: decorationsFor(state.doc, targets), written: writtenIn(targets), wet: [], own: null };
+          },
           apply(transaction, previous) {
             const meta = transaction.getMeta(aiSpeculationKey) as readonly SpeculativeBlockText[] | undefined;
             if (meta === undefined && !transaction.docChanged) return previous;
             const targets = meta ?? previous.targets;
-            if (!targets.length) return { targets, decorations: DecorationSet.empty };
-            return { targets, decorations: decorationsFor(transaction.doc, targets) };
+            const now = Date.now();
+            const own = ownAfter(transaction, previous.own, now);
+            if (!targets.length) return { targets, decorations: DecorationSet.empty, ...NOTHING_WRITTEN, own };
+            const wet = meta ? inkOf(targets, previous.written, previous.wet, now) : previous.wet;
+            const written = meta ? writtenIn(targets) : previous.written;
+            return { targets, decorations: decorationsFor(transaction.doc, besides(targets, own), wet), written, wet, own };
           },
         },
         props: {

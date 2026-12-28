@@ -18,7 +18,11 @@ export const APPS = {
 } as const;
 export const AppMark = ({ app, size }: { app: AppId; size: number }) => <RuntimeLogo provider={APPS[app].logo} size={size} />;
 
-const RAIL: Record<AppId, GlyphName[]> = { chatgpt: ["write", "search", "library"], claude: ["chatNew", "chats", "projects", "shapes", "code"] };
+/** What each has in its rail when it is folded: under its mark, and at its foot. */
+const RAIL: Record<AppId, { top: GlyphName[]; foot: GlyphName[] }> = {
+  chatgpt: { top: ["write", "search", "library"], foot: [] },
+  claude: { top: ["plus"], foot: ["projects", "shelf", "explore", "search"] },
+};
 
 export function Chat({
   app,
@@ -32,10 +36,13 @@ export function Chat({
   open = false,
   onShut,
   bare,
+  alone = false,
 }: {
   app: AppId;
-  /** Only the conversation: "sheet" without the rail, "loose" without anything round it. */
-  bare?: "sheet" | "loose";
+  /** Only the conversation, without the rail. */
+  bare?: "sheet";
+  /** The chat is away, and what is beside it has the whole window. */
+  alone?: boolean;
   /** What Claude calls the conversation. */
   title: string;
   lines: Line[];
@@ -74,17 +81,19 @@ export function Chat({
   };
   const gpt = app === "chatgpt";
   return (
-    <div className="ca-app" data-app={app} data-bare={bare} data-open={open || undefined}>
+    <div className="ca-app" data-app={app} data-bare={bare} data-open={open || undefined} data-alone={alone || undefined}>
       {bare ? null : (
         <div className="ca-rail" aria-hidden>
           {gpt ? <AppMark app={app} size={22} /> : <Glyph name="panel" />}
           <span />
-          {RAIL[app].map((name) => <Glyph key={name} name={name} />)}
+          {RAIL[app].top.map((name) => <Glyph key={name} name={name} />)}
+          <em />
+          {RAIL[app].foot.map((name) => <Glyph key={name} name={name} />)}
           <i>Y</i>
         </div>
       )}
-      <div className="ca-talk" data-empty={lines.length === 0 || undefined}>
-        <header className="ca-head" aria-hidden hidden={bare === "loose"}>
+      <div className="ca-talk" data-empty={lines.length === 0 || undefined} inert={alone}>
+        <header className="ca-head" aria-hidden>
           <span className="ca-head-menu"><Glyph name="menu" /></span>
           <b>{gpt ? "ChatGPT" : title}<Glyph name="down" size={14} /></b>
           <span className="ca-head-share">{gpt ? <Glyph name="share" size={18} /> : null}Share</span>
@@ -95,12 +104,12 @@ export function Chat({
             {lines.map((line, index) => <Said key={line.id} line={line} app={app} last={index === lines.length - 1} />)}
           </div>
         </div>
-        <p className="ca-greeting" aria-hidden>{gpt ? "What are you working on?" : <><AppMark app="claude" size={30} />Good evening</>}</p>
+        <p className="ca-greeting" aria-hidden>{gpt ? "Where should we begin?" : <><AppMark app="claude" size={30} />Good evening</>}</p>
         <form className="ca-box" onSubmit={send}>
           <textarea
             rows={1}
             value={draft}
-            placeholder={gpt ? "Ask anything" : lines.length ? "Reply to Claude" : "How can I help you today?"}
+            placeholder={gpt ? "Ask ChatGPT" : lines.length ? "Reply to Claude" : "How can I help you today?"}
             aria-label={`Message ${APPS[app].name}`}
             onFocus={onTake}
             onChange={(event) => onDraft(event.target.value)}
@@ -109,15 +118,17 @@ export function Chat({
           <span className="ca-box-plus" aria-hidden><Glyph name="plus" /></span>
           {gpt ? <span className="ca-box-mic" aria-hidden><Glyph name="mic" /></span> : null}
           <button type="submit" className="ca-send" data-ready={draft.trim() ? "" : undefined} aria-label="Send">
-            <Glyph name={gpt && !draft.trim() ? "voice" : "send"} size={gpt ? 19 : 18} weight={1.7} />
+            <Glyph name={!draft.trim() && (!gpt || !lines.length) ? "voice" : "send"} size={gpt ? 19 : 18} weight={1.7} />
           </button>
         </form>
-        <p className="ca-small" aria-hidden>{gpt ? "ChatGPT can make mistakes. Check important info." : "Claude can make mistakes. Please double-check responses."}</p>
+        <p className="ca-small" aria-hidden>
+          {gpt ? "ChatGPT can make mistakes. Check important info." : <><span>Claude is AI and can make mistakes.</span><b>Sonnet 5.6</b></>}
+        </p>
       </div>
       {beside === undefined ? null : (
-        <aside className="ca-beside" aria-label={`Spectra, open in ${APPS[app].name}`} inert={!open}>
+        <aside className="ca-beside" aria-label={alone ? "Spectra" : `Spectra, open in ${APPS[app].name}`} inert={!open}>
           <div>
-            <header>
+            <header inert={alone}>
               <button type="button" aria-label="Close Spectra here" onClick={onShut}><Glyph name="close" size={18} /></button>
               <b>Spectra</b>
             </header>
@@ -133,7 +144,6 @@ function Said({ line, app, last }: { line: Line; app: AppId; last: boolean }) {
   if (line.who === "you")
     return (
       <p className="ca-you">
-        {app === "claude" ? <i aria-hidden>Y</i> : null}
         <span>{line.text}</span>
       </p>
     );
@@ -150,11 +160,10 @@ function Said({ line, app, last }: { line: Line; app: AppId; last: boolean }) {
       <p>{line.text}</p>
       {line.done && last ? (
         <span className="ca-after" aria-hidden>
-          {app === "claude" ? <AppMark app="claude" size={24} /> : null}
-          {(app === "claude" ? (["good", "bad", "copy"] as const) : (["copy", "good", "bad", "share", "again"] as const)).map((name) => <Glyph key={name} name={name} size={17} />)}
-          {app === "claude" ? <span>Retry<Glyph name="down" size={13} /></span> : null}
+          {(["copy", "good", "bad", app === "claude" ? "again" : "share"] as const).map((name) => <Glyph key={name} name={name} size={18} />)}
         </span>
       ) : null}
+      {line.done && last && app === "claude" ? <span className="ca-spark" aria-hidden><AppMark app="claude" size={26} /></span> : null}
     </div>
   );
 }

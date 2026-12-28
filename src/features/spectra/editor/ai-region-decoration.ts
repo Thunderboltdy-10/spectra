@@ -44,7 +44,8 @@ function leaveUnseen(doc: ProseMirrorNode, unseen: DecorationSet, written: Decor
 function applyUnseen(doc: ProseMirrorNode, unseen: DecorationSet, action: UnseenAction) {
   if (action.unseen === "clear") return unseen.remove(unseen.find(undefined, undefined, (spec) => spec.unseen === "fading"));
   const marks = unseen.find(action.pos, action.pos, (spec) => spec.unseen === "true");
-  return unseen.remove(marks).add(doc, marks.map((mark) => unseenMark(mark.from, mark.to, "fading")));
+  // ProseMirror empties the list it is given to remove, so it gets one of its own.
+  return unseen.remove([...marks]).add(doc, marks.map((mark) => unseenMark(mark.from, mark.to, "fading")));
 }
 
 const withAll = (doc: ProseMirrorNode, state: Omit<AiRegionDecorationState, "all">): AiRegionDecorationState => ({

@@ -244,3 +244,8 @@ export const SUBJECTS: Subject[] = [
     },
   },
 ];
+
+/** The draft of a subject, as an artifact in the editor. */
+export const draftId = (id: SubjectId) => `${id}-draft`;
+/** The opening once Spectra has made it clearer. */
+export const clearer = ({ draft }: Subject) => draft.opening.replace(draft.clearer[0], draft.clearer[1]);

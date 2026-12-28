@@ -2101,7 +2101,7 @@ export function QuizStudio({
                     <button
                       type="button"
                       onClick={leaveAttempt}
-                      className="h-9 shrink-0 whitespace-nowrap rounded-control border border-[var(--border-strong)] bg-[var(--bg-primary)] px-3 text-caption font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      className="h-9 shrink-0 whitespace-nowrap rounded-control px-3 text-caption font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
                       {practiceAttempt.status === "submitted"
                         ? "Close result"
@@ -2111,7 +2111,7 @@ export function QuizStudio({
                     <button
                       type="button"
                       onClick={() => openQuizMode("build")}
-                      className="h-9 shrink-0 whitespace-nowrap rounded-control border border-[var(--border-strong)] bg-[var(--bg-primary)] px-3 text-caption font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                      className="h-9 shrink-0 whitespace-nowrap rounded-control px-3 text-caption font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
                       Edit questions
                     </button>

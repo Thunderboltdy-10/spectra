@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakePdfjs, stubViewerBrowser } from "./fake-pdfjs";
 
 const pdf = vi.hoisted(() => ({ current: null as unknown }));
-vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current }));
+vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current, pdfParts: () => ({}) }));
 
 import PdfView from "../pdf-view";
 
@@ -21,11 +21,21 @@ describe("Spectra's PDF viewer", () => {
   it("opens the file in pdf.js and lays out every page, with the page number and zoom", async () => {
     render(<PdfView url="/api/spectra/native?artifactId=w1" filename="Biology.pdf" />);
     const dock = await screen.findByRole("toolbar", { name: "PDF controls" });
-    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith({ url: "/api/spectra/native?artifactId=w1" });
+    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith(expect.objectContaining({ url: "/api/spectra/native?artifactId=w1" }));
     expect(screen.getAllByRole("group", { name: /^Page \d$/ })).toHaveLength(3);
     expect(screen.getByLabelText("Page 1 of 3. Type a page to go to it")).toBeTruthy();
     expect(dock.textContent).toContain("/ 3");
     expect(screen.getByRole("button", { name: "Zoom 100%, fitted" })).toBeTruthy();
+  });
+
+  it("reads the bytes where they are kept, and through the server when that fails", async () => {
+    const fake = fakePdfjs([["Cell"]]);
+    const opens = fake.getDocument.getMockImplementation()!;
+    fake.getDocument.mockImplementationOnce(() => ({ ...opens(), promise: Promise.reject(new Error("expired")) }) as never);
+    pdf.current = fake;
+    render(<PdfView url="/through-the-server" direct={Promise.resolve("https://kept.test/b/1")} filename="Biology.pdf" />);
+    await screen.findByRole("toolbar", { name: "PDF controls" });
+    expect((fake.getDocument.mock.calls as unknown as Array<[{ url: string }]>).map(([asked]) => asked.url)).toEqual(["https://kept.test/b/1", "/through-the-server"]);
   });
 
   it("zooms by step and fits again, from the dock and the keyboard", async () => {

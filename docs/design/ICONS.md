@@ -113,6 +113,7 @@ Each status glyph uses its state hue on the accent.
 | Clock | A face whose accent hand moves on when hovered |
 | Shield | A shield with an accent tick: verified, permitted |
 | Help | A circle with an accent question mark |
+| About | A label card: an accent picture, two lines beside it |
 | Needs you | A filled dot: only the person can decide this |
 | No access | A link pulled apart, with three short accent breaks |
 

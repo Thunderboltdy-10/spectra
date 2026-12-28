@@ -33,3 +33,9 @@ export function responsiveContract(type: ArtifactTypeKey): WorkResponsiveContrac
     canvasExtent: type === "presentation" ? "bounded" : "infinite",
   };
 }
+
+/** A file shown as it is (a PDF, a picture), a thread, or what is still arriving: each fits itself to its panel. */
+const FITS_ITSELF = 360;
+
+/** The narrowest a panel beside the page may get, by what is open in it. */
+export const besideFloor = (type?: string) => (type && type in responsive ? responsive[type as ArtifactTypeKey][0] : FITS_ITSELF);

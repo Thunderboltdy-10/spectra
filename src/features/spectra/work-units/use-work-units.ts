@@ -9,15 +9,18 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { suggestFolderName } from "../../../../shared/folder-name";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useQuery } from "../data/use-kept-query";
+import { useLastAnswer } from "../data/use-last-answer";
 import { closeSetOfWork, type SetWork } from "../panes/library-sets";
-import { continueWork, nameWork } from "./open-work";
-import { workFailure, type WorkUnitRead } from "./work-unit-model";
+import { finishOff, finishWaits, papersOnPage, seeAtHome } from "./finish/finish-store";
+import { continueWork, nameWork, useOpenWork } from "./open-work";
+import { workFailure, type WorkRole, type WorkUnitRead } from "./work-unit-model";
 
 export type WorkEdit = FunctionArgs<typeof api.workUnits.update>["edits"][number];
 type Arrangement = FunctionArgs<typeof api.workUnits.saveArrangement>["arrangement"];
 
 /** Every work of theirs, the ones touched last first. */
-export const useWorkUnits = (on = true): WorkUnitRead[] | undefined => useQuery(api.workUnits.list, useAuthedArgs(on ? {} : "skip"));
+export const useWorkUnits = (on = true): WorkUnitRead[] | undefined =>
+  useLastAnswer(on ? "works" : null, useQuery(api.workUnits.list, useAuthedArgs(on ? {} : "skip")) as WorkUnitRead[] | undefined);
 /** One of them; null once it is no longer there. */
 export const useWorkUnit = (id: string | null | undefined): WorkUnitRead | null | undefined => useQuery(api.workUnits.open, useAuthedArgs(id ? { workUnitId: id } : "skip"));
 
@@ -80,10 +83,32 @@ export function useWorkUnitActions() {
           action: { label: "Undo", onClick: () => void edit(unit.id, [{ kind: "remove_links", artifactIds: links.map((link) => link.artifactId) }]) },
         });
       },
+      /** It leaves the work and nothing else happens to it. It isn't offered for this work again, unless this is undone. */
+      takeOut: async (unit: { id: string; title: string }, artifact: { id: string; title: string; role?: WorkRole }) => {
+        const artifactId = artifact.id as Id<"spectraArtifacts">;
+        if (!(await edit(unit.id, [{ kind: "remove_links", artifactIds: [artifactId] }, { kind: "not_for", artifactIds: [artifactId] }]))) return false;
+        toast.success(`${artifact.title} is no longer in ${unit.title}. It is still in your Library.`, {
+          action: { label: "Undo", onClick: () => void edit(unit.id, [{ kind: "add_links", links: [{ artifactId, role: artifact.role ?? "material" }] }]) },
+        });
+        return true;
+      },
       setStatus: async (unit: { id: string; title: string }, status: "active" | "completed") => {
-        if (!(await edit(unit.id, [{ kind: "set_status", status }]))) return;
+        // It closes in the Library, where it is kept: what is open in it goes there from here.
+        if (status === "completed") finishWaits(unit.id);
+        const saved = await edit(unit.id, [{ kind: "set_status", status }]);
+        if (!saved || saved.status !== "saved") return finishOff(unit.id);
+        if (status === "active") finishOff(unit.id);
+        else {
+          const ownPage = useOpenWork.getState().front?.id === unit.id;
+          finishWaits(unit.id, papersOnPage(saved.unit as WorkUnitRead, ownPage));
+          if (ownPage) seeAtHome(unit.id);
+        }
         toast.success(status === "completed" ? `${unit.title} is completed.` : `${unit.title} is in progress again.`, {
-          action: { label: "Undo", onClick: () => void edit(unit.id, [{ kind: "set_status", status: status === "completed" ? "active" : "completed" }]) },
+          action: { label: "Undo", onClick: () => {
+            if (status === "completed") finishOff(unit.id);
+            else finishWaits(unit.id);
+            void edit(unit.id, [{ kind: "set_status", status: status === "completed" ? "active" : "completed" }]);
+          } },
         });
       },
       remove: async (unit: { id: string; title: string }) => {

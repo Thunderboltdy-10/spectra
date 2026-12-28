@@ -1,4 +1,4 @@
-import { unedited } from "../shared/work-edit";
+import { sourceDate, unedited } from "../shared/work-edit";
 import { contentOf } from "./syllabusContent";
 import { liveVectorOf, deleteLiveState } from "./artifactLiveState";
 import { action, query } from "./functions";
@@ -11,7 +11,7 @@ import { markForDisk } from "./bridgeFolders";
 import { v, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   buildArtifactTextIndex,
   defaultArtifactContent,
@@ -840,11 +840,7 @@ export const describeForAgent = query({
   },
 });
 
-export const get = query({
-  args: {
-    artifactId: v.id("spectraArtifacts"),
-  },
-  handler: async (ctx, args) => {
+async function readForPerson(ctx: QueryCtx, args: { artifactId: Id<"spectraArtifacts"> }) {
     const { actor, artifact, decision } = await requireArtifactCapability(
       ctx,
       args.artifactId,
@@ -893,6 +889,35 @@ export const get = query({
           : undefined,
       placementStatus: placementStatusFor(placements, ownership),
     };
+}
+
+export const get = query({
+  args: { artifactId: v.id("spectraArtifacts") },
+  handler: readForPerson,
+});
+
+/** Everything the reader would be given, as a few characters: any change to it, their access included, is another stamp. */
+function stampOf(value: unknown) {
+  const text = JSON.stringify(value);
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let at = 0; at < text.length; at += 1) {
+    const code = text.charCodeAt(at);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return `${text.length.toString(36)}-${(a >>> 0).toString(36)}-${(b >>> 0).toString(36)}`;
+}
+
+/** The same read for someone who may already hold it: `artifact` is null when what they have still stands. */
+export const getUnlessSame = query({
+  args: { artifactId: v.id("spectraArtifacts"), have: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const artifact = await readForPerson(ctx, args);
+    const stamp = stampOf(artifact);
+    return { stamp, artifact: stamp === args.have ? null : artifact };
   },
 });
 
@@ -2246,6 +2271,8 @@ const createArgs = {
     nativeFormat: v.optional(v.string()),
     /** Keep it on this computer's Bridge store rather than here. */
     storageStoreId: v.optional(v.string()),
+    /** Brought in: when it was last edited where it comes from (0 when that isn't known). */
+    modifiedAt: v.optional(v.number()),
     runId: v.optional(v.id("spectraAiRuns")),
     executionId: v.optional(v.string()),
     threadId: v.optional(v.id("spectraThreads")),
@@ -2281,6 +2308,7 @@ export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof c
     for (const sourceArtifactId of args.sourceArtifactIds ?? [])
       await requireArtifactCapability(ctx, sourceArtifactId);
     const now = Date.now();
+    const editedAt = args.modifiedAt === undefined ? now : sourceDate(args.modifiedAt, now);
     const title = args.title.trim() || "Untitled artifact";
     const summary =
       args.summary?.trim() ||
@@ -2335,7 +2363,7 @@ export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof c
         contextSummary: args.contextSummary?.slice(0, 400),
       },
       createdAt: now,
-      updatedAt: now,
+      updatedAt: editedAt,
     });
     const beside = args.besideArtifactId && !args.parentNodeId && !args.workspaceId
       ? await findPrimaryNode(ctx, actor.accountId, "work", args.besideArtifactId)
@@ -2357,6 +2385,7 @@ export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof c
             : {},
       placedByAccountId: actor.accountId,
       mayShare: true,
+      activityAt: editedAt,
     });
     const nodeId = placementNode._id;
     // Made inside a folder synced with a computer: it gets its file there too.
@@ -2473,6 +2502,8 @@ export const createImportedResource = mutation({
     contentHash: v.optional(v.string()),
     mimeType: v.optional(v.string()),
     tags: v.optional(v.array(v.string())),
+    /** When the file was last edited where it comes from (0 when that isn't known). */
+    modifiedAt: v.optional(v.number()),
     workspaceId: v.optional(v.id("spectraWorkspaces")),
     parentNodeId: v.optional(v.union(v.id("orgNodes"), v.literal("root"))),
   },
@@ -2482,6 +2513,7 @@ export const createImportedResource = mutation({
       await requireWorkspaceCapability(ctx, args.workspaceId, "modify");
     }
     const now = Date.now();
+    const editedAt = args.modifiedAt === undefined ? now : sourceDate(args.modifiedAt, now);
     const title = args.title.trim() || "Untitled file";
     const nativeFormat = args.nativeFormat
       .trim()
@@ -2520,7 +2552,7 @@ export const createImportedResource = mutation({
         workspaceId: args.workspaceId,
       },
       createdAt: now,
-      updatedAt: now,
+      updatedAt: editedAt,
     });
     const placementNode = await placeSourceNode(ctx, {
       accountId: actor.accountId,
@@ -2536,6 +2568,8 @@ export const createImportedResource = mutation({
       placedByAccountId: actor.accountId,
       typeKey: "resource",
       mayShare: true,
+      activityAt: editedAt,
+      size: args.bytes,
     });
     if (args.workspaceId) {
       await ctx.db.patch(args.workspaceId, {

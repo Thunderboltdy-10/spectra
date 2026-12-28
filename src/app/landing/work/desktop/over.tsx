@@ -54,7 +54,7 @@ const later = (ms: number) => new Promise<unknown>((done) => setTimeout(done, ms
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function Over() {
-  const { os } = useWhich();
+  const { os, called } = useWhich();
   const world = useWorld() as HowWorld;
   const sceneRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -132,9 +132,9 @@ export function Over() {
     }
     setFresh("box");
     show("find");
-    await wait(260);
+    await wait(180);
     setDown(false);
-    await wait(900);
+    await wait(420);
     setFresh((was) => (was === "box" ? null : was));
   }, [fall, is, show]);
 
@@ -159,7 +159,7 @@ export function Over() {
         { duration: 760, easing: "cubic-bezier(0.3, 0.75, 0.2, 1)" },
       );
     }
-    await wait(1500);
+    await wait(900);
     setFresh((was) => (was === "window" ? null : was));
   }, [boxAt, lay, show]);
 
@@ -171,28 +171,37 @@ export function Over() {
     await write(LAB_REPORT, doc(FIRST), doc(ADDED), { wait: (ms) => new Promise((done) => setTimeout(done, ms)), signal: new AbortController().signal });
   }, [open, write]);
 
-  // The real keys do it too, while this is what is being read.
+  // The real keys do it too: the page comes back to here, and it is theirs to type in.
+  const heard = useRef(0);
   useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.code !== "Space" || !event.ctrlKey || sceneRef.current?.dataset.visible !== "true") return;
-      event.preventDefault();
-      if (event.repeat) return;
-      running.current?.abort();
-      theirs.on.onKeyDownCapture({ isTrusted: event.isTrusted } as never);
-      void press();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [press, theirs]);
+    if (called === heard.current) return;
+    heard.current = called;
+    const had = theirs.now();
+    running.current?.abort();
+    theirs.on.onKeyDownCapture({ isTrusted: true } as never);
+    // What the page was playing starts over for them; what they brought up themselves goes away.
+    if (!had) show("away");
+    const stage = stageRef.current;
+    const box = stage?.getBoundingClientRect();
+    const far = !box || box.top < 60 || box.top > window.innerHeight * 0.3;
+    if (far) sceneRef.current?.scrollIntoView({ block: "start", behavior: still() ? "instant" : "smooth" });
+    void (async () => {
+      for (let last = -1, tries = 0; far && tries < 40 && last !== window.scrollY; tries += 1) {
+        last = window.scrollY;
+        await later(90);
+      }
+      await press();
+    })();
+  }, [called, press, show, theirs]);
 
   useLoop(sceneRef, {
-    threshold: 0.4,
+    threshold: 0.3,
     open: async ({ wait, still }) => {
       if (still) {
         setQuery("yeast");
         show("find");
       }
-      await wait(1100);
+      await wait(150);
     },
     round: async (beat) => {
       const { wait, signal, round } = beat;
@@ -203,31 +212,31 @@ export function Over() {
       const own = running.current.signal;
       const over = () => signal.aborted || own.aborted || theirs.now();
       show("away");
-      await wait(1000);
+      await wait(round ? 700 : 200);
       if (over()) return;
       await press(wait);
-      await wait(250);
+      await wait(80);
       for (let end = 1; end <= type.length; end += 1) {
         if (over()) return;
         setQuery(type.slice(0, end));
-        await wait(type[end - 1] === " " ? 70 : type.length > 20 ? 38 : 95);
+        await wait(type[end - 1] === " " ? 30 : type.length > 20 ? 15 : 45);
       }
-      await wait(1100);
+      await wait(620);
       if (over()) return;
       await open(next, wait);
       if (to) {
-        await wait(700);
+        await wait(250);
         if (over()) return;
         await write(next, doc(FIRST), doc(to), { wait, signal: own });
       }
-      await wait(3600);
+      await wait(2600);
     },
   });
 
   const keys = KEYS[os];
   return (
     <section ref={sceneRef} className="hw-scene dk-over" data-shown={shown} data-fresh={fresh ?? undefined} data-lay="middle" {...tone("#8f77e6", "#5fa8e8")} aria-labelledby="dk-over">
-      <Thought id="dk-over" text="Two keys, wherever you are.">
+      <Thought id="dk-over" text="Two keys to open up.">
         Spectra comes up over whatever is open. Find something you have made, or ask for something to be done.
       </Thought>
       <div

@@ -23,6 +23,7 @@ import { addConnectorSend, connectorSendsThisWeek } from "./costCanary";
 import { personGapMs } from "../shared/sync-protocol";
 import { retryAfterFailure } from "./manualSyncs";
 import { dropConnectionLayers } from "./calendarLayers";
+import { unedited } from "../shared/work-edit";
 import { accountAway } from "./awayShared";
 import { AWAY_AFTER_MS } from "../shared/away";
 import {
@@ -535,6 +536,9 @@ const change = v.union(
   }),
 );
 
+/** How long the first sync of something brought in may take. */
+const ARRIVING_MS = 10 * 60_000;
+
 /**
  * A sync's result, in one transaction: the remote's changes into the live
  * work (a checkpoint of Spectra's side first), the new base, the versions
@@ -567,6 +571,8 @@ export const commit = internalMutation({
     const artifact = await withLiveVector(ctx, await ctx.db.get(row.workId));
     if (!artifact || artifact.ownerAccountId !== row.accountId || (artifact.status !== "active" && artifact.status !== "draft"))
       return { status: "stale" as const };
+    // Just brought in, its first sync only finishes bringing it: nobody edited it.
+    const arriving = artifact.updatedAt < artifact.createdAt && Date.now() - artifact.createdAt < ARRIVING_MS;
     const label = providerLabel(row);
     const operationId = `cloud:${row._id}:${args.generation}`;
     let versionId: Id<"spectraArtifactVersions"> | undefined;
@@ -622,8 +628,9 @@ export const commit = internalMutation({
       await ctx.db.patch(artifact._id, {
         title: next.title, summary: next.summary, content: next.content, tags: next.tags,
         textIndex: buildArtifactTextIndex({ title: next.title, summary: next.summary, content: next.content, tags: next.tags }),
-        updatedAt: Date.now(),
+        updatedAt: arriving ? unedited(artifact.updatedAt) : Date.now(),
       });
+      await syncSourceNodes(ctx, "work", artifact._id, next.title, { edited: !arriving });
       const history = await commitDirectHumanChange(ctx, {
         artifactId: artifact._id, actorAccountId: row.accountId, before, regionIds: ["artifact:structure"],
         summary: `Changes from ${label}`,
@@ -638,9 +645,9 @@ export const commit = internalMutation({
         ...(args.change.summary !== undefined ? { summary: args.change.summary.slice(0, 800) } : {}),
         tags: args.change.tags.slice(0, 80),
         storageSeeded: true,
-        updatedAt: Date.now(),
+        updatedAt: arriving ? unedited(artifact.updatedAt) : Date.now(),
       });
-      await syncSourceNodes(ctx, "work", artifact._id, title, { edited: true });
+      await syncSourceNodes(ctx, "work", artifact._id, title, { edited: !arriving });
     }
     const newBase = args.baseBlobKey ? { baseBlobKey: args.baseBlobKey, baseStorageId: undefined, baseConvexCopyId: undefined }
       : args.baseStorageId ? { baseStorageId: args.baseStorageId, baseBlobKey: undefined, baseConvexCopyId: undefined } : null;

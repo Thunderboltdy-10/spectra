@@ -277,11 +277,11 @@ describe("Live Dock V2", () => {
     expect(host).toContain('EXACT_ROUTES_WITH_OWN_ENGINE = ["/agents"]');
   });
 
-  it("keeps conversation and Stop immediate, with Follow Undo and Close in the shared overflow", () => {
+  it("keeps conversation and Stop immediate, with Watch Undo and Close in the shared overflow", () => {
     const dock = read("src/features/spectra/components/live-dock.tsx");
     expect(dock).toContain("data-spectra-follow-control");
-    expect(dock).toContain("Follow AI");
-    expect(dock).toContain("icon: Crosshair");
+    expect(dock).toContain('"Stop watching"');
+    expect(dock).toContain("icon: Eye");
     expect(dock).toContain("followAiActor(tab.runId)");
     expect(dock).toContain('aria-label={`Open chat for ${model.title}`}');
     expect(dock).toContain('title="Stop"');
@@ -291,7 +291,7 @@ describe("Live Dock V2", () => {
     expect(dock).toContain('side="top"');
     expect(dock).toContain('layer="toast"');
     const panel = read("src/features/spectra/components/live-thread-panel.tsx");
-    expect(panel).toContain("followAiActor(actor)");
+    expect(panel).toContain("<WatchButton watch={watch} />");
     expect(panel).toContain("runIdForLiveThread(threadId)");
     const presence = read(
       "src/features/spectra/components/collaboration-presence.tsx",

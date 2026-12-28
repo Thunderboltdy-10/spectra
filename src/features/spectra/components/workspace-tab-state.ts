@@ -8,6 +8,8 @@ export type PersistedWorkspaceHubTab = {
   workSet?: PersistedWorkSetItem[];
   /** The work this tab is, when it is one (docs/product/WORK.md). */
   unit?: string;
+  /** What of the work was opened full screen here. */
+  row?: string[];
   /** The Library tab the "+" opened: there is at most one, and "+" goes back to it. */
   fresh?: true;
   /** A "+" tab that went somewhere, kept as a view of its own. */
@@ -60,7 +62,7 @@ export function parseWorkspaceHubTabs(
         return [];
       const workSet = workspaceId ? undefined : parseWorkSet(row.workSet);
       if (!workspaceId && typeof row.unit === "string" && row.unit)
-        return [{ id: row.id.slice(0, 160), label: row.label.slice(0, 200) || "Work", workSet: workSet ?? [], unit: row.unit.slice(0, 160) }];
+        return [{ id: row.id.slice(0, 160), label: row.label.slice(0, 200) || "Work", workSet: workSet ?? [], unit: row.unit.slice(0, 160), row: Array.isArray(row.row) ? row.row.filter((id): id is string => typeof id === "string").slice(0, 24) : (workSet ?? []).map((item) => item.id) }];
       if (workSet) return [{ id: row.id.slice(0, 160), label: row.label.slice(0, 200) || LIBRARY_TAB_LABEL, workSet }];
       return [
         {

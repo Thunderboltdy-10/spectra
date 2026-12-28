@@ -2,7 +2,7 @@
  * The stand-in for Spectra's own routes (/api/spectra and friends). While the
  * landing page shows the app, the browser's fetch is wrapped so a same-origin
  * /api request is answered from the story instead of the network. A route the
- * story does not take (the contact form, which really sends) goes through as
+ * story does not take (the contact form and the letter to a school, which really send) goes through as
  * normal. The wrapper is installed only while the showcase is mounted and is
  * removed with it; the app itself never installs one.
  */
@@ -18,7 +18,7 @@ export type ShowcaseRequest = {
 /** A plain value is sent as JSON; a Response as it is; `undefined` lets the request through. */
 export type ShowcaseRoute = (request: ShowcaseRequest) => unknown | Promise<unknown>;
 
-const PASSTHROUGH = new Set(["/api/contact"]);
+const PASSTHROUGH = new Set(["/api/contact", "/api/contact/school"]);
 
 function urlOf(input: RequestInfo | URL) {
   const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

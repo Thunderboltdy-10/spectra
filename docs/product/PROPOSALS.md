@@ -30,8 +30,33 @@ A question ([MCP.md](../MCP.md#questions-people-answer-in-place)) is none of the
     or in General belongs. First by its own name, then by what it is about: most of what is closest in meaning already
     shares a place (`shared/placement.ts`, the same rules the Add sheet uses). One card can send things to several places,
     and make a workspace for three or more things of a subject that has none. A folder is only sorted while it is new.
+  - **When something new comes in**, below. This one asks a small model, a few times a day at most.
   - One of each can wait at a time. It only looks while the person is in Spectra, never fills a workspace that shows new
     things to others, and never puts what syncs one way inside a folder that syncs another.
+
+## When something new comes in
+
+An account connected, folders brought in, a memory pasted from another AI, classes from ManageBac: each can hold work worth
+having ready. Spectra looks through it by itself, out of sight.
+
+- **One look** reads what is there already (workspaces, works, what was turned down), the school's tasks, the calendar's dates,
+  the titles of their artifacts and their memory, and asks the small daily model once which works and workspaces are worth having
+  (`shared/context-look.ts`, `proposals/look-server.ts`).
+- **Few, and never twice.** News waits 20 seconds for the burst to end. Outside Setup a look runs at most every 45 minutes and three
+  times a day, and offers two works at most, each a card of its own on Home. The same news isn't read again, and what they have, had or
+  turned down isn't offered under another name (`sameWork`).
+- **What is worth a work**: it has an end and takes more than one sitting. Not homework for tomorrow, not a whole subject. One that would
+  hold nearly everything in a workspace is left out, unless the workspace is new or small and that work really is the one thing in it.
+- **In Setup** there is one look, at everything at once, for up to six works. With **Set it all up for me** on (it is, to begin with)
+  they are made; with it off they wait on one card on Home, **Ready from what you brought in**. School and memory have a switch each.
+- **While they use Spectra**, the AI itself notices when what they are doing has become a work, and proposes it under its reply.
+- It never delays anything, and a look that fails says nothing.
+
+## Put it all in order
+
+Asked to ("sort all this out"), Spectra makes one proposal: up to eight works at once, each with its
+pieces, due day and next step, and under them where everything else goes. **Leave it out** drops one work, **Add it all**
+does the rest, and Undo takes it all back for as long as the tab is open.
 
 ## The first time in ChatGPT or Claude
 
@@ -71,6 +96,7 @@ is used there, it offers to set Spectra up. One yes draws a card with everything
 - The place as it would be, with a dashed edge, what goes in it and where each thing comes from. New folders sit inside the
   workspace they would be in. Resting on Accept fills it in.
 - Sorting into several places that exist already draws a row each: the place as a label, and what would go in it.
+- What stands out of a suggestion, and the arrow at the end of an item, opens that artifact beside the page.
 - Press an item to leave it out, or write another name over the suggested one, before accepting.
 - The first is drawn whole. Others are one line that says what it would do: "New folder: Labs", "Sort 6 items in your
   Library".
@@ -81,9 +107,15 @@ is used there, it offers to set Spectra up. One yes draws a card with everything
 | Where | Which ones |
 | --- | --- |
 | Under a reply | The ones that reply made |
-| Home, "Suggested for your Library" | All that wait |
-| The Library, "Suggested here" (Cards) | The ones about the place that is open |
+| Home, among the works | All that wait |
+| The Library (Cards) | Among what they would be: a work with the works, a workspace with the workspaces, a folder or some sorting with the folders of the place it is about |
+| An artifact's About | The ones about that artifact, as a line with its answer; a dot on About says one waits |
 | ChatGPT and Claude | The one just proposed, in the chat |
+
+A suggestion stands in the same grid as the things it would join, the same size, with a dashed edge and its answer on
+it (`proposals/suggestion-card.tsx`). There is no section of its own for suggestions. A press on it shows all of it, where
+parts can be left out or renamed. After an answer a short line at the side offers Open and Undo. "Suggested", with
+Spectra's mark, sits on the edge of its front: the same label on a work, a folder and a workspace.
 
 ## One on top of another
 

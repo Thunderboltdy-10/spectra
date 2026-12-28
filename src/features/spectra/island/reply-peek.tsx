@@ -46,7 +46,9 @@ export function firstSentence(text: string) {
 /** What the peek shows for a finished thread. */
 export function peekLine(tab: IslandTab): PeekLine | null {
   const card = runTabCard(tab.source);
-  const text = plainTextFromStored(tab.source.run.finalSummary ?? card?.summary ?? "").trim();
+  // A figure in the reply is drawn in its thread; here its markup would only be read as words.
+  const said = (tab.source.run.finalSummary ?? card?.summary ?? "").replace(/^```[^]*?^```[^\S\n]*$/gm, "").replace(/\n{3,}/g, "\n\n");
+  const text = plainTextFromStored(said).trim();
   const provenance = card?.provenance;
   const created = new Set(provenance?.createdIds ?? []);
   const titles = provenance?.artifactTitles ?? [];

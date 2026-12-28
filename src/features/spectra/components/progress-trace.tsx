@@ -23,17 +23,14 @@ export function openTraceWhenShown(persistKey: string) {
   groupOpenByKey.set(persistKey, true);
 }
 
-/** "8s", "1m 20s", "1h 4m": how long Spectra has been at it. */
-/** "Finished with Claude Code" when the run moved off the person's runtime; the last one is named. */
-/** Who answered: "Claude Code", with its maker's mark before the name. */
+/** Who answered, by its maker's mark alone; the name is there on hover and for a screen reader. */
 function FinishedWith({ label }: { label: string }) {
   const name = label.replace(/^(Finished|Continued) with /, "");
   const provider = /claude/i.test(name) ? "claude" : /codex|chatgpt|openai/i.test(name) ? "codex" : /spectra/i.test(name) ? "spectra" : null;
   if (!provider) return <>{name}</>;
   return (
-    <span className="inline-flex items-center gap-1.5 align-[-2px]">
+    <span role="img" aria-label={name} title={name} className="inline-flex align-[-2px]">
       <RuntimeLogo provider={provider} size={15} />
-      {name}
     </span>
   );
 }
@@ -43,6 +40,7 @@ export function finishedWithLabel(steps: ReadonlyArray<{ id: string; title: stri
   return moved ? moved.title.replace(/^Continued with /, "Finished with ") : undefined;
 }
 
+/** "8s", "1m 20s", "1h 4m": how long Spectra has been at it. */
 export function workedDuration(milliseconds: number) {
   const seconds = Math.max(1, Math.round(milliseconds / 1000));
   if (seconds < 60) return `${seconds}s`;

@@ -74,7 +74,7 @@ function Becoming() {
     setSeen((was) => (was.includes(index) ? was : [...was, index]));
     setTurn((count) => count + 1);
     if (still) return setOut(true);
-    await wait(260);
+    await wait(60);
     const icon = stageRef.current?.querySelectorAll(".dk-turns .dk-file-icon")[index]?.getBoundingClientRect();
     const leaf = leafRef.current;
     const room = roomRef.current?.getBoundingClientRect();
@@ -89,7 +89,7 @@ function Becoming() {
           { transform: "perspective(1600px) translate(0px, 0px) rotate(0deg) scale(0.94) rotateY(18deg)", opacity: 1, offset: 0.82, easing: "cubic-bezier(0.5, 0, 1, 0.6)" },
           { transform: "perspective(1600px) translate(0px, 0px) rotate(0deg) scale(0.96) rotateY(90deg)", opacity: 1 },
         ],
-        { duration: 900, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" },
+        { duration: 600, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" },
       );
       // What it became is the other side of the page.
       await flight.finished.catch(() => undefined);
@@ -98,7 +98,7 @@ function Becoming() {
   };
 
   useLoop(stageRef, {
-    threshold: 0.3,
+    threshold: 0.2,
     open: ({ still }) => {
       if (still) setOut(true);
     },
@@ -114,7 +114,8 @@ function Becoming() {
         const gone = new Promise<void>((resolve) => (skip.current = resolve));
         const play = KINDS[SPOT[index]!]!.play;
         const watch: Beat = { ...beat, wait: (ms) => Promise.race([wait(ms), gone.then(() => new Promise<void>(() => undefined))]) };
-        await Promise.race([Promise.all([wait(4200), pane && play ? play(pane, watch) : undefined]).then(() => wait(700)), gone]);
+        // Long enough to see what it is; the rest of what it does is theirs to try.
+        await Promise.race([Promise.all([wait(1900), pane && play ? play(pane, watch) : undefined]).then(() => wait(300)), wait(3000), gone]);
         if (next.current !== null) index = next.current - 1;
         else if (theirs.now()) return;
       }

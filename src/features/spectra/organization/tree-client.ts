@@ -43,6 +43,8 @@ export type TreeNode = {
   updatedAt: number;
   /** When the thing itself last changed — what every recency view orders by. */
   activityAt: number;
+  /** In bytes, to two figures; places have none. */
+  size?: number;
   /** The work type, as the type filter keys on it. */
   typeKey?: string;
   trashedAt?: number;
@@ -184,7 +186,7 @@ export function useTreeChildren(
   options?: {
     enabled?: boolean;
     pageSize?: number;
-    sortKey?: "manual" | "name" | "updated" | "type";
+    sortKey?: "manual" | "name" | "updated" | "type" | "size";
     direction?: "asc" | "desc";
     typeFilter?: string;
     /** Leave threads out: they live behind the Threads button. */
@@ -247,11 +249,12 @@ export function useTreeContainers(parentId: string | null, enabled = true) {
     useAuthedArgs(enabled ? { parentId: nodeArg(parentId) } : "skip"),
     { initialNumItems: 50 },
   );
-  return {
-    nodes: result.results as unknown as TreeNode[],
-    status: result.status,
-    loadMore: result.loadMore,
-  };
+  const indexed = useIndexed(
+    { results: result.results as unknown as TreeNode[], status: result.status },
+    enabled ? { kind: "children", parentId, containers: true } : null,
+    50,
+  );
+  return { nodes: indexed.nodes, status: indexed.status, loadMore: result.loadMore };
 }
 
 export function useTreePath(nodeId: string | null) {

@@ -1,3 +1,4 @@
+import { shownFormat } from "../shared/saved-visual";
 import { motifShown } from "./workspaceMotifs";
 import type { Id } from "./_generated/dataModel";
 import { requireSpectraActor } from "./spectraShared";
@@ -40,6 +41,7 @@ export type OrgNodeView = {
   updatedAt: number;
   /** When the thing itself last changed, which is what recency views order by. */
   activityAt: number;
+  size?: number;
   /** The work type, as the board's columns key on it. */
   typeKey?: string;
   trashedAt?: number;
@@ -163,6 +165,7 @@ export function baseView(node: OrgNode): OrgNodeView {
     /* Rows written before the field existed fall back to their placement time,
        which is the best fact available and keeps them orderable. */
     activityAt: node.activityAt ?? node.updatedAt,
+    ...(node.size !== undefined ? { size: node.size } : {}),
     typeKey: node.typeKey,
     trashedAt: node.deletedAt,
     ...(node.tuckedAt !== undefined ? { tucked: true as const } : {}),
@@ -279,7 +282,7 @@ export async function hydrateNodes(
           ? ctx.db.normalizeId("spectraArtifacts", target.sourceId)
           : null;
       const linkedFormat = linkedWork
-        ? ((await artifactSummaryFor(ctx, linkedWork))?.projection as { nativeFormat?: string } | undefined)?.nativeFormat
+        ? shownFormat((await artifactSummaryFor(ctx, linkedWork))?.projection as Parameters<typeof shownFormat>[0])
         : undefined;
       if (view.target && linkedFormat) view.target.nativeFormat = linkedFormat;
       if (options?.withChildCounts && target && isContainerKind(target.kind)) view.childCount = target.childCount ?? 0;
@@ -335,9 +338,11 @@ export async function hydrateNodes(
               storageHome?: "device";
               storageStoreId?: string;
               nativeFormat?: string;
+              createdFrom?: { contextSummary?: string };
               syllabus?: unknown;
             }
           | undefined;
+        const format = shownFormat(artifactProjection);
         const sharedOut = await sharedOutPromise;
         view.source = {
           blueprintKey:
@@ -357,7 +362,7 @@ export async function hydrateNodes(
             (ownerAccountId !== undefined && ownerAccountId !== node.accountId) ||
             sharedOut?.has(node.sourceId) === true,
           aiState: artifactProjection?.aiState,
-          ...(artifactProjection?.nativeFormat ? { nativeFormat: artifactProjection.nativeFormat } : {}),
+          ...(format ? { nativeFormat: format } : {}),
           ...(artifactProjection?.syllabus ? { filedBySpectra: true as const } : {}),
           ...(artifactProjection?.storageHome
             ? { storageHome: artifactProjection.storageHome, storageStoreId: artifactProjection.storageStoreId }

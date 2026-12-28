@@ -210,7 +210,7 @@ export const forConnection = query({
       issues.push({
         key: `clash:${clash._id}`, kind: "clash", workId: clash.workId,
         title: `"${await titleOf(ctx, clash.workId)}" was edited in both places`,
-        detail: "Pick which version to keep, or keep both.",
+        detail: "Choose which version to keep.",
       });
     }
 

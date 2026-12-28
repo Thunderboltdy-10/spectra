@@ -61,8 +61,11 @@ artifacts. Sent ones disappear from Spectra 30 days after sending; they stay in 
 | Stage B (03) | | Read, search, star, move, archive, delete, reply (the `gmail.modify` scope, `SPECTRA_GMAIL_READ`) |
 
 The code for Stage B is in: with `SPECTRA_GMAIL_READ=1`, connecting Gmail with Mail ticked asks for
-reading too. An account connected before, or with it off, appears in Mail as "Sending only", with a Reconnect line.
-Production leaves it unset until Google's verification is done.
+reading too. The variable also takes a list of sign-in emails, so chosen people read their Gmail in production while
+Google's verification is under way; it stays 0 for everyone else. A Gmail that only sends appears in Mail as "Sending
+only": with a Reconnect line where signing in again would bring its inbox, and otherwise with a line saying Google's
+approval is what it waits for (`/api/spectra/mail/offers`). An Outlook account made with a Gmail address has an empty
+inbox of its own; Mail says where those emails are and offers another Outlook account.
 
 ## The Email artifact
 

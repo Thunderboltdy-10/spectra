@@ -1,7 +1,8 @@
 # Home
 
-Home is the student's day. It has no search box or composer of its own: everything new starts from the island, and a
-thread started or opened here takes the page in its place.
+Home is where a thread starts, with the student's day over it. It has no search box or composer of its own: the island
+is open at the foot of the screen, everything new starts from it, and a thread started or opened here takes the page in
+its place.
 
 From the top:
 
@@ -12,9 +13,9 @@ From the top:
    unplanned tasks are counted beside it. With a panel open they stay side by side, in a tighter form. The first day
    with something left on it is the large one, always named ("Tomorrow"), and days with more on them are wider. **+**
    adds to a day, what the student added can be dragged to another day, and a press opens the Calendar.
-4. **Continue:** the works in progress, each with where it stopped, its papers, Continue and Other ideas. The latest
+4. **Continue:** the works in progress, each with where it stopped, its papers, **Continue work** and Other ideas. The latest
    artifacts and the threads still going can be added from Edit view. News and setup always show when there are any.
-5. **Suggested for your Library,** when Spectra has something to propose ([PROPOSALS.md](PROPOSALS.md)).
+   Something Spectra proposes stands among these works as one more of them ([PROPOSALS.md](PROPOSALS.md)).
 
 ## The Sunday review
 
@@ -28,7 +29,8 @@ not replace the day's suggestions. They stay under it, at most three that day, c
   a goal nobody takes on.
 - **When:** it is part of Sunday's brief, written in the same single call. It stays through Monday, headed Last week
   and This week, for whoever wasn't here on Sunday; when Sunday had no brief, Monday's writes it. The cross puts it
-  away until the next one. It goes with "Your day" in Edit view.
+  away until the next one. It goes with "Your day" in Edit view. Whoever joined in the week's last two days, or after
+  it, gets none: there is no week of theirs to look back on.
 - **How:** `shared/week-review.ts` says which week a day reviews. `dailyBriefs.review` keeps it across Monday's claim.
   Without the model it is written from the lists: what was finished, what was worked on and what is due.
 
@@ -60,6 +62,7 @@ day's few moves, each one press away. It is written once a day. It cannot be wri
   the other scheduled callbacks. The route writes as the student, so it reads only what they may read: threads,
   works, the calendar and school tasks. If the scheduled write could not run (the student had no active session, or
   the scheduler is not set up), Home asks for the brief the first time it opens after the wake-up time.
+- **Before the first one:** Setup shows Home with an example morning (`today/morning-example.tsx`), said to be one, at the time being chosen.
 - **Model:** the route asks the model once, at `medium` reasoning. It uses `SPECTRA_DAILY_MODEL_ID` when that is set,
   and the primary model otherwise. Moves that name an id not in the context, or a draft without a title, are dropped.
 - **Storage:** `dailyBriefs` holds one row per account, for the current day only. The next day's claim replaces it,

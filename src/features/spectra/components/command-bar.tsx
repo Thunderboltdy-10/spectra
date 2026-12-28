@@ -399,7 +399,7 @@ export function CommandBar({
       <button
         ref={menuTriggerRef}
         type="button"
-        className="mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-[var(--border-default)] bg-[color-mix(in_oklab,var(--bg-elevated)_82%,transparent)] text-[var(--text-secondary)] shadow-[var(--shadow-sm)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35"
+        className="mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-[color-mix(in_oklab,var(--bg-elevated)_82%,transparent)] text-[var(--text-secondary)] shadow-[var(--shadow-sm)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35"
         onClick={() => hasMenu && setMenuOpen((open) => !open)}
         disabled={!hasMenu}
         aria-expanded={menuOpen}

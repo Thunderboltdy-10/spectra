@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import type { ListOrder, SortDirection } from "./tree-model";
 
 /*
  * How the reader likes to look at the Library, remembered on this device
@@ -48,6 +49,12 @@ function useRemembered<T extends string>(key: string, fallback: T, valid: readon
 export function useLibraryView() {
   return useRemembered<LibraryView>(VIEW_KEY, "shelf", ["shelf", "list"]);
 }
+
+/** What the Library is ordered by, everywhere: when each thing was last edited, until they pick another. */
+export const useLibraryOrder = () => useRemembered<ListOrder>("spectra.library.order", "sections", ["sections", "manual", "name", "size", "updated", "type"]);
+export const useLibraryDirection = () => useRemembered<SortDirection>("spectra.library.direction", "asc", ["asc", "desc"]);
+/** Names read from A, dates from the newest and sizes from the largest. */
+export const naturalDirection = (key: ListOrder): SortDirection => (key === "updated" || key === "size" ? "desc" : "asc");
 
 export type CardSize = "small" | "medium" | "large";
 

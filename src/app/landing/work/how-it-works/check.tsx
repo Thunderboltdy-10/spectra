@@ -51,11 +51,11 @@ export function Check() {
     talk?.addEventListener("pointerdown", (event) => event.isTrusted && gone.abort(), { capture: true, signal });
     talk?.addEventListener("keydown", () => gone.abort(), { capture: true, signal });
     void (async () => {
-      await wait(650);
+      await wait(200);
       if (signal.aborted) return;
       talk?.querySelector<HTMLButtonElement>(".ap-try-examples button")?.click();
       if (!reply) return;
-      await wait(2200);
+      await wait(1500);
       const box = talk?.querySelector<HTMLTextAreaElement>("textarea");
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
       if (!box || !set) return;
@@ -63,17 +63,18 @@ export function Check() {
         if (signal.aborted) return;
         set.call(box, reply.slice(0, length));
         box.dispatchEvent(new Event("input", { bubbles: true }));
-        await wait(60);
+        await wait(34);
       }
-      await wait(500);
+      await wait(260);
       if (!signal.aborted) talk?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
     })();
     return () => gone.abort();
   }, [at]);
 
   useLoop(sceneRef, {
+    threshold: 0.2,
     open: async ({ wait, still }) => {
-      await wait(700);
+      await wait(80);
       // With less motion nothing goes round: the first agent's conversation is simply there.
       if (still) take(0);
     },
@@ -86,7 +87,7 @@ export function Check() {
       if (signal.aborted) return;
       const index = round % HELPERS.length;
       take(index);
-      await wait(HELPERS[index]!.reply ? 12_500 : 7500);
+      await wait(HELPERS[index]!.reply ? 8800 : 5200);
     },
   });
 

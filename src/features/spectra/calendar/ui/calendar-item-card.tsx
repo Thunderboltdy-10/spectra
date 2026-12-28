@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { useMutation } from "convex/react";
 import { api } from "../../../../../convex/_generated/api";
 import type { Id } from "../../../../../convex/_generated/dataModel";
@@ -68,7 +69,7 @@ export function CalendarItemCard({
                 style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }}
               />
             </PopoverAnchor>,
-            document.body,
+            layerRoot(),
           )
         : null}
       {opened ? (

@@ -143,8 +143,20 @@ function taskPreview(stored: Json): WorkPreview | null {
   };
 }
 
+const README = /^readme(\.(md|markdown|txt))?$/i;
+
+/** The first lines of a file meant to be read: a README, or the one a project shows. */
+function wordsPreview(file: Json): WorkPreview | null {
+  const lines = String(file.source ?? "").split("\n").map((line) => text(line.replace(/^\s*(#+|>|[-*])\s+/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`+/g, ""), 120)).filter(Boolean);
+  return lines.length ? { kind: "text", heading: lines[0]!.slice(0, 90), lines: lines.slice(1, 5) } : null;
+}
+
 function codePreview(content: Json): WorkPreview | null {
+  // A folder on a computer keeps its files there: there is nothing here to draw.
+  if (content.project) return null;
   const files = list(content.files).map(record);
+  const chosen = files.find((file) => file.path === content.shows && file.id !== content.entryFileId);
+  if (chosen) return wordsPreview(chosen);
   const entry = files.find((file) => file.id === content.entryFileId && text(file.source)) ?? files.find((file) => typeof file.source === "string" && file.source.trim());
   if (!entry || typeof entry.source !== "string") return null;
   // A page is shown by the words on it, not by its markup.
@@ -155,8 +167,11 @@ function codePreview(content: Json): WorkPreview | null {
       .split(/<[^>]+>/)
       .map((part) => part.replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim())
       .filter((part) => part.length > 1);
-    if (words.length) return { kind: "text", heading: words[0]!.slice(0, 90), lines: words.slice(1, 5).map((part) => part.slice(0, 120)) };
+    return words.length ? { kind: "text", heading: words[0]!.slice(0, 90), lines: words.slice(1, 5).map((part) => part.slice(0, 120)) } : null;
   }
+  const readme = files.find((file) => README.test(String(file.path ?? "")));
+  const read = readme ? wordsPreview(readme) : null;
+  if (read) return read;
   const lines = entry.source.split("\n").map((line) => line.replace(/\t/g, "  ").slice(0, 80)).filter((line, index, all) => line.trim() || (index > 0 && all[index - 1].trim()));
   return lines.length ? { kind: "code", path: String(entry.path ?? ""), lines: lines.slice(0, 6) } : null;
 }

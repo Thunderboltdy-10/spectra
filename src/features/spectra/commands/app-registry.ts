@@ -167,10 +167,10 @@ const APP_COMMAND_PRESENTATION: readonly Command<unknown>[] = [
   }),
   appCommand({
     id: "app.follow.stop",
-    title: "Stop following",
+    title: "Stop watching",
     icon: Square,
-    description: "Stop visible follow choreography; durable work continues unless separately stopped.",
-    presentation: { kind: "button", compact: { iconOnly: true }, medium: { label: "Stop following" } },
+    description: "Take the page back from Spectra while it works. The work goes on.",
+    presentation: { kind: "button", compact: { iconOnly: true }, medium: { label: "Stop watching" } },
     defaultPlacement: { tab: "Navigation", group: "Run", order: 1 },
     availability: readable,
     risk: "safe",

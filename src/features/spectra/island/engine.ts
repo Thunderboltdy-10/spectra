@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { useSpectraRun } from "../ai/use-spectra-run";
+import { onSetupScene, setupScene } from "../onboarding/setup-scene";
 
 /*
  * The island is one composer for the whole app, but runs belong to the page
@@ -36,12 +37,15 @@ const notify = () => listeners.forEach((listener) => listener());
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
+  const leave = onSetupScene(listener);
   return () => {
     listeners.delete(listener);
+    leave();
   };
 }
 
-const current = () => (slots.findLast((slot) => !slot.fallback) ?? slots.at(-1))?.value ?? null;
+/** In Setup a page never lends its own: what is sent stays on the island, wherever it stands. */
+const current = () => (setupScene().on ? slots.find((slot) => slot.fallback) : slots.findLast((slot) => !slot.fallback) ?? slots.at(-1))?.value ?? null;
 
 /**
  * Lend this page's run engine to the island while the page is mounted.

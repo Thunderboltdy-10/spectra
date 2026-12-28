@@ -34,11 +34,13 @@ export function Scaled({
 }) {
   const outerRef = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(width);
+  const [measured, setMeasured] = useState(false);
   useEffect(() => {
     const outer = outerRef.current;
     if (!outer) return;
     const read = () => setRoom(outer.clientWidth || width);
     read();
+    setMeasured(true);
     const sized = new ResizeObserver(read);
     sized.observe(outer);
     return () => sized.disconnect();
@@ -47,7 +49,7 @@ export function Scaled({
   const inner = Math.min(width, room / scale);
   const tall = Math.max(height * (inner / width), shortest / scale);
   return (
-    <div ref={outerRef} className={["sp-scaled", className].filter(Boolean).join(" ")} style={{ height: tall * scale }}>
+    <div ref={outerRef} className={["sp-scaled", className].filter(Boolean).join(" ")} data-measured={measured || undefined} style={{ height: tall * scale }}>
       <div className="sp-scaled-inner" style={{ width: inner, height: tall, transform: `scale(${scale})` }}>
         {children}
       </div>
@@ -60,28 +62,21 @@ export function Window({
   width = 1280,
   height = 800,
   shortest,
-  threads,
   label,
   className,
-  rail = "none",
-  open,
   children,
 }: {
   at: RailPlace;
-  /** The film shows the rail, and opens it as a hand reaches for it; the landing shows the page alone. */
-  rail?: "slim" | "none";
-  open?: boolean;
   className?: string;
   width?: number;
   height?: number;
   shortest?: number;
-  threads?: string[];
   label: string;
   children: ReactNode;
 }) {
   return (
     <Scaled width={width} height={height} shortest={shortest} className={className ? `sp-window ${className}` : "sp-window"}>
-      <AppWindow at={at} threads={threads} label={label} rail={rail} open={open} className="sp-window-app">
+      <AppWindow at={at} label={label} rail="none" className="sp-window-app">
         {children}
       </AppWindow>
     </Scaled>

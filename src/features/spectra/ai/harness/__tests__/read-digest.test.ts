@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readDigestOf } from "../run";
+import { carriedReadsOf, readDigestOf } from "../run";
 import type { AnyHarnessTool, HarnessMessage } from "../types";
 
 const tool = (name: string, effect: AnyHarnessTool["effect"], extra: Partial<AnyHarnessTool> = {}) =>
@@ -43,5 +43,26 @@ describe("readDigestOf", () => {
 
   it("is nothing when the run read nothing", () => {
     expect(readDigestOf(tools, [{ role: "user", content: "hi" }] as HarnessMessage[])).toBeUndefined();
+  });
+});
+
+describe("carriedReadsOf", () => {
+  const tools = [tool("read_syllabus", "read", { carry: true }), tool("read_artifact", "read", { carryLatest: 2 })];
+  const reads = (...ids: string[]) =>
+    ids.flatMap((id) => [
+      { role: "assistant", content: "", tool_calls: [call(id, id === "guide" ? "read_syllabus" : "read_artifact", { id })] },
+      { role: "tool", tool_call_id: id, content: `Text of ${id}` },
+    ]) as unknown as HarnessMessage[];
+
+  it("keeps the guide and the two artifacts read last", () => {
+    expect(carriedReadsOf(tools, reads("guide", "w1", "w2", "w3")).map((read) => read.arguments)).toEqual(['{"id":"guide"}', '{"id":"w2"}', '{"id":"w3"}']);
+  });
+
+  it("puts what the run made or changed last, and not what it only named", () => {
+    const touched = [
+      { id: "w9", type: "document", title: "Named", action: "referenced" as const },
+      { id: "w1", type: "document", title: "Changed", action: "edited" as const },
+    ];
+    expect(carriedReadsOf(tools, reads("w1", "w2", "w3"), touched).map((read) => read.arguments)).toEqual(['{"id":"w3"}', '{"id":"w1"}']);
   });
 });

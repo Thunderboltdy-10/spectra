@@ -6,32 +6,15 @@ import { cn } from "@/lib/utils";
 import { pageForPath } from "../app-map";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { desktopCapable, finishItems, newForYouDue, reach, type FinishItem, type NewForYouCard } from "./first-run";
+import { newForYouDue, reach, type NewForYouCard } from "./first-run";
 import { useFirstRunStatus } from "./first-run-mount";
 import { useGuideStore } from "./page-guide";
-import { showMeAfter } from "./show-me";
 
 /*
- * Home's first-run cards (08): Finish setup, with a ring that fills as items
- * are done, and New for you, once per ability gained, its glyph drawing
- * itself in. Both are true to what the person has (convex/firstRun.ts), not
- * to what they clicked.
+ * New for you (08): a card once per ability gained after Setup, its glyph
+ * drawing itself in. It is true to what the person has (convex/firstRun.ts),
+ * not to what they clicked.
  */
-
-function useDesktopCapable() {
-  const [capable, setCapable] = useState(false);
-  useEffect(() => setCapable(desktopCapable(navigator.userAgent)), []);
-  return capable;
-}
-
-/** Goes to an item's place, and has Spectra's cursor do its first step there. */
-function useGo() {
-  const router = useSpectraRouter();
-  return (href: string, show?: string) => {
-    if (show) showMeAfter(href.split("?")[0]!.split("#")[0]!, show);
-    router.push(href);
-  };
-}
 
 /** The ring that fills as setup steps are done; School admin's Set up your school uses it too. */
 export function FinishRing({ done, total, size = 40 }: { done: number; total: number; size?: number }) {
@@ -58,101 +41,6 @@ export function FinishRing({ done, total, size = 40 }: { done: number; total: nu
   );
 }
 
-/** Finish setup on Home: only what applies, gone once all of it is done. As a strip it is one line, the next step first. */
-export function FinishSetupCard({ strip = false }: { strip?: boolean }) {
-  const { preferences, hydrated, accountReady, update } = useSpectraPreferences();
-  const integrations = preferences.integrations;
-  const status = useFirstRunStatus();
-  const capable = useDesktopCapable();
-  const go = useGo();
-  const [open, setOpen] = useState(false);
-  const items = useMemo(() => finishItems({ status, reached: integrations.reached, desktopCapable: capable }), [capable, integrations.reached, status]);
-  if (!hydrated || !accountReady || status === undefined) return null;
-  const done = items.filter((item) => item.done).length;
-  if (done === items.length) return null;
-  const desktop = items.find((item) => item.id === "desktop" && !item.done);
-
-  if (integrations.finishSetup === "hidden") {
-    // Hidden, only the desktop step stays, as one quiet line: several abilities depend on it.
-    if (!desktop) return null;
-    return (
-      <button type="button" className="finish-quiet" onClick={() => go(desktop.href, desktop.show)}>
-        <Icon name="devices" size={15} />
-        Install Spectra for desktop to sync folders and open Office files
-        <Icon name="arrowRight" size={13} />
-      </button>
-    );
-  }
-
-  if (strip) {
-    const next = items.find((item) => !item.done)!;
-    return (
-      <section className="finish-strip" aria-labelledby="finish-setup-title">
-        <div className="finish-strip-row">
-          <FinishRing done={done} total={items.length} size={26} />
-          <h2 id="finish-setup-title">Finish setup</h2>
-          <span className="finish-strip-count">
-            {done} of {items.length}
-          </span>
-          <button type="button" className="finish-strip-next" onClick={() => go(next.href, next.show)}>
-            {next.title}
-            <Icon name="arrowRight" size={13} />
-          </button>
-          <span className="min-w-0 flex-1" />
-          <button type="button" className="finish-hide" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-            {open ? "Fewer" : `All ${items.length} steps`}
-          </button>
-          <button type="button" className="finish-hide" onClick={() => update("integrations", { finishSetup: "hidden" })}>
-            Hide
-          </button>
-        </div>
-        {open ? (
-          <ol className="finish-items finish-strip-items">
-            {items.map((item) => (
-              <FinishRow key={item.id} item={item} onGo={() => go(item.href, item.show)} />
-            ))}
-          </ol>
-        ) : null}
-      </section>
-    );
-  }
-
-  return (
-    <section className="finish-card" aria-labelledby="finish-setup-title">
-      <header className="finish-card-head">
-        <FinishRing done={done} total={items.length} />
-        <div className="min-w-0 flex-1">
-          <h2 id="finish-setup-title">Finish setup</h2>
-          <p>Each one shows you where it lives.</p>
-        </div>
-        <button type="button" className="finish-hide" onClick={() => update("integrations", { finishSetup: "hidden" })}>
-          Hide
-        </button>
-      </header>
-      <ol className="finish-items">
-        {items.map((item) => (
-          <FinishRow key={item.id} item={item} onGo={() => go(item.href, item.show)} />
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-function FinishRow({ item, onGo }: { item: FinishItem; onGo: () => void }) {
-  return (
-    <li className="finish-item" data-done={item.done || undefined}>
-      <button type="button" onClick={onGo} disabled={item.done} aria-label={item.done ? `${item.title}, done` : item.title}>
-        <span className="finish-item-mark" aria-hidden>
-          <Icon name={item.glyph} size={15} className="finish-item-glyph" />
-          <Icon name="check" size={14} className="finish-item-check" />
-        </span>
-        <span className="finish-item-title">{item.title}</span>
-        {item.done ? null : <Icon name="arrowRight" size={13} className="finish-item-go" />}
-      </button>
-    </li>
-  );
-}
-
 /**
  * New for you: a card per ability gained, shown once. `compact` is the
  * smaller one at the top of the page where the ability lives.
@@ -167,7 +55,7 @@ function NewForYouCards({ compact, strip, pathname }: { compact: boolean; strip:
   const { preferences, hydrated, accountReady, update } = useSpectraPreferences();
   const status = useFirstRunStatus();
   const seen = preferences.integrations.newForYouSeen;
-  const go = useGo();
+  const router = useSpectraRouter();
   const [leaving, setLeaving] = useState<string | null>(null);
   const here = compact ? pageForPath(pathname)?.id : null;
   const cards = useMemo(() => {
@@ -209,7 +97,7 @@ function NewForYouCards({ compact, strip, pathname }: { compact: boolean; strip:
             className="guide-chip"
             onClick={() => {
               put(card);
-              go(entry.href);
+              router.push(entry.href);
             }}
           >
             {entry.label}
@@ -247,7 +135,7 @@ function NewForYouCards({ compact, strip, pathname }: { compact: boolean; strip:
                   className="guide-chip"
                   onClick={() => {
                     put(card);
-                    go(entry.href);
+                    router.push(entry.href);
                   }}
                 >
                   {entry.label}

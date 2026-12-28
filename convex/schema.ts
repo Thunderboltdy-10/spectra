@@ -8,6 +8,7 @@ import { briefSettledValidator, briefSuggestionValidator, weekReviewFields } fro
 import { vProposalApplied, vProposalStep } from "./proposalSchema";
 import { suggestedChange, suggestedSource } from "./suggestedEditSchema";
 import { workArrangement, workUnitFields } from "./workUnitSchema";
+import { vAside } from "./asideShared";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
 import {
@@ -214,6 +215,17 @@ export default defineSchema({
     applied: v.optional(vProposalApplied),
     createdAt: v.number(),
   }).index("by_owner_created", ["ownerAccountId", "createdAt"]),
+
+  /** When Spectra last looked through something new for works and workspaces, so it never does it twice or all day (contextLooks.ts). */
+  contextLooks: defineTable({
+    ownerAccountId: v.id("accounts"),
+    at: v.number(),
+    /** The day it counts, and how many looks nobody asked for it has had. */
+    day: v.string(),
+    count: v.number(),
+    /** What the last one read, as a mark: the same again needs no look. */
+    mark: v.optional(v.string()),
+  }).index("by_owner", ["ownerAccountId"]),
 
   /** An outside assistant's permission to act for a person. Its tokens name this row, so ending it ends them. */
   assistantGrants: defineTable({
@@ -497,6 +509,15 @@ export default defineSchema({
   })
     .index("by_email", ["email"])
     .index("by_status_created", ["status", "createdAt"]),
+
+  // Letters about Spectra a visitor sent to someone at their school from the
+  // landing page. Only a keyed hash of the address, so nobody gets two.
+  landingInvites: defineTable({
+    address: v.string(),
+    sentAt: v.number(),
+  })
+    .index("by_address", ["address"])
+    .index("by_sent", ["sentAt"]),
 
   schoolRequests: defineTable({
     schoolId: v.optional(v.id("schools")),
@@ -2657,6 +2678,26 @@ export default defineSchema({
     .index("by_account_store", ["accountId", "storeId", "createdAt"])
     .index("by_blob_key", ["blobKey"]),
 
+  /** A code project's backup: packs of its files, in the order they were made. Its person's alone. */
+  codeBackups: defineTable({
+    accountId: v.id("accounts"),
+    /** Its item in the Library. */
+    artifactId: v.id("spectraArtifacts"),
+    storageId: v.optional(v.id("_storage")),
+    blobKey: v.optional(v.string()),
+    bytes: v.number(),
+    /** The first pack of everything; those before it aren't needed once one after it ends. */
+    begins: v.boolean(),
+    /** Carries the list of files: the packs up to here make a whole backup. */
+    ends: v.boolean(),
+    files: v.number(),
+    computerName: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_account", ["accountId", "createdAt"])
+    .index("by_artifact", ["artifactId", "createdAt"])
+    .index("by_blob_key", ["blobKey"]),
+
   /** Requests too large for the server's body limit, held in storage until it has read them. */
   stagedUploads: defineTable({
     accountId: v.id("accounts"),
@@ -3081,6 +3122,8 @@ export default defineSchema({
     sourceId: v.optional(v.id("sources")),
     /** New, and maybe a OneDrive folder already synced online: its files wait for Microsoft's answer until then (sourcePlaces.ts). */
     placingUntil: v.optional(v.number()),
+    /** Folders of source material it set aside, and what the person said about them (asideShared.ts). */
+    aside: v.optional(vAside),
     /** The one pass over this folder's files that is running or was last to run, and when it started (bridgeSync.ts markMountFiles). */
     filesPass: v.optional(v.string()),
     filesPassAt: v.optional(v.number()),
@@ -3436,6 +3479,7 @@ export default defineSchema({
       v.literal("reconnect"),
       v.literal("failed_write"),
       v.literal("send_failed"),
+      v.literal("choose"),
     ),
     causeKey: v.string(),
     /** One plain sentence: what needs deciding. */
@@ -3448,7 +3492,7 @@ export default defineSchema({
     actions: v.array(
       v.object({
         label: v.string(),
-        to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices"), v.literal("settle"), v.literal("show"), v.literal("mail")),
+        to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices"), v.literal("settle"), v.literal("show"), v.literal("mail"), v.literal("folders")),
         /** For `settle`: the choice the button makes in place (a held batch). `show` lists what it holds, in place. */
         settle: v.optional(v.union(v.literal("trash-held"), v.literal("keep-held"), v.literal("retry"))),
       }),
@@ -4140,6 +4184,8 @@ export default defineSchema({
     quietScans: v.optional(v.number()),
     /** What the last walk left out ("Skipped 'my-app': it looks like a code project."). */
     walkNote: v.optional(v.string()),
+    /** Folders of source material it set aside, and what the person said about them (asideShared.ts). */
+    aside: v.optional(vAside),
     /** Why the last walk stopped before the end. */
     walkError: v.optional(v.string()),
     /** The source this is a route of (sources.ts). */
@@ -6105,6 +6151,9 @@ export default defineSchema({
     // last changed. Every recency-ordered surface reads this, and it is indexed
     // so those surfaces can page instead of collecting.
     activityAt: v.optional(v.number()),
+    // How large the thing is, in bytes to two figures: a file's own size, or
+    // what an artifact made here holds (nodeSize.ts). Absent for places.
+    size: v.optional(v.number()),
     // Nearest ancestor workspace, maintained transactionally on every move.
     // Absent = the account's root scope (General is a real workspace, so work
     // is never contextless).
@@ -6188,6 +6237,7 @@ export default defineSchema({
       "deletedAt",
       "activityAt",
     ])
+    .index("by_account_parent_live_size", ["accountId", "parentId", "deletedAt", "size"])
     .index("by_account_parent_live_type_activity", [
       "accountId",
       "parentId",

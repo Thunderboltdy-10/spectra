@@ -78,6 +78,7 @@ animation.
 | Verb | What it means | Where it appears |
 | --- | --- | --- |
 | **pulse** | "This happened here." | Presses, drops, a thing settling into place, done |
+| **shine** | "Spectra is here." Light leaves the prism as a ring and crosses the whole page, its colours going round it. | The first screen of Setup and of its desktop part, where there is nothing else on the page |
 | **wake** | "Something is moving through the paper." | Drags, fast pointer moves over open paper |
 | **glow** | "Spectra is working on this." The skeleton's band crosses the region (`data-life-working`, `useLifeGlow`, `markWorking`); a small working mark (`WorkingMark`, two banded bars) stands for it in a row or a tab. Never dots. | Around a region while Spectra writes or edits it, a sync, a pairing |
 | **send** | "Something went from here to there." Only light moves. | Adding A to B, moving a row to a list, a file to a folder |
@@ -212,8 +213,8 @@ surface with a background covers it.
   four things leave at once (a filter or a folder change is a new view, not removals). Cards and `Row` use it.
 - A reply being written shows `GhostLines` and `WorkingMark` (`components/ui/skeleton.tsx`): the skeleton's bars with
   the band passing along them. There is no light that follows the writing front.
-- Causes: the last press, the last drop, the control acted on from the keyboard, or where Spectra's spark is working a
-  control (`markCause`), within one second. The composer's
+- Causes: the last press, the last drop, the control acted on from the keyboard, or where Spectra's cursor pressed
+  (`markCause`), within one second. The composer's
   files and @ references form from that cause and part when removed; on send they go with the words, not apart.
 - `useLifeLanding(ref, key)`: shared elements (MOTION.md). Pressing a card (`[data-spectra-card]`) or any
   `[data-life-launch]` element remembers its figure; the next surface that lands within 2.5 s (a work or a thread in
@@ -229,9 +230,8 @@ surface with a background covers it.
 (`html[data-life="on"]`), `LifeField` holds a ghost of each one in the field, at most 16 at a time, and the CSS pulse
 stops. When the content replaces it, the ghost is released and the dots hand over to the real lines.
 
-**Spectra's spark.** When Spectra drives the interface (the follow choreography), its cursor is a small turning spark
-of the spectrum, not an arrow. Each control it uses glows, and its light crosses the field from the last control, or
-from the prism, to the next one.
+**Spectra's cursor.** When Spectra works, on a page or in an artifact, its cursor is a small arrow in Spectra's ink, and
+a caret where it writes ([07](../workspace/07-ai.md#spectras-cursor)). Its presses are causes (`markCause`), so what they make forms from there.
 
 **The favicon** is `prismSvg` of the resting prism with its status dot. It reads the `prism.status` query that the
 island publishes. Until the island publishes one, the favicon shows working while a run is live, and yellow while

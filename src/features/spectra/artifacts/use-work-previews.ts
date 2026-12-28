@@ -1,6 +1,6 @@
 "use client";
 
-import { loadPdfjs } from "@/lib/pdfjs";
+import { loadPdfjs, pdfParts } from "@/lib/pdfjs";
 import { useEffect, useState, type RefObject } from "react";
 import { getSpectraArtifact, getSpectraThreadMessages } from "../data/api";
 import type { PresentedWorkType } from "./presentation";
@@ -48,8 +48,9 @@ const FACE_CACHE_ENTRIES = 500;
 // Word faces used to cache serialized AST identity instead of their words.
 // Deck faces used to keep only their titles; they now keep the first slide.
 // Sheet faces used to keep a formula's saved result, which an edit clears.
+// Code faces used to keep a page's markup when it had no words.
 const faceUrl = (work: PreviewSource) =>
-  `/__work-face/${encodeURIComponent(work._id)}${fileFace(work) === "document" ? "?format=2" : work.blueprintKey === "presentation" ? "?slides=2" : work.blueprintKey === "sheets" ? "?results=2" : ""}`;
+  `/__work-face/${encodeURIComponent(work._id)}${fileFace(work) === "document" ? "?format=2" : work.blueprintKey === "presentation" ? "?slides=2" : work.blueprintKey === "sheets" ? "?results=2" : work.blueprintKey === "code" ? "?words=2" : ""}`;
 
 /** `null` is a file known to be too big for a face; `undefined` is one not read yet. */
 async function keptFace(work: PreviewSource): Promise<WorkPreview | null | undefined> {
@@ -123,7 +124,7 @@ async function filePreview(workId: string, face: "pdf" | "image" | "document" | 
 /** A PDF's first page, drawn once at card size and kept as a picture. */
 async function pdfFace(bytes: ArrayBuffer): Promise<WorkPreview | null> {
   const pdfjs = await loadPdfjs();
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useWorkerFetch: false, disableFontFace: true });
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useWorkerFetch: false, disableFontFace: true, ...pdfParts(pdfjs.version) });
   try {
     const pdf = await task.promise;
     const page = await pdf.getPage(1);

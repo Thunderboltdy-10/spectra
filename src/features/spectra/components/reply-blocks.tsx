@@ -2,7 +2,7 @@
 
 import DOMPurify, { type Config, type DOMPurify as Purifier } from "dompurify";
 import { useMutation } from "convex/react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { api } from "../../../../convex/_generated/api";
@@ -11,6 +11,7 @@ import { createKeptWork } from "../bridge/device-works";
 import { FileViewer } from "../files/file-viewer";
 import { settleLabels } from "../widgets/figure-labels";
 import { downloadDocumentBlob } from "./artifact-studio-file-utils";
+import { drawIcons, withoutOpenIcon } from "./figure-icons";
 
 /*
  * Replies that show (07): a reply can sketch while it talks. A fenced `svg`
@@ -21,6 +22,9 @@ import { downloadDocumentBlob } from "./artifact-studio-file-utils";
  */
 
 export const REPLY_BLOCK_LANGUAGES: ReadonlySet<string> = new Set(["svg", "html", "pills", "cards", "steps", "key"]);
+
+/** Whether a figure can be opened, saved and kept. Setup's are only to be seen: there it is off. */
+export const KeepableFigures = createContext(true);
 
 /** Past this a figure is not drawn: the AI is told to stay under about 8,000 characters. */
 const MAX_FIGURE_CHARS = 40_000;
@@ -239,10 +243,11 @@ function KeepFigure({ title, markup }: { title: string; markup: string }) {
 
 function SvgFigure({ code, complete, caption }: { code: string; complete: boolean; caption?: string }) {
   const host = useRef<HTMLDivElement>(null);
+  const keepable = useContext(KeepableFigures);
   // Only a figure that arrives while the reply is being written draws itself in.
   const live = useRef(!complete);
   const [open, setOpen] = useState<{ url: string; title: string; markup: string; width: number; height: number; paper: string } | null>(null);
-  const svg = useMemo(() => cleanFigure(complete ? settleLabels(code) : finishedPart(code, complete)), [code, complete]);
+  const svg = useMemo(() => cleanFigure(drawIcons(complete ? settleLabels(code) : finishedPart(code, complete), "svg")), [code, complete]);
 
   useLayoutEffect(() => {
     const node = host.current;
@@ -284,7 +289,7 @@ function SvgFigure({ code, complete, caption }: { code: string; complete: boolea
     <figure className="reply-figure" data-drawing={!complete || undefined}>
       <div ref={host} className="reply-figure-canvas" role="img" aria-label={title} />
       {caption ? <figcaption>{caption}</figcaption> : null}
-      {complete && svg ? (
+      {complete && svg && keepable ? (
         <button type="button" className="reply-figure-open" onClick={show} aria-label={`Open ${title} full size`}>
           <Icon name="expand" size={14} />
         </button>
@@ -422,7 +427,7 @@ function HtmlPanel({ code, complete, caption }: { code: string; complete: boolea
   }, [needsMaths, render]);
   const tree = useMemo(() => {
     if (typeof window === "undefined" || code.length > MAX_FIGURE_CHARS) return null;
-    const fragment = panelPurifierOf().sanitize(finishedHtml(code, complete), PANEL_CONFIG) as unknown as DocumentFragment;
+    const fragment = panelPurifierOf().sanitize(drawIcons(withoutOpenIcon(finishedHtml(code, complete)), "html"), PANEL_CONFIG) as unknown as DocumentFragment;
     const wrapper = document.createElement("div");
     wrapper.append(fragment);
     if (render) typesetPanel(wrapper, render);

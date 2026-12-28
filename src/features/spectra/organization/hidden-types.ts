@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { create } from "zustand";
 import { workTypeFilters } from "./node-identity";
 
 /*
@@ -53,12 +54,16 @@ function read(): readonly string[] {
   }
 }
 
+/** One choice for the list and the side beside it, read from the device the first time it is asked for. */
+const useKept = create<{ hidden: readonly string[] | null }>()(() => ({ hidden: null }));
+
 export function useHiddenTypesChoice(): Choice {
-  const [hidden, setHidden] = useState(read);
+  const kept = useKept((state) => state.hidden);
+  const hidden = useMemo(() => kept ?? read(), [kept]);
   const change = useCallback((next: readonly string[]) => {
     // Everything hidden would be an empty Library with no way to see why.
     const kept = next.length >= KNOWN.size ? [] : [...next].sort();
-    setHidden(kept);
+    useKept.setState({ hidden: kept });
     try {
       window.localStorage.setItem(KEY, JSON.stringify(kept));
     } catch {

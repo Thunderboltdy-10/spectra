@@ -9,6 +9,7 @@
 @import "../styles/spectra-presentation.css";
 @import "../styles/spectra-auth.css"; /* sign in, and what it takes from the landing page */
 @import "../styles/spectra-field.css";
+@import "../styles/spectra-hand.css"; /* Spectra's cursor */
 @import "../styles/spectra-icons.css";
 @import "../styles/spectra-island.css";
 @import "../styles/spectra-questions.css";
@@ -26,6 +27,7 @@
 @import "../styles/spectra-places.css";
 @import "../styles/spectra-tray.css";
 @import "../styles/spectra-work-units.css";
+@import "../styles/spectra-work-finish.css";
 @import "../styles/spectra-proposals.css";
 @import "../styles/spectra-feedback.css";
 @import "../styles/spectra-editors.css";
@@ -35,6 +37,7 @@
 @import "../styles/spectra-plan.css";
 @import "../styles/spectra-document-desk.css";
 @import "../styles/spectra-code.css";
+@import "../styles/spectra-code-page.css"; /* Code: agents working in a folder */
 @import "../styles/spectra-whiteboard.css";
 @import "../styles/spectra-agent.css";
 @import "../styles/spectra-agent-interview.css";
@@ -47,6 +50,7 @@
 @import "../styles/spectra-sharing.css"; /* sharing, assignments, export */
 @import "../styles/spectra-onboarding.css"; /* setup */
 @import "../styles/spectra-guide.css"; /* first run and help */
+@import "../styles/spectra-highlight.css"; /* the light round what is being shown */
 @import "../styles/spectra-notes.css";
 @import "../styles/spectra-profile.css";
 @import "../styles/spectra-connectors.css";

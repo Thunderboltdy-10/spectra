@@ -64,22 +64,3 @@ export async function lend(thing: HTMLElement, into: DOMRect, layer: HTMLElement
     .finished.catch(() => undefined);
   away();
 }
-
-/** A window goes up to where another one stands, and is taken away once that one is there. */
-export async function raise(window: HTMLElement, to: { left: number; top: number; width: number }, ms: number) {
-  const from = window.getBoundingClientRect();
-  // It stays inside the page, so the page's own styles still hold for it.
-  const copy = window.cloneNode(true) as HTMLElement;
-  const layer = document.createElement("div");
-  layer.className = "ca-raised";
-  copy.style.width = `${window.offsetWidth}px`;
-  copy.style.height = `${window.offsetHeight}px`;
-  copy.style.transformOrigin = "0 0";
-  layer.append(copy);
-  (window.closest(".hw-root") ?? document.body).append(layer);
-  const place = (box: { left: number; top: number; width: number }, more = 1) => `translate3d(${box.left}px, ${box.top}px, 0) scale(${(box.width / window.offsetWidth) * more})`;
-  await copy
-    .animate([{ transform: place(from) }, { transform: place(to) }], { duration: ms, easing: "cubic-bezier(0.6, 0, 0.12, 1)", fill: "both" })
-    .finished.catch(() => undefined);
-  return () => layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, fill: "both" }).finished.then(() => layer.remove(), () => layer.remove());
-}

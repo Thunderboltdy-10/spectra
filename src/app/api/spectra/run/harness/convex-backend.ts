@@ -567,12 +567,16 @@ export class ConvexHarnessBackend implements HarnessBackend {
       content: Record<string, unknown> | null;
       /** One passage, changed in the newest saved document, in place of whole content. */
       passageEdit?: PassageEdit;
+      /** The content this edit was worked out on: what anyone wrote since then stays. */
+      read?: unknown;
       toolCallId: string;
       approved: boolean;
       prepareFromLive?: boolean;
     },
     signal: AbortSignal,
   ) {
+    // An edit staged earlier, for the person to allow, was worked out on what was read then.
+    const read = this.toolOperations.has(input.toolCallId) ? undefined : input.read;
     const staged = await this.stageUpdate(input, signal);
     signal.throwIfAborted();
     const authorization = await this.authorizeUpdate(staged, input.toolCallId, input.approved);
@@ -580,6 +584,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     try {
       const { affected, output } = await executeOperation(this.actorClerkId, this.input.runId, staged.operationId, staged.operation, {
         ...this.effectContext(signal, input.title ? `Editing *${input.title}*` : undefined),
+        ...(read ? { read } : {}),
       });
       this.executedAny = true;
       this.affected.push(...affected);

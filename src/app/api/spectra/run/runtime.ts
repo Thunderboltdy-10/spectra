@@ -79,7 +79,6 @@ function payloadFrom(value: unknown): RunPayload {
     agentId: text(payload.agentId),
     relayId: text(payload.relayId),
     unreachable: normalizeUnreachable(payload.unreachable),
-    ...(payload.practice === true ? { practice: true } : {}),
   };
 }
 
@@ -596,7 +595,6 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
         timeZone: body.timeZone,
         ...(chosenAgentId ? { agentId: chosenAgentId } : {}),
         unreachable: normalizeUnreachable(body.unreachable),
-        ...(body.practice === true ? { practice: true } : {}),
       },
       attachments,
       prelude,

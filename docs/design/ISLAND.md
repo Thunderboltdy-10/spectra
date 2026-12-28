@@ -17,6 +17,8 @@ so every change of state is the same matter rearranging itself.
 - **Position.**
   - The island sits at the bottom centre of the stage, 16 px above the bottom edge.
   - It is centred on the stage, not the window, so it glides when the rail or Side changes width.
+- **On Home** it is in the same place, always open. Only Home with every section off, the greeting alone, brings it up
+  under the greeting ([HOME.md](../product/HOME.md)).
 - **Present everywhere.** It is on every signed-in page, including Chat, Settings and a fullscreen artifact.
 - **No reserved band.**
   - It floats over content and never pushes anything.
@@ -127,6 +129,8 @@ The thread view is the main way to follow Spectra's work, before any side panel.
 - Hovering a tab for about 250 ms raises a card above it, anchored to the tab. The card is about 560–640 px wide and
   at most 70% of the viewport high.
 - The hover path forgives diagonal movement.
+- **Watch** is the one button for following a task: pressed in its thread, the page goes where Spectra goes until the
+  task ends or the person does anything themselves (`docs/workspace/07-ai.md`).
 - Clicking the tab pins the card. Esc or clicking outside closes it.
 - Moving to a neighbouring tab slides the card across instead of reopening it, and its content cross-fades.
 
@@ -209,12 +213,18 @@ The agent switch is at the left end of the field.
   It never takes focus and has no header or close button. It folds back into its tab after 8 seconds; the pointer on
   it holds it, resting there grows it into the whole thread, and Esc folds it. It does not rise while a menu or dialog
   is open, or when the thread is already on screen.
-- The setting "Open the thread when I send" (`ai.openConversationAfterSend`, off by default) opens the card at send
-  instead.
+- The setting "Open the thread when I send" (`ai.openConversationAfterSend`, off by default) opens it at send
+  instead, beside the page when it was chosen in Setup.
 
 ### Cancelling
 
 Esc, or moving away with an empty field, cancels. Unsent text is kept as a draft per thread.
+
+## The first time
+
+Setup brings the island out and shows it by using it ([08](../workspace/08-first-run.md#the-island-shown-by-using-it)): the prism draws its edge once,
+it folds to its icon, and the person picks how it waits and whether a thread opens beside the page, each seen on the island as it is chosen.
+Until Setup ends its answers are practice, and a thread stays in the card over the page. The island isn't asked where to stand: it is in the middle.
 
 ## Questions and approvals
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { SearchField } from "@/components/ui/search-field";
 import { ContainerRows } from "../devices/place-in-menu";
@@ -80,9 +81,13 @@ export function MoveToPicker({
   const matches = (found.results ?? []).filter((node) => !moving.has(node.nodeId) && !(node.parentPath ?? []).some((name) => nodes.some((moved) => moved.name === name && moved.isContainer)));
   return (
     <Popover open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <PopoverAnchor asChild>
-        <span aria-hidden style={{ position: "fixed", left: at.x, top: at.y, width: 0, height: 0 }} />
-      </PopoverAnchor>
+      {/* On the page itself: inside a pane with a box of its own, "fixed" would count from the pane. */}
+      {createPortal(
+        <PopoverAnchor asChild>
+          <span aria-hidden style={{ position: "fixed", left: at.x, top: at.y, width: 0, height: 0 }} />
+        </PopoverAnchor>,
+        document.body,
+      )}
       <PopoverContent
         align="start"
         side="bottom"

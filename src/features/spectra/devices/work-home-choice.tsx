@@ -17,6 +17,7 @@ import { backUpNow, restoreBackups } from "../bridge/device-backup";
 import { deviceStoreSummary, useDeviceState, type WorkStorage } from "../bridge/device-works";
 import { accountStorageMatches, accountStorageRevision } from "@/lib/account-storage-scope";
 import { humanizePublicFailure } from "../bridge/humanize";
+import { useSetupScene } from "../onboarding/setup-scene";
 import { WORK_STORAGE_LOCK_DAYS, workStorageLockedUntil } from "../../../../shared/work-storage-lock";
 
 /*
@@ -467,6 +468,8 @@ export function WorkHomeChoice({
   const unavailable = onDevices ? bridgeUnavailableHere(availability) : bridgeUnavailableReason(availability);
   // A closed or broken app never changes what was chosen, or stands in for a choice.
   const value: WorkStorage = held ?? (settings?.storage as WorkStorage | null) ?? "device_only";
+  // Setup is asking: nothing looks chosen before they have.
+  const asking = useSetupScene().on && !held && !settings?.storage;
   // What they said after setup holds until they say otherwise; before that, how many computers are connected.
   const computersSaid: Computers = computers ?? settings?.computers ?? (settings?.severalDevices ? "several" : "one");
   const recommended = RECOMMENDED[computersSaid];
@@ -520,7 +523,7 @@ export function WorkHomeChoice({
           <ChoiceCard
             key={choice.value}
             choice={choice}
-            selected={value === choice.value}
+            selected={!asking && value === choice.value}
             recommended={recommended === choice.value}
             backupEveryHours={settings?.backupEveryHours}
             unavailable={

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { layerContainer } from "./layer-root";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -127,7 +128,7 @@ const PopoverContent = React.forwardRef<
     );
     // Usable at once; its dots gather onto it from what opened it.
     return (
-      <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Portal container={layerContainer()}>
         <PopoverPrimitive.Content
           ref={setRefs}
           sideOffset={sideOffset}

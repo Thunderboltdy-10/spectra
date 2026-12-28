@@ -1,8 +1,9 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { useRootMark } from "@/lib/root-mark";
 import Link from "next/link";
-import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { spectraBus } from "../events";
 import { useClassBook } from "../school/use-class-book";
 import { isActiveRunStatus, isAskingRunStatus, useRunTabs } from "../island/run-tabs";
@@ -19,34 +20,35 @@ import { TodayThreads } from "./today-threads";
 import { TodayWorks } from "./today-works";
 import { SetUpWithChat } from "../assistants/beside-chat";
 import { useLayoutProfile } from "../shell/layout-profile";
-import { HomeProposals } from "../proposals/proposal-list";
 import { HomeWorks } from "../work-units/works-sections";
 import { inProgress } from "../work-units/work-unit-model";
 import { useWorkUnits } from "../work-units/use-work-units";
-import { HelpButton, PageIntro } from "../onboarding/page-guide";
-import { FinishSetupCard, NewForYou } from "../onboarding/first-run-cards";
+import { HelpButton } from "../onboarding/page-guide";
+import { NewForYou } from "../onboarding/first-run-cards";
+import { useSetupScene } from "../onboarding/setup-scene";
+import { MorningExample } from "./morning-example";
 
 /*
  * Home's day (docs/product/HOME.md): the greeting, then the sections this
  * person chose in Edit view (home-view.ts), in their order, with the island
- * open below like a new chat. It has no search box and no composer of its
- * own: everything new starts from the island, and a thread started or opened
+ * open at the foot of the screen like a new chat. It has no search box and no
+ * composer of its own: everything new starts from the island, and a thread started or opened
  * here takes the page in its place (chat/home-lead). With every section off,
  * Home is the greeting alone with the island come up under it.
  */
 
 /**
  * `mockup` is Home drawn as a picture (the landing page): the brief and the
- * week only.
+ * week only, or with the works in progress under them ("works").
  */
-export function HomeDay({ mockup = false }: { mockup?: boolean }) {
+export function HomeDay({ mockup = false }: { mockup?: boolean | "works" }) {
   const today = useToday();
   const { now, name, threads, works, agendaFailed, needsSchool } = today;
   const brief = useDailyBrief(today.now);
   // What they told Spectra is done or not theirs stops counting here as well.
   const settled = brief.status === "ready" ? brief.settled : undefined;
   const agenda = useMemo(() => withoutSettled(today.agenda, settled), [settled, today.agenda]);
-  const units = useWorkUnits(!mockup);
+  const units = useWorkUnits(!mockup || mockup === "works");
   const dated = useMemo(
     () => inProgress(units ?? []).flatMap(({ title, dueDay }) => (dueDay ? [{ title, startAt: new Date(`${dueDay}T23:59`).getTime() }] : [])),
     [units],
@@ -65,6 +67,8 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
 
   // A new account with no thread yet and no brief to show gets three first questions in the brief's rows (F9).
   const { ownWindow } = useLayoutProfile();
+  // While Setup asks when it should be ready, a morning is shown here as one looks (08).
+  const { morning } = useSetupScene();
   const firstBrief = useMemo(() => {
     if (!now || threads === undefined || threads === null || threads.length > 0) return null;
     if (brief.status === "ready" || brief.status === "writing") return null;
@@ -75,7 +79,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   }, [agenda, book.classes, brief.status, now, threads, works]);
 
   // Mockup (the landing page) is Spectra's own Home: the brief and the week.
-  const shownSection = (id: HomeSectionId) => (mockup ? id === "brief" || id === "week" : view.shown(id));
+  const shownSection = (id: HomeSectionId) => (mockup ? id === "brief" || id === "week" || (id === "continue" && mockup === "works") : view.shown(id));
   const minimal = !mockup && view.minimal;
   // With one big section or none, it has the page: nothing folds away and the day sits in the middle.
   const roomy = !mockup && (["brief", "week", "works", "threads"] as const).filter((id) => shownSection(id)).length <= 1;
@@ -93,14 +97,9 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
       case "brief":
         return <TodayBrief key={id} brief={firstBrief ?? brief} agenda={agenda} />;
       case "continue":
-        return (
-          <Fragment key={id}>
-            <HomeWorks />
-            <HomeProposals />
-          </Fragment>
-        );
+        return <HomeWorks key={id} />;
       case "week":
-        return now ? <TodayWeek key={id} agenda={agenda} failed={agendaFailed} now={now} roomy={roomy} beside={paired} still={mockup} /> : <div key={id} className="h-[260px]" />;
+        return now ? <TodayWeek key={id} agenda={agenda} failed={agendaFailed} now={now} roomy={roomy} beside={paired} still={Boolean(mockup)} /> : <div key={id} className="h-[260px]" />;
       case "shortcuts":
         return <TodayShortcuts key={id} shortcuts={view.shortcuts} />;
       case "works":
@@ -120,17 +119,19 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
     }
   };
 
+  if (morning && !mockup) return <MorningExample time={morning} name={name} />;
+
   // Just the greeting: small, in the middle of the page, with the island come up under it (spectra-today.css).
   if (minimal) return <MinimalHome title={now ? greeting(new Date(now).getHours(), name) : " "} />;
 
   // Beside the day: what is new, then setup, folded. What needs them lives in
   // the bell and on Connections, not on Home.
   return (
-    <div data-mockup={mockup || undefined} data-roomy={roomy || undefined} className={cn("today-frame mx-auto px-4 pt-4 sm:px-6", mockup ? "max-w-[1480px] pb-40" : "pb-6")}>
+    <div data-mockup={Boolean(mockup) || undefined} data-roomy={roomy || undefined} className={cn("today-frame mx-auto px-4 pt-4 sm:px-6", mockup ? "max-w-[1480px] pb-40" : "pb-6")}>
     <div className="today-page">
       <div
         ref={blocks.containerRef as React.RefObject<HTMLDivElement>}
-        data-mockup={mockup || undefined}
+        data-mockup={Boolean(mockup) || undefined}
         data-editing={editing || undefined}
         className="today flex flex-wrap gap-x-10 gap-y-9"
       >
@@ -140,12 +141,11 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
             {mockup ? null : <HelpButton />}
           </div>
           <p className="page-greeting-line mt-1.5 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, asking: asking.size, agenda, works: dated, now }) : ""}</p>
-          {mockup ? null : <PageIntro pageId="home" />}
           {/* First run (08) and sync: a slim strip under the greeting, never a column that narrows the day. */}
           {mockup ? null : (
             <div className="today-notices" aria-label="New and setup">
               <NewForYou strip />
-              {ownWindow ? <FinishSetupCard strip /> : <SetUpWithChat />}
+              {ownWindow ? null : <SetUpWithChat />}
             </div>
           )}
         </header>
@@ -230,6 +230,7 @@ function MinimalHome({ title }: { title: string }) {
       dock?.removeEventListener("transitionend", place);
     };
   }, []);
+  useRootMark("home-minimal");
   return (
     <div data-minimal className="today-frame today-frame--minimal">
       <h1 ref={ref} className="page-greeting page-greeting--minimal">

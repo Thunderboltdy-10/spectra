@@ -52,7 +52,7 @@ export const KINDS: Kind[] = [
     work: told(GALLERY.presentation),
     play: async (room, { wait }) => {
       for (let turn = 0; turn < 3; turn += 1) {
-        await wait(1500);
+        await wait(950);
         forward(room);
       }
     },
@@ -65,11 +65,11 @@ export const KINDS: Kind[] = [
     hue: 0.1,
     work: GALLERY.quiz,
     play: async (room, { wait }) => {
-      await wait(1500);
+      await wait(700);
       press(room.querySelector(".work-embed-choice"));
-      await wait(1100);
+      await wait(800);
       forward(room);
-      await wait(1100);
+      await wait(800);
       press(room.querySelectorAll(".work-embed-choice")[1]);
     },
   },
@@ -82,9 +82,9 @@ export const KINDS: Kind[] = [
     work: GALLERY.flashcard_deck,
     play: async (room, { wait }) => {
       for (let turn = 0; turn < 2; turn += 1) {
-        await wait(1000);
+        await wait(600);
         press(room.querySelector(".work-embed-flashcard"));
-        await wait(1500);
+        await wait(950);
         forward(room);
       }
     },
@@ -95,7 +95,7 @@ export const KINDS: Kind[] = [
 ];
 type Look = "result" | "editor";
 const LOOKS = [{ key: "result", label: "Result", icon: Play }, { key: "editor", label: "Editor", icon: Pencil }] as const;
-const HOLD: Record<Look, number> = { result: 4600, editor: 3800 };
+const HOLD: Record<Look, number> = { result: 3300, editor: 2600 };
 /** Pressing what these made is pressing on it to change it. */
 const WRITTEN = new Set(["document", "sheet", "board"]);
 /** Editors kept open behind the one shown, besides those somebody has written in. */
@@ -164,7 +164,7 @@ export function Artifacts() {
   }, [kind.hue]);
 
   useLoop(sceneRef, {
-    threshold: 0.35,
+    threshold: 0.2,
     round: async (beat) => {
       const { wait, signal } = beat;
       await theirs.done(beat);
@@ -191,7 +191,7 @@ export function Artifacts() {
   return (
     <section ref={sceneRef} id="hw-artifacts" className="hw-scene" data-lay="made" {...tone("#ff9d3c", "#ff647f")} aria-labelledby="hw-made">
       <div className="hw-copy">
-        <Thought id="hw-made" text="Everything you can make.">
+        <Thought id="hw-made" text="What you can make.">
           Start it yourself, or ask for it. Spectra can make any of these from your notes.
         </Thought>
         <ul className="hw-kinds" aria-label="Kinds of artifact">

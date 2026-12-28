@@ -40,7 +40,7 @@ Two panes, and a row of tabs only where it earns its place (changed after Phase 
   is in front**, and lists only threads. An artifact beside keeps its own header (its place, expand, synced state,
   menu, close) and is never held as a tab; a page beside (an account) has a header of its own too. Closing the
   artifact brings back the thread it covered; closing the last thread closes the panel.
-- The thread panel keeps its own header and actions (Follow AI while it works, Open as page, Close); its tab already
+- The thread panel keeps its own header and actions (Watch while Spectra works, Open as page, Close); its tab already
   names it, so the title in that header is hidden while the row shows.
 - **Drag onto the Side.** A thread card on the island, an artifact chip in a thread and a Library row all drag onto
   the Side and open there; with no Side open, the right edge offers "Open beside" while something is dragged. Thread
@@ -102,8 +102,7 @@ Without a mail account, Mail opens on a short empty state with one action: conne
 ## The pages
 
 ### Home
-Today's greeting and brief, the week strip with tasks and events from every calendar, "Pick up where you left off",
-and the **Finish setup** card until it is done (08). One quiet line when something needs the person ("Notion needs
+Today's greeting and brief, the week strip with tasks and events from every calendar, and "Pick up where you left off". One quiet line when something needs the person ("Notion needs
 you"), linking to where it is settled. Home never manages anything; every card opens the place that does.
 
 ### Library
@@ -187,6 +186,10 @@ Two buttons, wherever things can be made or brought in.
 - **Add** brings in. It opens the **Add sheet**:
   - Left: sources. "From this device" (upload, also drag and drop anywhere), each computer, each account with files,
     "Flashcards from Quizlet or Anki", and "Connect another" at the bottom.
+  - **Search comes first, and covers everything at once**: with no source chosen, typing finds files and folders on this
+    computer, OneNote's notebooks, sections and pages, and the connected accounts. The computer is searched by the
+    names Spectra for desktop indexes (`bridge-core/src/computer_index.rs`), once the person has said yes there, and
+    leaves out what a connected account already covers (`cloud_drive.rs`).
   - Right: a browser for the chosen source with folders, multi-select, search, and "Recent" first. Folders show how
     many files they hold. Things already in the Library show where they are ("In Biology") and can't be added twice.
   - Above the footer, only when there is something to say: what adding this will do (02, "Before you add").
@@ -211,7 +214,7 @@ Items are hidden when they don't apply, never disabled without a reason.
 
 | Object | Menu |
 | --- | --- |
-| Artifact | Open · Open in Word / Google Docs / Notion (when synced) · Show where it is (from search, Home, Mail) · Share · Rename · Move to · Also show in · Duplicate · Send to (a computer folder, Drive, OneDrive, Notion) · Email it · Download as · AI changes · Sync now, Pause, Stop syncing (when synced) · Keep on this computer / Keep in Spectra (when Spectra for desktop is connected) · Details · Delete |
+| Artifact | Open · Open in Word / Google Docs / Notion (when synced) · Show where it is (from search, Home, Mail) · Share · Rename · Move to · Also show in · Duplicate · Send to (a computer folder, Drive, OneDrive, Notion) · Email it · Download as · AI changes · Sync now, Pause, Stop syncing (when synced) · Keep on this computer / Keep in Spectra (when Spectra for desktop is connected) · About this artifact · Delete |
 | Folder or workspace | Open · New · Add · Rename · Move to · Colour and icon · Share (workspace) · Sync this folder to (02) · Delete |
 | Synced folder | Open · Add · Sync now · Pause · Sync settings · Show on this computer / Open in Drive / OneDrive / Notion · Skipped files · Stop syncing · Delete |
 | Task | Open · Mark done · Change date · Make a plan · Move to list · Open in its source · Delete |
@@ -268,7 +271,9 @@ to see your mail here"). Never a paragraph.
 ### Viewing PDFs and images
 A PDF or image in the Library opens in a viewer in the Side or full page, never as a download. PDFs: pages with
 thumbnails, zoom, text search and selection, rendered in the browser (PDF.js in a worker, loaded on first use).
-Images: zoom, pan and rotate. The AI reads them as it reads attachments (07).
+Images: zoom, pan and rotate. A PDF is read straight from where its bytes are kept, never by way of the server, and its
+pages are drawn one at a time, the one being read first. While its panel is resized the drawing stretches, and is drawn
+again once at the size it comes to rest at. The AI reads them as it reads attachments (07).
 
 ## The Library in detail
 
@@ -294,7 +299,8 @@ Opening, say, "Notion · School notes" shows:
 - Both show the same sections in the same order ([LIBRARY.md](../design/LIBRARY.md)). Emails and events are never rows
   in the Library, and tasks show only when asked for.
 - A class keeps To do, Your tasks, Past tasks and Results, read from items (04), and **Shared in this class** (11).
-- **Widths are remembered.** How wide a work and a thread sit beside a page is kept across pages and reloads.
+- **Widths are remembered.** How wide a work and a thread sit beside a page is kept across pages and reloads. While
+  an edge is pulled only the panel moves; the page beside it is told the new width once, when it is let go.
 - **Counts** ("12 artifacts") count artifacts only. Tasks have their own counts where they matter ("4 due this
   week").
 
@@ -331,6 +337,9 @@ was sent; one Spectra already had stays where it is and also shows there.
   index), paged. The full index is fetched only the first time, or when the server says the index's format changed.
 - **What is shown loads first**: the place on screen is read before the rest of the index fills in the background.
 - **Never the whole document for a list**: lists read summaries; content loads when something is opened.
+- **What was opened stays on the device** (`data/kept-bodies.ts`): opening it again shows it at once and asks the server
+  only whether it changed since (`spectraArtifacts:getUnlessSame`), so an unchanged artifact is never sent again. What a
+  page's upper sections said last is kept too (`data/use-last-answer.ts`), so nothing drops in above the list late.
 - The index is cleared on sign-out.
 
 ### Moving

@@ -5,13 +5,15 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
-import { createFolderNode, sourceFolderName } from "./orgTreeShared";
+import { createFolderNode, sourceFolderName, syncSourceNodes } from "./orgTreeShared";
 import { attachOnlineRoute, joinableSource, rememberFingerprint, routesOf, sourceAtPlace, sourceRoot, type Place } from "./sourcesShared";
 import { aboveKeysOf, nest, onlineInside, placeOf, settleInside, sourceAround } from "./nestedSources";
 import { retireOnlineRoute } from "./sourceRoutes";
 import { removeBinding } from "./cloudSyncShared";
 import { ensureChannel } from "./cloudSync";
 import { freshWalk } from "./sourceWalkState";
+import { keepAside } from "./asideFolders";
+import { vAsideFolder } from "./asideShared";
 import { patchReplica } from "./replicaProjectionBase";
 import { KNOWN_READ, MOUNT_READ, WALK_HANDOFF_MS, WALK_LEASE_MS, countLink, dropMountRows, lookNow, nextFollowAt, sendWalk, walkRetryDelay } from "./sourceMountsShared";
 
@@ -296,9 +298,16 @@ export const known = query({
       rootNodeId: mount.rootNodeId,
       rootExternalId: mount.rootExternalId,
       rootTitle: mount.rootTitle,
-      /** What each PDF or picture held when it came in, so one saved again at the source is read again. */
-      marks: Object.fromEntries(resources.flatMap((resource) => (resource.version ? [[resource.externalId, resource.version]] : []))),
-      linked: [...links.map((link) => link.externalId), ...resources.map((resource) => resource.externalId)],
+      /*
+       * As text, one line each: Convex answers with at most 1,024 fields in an
+       * object and 8,192 entries in a list, and a big folder holds more files
+       * than either. `marksText` is what each PDF or picture held when it came
+       * in, so one saved again at the source is read again.
+       */
+      linkedText: [...links.map((link) => link.externalId), ...resources.map((resource) => resource.externalId)].join("\n"),
+      marksText: resources.flatMap((resource) => (resource.version ? [`${resource.externalId}\t${resource.version}`] : [])).join("\n"),
+      /** For an app from before `linkedText`, during a deploy. */
+      linked: [...links.map((link) => link.externalId), ...resources.map((resource) => resource.externalId)].slice(0, 8_000),
       folders: folders.map((folder) => ({ externalId: folder.externalId, nodeId: folder.nodeId })),
     };
   },
@@ -420,7 +429,7 @@ export const claimWalk = mutation({
     if (!mount.walk || mount.state !== "active") return null;
     if ((mount.walk.leaseUntil ?? 0) > at || (mount.walk.retryAt ?? 0) > at) return null;
     await ctx.db.patch(mount._id, { walk: { ...mount.walk, from: mount.walk.from ?? mount.fileCount, leaseUntil: at + WALK_LEASE_MS } });
-    return { state: mount.walk.state, rootNodeId: mount.rootNodeId, rootExternalId: mount.rootExternalId };
+    return { state: mount.walk.state, rootNodeId: mount.rootNodeId, rootExternalId: mount.rootExternalId, bringIn: mount.aside?.bringIn ?? [] };
   },
 });
 
@@ -432,6 +441,16 @@ function countedIn(mount: Doc<"sourceMounts">, state: string) {
     return Number.isFinite(taken) ? mount.walk.from + Math.max(0, taken) : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Whether the walk that just ended began at the top, not only at folders with something new. */
+function wentThroughAll(mount: Doc<"sourceMounts">) {
+  try {
+    const walk = JSON.parse(mount.walk?.state ?? "{}") as { rootId?: string; partial?: boolean };
+    return Boolean(walk.rootId) && !walk.partial;
+  } catch {
+    return false;
   }
 }
 
@@ -455,6 +474,8 @@ export const saveWalk = mutation({
     taken: v.optional(v.number()),
     /** A step of the walk already going: a mount that stopped or was let go meanwhile is left as it is. */
     round: v.optional(v.boolean()),
+    /** The finished walk's set-aside folders (asideFolders.ts). */
+    aside: v.optional(v.array(vAsideFolder)),
     /** The round goes on: it keeps its hold. */
     hold: v.optional(v.boolean()),
   },
@@ -489,6 +510,10 @@ export const saveWalk = mutation({
       walk: undefined, walkError: undefined, walkNote: args.note?.slice(0, 600) || undefined,
       lastScanAt: at, newSeenAt: mount.provider === "notion" ? newSeenAt : undefined, quietScans, updatedAt: at,
     });
+    if (args.aside) {
+      const now = await ctx.db.get(mount._id);
+      if (now) await keepAside(ctx, now, args.aside, wentThroughAll(mount));
+    }
     // Something new came to the source while it was walked: once more, quietly.
     if (newSeenAt !== undefined && mount.provider !== "notion") {
       const now = await ctx.db.get(mount._id);
@@ -634,6 +659,7 @@ export const renewResource = mutation({
       contentHash: args.sha256, updatedAt: at,
       summary: `${Math.round(args.size).toLocaleString()} bytes · ${work.nativeFormat ?? "file"}`,
     });
+    await syncSourceNodes(ctx, "work", work._id, work.title);
     await rememberFingerprint(ctx, { accountId: actor.accountId, workId: work._id, sha256: args.sha256, size: args.size });
     if (args.version) await ctx.db.patch(row._id, { version: args.version.slice(0, 200) });
     return { workId: work._id };

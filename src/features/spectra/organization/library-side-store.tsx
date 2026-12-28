@@ -2,8 +2,19 @@
 
 import { create } from "zustand";
 import { IconButton } from "@/components/ui/icon-button";
-import type { OrganizerLocation } from "./organizer-rail";
-import { expandedAncestorsForPath } from "./tree-model";
+import type { OrganizerLocation, RailHandlers } from "./organizer-rail";
+import type { TreeNode } from "./tree-client";
+
+/** What the side shows beside what is on screen now: where the person is, and what they hold. */
+export type SideDrive = {
+  location: OrganizerLocation;
+  /** The way down to that place, top first. A place folded away is marked on the folder that holds it. */
+  trail: readonly string[];
+  /** The branch a drag is over, or "root". */
+  dropNodeId?: string | null;
+  picked?: ReadonlySet<string>;
+  openArtifactId?: string | null;
+};
 
 /*
  * What the Library's side keeps wherever it is drawn (library-side.tsx), and
@@ -22,10 +33,30 @@ type LibrarySideState = {
   slot: HTMLElement | null;
   /** The Library's own list draws the panel itself, with its picking and dragging. */
   held: boolean;
+  /** Only what the person unfolded; opening a place unfolds nothing. Kept on this device. */
   expanded: ReadonlySet<string>;
+  /** The page's say in the side. The last one stands until the next page has its own, so the side never empties between two. */
+  drive: SideDrive | null;
 };
 
-export const useLibrarySide = create<LibrarySideState>()(() => ({ open: true, over: false, narrow: false, slot: null, held: false, expanded: new Set() }));
+/** What a press in the side does now. Apart from the state, since a new function draws nothing new. */
+export const sideActs: { current: RailHandlers | null } = { current: null };
+/** Every place the side has listed, for a page that comes in after it did. */
+export const sideNodes = new Map<string, TreeNode>();
+
+const EXPANDED_KEY = "spectra.library.side-open";
+const EXPANDED_KEPT = 200;
+function keptExpanded(): ReadonlySet<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const kept: unknown = JSON.parse(window.localStorage.getItem(EXPANDED_KEY) ?? "[]");
+    return new Set(Array.isArray(kept) ? kept.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export const useLibrarySide = create<LibrarySideState>()(() => ({ open: true, over: false, narrow: false, slot: null, held: false, expanded: keptExpanded(), drive: null }));
 
 const { getState, setState } = useLibrarySide;
 
@@ -44,16 +75,38 @@ export function toggleSideFolder(nodeId: string) {
   const next = new Set(getState().expanded);
   if (!next.delete(nodeId)) next.add(nodeId);
   setState({ expanded: next });
+  try {
+    window.localStorage.setItem(EXPANDED_KEY, JSON.stringify([...next].slice(-EXPANDED_KEPT)));
+  } catch {
+    // Without storage it lasts this visit.
+  }
 }
 
-let shownPlace: string | null = null;
-/** Unfolds the way to a place as it is opened. Folded again afterwards, it stays folded. */
-export function unfoldTo(place: string, ancestors: readonly { nodeId: string }[]) {
-  if (place === shownPlace) return;
-  shownPlace = place;
-  const ids = expandedAncestorsForPath({ ancestors });
-  const { expanded } = getState();
-  if (ids.some((id) => !expanded.has(id))) setState({ expanded: new Set([...expanded, ...ids]) });
+const sameSet = (a?: ReadonlySet<string>, b?: ReadonlySet<string>) => a === b || (a?.size === b?.size && [...(a ?? [])].every((id) => b!.has(id)));
+const samePlace = (a: OrganizerLocation, b: OrganizerLocation) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The page tells the side where it is. Nothing is drawn again when nothing changed. */
+export function driveSide(next: SideDrive) {
+  const now = getState().drive;
+  if (
+    now &&
+    samePlace(now.location, next.location) &&
+    now.trail.join() === next.trail.join() &&
+    now.dropNodeId === next.dropNodeId &&
+    now.openArtifactId === next.openArtifactId &&
+    sameSet(now.picked, next.picked)
+  )
+    return;
+  setState({ drive: next });
+}
+
+/**
+ * The row that stands for where the person is: the place itself, or the
+ * closest folder above it that is in sight when the way down is folded.
+ */
+export function shownPlace(trail: readonly string[], expanded: ReadonlySet<string>): string | null {
+  for (const id of trail) if (!expanded.has(id)) return id;
+  return trail.at(-1) ?? null;
 }
 
 /** A view of the Library pressed while something else filled the page: its list opens on it. */

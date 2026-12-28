@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { CalendarDays, FilePenLine, FlaskConical, GraduationCap, MessageCircleQuestion, type GlyphIcon } from "@/components/icons/glyph-icons";
+import { AgentFace, AgentState } from "@/features/spectra/agents/agent-shelf-card";
 import type { Subject } from "./film/subjects";
 
 /*
@@ -12,19 +13,16 @@ import type { Subject } from "./film/subjects";
 type Hue = "orange" | "violet" | "green" | "blue";
 const inked = (hue: Hue) => ({ "--ap-ink": `var(--ink-${hue})`, "--ap-fill": `var(--hue-${hue})` }) as CSSProperties;
 
-function AgentCard({ mark, name, line, hue, glyph: Glyph, children }: { mark: string; name: string; line: string; hue: Hue; glyph: GlyphIcon; children?: ReactNode }) {
+function AgentCard({ mark, name, line, hue, glyph, children }: { mark: string; name: string; line: string; hue: Hue; glyph: GlyphIcon; children?: ReactNode }) {
   return (
     <div className="wk-agent" data-agent={mark} style={inked(hue)}>
       {children ? <div className="wk-agent-slip" data-k={`slip-${mark}`}>{children}</div> : null}
       <div className="as-card">
         <div className="as-card-open">
-          <span className="as-band"><Glyph className="as-glyph" strokeWidth={1.6} /></span>
-          <span className="as-name">{name}</span>
-          <span className="as-line">{line}</span>
-          <span className="as-meta">
-            <span className="as-state" data-ready=""><i />Ready</span>
+          <AgentFace glyph={glyph} name={name} line={line}>
+            <AgentState ready />
             <span className="as-state wk-agent-works"><i />Reading your draft</span>
-          </span>
+          </AgentFace>
         </div>
         <span className="as-actions">
           <span className="as-action">Try it</span>

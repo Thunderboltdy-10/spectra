@@ -1,14 +1,6 @@
 import { Icon } from "@/components/icons";
 import type { Subject } from "./film/subjects";
 
-export const SleeveFlap = () => (
-  <span>
-    <i>
-      <Icon name="check" size={30} />
-    </i>
-  </span>
-);
-
 /** The front of the sleeve, with what it says at each point; the stage shows one at a time. */
 export function SleeveFront({ subject, name }: { subject: Subject; name: string }) {
   return (

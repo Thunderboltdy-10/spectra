@@ -203,7 +203,7 @@ const MEMORY_TOPIC_CHARS = 1_000;
  * their preferences, every topic's summary and the latest topics in full.
  * Nothing when they turned memory off.
  */
-async function readMemory() {
+export async function readMemory() {
   const head = await convexQuery<object, MemoryHead>("spectraMemory:head", {});
   if (!head?.enabled) return "";
   const latest = [...head.topics].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MEMORY_TOPICS_READ);

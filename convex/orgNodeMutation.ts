@@ -22,6 +22,7 @@ import {
 import { deleteArtifactSummary, upsertArtifactSummary } from "./orgTreeShared";
 import { enqueueNativeOutbox } from "./nativeOutbox";
 import { noteCloudChange } from "./cloudSyncShared";
+import { settleForCopy } from "./agreedConflicts";
 import { isSyncableNativeFormat } from "../shared/native-formats";
 import { syncAnalyticsRun } from "./analyticsReadModels";
 import {
@@ -55,6 +56,7 @@ import { needsYouForBridgeWrite, needsYouForCloudBinding, needsYouForConflict, n
 import { sourceDeleteRestored } from "./sourceDeletesShared";
 import { stampLibraryChange } from "./libraryIndexShared";
 import { tuckEmptiedSyncedRoot } from "./syncedRootTuck";
+import { contentSize, payloadSize, setNodeSize } from "./nodeSize";
 
 const triggers = new Triggers<DataModel>();
 triggers.register("externalRecords", async (ctx, change) => {
@@ -82,6 +84,12 @@ for (const table of ["spectraArtifacts", "spectraArtifactVersions", "artifactSna
 // Needs you is raised and cleared by its causes, so the list never drifts from them (needsYou.ts).
 triggers.register("syncConflicts", async (ctx, change) => {
   await needsYouForConflict({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
+triggers.register("workReplicas", async (ctx, change) => {
+  await settleForCopy(ctx, change.oldDoc, change.newDoc);
+  const copy = change.newDoc;
+  if (copy?.kind === "cloud" && copy.payloadRef && copy.payloadRef !== change.oldDoc?.payloadRef)
+    await setNodeSize(ctx.innerDb, copy.workId, await payloadSize(ctx.innerDb, copy.payloadRef));
 });
 triggers.register("cloudBindings", async (ctx, change) => {
   await needsYouForCloudBinding({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
@@ -265,6 +273,11 @@ triggers.register("spectraArtifacts", async (ctx, change) => {
   // until the retention coordinator removes it.
   if (change.newDoc) {
     await upsertArtifactSummary({ db: ctx.innerDb }, change.newDoc);
+    // On its way in it has no row yet: placing it gives the row its size.
+    if (change.oldDoc) {
+      const size = contentSize(change.newDoc);
+      if (size !== contentSize(change.oldDoc)) await setNodeSize(ctx.innerDb, change.id, size);
+    }
   } else {
     await deleteArtifactSummary({ db: ctx.innerDb }, change.id);
   }

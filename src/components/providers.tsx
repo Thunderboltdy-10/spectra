@@ -4,6 +4,7 @@ import { DesktopDownloads } from "@/features/spectra/desktop/desktop-downloads";
 import { ImageViewerHost } from "@/features/spectra/files/image-viewer-host";
 import { Toaster } from "sonner";
 import { CookieConsentManager } from "@/components/cookie-consent-manager";
+import { KeptFocusGuards } from "@/components/kept-focus-guards";
 import { QuietReturnFocus } from "@/components/quiet-return-focus";
 import { ThemeProvider } from "@/components/theme-provider";
 import { DynamicFavicon } from "@/components/spectra-logo";
@@ -22,6 +23,7 @@ import { AccountStorageBoundary } from "./account-storage-boundary";
 import { setKeptQueryClient } from "@/features/spectra/data/use-kept-query";
 import { LibraryIndexOpener } from "@/features/spectra/library-index/library-index-opener";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
+import { HOME_PATH } from "@/app/landing/home/messages";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
@@ -38,7 +40,7 @@ function LiveDataProvider({ children }: { children: React.ReactNode }) {
 /** The life field under and over every page, except the landing page, which has its own. */
 function AppLifeField() {
   const pathname = usePathname();
-  if (pathname === "/" || pathname?.startsWith("/landing") || pathname === "/dev/landing") return null;
+  if (pathname === "/" || pathname?.startsWith("/landing")) return null;
   return <LifeField />;
 }
 
@@ -48,7 +50,9 @@ function PathScopedErrorBoundary({ children }: { children: ReactNode }) {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
-  const { ownWindow } = useLayoutProfile();
+  const profile = useLayoutProfile();
+  // The Home beside the sign-in form is a picture in a frame: the page around it has the window.
+  const ownWindow = usePathname() !== HOME_PATH && profile.ownWindow;
   const content = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
     ? <LiveDataProvider>{children}</LiveDataProvider>
     : children;
@@ -63,6 +67,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <LocalComputeCacheController />
         {ownWindow ? <CookieConsentManager /> : null}
         <QuietReturnFocus />
+        <KeptFocusGuards />
         {ownWindow ? <PageTimings /> : null}
         <ImageViewerHost />
         {ownWindow ? <DesktopDownloads /> : null}

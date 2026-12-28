@@ -119,7 +119,7 @@ function requireResolvedParent(raw: string | undefined | null, parentId: Id<"org
 /** More types than there are kinds of work; past this a client is not asking about types. */
 const MAX_HIDDEN_TYPES = 40;
 
-type ChildOrder = "order" | "name" | "activity";
+type ChildOrder = "order" | "name" | "activity" | "size";
 
 /**
  * The live children of a parent through the index for their order. Grouped by
@@ -136,6 +136,11 @@ function liveChildren(
   },
 ) {
   const nodes = ctx.db.query("orgNodes");
+  if (order === "size") {
+    return nodes.withIndex("by_account_parent_live_size", (q) =>
+      q.eq("accountId", accountId).eq("parentId", parentId).eq("deletedAt", undefined),
+    );
+  }
   if (byType) {
     if (order === "name")
       return nodes.withIndex("by_account_parent_live_type_name", (q) => {
@@ -172,7 +177,7 @@ export const listChildren = query({
     paginationOpts: paginationOptsValidator,
     includeTrashed: v.optional(v.boolean()),
     sortKey: v.optional(
-      v.union(v.literal("manual"), v.literal("name"), v.literal("updated"), v.literal("type")),
+      v.union(v.literal("manual"), v.literal("name"), v.literal("updated"), v.literal("type"), v.literal("size")),
     ),
     direction: v.optional(v.union(v.literal("asc"), v.literal("desc"))),
     typeFilter: v.optional(v.string()),
@@ -207,6 +212,8 @@ export const listChildren = query({
           )
       : sortKey === "updated"
         ? live("activity").order(direction)
+        : sortKey === "size"
+        ? live("size").order(direction)
         : sortKey === "name" || sortKey === "type"
           ? live("name", typeFilter !== null || sortKey === "type").order(direction)
           : live("order");
@@ -219,6 +226,8 @@ export const listChildren = query({
         q.and(
           q.eq(q.field("tuckedAt"), undefined),
           ...(args.withoutThreads ? [q.neq(q.field("kind"), "thread")] : []),
+          // Sizes have one index for every type.
+          ...(sortKey === "size" && typeFilter !== null ? [q.eq(q.field("typeKey"), typeFilter)] : []),
           ...hidden.map((type) => q.neq(q.field("typeKey"), type)),
         ),
       )
@@ -312,7 +321,7 @@ export const path = query({
     if (!node || node.accountId !== actor.accountId) return null;
     const ancestors = await breadcrumbNodes(ctx, node);
     return {
-      node: (await hydrateNodes(ctx, [node]))[0]!,
+      node: (await hydrateNodes(ctx, [node], { withSource: true, withChildCounts: true, accountId: actor.accountId }))[0]!,
       ancestors: await hydrateNodes(ctx, ancestors),
       depth: ancestors.length,
       maxDepth: MAX_TREE_DEPTH,

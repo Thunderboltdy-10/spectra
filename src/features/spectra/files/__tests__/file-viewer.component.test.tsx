@@ -10,7 +10,7 @@ import type { OfficePreview } from "../office-preview";
 import { fakePdfjs, stubViewerBrowser } from "./fake-pdfjs";
 
 const pdf = vi.hoisted(() => ({ current: null as unknown }));
-vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current }));
+vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current, pdfParts: () => ({}) }));
 
 const life = vi.hoisted(() => ({ launchFrom: vi.fn(), useLifeLanding: vi.fn() }));
 vi.mock("../../life/use-life", async (original) => ({
@@ -74,7 +74,7 @@ describe("FileViewer: photos and PDFs", () => {
 
     rerender(<FileViewer file={{ key: "f1", filename: "essay.pdf", kind: "pdf", url: "https://files.example/essay" }} onClose={() => {}} />);
     expect(await screen.findByRole("toolbar", { name: "PDF controls" })).toBeTruthy();
-    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith({ url: "https://files.example/essay" });
+    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith(expect.objectContaining({ url: "https://files.example/essay" }));
     const link = screen.getByRole("link", { name: "Open in a new tab" });
     expect(link.getAttribute("href")).toBe("https://files.example/essay");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");

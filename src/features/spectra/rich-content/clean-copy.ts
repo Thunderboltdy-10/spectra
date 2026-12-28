@@ -29,14 +29,31 @@ function dropBlankEnd(parent: Node): number {
     if (parent.lastChild.nodeType === Node.ELEMENT_NODE) dropped += 1;
     parent.removeChild(parent.lastChild);
   }
+  // A list or a quote can end in an empty line of its own.
+  if (parent.lastChild && /^(?:UL|OL|LI|BLOCKQUOTE)$/.test(parent.lastChild.nodeName)) dropped += dropBlankEnd(parent.lastChild);
   return dropped;
+}
+
+/** The one paragraph that is all there is. Pasted as a paragraph, its words would bring a new line after them. */
+function onlyParagraph(parent: Element) {
+  const [first, ...rest] = [...parent.childNodes].filter((node) => !isBlank(node));
+  return first && !rest.length && first.nodeName === "P" ? (first as Element) : null;
 }
 
 /** An editor's HTML without the empty lines under it. */
 export function trimEditorHtml(html: string) {
   const body = new DOMParser().parseFromString(html, "text/html").body;
   const first = body.querySelector("[data-pm-slice]");
-  if (!dropBlankEnd(body) || !body.childNodes.length) return html;
+  const dropped = dropBlankEnd(body);
+  if (!body.childNodes.length) return html;
+  const only = onlyParagraph(body);
+  if (only) {
+    const words = document.createElement("span");
+    words.setAttribute("data-pm-slice", "0 0 []");
+    words.append(...only.childNodes);
+    return words.outerHTML;
+  }
+  if (!dropped) return html;
   const slice = first?.getAttribute("data-pm-slice");
   // What is left ends in a whole block, not in the open one that was dropped.
   if (first?.isConnected && slice) first.setAttribute("data-pm-slice", slice.replace(/^(\d+) \d+/, "$1 0"));
@@ -122,6 +139,6 @@ export function cleanCopy(event: ClipboardEvent) {
   if (!text.trim() && !holder.querySelector("img")) return;
   for (const math of maths) math.removeAttribute("data-tex");
   data.setData("text/plain", text);
-  data.setData("text/html", holder.innerHTML.trim());
+  data.setData("text/html", (onlyParagraph(holder) ?? holder).innerHTML.trim());
   event.preventDefault();
 }

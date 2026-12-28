@@ -87,7 +87,7 @@ export function Plan() {
     const stage = sceneRef.current!;
     await Promise.all(
       TASKS.map(async ({ item, hue }, index) => {
-        await new Promise((resolve) => setTimeout(resolve, index * 260));
+        await new Promise((resolve) => setTimeout(resolve, index * 130));
         const card = cardRefs.current[index];
         const target = await find(item.title);
         if (!card || signal?.aborted) return hold(item.title, false);
@@ -100,9 +100,9 @@ export function Plan() {
         if (target) {
           const to = target.getBoundingClientRect();
           const room = stage.getBoundingClientRect();
-          await spectra.move([to.left - room.left + 24, to.top - room.top + 18], { ms: 900, overshoot: false });
+          await spectra.move([to.left - room.left + 24, to.top - room.top + 18], { ms: 480, overshoot: false });
           flash({ el: target, rx: 150, ry: 80, strength: 0.5, hues: [hue - 0.5, hue + 0.5], hold: 400 });
-          await morph(copy, target, stage.querySelector(".sp-hands") as HTMLElement, 380);
+          await morph(copy, target, stage.querySelector(".sp-hands") as HTMLElement, 240);
         }
         hold(item.title, false);
         await spectra.drop();
@@ -117,10 +117,11 @@ export function Plan() {
     await Promise.all(blocks.map((block) => block?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, fill: "forwards" }).finished.catch(() => undefined)));
     for (const card of cardRefs.current) delete card?.dataset.taken;
     world.unplace(...TASKS.map(({ item }) => item.id));
-    await wait(900);
+    await wait(450);
   };
 
   useLoop(sceneRef, {
+    threshold: 0.22,
     open: async ({ wait, signal, still }) => {
       for (let tries = 0; !calendarRef.current?.querySelector(".spectra-calendar-block") && tries < 60 && !signal.aborted; tries += 1) await wait(80);
       calendarRef.current?.querySelector(".spectra-calendar-scroll")?.scrollTo({ top: 12.6 * HOUR });
@@ -129,12 +130,12 @@ export function Plan() {
         for (const card of cardRefs.current) if (card) card.dataset.taken = "";
         return;
       }
-      await wait(1000);
+      await wait(120);
     },
     round: async (beat) => {
       const { wait, signal } = beat;
       await plan(signal);
-      await wait(5200);
+      await wait(3000);
       await theirs.done(beat);
       if (!signal.aborted) await back(wait);
     },

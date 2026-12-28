@@ -1,14 +1,15 @@
 "use client";
 
-import { PlaceProposals } from "../proposals/proposal-list";
+import { useSuggestionsAt } from "../proposals/suggestions";
 import { PlaceWorks } from "../work-units/works-sections";
 import { ShelfSection } from "./shelf-fold";
 import type { WorkPicking } from "./library-note";
 import { FolderCards } from "./folder-cards";
 import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
-import { groupByWhen } from "./shelf-model";
+import { byDate, groupByWhen, placesInOrder, shelfSort, type ShelfOrder } from "./shelf-model";
 import { useMovingFilesHere } from "./moving-files";
 import { ShelfNotes } from "./shelf-notes";
+import { useSayShelfCount } from "./shelf-count";
 import { useShelfGather } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
 import { PlaceSharing } from "../sharing/place-sharing";
@@ -25,6 +26,7 @@ export function FolderShelf({
   folderId,
   workspaceId,
   name,
+  order,
   now,
   onOpen,
   onMenu,
@@ -35,6 +37,7 @@ export function FolderShelf({
   /** When the place is a workspace: works others shared in it, or in workspaces linked into it, show too. */
   workspaceId?: string;
   name: string;
+  order: ShelfOrder;
   now: number;
   onOpen: (node: TreeNode) => void;
   onMenu: (event: React.MouseEvent, node: TreeNode) => void;
@@ -43,26 +46,27 @@ export function FolderShelf({
 }) {
   // Folders in the folder's own order, apart from the work, so a sync adding folders moves nothing already here.
   const folders = useShelfFolders(folderId);
-  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 24, withoutThreads: true, withoutType: "folder" });
+  const children = useTreeChildren(folderId, { ...shelfSort(order), pageSize: 24, withoutThreads: true, withoutType: "folder" });
   const mark = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
   const gather = useShelfGather();
+  const suggested = useSuggestionsAt(folderId, "folder", "tidy");
   const arriving = useMovingFilesHere(folderId).length;
   const sharedCount = shared.reduce((sum, group) => sum + group.works.length, 0);
-  const places = [...folders.nodes, ...children.nodes.filter(isPlaceNode)];
+  const places = placesInOrder([...folders.nodes, ...children.nodes.filter(isPlaceNode)], order);
   const work = children.nodes.filter((node) => !isPlaceNode(node));
+  useSayShelfCount(folderId, children.isLoading || folders.isLoading ? undefined : places.length + work.length + sharedCount, children.status !== "Exhausted");
   if (children.isLoading || folders.isLoading) return <LibraryShelfSkeleton />;
-  const groups = groupByWhen(work, (node) => node.activityAt, now);
+  const groups = byDate(order) ? groupByWhen(work, (node) => node.activityAt, now) : work.length ? [{ key: "all", label: "Artifacts", items: work }] : [];
 
   return (
     <div className="library-shelf">
-      <PlaceProposals nodeId={folderId} />
       {workspaceId ? <PlaceWorks artifactIds={new Set([...work.flatMap((node) => node.sourceId ?? []), ...shared.flatMap((group) => group.works.flatMap((node) => node.sourceId ?? []))])} /> : null}
       <div className="min-w-0">
         <PlaceSharing workspaceId={workspaceId} level={2} />
-        {places.length ? (
+        {places.length || suggested.length ? (
           <ShelfSection foldKey="folder:folders" id="shelf-folders" title="Folders" count={places.length}>
-            <FolderCards folders={places} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={gather} />
+            <FolderCards folders={places} suggested={suggested} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={gather} />
           </ShelfSection>
         ) : null}
         {groups.map((group) => (

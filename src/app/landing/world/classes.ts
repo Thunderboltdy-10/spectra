@@ -1,6 +1,6 @@
 import type { SpectraArtifact } from "@/features/spectra/data/api";
 import type { TreeNode } from "@/features/spectra/organization/tree-client";
-import { DEADLINES, ZONE, type WireItem } from "./school";
+import { ZONE, type WireItem } from "./school";
 import { dayAt } from "./story";
 import { CLASSES, type ClassKey } from "./works";
 
@@ -179,29 +179,3 @@ const pastItem = (key: ClassKey, title: string, days: number, index: number): Wi
 });
 
 export const PAST_TASKS: WireItem[] = CLASS_KEYS.flatMap((key) => PAST[key].map(([title, days], index) => pastItem(key, title, days, index)));
-
-/** New from ManageBac in the Classes scene: one per class, each set as Henry watches. */
-export const NEW_TASKS: Record<ClassKey, WireItem> = {
-  // Copies of the story's own, so this scene never takes back what another one filed.
-  history: { ...DEADLINES.sourceAnalysis, id: "new-history" },
-  biology: {
-    ...pastItem("biology", "Data question: rates of photosynthesis", 6, 0),
-    id: "new-biology",
-    notes: "Paper 3 style, from the light intensity data.",
-  },
-  english: {
-    ...pastItem("english", "Individual oral: outline", 9, 0),
-    id: "new-english",
-    notes: "Bullet points only, 10 of them at most.",
-  },
-  maths: {
-    ...pastItem("maths", "Investigation: choosing a topic", 8, 0),
-    id: "new-maths",
-    notes: "One paragraph on the maths you would like to explore.",
-  },
-  spanish: {
-    ...pastItem("spanish", "Presentación: mi ciudad ideal", 5, 0),
-    id: "new-spanish",
-    notes: "Tres minutos, con una imagen.",
-  },
-};

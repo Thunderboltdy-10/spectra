@@ -134,7 +134,7 @@ export function Library() {
       await found(() => headOf(SECTIONS[index]!), beat);
       await beat.wait(60);
       show(SECTIONS[index]!);
-      return hold(beat, 3000);
+      return hold(beat, 2100);
     }
     unlight();
     if (index === 5) {
@@ -142,43 +142,43 @@ export function Library() {
       setPlace(null);
       setView("shelf");
       pageRef.current?.scrollTo({ top: 0 });
-      await beat.wait(700);
+      await beat.wait(300);
       await press(roomRef.current?.querySelector<HTMLElement>('.hw-library nav[aria-label="View"] button:last-child') ?? null, beat);
       if (theirs.now()) return;
       setView("list");
-      await beat.wait(2200);
+      await beat.wait(1300);
       pageRef.current?.scrollTo({ top: 300, behavior: "smooth" });
-      return hold(beat, 3200);
+      return hold(beat, 2200);
     }
     if (index === 3) {
       setOpen(null);
       if (!place || next.current === null) {
         const tile = await found(() => pageRef.current?.querySelector<HTMLElement>(`[data-workspace-tile="${biology.nodeId}"], .school-tiles button`) ?? null, beat);
         if (tile) bring(tile, 160);
-        await beat.wait(750);
+        await beat.wait(380);
         await press(tile, beat);
       }
       if (theirs.now()) return;
       setPlace(biology);
       pageRef.current?.scrollTo({ top: 0 });
-      await beat.wait(1700);
+      await beat.wait(1000);
       show("Your artifacts");
-      return hold(beat, 2600);
+      return hold(beat, 1900);
     }
     setPlace(biology);
     const card = await found(() => [...(pageRef.current?.querySelectorAll<HTMLElement>("[data-shelf-item]") ?? [])].find((item) => item.textContent?.includes(NOTES)) ?? null, beat);
     if (card) bring(card, 90);
-    await beat.wait(750);
+    await beat.wait(380);
     await press(card, beat, [0.5, 0.4]);
     if (theirs.now()) return;
     unlight();
     setOpen(world.works.get(WORKS.notes._id) ?? null);
-    return hold(beat, 5200);
+    return hold(beat, 3400);
   };
 
   useLoop(sceneRef, {
-    threshold: 0.35,
-    open: ({ wait }) => wait(900),
+    threshold: 0.2,
+    open: ({ wait }) => wait(150),
     round: async (beat) => {
       await theirs.done(beat);
       for (let index = next.current ?? 0; index < STEPS.length && !beat.signal.aborted; index += 1) {
@@ -196,7 +196,7 @@ export function Library() {
   return (
     <section ref={sceneRef} className="hw-scene" data-lay="top" {...tone("#4f9fe6", "#ff9d3c")} aria-labelledby="hw-library">
       <div className="hw-copy">
-        <Thought id="hw-library" text="Your Library keeps all of it.">
+        <Thought id="hw-library" text="Your new library.">
           Your classes come in from ManageBac, so it is ready before you put anything in it.
         </Thought>
       </div>

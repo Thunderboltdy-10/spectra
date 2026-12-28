@@ -117,6 +117,19 @@ function ReadyBrief({ brief, agenda }: { brief: Extract<BriefState, { status: "r
   );
 }
 
+/** A brief's rows with nothing behind them, for showing what one looks like (morning-example.tsx). */
+export function BriefMoves({ suggestions }: { suggestions: readonly BriefSuggestion[] }) {
+  return (
+    <div className="morning-body">
+      <ul className="morning-moves">
+        {suggestions.map((suggestion) => (
+          <Move key={suggestion.title} suggestion={suggestion} busy={false} onPress={() => undefined} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * The brief at its height. Whatever does not fit fades into the page under it
  * and is one scroll, or one press, away.

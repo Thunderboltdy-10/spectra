@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import type { CSSProperties, ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,7 @@ export function MailRows({
           <MailRowShell key={item.id} heading={newDay ? heading : undefined}>
             <li
               className="mail-row"
+              {...objectAttrs("email", item.id)}
               data-unread={item.unread || undefined}
               data-on={on || undefined}
               data-ticked={ticked || undefined}

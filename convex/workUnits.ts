@@ -53,13 +53,14 @@ function linkedWorks(ctx: QueryCtx | MutationCtx, actor: Actor) {
     const access = await evaluateArtifactAccessForActorWithSummary(ctx, actor, artifactId, undefined, summary);
     if (!access.allowed || !access.capabilities.includes("read") || access.loaded.resource.status !== "active") return null;
     const suggested = (await (counts ??= suggestedCounts(ctx, actor.accountId))).get(artifactId);
-    const { nativeFormat } = (summary.projection ?? {}) as { nativeFormat?: string };
+    const { nativeFormat, storageHome } = (summary.projection ?? {}) as { nativeFormat?: string; storageHome?: "device" };
     return {
       artifactId,
       title: String(summary.projection?.title ?? "Untitled"),
       type: access.loaded.resource.blueprintKey,
       // What a file is, when its title doesn't say: its card and tab show a picture as a picture.
       ...(nativeFormat ? { nativeFormat } : {}),
+      ...(storageHome ? { storageHome } : {}),
       canEdit: access.capabilities.includes("modify"),
       updatedAt: summary.updatedAt,
       /** Changes Spectra suggests in it, waiting for this person. */

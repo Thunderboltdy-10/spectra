@@ -9,6 +9,7 @@ import { useAuthedArgs } from "../data/use-authed-args";
 import { humanizePublicFailure } from "./humanize";
 import { mountsForConnectedDevice } from "./mount-selection";
 import { useBridgeHealth } from "./use-bridge";
+import { AboutAction, AboutRow } from "../components/about-row";
 import { StorageToggleGroup } from "./storage-toggle-group";
 import NextLink from "next/link";
 import { SelectField } from "@/components/ui/select";
@@ -31,11 +32,15 @@ export function FileStorageControls({
   artifactId,
   artifactTitle,
   embedded = false,
+  row = false,
 }: {
   artifactId: string;
   artifactTitle: string;
   embedded?: boolean;
+  /** One line of an artifact's About: where it is stored, and Change. */
+  row?: boolean;
 }) {
+  const [changing, setChanging] = useState(false);
   const truth = useCalmQuery(
     api.replicas.forWork,
     useAuthedArgs({
@@ -162,25 +167,8 @@ export function FileStorageControls({
     }
   }
 
-  return (
-    <div
-      {...(embedded
-        ? {
-            "data-spectra-card": "side",
-            "data-side-card-title": "how-this-file-is-stored",
-            className: "p-4",
-          }
-        : {})}
-    >
-      <h2
-        className={
-          embedded
-            ? "mb-3 text-micro font-semibold text-[var(--text-tertiary)]"
-            : "text-caption font-semibold text-[var(--text-primary)]"
-        }
-      >
-        How this file is stored
-      </h2>
+  const controls = (
+    <>
       <p className="mt-1 text-micro leading-5 text-[var(--text-secondary)]">
         Changing this keeps the same artifact. If Spectra stops using a copy
         on this computer, the file stays on disk.
@@ -269,6 +257,38 @@ export function FileStorageControls({
           {humanizePublicFailure(openError)}
         </p>
       ) : null}
+    </>
+  );
+  if (row)
+    return (
+      <AboutRow
+        glyph="computer"
+        label="How this file is stored"
+        action={
+          <AboutAction expanded={changing} onPress={() => setChanging((value) => !value)}>
+            {changing ? "Done" : "Change"}
+          </AboutAction>
+        }
+        below={changing ? controls : null}
+      >
+        {writesOff ? "Edits here don't reach the file" : STORED[shownChoice](oneNote)}
+        {isProtectedOriginalPreset(currentPreset) ? <span className="about-row-more">Spectra only reads it</span> : null}
+        {!changing && (openError || strategyTransition?.state === "failed" || strategyTransition?.state === "conflicted") ? <span className="about-row-more">The last change didn&apos;t finish</span> : null}
+      </AboutRow>
+    );
+  return (
+    <div {...(embedded ? { "data-spectra-card": "side", "data-side-card-title": "how-this-file-is-stored", className: "p-4" } : {})}>
+      <h2 className={embedded ? "mb-3 text-micro font-semibold text-[var(--text-tertiary)]" : "text-caption font-semibold text-[var(--text-primary)]"}>
+        How this file is stored
+      </h2>
+      {controls}
     </div>
   );
 }
+
+/** Where the copies are, in a few words. */
+const STORED: Record<StorageChoice, (oneNote: boolean) => string> = {
+  spectra: () => "Stored in Spectra",
+  both: (oneNote) => (oneNote ? "In Spectra and in OneNote" : "In Spectra and on your computer"),
+  device: (oneNote) => (oneNote ? "In OneNote on your computer" : "Only on your computer"),
+};

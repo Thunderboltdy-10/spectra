@@ -5,6 +5,7 @@ import {
   documentStage,
   performanceBeats,
   performancePatches,
+  performanceSides,
   type AiPerformance,
 } from "../collaboration/performance";
 import { PerformanceStage, isRunPerforming } from "../collaboration/performance-stage";
@@ -71,10 +72,19 @@ describe("AI performances", () => {
     stage.destroy();
     expect(isRunPerforming(pending.runId)).toBe(false);
   });
+  it("find their block by its id when a later edit has moved what stands above it", () => {
+    const page = (...blocks: Array<[string, string]>) => ({ title: "T", tags: [], content: { blocks: blocks.map(([id, text]) => ({ id, type: "paragraph", text })) } }) as unknown as ArtifactLiveValue;
+    const edit = { ...performance(0), ...performancePatches(page(["h", "Heading"], ["l", "Long list"]), page(["h", "Heading"], ["l", "List"])) };
+    const sides = performanceSides(edit, page(["l", "List"], ["x", "New"], ["h", "Heading"]));
+    expect((sides.base.content as { blocks: unknown[] }).blocks).toMatchObject([{ id: "l", text: "Long list" }, { id: "x", text: "New" }, { id: "h", text: "Heading" }]);
+    // Taken out since: nothing of it is put on what stands there now.
+    expect(performanceSides(edit, page(["h", "Heading"], ["x", "New"])).base).toEqual(page(["h", "Heading"], ["x", "New"]));
+  });
+
   it("send only the changed text and rebuild both sides from either copy", () => {
     const { before, after } = performancePatches(base, desired);
-    expect(after).toEqual([{ path: "/content/blocks/0/text", value: "The mitochondrion makes ATP." }]);
-    expect(before).toEqual([{ path: "/content/blocks/0/text", value: "The mitochondria makes energy." }]);
+    expect(after).toMatchObject([{ path: "/content/blocks/0/text", value: "The mitochondrion makes ATP." }]);
+    expect(before).toMatchObject([{ path: "/content/blocks/0/text", value: "The mitochondria makes energy." }]);
     // The same hand whether the commit has landed or not.
     const fromBase = performanceBeats(performance(0), base);
     const fromCommitted = performanceBeats(performance(0), desired);
@@ -247,6 +257,22 @@ describe("an edit in a Word file, whose new paragraphs get the file's own ids", 
     return block?.state === "writing" ? block.text : block?.state;
   };
 
+  it("goes on under the paragraph's new name when the file is saved while it is being written", () => {
+    let room = end;
+    const { shown, stage } = play(() => room, 400);
+    // Another paragraph has the name it would get, so it gets one nobody could guess.
+    const renamed = "docx:paragraph:0000abcd";
+    room = blocks(
+      ["docx:paragraph:00000001", "The rate rises to 40 degrees and then falls."],
+      ["docx:paragraph:00000002", "The baths lost heat."],
+      [renamed, written],
+    );
+    expect(textOf(shown.at(-1), renamed)).toBeUndefined();
+    stage.roomChanged();
+    expect(textOf(shown.at(-1), renamed)).toBeDefined();
+    stage.destroy();
+  });
+
   it("changes the words already there first, and keeps them until the room has them", () => {
     const { shown } = play(() => start, 3_000);
     const finished = shown.findIndex((entry) => textOf(entry, "docx:paragraph:00000001") === "The rate rises to 40 degrees and then falls.");
@@ -327,5 +353,82 @@ describe("the pace of writing in a document", () => {
   it("draws at most twenty times a second", () => {
     const { beats, ms } = paceOf(100);
     expect(beats.length).toBeLessThanOrEqual(ms / 50 + 6);
+  });
+});
+
+describe("a run's edits, each on a connection of its own", () => {
+  it("are one body: the next waits its turn, unseen, and never stands in for the one being written", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const text = (id: string, words: string) => ({ id, type: "paragraph", text: words });
+    const page = (...blocks: unknown[]) => ({ title: "Notes", tags: [], content: { blocks } }) as ArtifactLiveValue;
+    const [start, middle, end] = [page(text("s", "Start writing here.")), page(text("t", "Title"), text("a", "First words of the page.")), page(text("t", "Title"), text("a", "First words of the page."), text("b", "And then some more."))];
+    const edit = (id: string, clientId: string, from: ArtifactLiveValue, to: ArtifactLiveValue): AiPerformance => ({ ...performance(10_000, id), actor: { ...performance(0).actor, clientId }, ...performancePatches(from, to) });
+    let most = 0;
+    const stage: PerformanceStage = new PerformanceStage(() => end, () => { most = Math.max(most, stage.presence().size); }, undefined, () => "fast");
+    stage.ingest([edit("one", "ai-1", start, middle)]);
+    stage.ingest([edit("two", "ai-2", middle, end)]);
+    const blocks = (stage.presence().get("ai-1")?.documentStage as DocumentStage).blocks;
+    expect(blocks.map((block) => block.id)).toEqual(expect.arrayContaining(["a", "b"]));
+    expect(stage.isShownAsAnother("run", "ai-2")).toBe(true);
+    // The starter line it replaces is not on the page it writes.
+    expect(JSON.stringify(performanceBeats(edit("one", "ai-1", start, middle), end))).not.toContain("Start writing here.");
+    vi.advanceTimersByTime(12_000);
+    expect(most).toBe(1);
+    expect(stage.presence().size).toBe(0);
+    expect(stage.isShownAsAnother("run", "ai-1")).toBe(false);
+    stage.destroy();
+  });
+});
+
+describe("edits waiting in line", () => {
+  it("still writes a paragraph word by word when the room has it reworded already", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const page = (...words: string[]) => ({ title: "Notes", tags: [], content: { blocks: words.map((text, index) => ({ id: `p${index}`, type: "paragraph", text })) } }) as ArtifactLiveValue;
+    const [start, middle, end] = [page("Title"), page("Title", "A long first draft."), page("Title", "Short.")];
+    const stage = new PerformanceStage(() => end, () => undefined, undefined, () => "fast");
+    stage.ingest([{ ...performance(10_000, "one"), ...performancePatches(start, middle) }, { ...performance(10_000, "two"), ...performancePatches(middle, end) }]);
+    const block = () => (stage.presence().get("ai-1")?.documentStage as DocumentStage | undefined)?.blocks.find((entry) => entry.id === "p1");
+    while (block()?.state !== "writing") vi.advanceTimersByTime(20);
+    expect(block()).toMatchObject({ to: "A long first draft.", later: ["Short."] });
+    stage.destroy();
+  });
+
+  const sheet = (a: string, b: string) => ({ title: "Marks", tags: [], content: { cells: { A1: a, B1: b } } }) as ArtifactLiveValue;
+  const edit = (id: string, from: ArtifactLiveValue, to: ArtifactLiveValue): AiPerformance => ({ ...performance(10_000, id), typeKey: "sheet" as AiPerformance["typeKey"], ...performancePatches(from, to) });
+
+  it("keeps what is still to be shown as it was, and shows it all at once when the person takes over", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const [start, middle, end] = [sheet("", ""), sheet("Name", ""), sheet("Name", "Mark")];
+    const stage = new PerformanceStage(() => end, () => undefined, undefined, () => "fast");
+    stage.ingest([edit("one", start, middle), edit("two", middle, end)]);
+    const patches = () => stage.presence().get("ai-1")?.previewPatches as Array<{ path: string; value: unknown }> | undefined;
+    // The room has both edits already; the second is not on screen until its turn.
+    expect(patches()).toContainEqual({ path: "/content/cells/B1", value: "" });
+    stage.finishNow();
+    expect(stage.presence().size).toBe(0);
+    vi.advanceTimersByTime(10_000);
+    expect(stage.presence().size).toBe(0);
+    stage.destroy();
+  });
+
+  it("plays every edit in turn when nobody interrupts", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const [start, middle, end] = [sheet("", ""), sheet("Name", ""), sheet("Name", "Mark")];
+    const seen = new Set<string>();
+    const stage: PerformanceStage = new PerformanceStage(() => end, () => {
+      const list = stage.presence().get("ai-1")?.previewPatches as Array<{ path: string; value: unknown }> | undefined;
+      const value = list?.filter(({ path }) => path === "/content/cells/B1").at(-1)?.value;
+      if (typeof value === "string") seen.add(value);
+    }, undefined, () => "fast");
+    stage.ingest([edit("one", start, middle), edit("two", middle, end)]);
+    vi.advanceTimersByTime(12_000);
+    expect(seen.has("")).toBe(true);
+    expect([...seen].at(-1)).toBe("Mark");
+    expect(stage.presence().size).toBe(0);
+    stage.destroy();
   });
 });

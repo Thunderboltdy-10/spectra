@@ -64,7 +64,7 @@ beforeEach(() => {
   }));
   mocks.client.children.mockImplementation(async (pageId: string) =>
     (TREE[pageId]?.kids ?? []).map((kid) => ({ object: "block", id: id(kid), type: "child_page", child_page: { title: TREE[id(kid)]!.title } })));
-  mocks.convexQuery.mockImplementation(async () => ({ linked: [...linked] }));
+  mocks.convexQuery.mockImplementation(async () => ({ linkedText: [...linked].join("\n") }));
   mocks.convexMutation.mockImplementation(async (name: string, args: Record<string, unknown>) => {
     if (name === "sourceMounts:begin") return { sourceMountId: "mount1", rootNodeId: "nodeRoot0", reused: false };
     if (name === "sourceMounts:folderFor") return { nodeId: `node${String(args.title)}`.replace(/\s/g, "").padEnd(8, "0") };

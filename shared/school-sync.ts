@@ -296,6 +296,15 @@ const FIX_HINTS: Record<SchoolSyncFixer, string> = {
   nobody: "This isn't something anyone can change from Spectra.",
 };
 
+/**
+ * Problems that say the school's ManageBac does not give a kind at all (the key
+ * was never granted the route, or the API has none). They stand until a sync
+ * of that kind succeeds, not merely starts, so the kind never flashes back
+ * into School's choices while a sync runs. For the first sync they are an
+ * answer like any other: nothing of that kind is coming.
+ */
+export const SCHOOL_REFUSAL_CODES: ReadonlySet<string> = new Set(["INTEGRATION_PERMISSION_DENIED", "INTEGRATION_ENDPOINT_UNAVAILABLE"]);
+
 /** Turns a sync error code into plain words and who can fix it. */
 export function describeSchoolSyncProblem(code: string, kind?: SchoolSyncKind): SchoolSyncProblem {
   const what = kind ? SCHOOL_SYNC_KIND_INFO[kind].label.toLowerCase() : "this data";

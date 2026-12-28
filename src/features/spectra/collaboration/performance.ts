@@ -1,4 +1,5 @@
 import type { ArtifactTypeKey } from "../artifacts/types";
+import { formatBeats } from "./format-beats";
 import { aiInteractionFrame, aiSettleFrame } from "../ai/ai-interaction-frames";
 import type { ArtifactLiveValue } from "./artifact-yjs-model";
 import {
@@ -7,11 +8,12 @@ import {
   type ArtifactLivePreviewPatch,
 } from "./artifact-live-preview";
 import { hashSeed } from "./hand/random";
+import { idAmong } from "../lenses/written-block-ids";
 import {
   buildArtifactLivePreviewBeats,
   type AiStreamBeat,
 } from "./interaction-choreography";
-import { blocksOf, editBlocks, idsInRoom, lettersWritten, namesOf, withTablesRead, type EditBlocks } from "./room-blocks";
+import { blocksOf, editBlocks, idsInRoom, lettersWritten, namesOf, withTablesRead, wordsOnPage, type EditBlocks } from "./room-blocks";
 import type { DocumentStage, DocumentStageBlock } from "./types";
 import type { ActorIdentity, InteractionAct } from "./interaction-model";
 
@@ -94,15 +96,21 @@ function diffPaths(
   after: unknown,
   path: string,
   out: ArtifactLivePreviewPatch[],
+  items: NonNullable<ArtifactLivePreviewPatch["items"]> = [],
 ) {
+  const found = (value: unknown) => out.push({ path: path || "/", value, ...(items.length ? { items } : {}) });
   if (Object.is(before, after) || DERIVED_CONTENT.has(path)) return;
   if (Array.isArray(before) && Array.isArray(after)) {
     // A list that grows or shrinks travels whole; same length diffs per item.
     if (before.length !== after.length) {
-      out.push({ path, value: after });
+      found(after);
       return;
     }
-    after.forEach((item, index) => diffPaths(before[index], item, `${path}/${index}`, out));
+    const step = path.split("/").length - 1;
+    after.forEach((item, index) => {
+      const [was, is] = [itemId(before[index]), itemId(item)];
+      diffPaths(before[index], item, `${path}/${index}`, out, was && is ? [...items, [step, was, is]] : items);
+    });
     return;
   }
   if (
@@ -113,11 +121,47 @@ function diffPaths(
     const right = after as Record<string, unknown>;
     for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
       const child = `${path}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`;
-      diffPaths(left[key], right[key], child, out);
+      diffPaths(left[key], right[key], child, out, items);
     }
     return;
   }
-  out.push({ path: path || "/", value: after });
+  found(after);
+}
+
+function itemId(item: unknown): string {
+  const id = item && typeof item === "object" ? (item as { id?: unknown }).id : undefined;
+  return typeof id === "string" ? id : "";
+}
+
+/**
+ * The edit as this document has its places now. Another edit may have moved
+ * what stands above, so an item is looked for by its id, not by its number; one
+ * that is gone has nothing to show any more.
+ */
+export function performanceOn(performance: AiPerformance, live: ArtifactLiveValue): AiPerformance {
+  if (!performance.after.some((patch) => patch.items?.length)) return performance;
+  const place = (patch: ArtifactLivePreviewPatch): string | null => {
+    const steps = patch.path.replace(/^\//, "").split("/");
+    for (const [step, before, after] of patch.items ?? []) {
+      const list = valueAtPath(live, `/${steps.slice(0, step).join("/")}`);
+      if (!Array.isArray(list)) return null;
+      const ids = list.map(itemId);
+      let at = [ids.indexOf(before), ids.indexOf(after)].find((index) => index >= 0);
+      if (at === undefined) {
+        // A block that has been to its Word file goes by the file's name for it.
+        const known = new Set(ids);
+        const name = ["paragraph", "table"].flatMap((type) => [before, after].map((id) => idAmong({ id, type }, known))).find(Boolean);
+        if (!name) return null;
+        at = ids.indexOf(name);
+      }
+      steps[step] = String(at);
+    }
+    return `/${steps.join("/")}`;
+  };
+  const paths = performance.after.map(place);
+  const placed = (patches: readonly ArtifactLivePreviewPatch[]) =>
+    patches.flatMap((patch, index) => (paths[index] === null ? [] : [{ ...patch, path: paths[index]! }]));
+  return { ...performance, before: placed(performance.before), after: placed(performance.after) };
 }
 
 /**
@@ -130,23 +174,33 @@ export function performancePatches(base: ArtifactLiveValue, desired: ArtifactLiv
   diffPaths(base, desired, "", after);
   return {
     after,
-    before: after.map((patch) => ({ path: patch.path, value: valueAtPath(base, patch.path) })),
+    before: after.map((patch) => ({ ...patch, value: valueAtPath(base, patch.path) })),
   };
 }
 
 /** Rebuild both sides from whatever the viewer's document holds now. */
-export function performanceSides(performance: AiPerformance, live: ArtifactLiveValue) {
+export function performanceSides(sent: AiPerformance, live: ArtifactLiveValue) {
+  const performance = performanceOn(sent, live);
   return {
     base: applyPatches(live, performance.before),
     desired: applyPatches(live, performance.after),
   };
 }
 
+/** A page replaced whole, such as a new document's starter line, is written on a clean page. */
+function withoutReplacedPage(base: ArtifactLiveValue, desired: ArtifactLiveValue): ArtifactLiveValue {
+  const [before, after] = [blocksOf(base), new Set(blocksOf(desired).map((block) => block.id))];
+  if (!before.length || !after.size || before.some((block) => after.has(block.id))) return base;
+  return { ...base, content: { ...(base.content as Record<string, unknown>), blocks: [] } } as ArtifactLiveValue;
+}
+
 export function performanceBeats(performance: AiPerformance, live: ArtifactLiveValue): AiStreamBeat[] {
   const sides = performanceSides(performance, live);
   const { desired } = sides;
-  const base = performance.typeKey === "document" ? withTablesRead(sides.base, desired) : sides.base;
+  const base = performance.typeKey === "document" ? withTablesRead(withoutReplacedPage(sides.base, desired), desired) : sides.base;
   const pacing = { seed: performance.seed, tempo: performance.tempo };
+  const formatting = performance.typeKey === "document" ? formatBeats(base, desired) : null;
+  if (formatting) return formatting;
   // In a document, words already on the page change first: that can be shown at
   // once, while a new paragraph has to be in the room before it can be drawn.
   const rewritten = performance.typeKey === "document" ? rewrittenOnly(base, desired) : null;
@@ -350,7 +404,7 @@ export function beatPresence(
   return {
     ...identityRecord(performance),
     ...(stage ? { documentStage: stage } : {}),
-    interactionState,
+    interactionState: beat.press ? { ...interactionState, press: beat.press } : interactionState,
     ...(regionId ? { activeRegionId: regionId, activeRegionIds: [regionId] } : {}),
     ...(previewPatches.length ? { previewPatches } : {}),
     previewSequence: index,
@@ -438,6 +492,25 @@ export function documentStage(
     blocks,
     ...(carry ? { carry: { ...carry, ...(flightMs !== undefined ? { flightMs } : {}) } } : {}),
   };
+}
+
+/**
+ * What a performance still in line leaves as it was. The room has its edit
+ * already; shown now, it would be on the page finished and then be written
+ * over again. New blocks wait unseen and changed ones keep their old words.
+ */
+export function waitingStage(performance: AiPerformance, live: ArtifactLiveValue): DocumentStageBlock[] {
+  const place = performancePlace(performance, live);
+  if (!place) return [];
+  const blocks: DocumentStageBlock[] = [];
+  for (const [id, block] of place.edit.added)
+    for (const name of namesOf(block, place.names)) blocks.push({ id: name || id, state: "pending" });
+  for (const [id, { before, after }] of place.edit.changed) {
+    if (holdsWork(after.record)) continue;
+    const { from, to } = lettersWritten(before, before, after);
+    if (from !== to) blocks.push({ id, state: "writing", text: wordsOnPage(before), from, to });
+  }
+  return blocks;
 }
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;

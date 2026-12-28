@@ -1,6 +1,5 @@
 "use client";
 
-import { toast } from "@/components/ui/toast";
 import {
   observedActionIdentitySchema, uiObservationSnapshotSchema,
   type SettingsToggleAction, type UiObservationSnapshot,
@@ -8,7 +7,7 @@ import {
 import { currentViewportSnapshot, getAppChoreographyCoordinator, performAppChoreography, presentAppControl } from "./app-choreography-host";
 import { getSpectraMotionSnapshot } from "../motion/motion-level";
 import { settingsToggleControls } from "./settings-toggle-control";
-import { disengageFollowAi, getFollowedAiActorId, isFollowingAi, noteAiSurface, subscribeFollowAi } from "./follow-ai";
+import { getFollowedAiActorId, isFollowingAi, noteAiSurface, subscribeFollowAi } from "./follow-ai";
 import { requestSpectra } from "../data/request";
 
 let clientId: string | undefined;
@@ -33,12 +32,6 @@ async function request(action: "ui_observer" | "ui_observer_ack", payload: Recor
   });
   if (!response.ok) throw new Error("This observed action is no longer available.");
   return response.json() as Promise<unknown>;
-}
-
-function endFollow(runId: string, message: string) {
-  if (!following(runId)) return;
-  disengageFollowAi();
-  toast.message(message);
 }
 
 function sendInterest(runId: string, payload: Record<string, unknown>): Promise<unknown> {
@@ -82,8 +75,7 @@ async function publishInterest(runId: string, executionId: string, release = fal
       await performPrepared(joined.data);
     }
   } catch {
-    if (runs.get(runId) === lifetime)
-      endFollow(runId, "Follow AI could not connect to this action. The task continues.");
+    // This control's press can't be shown here; the task, and watching it, go on.
   }
 }
 
@@ -169,14 +161,8 @@ async function performPrepared(snapshot: UiObservationSnapshot) {
   const expiry = setTimeout(() => {
     void readOrAck(action, participant.mode).then((state) => {
       if (state.phase === "committed") entry.resolve();
-      else {
-        endFollow(action.runId, "Follow AI ended because this control did not stay ready. The task continues.");
-        reject(new Error("UI_OBSERVATION_EXPIRED"));
-      }
-    }, () => {
-      endFollow(action.runId, "Follow AI lost contact with this action. The task continues.");
-      reject(new Error("UI_OBSERVATION_EXPIRED"));
-    });
+      else reject(new Error("UI_OBSERVATION_EXPIRED"));
+    }, () => reject(new Error("UI_OBSERVATION_EXPIRED")));
   }, Math.max(1, action.expiresAt - Date.now()));
   const clean = () => { clearTimeout(expiry); if (pending.get(key) === entry) pending.delete(key); };
   const requestId = `${action.executionId}:${action.operationId}:${action.epoch}`;
@@ -226,7 +212,9 @@ async function performPrepared(snapshot: UiObservationSnapshot) {
             noteAiSurface({ actorId: action.runId, route: "settings", target: "writing", note: "Updating Smart completion" });
             navigated = true;
           }
-          if (following(action.runId)) settingsToggleControls()[0]?.element.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          // Aimed at even off screen: the watched cursor brings the page along.
+          const off = settingsToggleControls()[0]?.element;
+          if (off) presentAppControl(action.runId, requestId, off);
           await pause(context.signal, 50);
           continue;
         }
@@ -247,7 +235,6 @@ async function performPrepared(snapshot: UiObservationSnapshot) {
     } catch (error) {
       reject(error instanceof Error ? error : new Error("UI_OBSERVATION_ENDED"));
       // An unavailable control ends its observation, never the approved task.
-      endFollow(action.runId, "Follow AI lost this control. The task continues.");
       await acknowledge("released").catch(() => undefined);
     } finally {
       hidePointer?.(); context.signal.removeEventListener("abort", abort); clean();
@@ -261,13 +248,12 @@ export function handleSettingsObservationEvent(event: { runId?: string; key: str
     const snapshot = uiObservationSnapshotSchema.safeParse(event.payload);
     if (event.runId && snapshot.success && snapshot.data.action && snapshot.data.action.runId === event.runId) {
       currentActions.set(event.runId, snapshot.data.action);
-      void performPrepared(snapshot.data).catch(() => endFollow(event.runId!, "Follow AI could not resume this action. The task continues."));
+      void performPrepared(snapshot.data).catch(() => undefined);
     }
     return true;
   }
   if (event.key === "settings_observer_ended") {
     if (event.runId && Array.isArray(event.payload?.clientIds) && event.payload.clientIds.includes(clientId)) {
-      endFollow(event.runId, typeof event.payload.reason === "string" ? event.payload.reason : "Follow AI ended. The task continues.");
       for (const value of pending.values()) if (value.action.runId === event.runId && value.action.operationId === event.payload.operationId && value.action.epoch === event.payload.epoch)
         value.reject(new Error("UI_OBSERVATION_ENDED"));
     }

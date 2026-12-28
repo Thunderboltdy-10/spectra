@@ -5,21 +5,12 @@ import { presentNode } from "../artifacts/presentation";
 import { SuggestionRow } from "../components/suggestion-row";
 import { spectraBus } from "../events";
 import { dueWords } from "../work/continue-card";
-import { revealPlace } from "../work/place";
 import { continueWork, openFromWork } from "./open-work";
-import { restoreSide } from "./use-arrangement";
 import { useWorkUnitActions } from "./use-work-units";
-import { resumeOf, waysOn, type WorkUnitRead, type WorkWay } from "./work-unit-model";
+import { waysOn, type WorkUnitRead, type WorkWay } from "./work-unit-model";
 
-/** Goes on with a work without leaving the page: what comes next opens beside it, at its place, with the threads that were there. */
-export function goOn(unit: WorkUnitRead) {
-  const id = String(unit.workUnitId);
-  const resume = resumeOf(unit);
-  if (!resume.front) return continueWork(id, "overview");
-  restoreSide(resume.side.filter((tab) => tab.kind === "thread"));
-  openFromWork(id, resume.front);
-  if (resume.reveal) revealPlace(resume.reveal);
-}
+/** Goes on with a work: its own page opens in the Library, with what comes next beside it, at its place, and what stood there before. */
+export const goOn = (unit: Pick<WorkUnitRead, "workUnitId">) => continueWork(String(unit.workUnitId));
 
 /** The ways to go on with a work, and what taking one does, the same wherever they are shown. */
 export function useWays(unit: WorkUnitRead) {
@@ -33,7 +24,7 @@ export function useWays(unit: WorkUnitRead) {
       case "option": {
         const option = unit.options.find((each) => each.text === way.text);
         // It becomes the next step, so the work says what they are doing now.
-        if (option && (await edit(id, [{ kind: "choose_option", text: way.text }]))) goOn({ ...unit, next: option });
+        if (option && (await edit(id, [{ kind: "choose_option", text: way.text }]))) goOn(unit);
         return;
       }
       case "open":

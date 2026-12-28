@@ -442,6 +442,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       typeof origin !== "object" ||
       (origin as { clientId?: unknown }).clientId !== this.clientId
     ) {
+      this.performanceStage.roomChanged();
       this.updateSynchronizationState();
       return;
     }
@@ -449,6 +450,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     // appended it. Mark locally-authored work pending before Hocuspocus can
     // report a transient clean state; the durable ack is the only exit.
     this.localDurabilityPending = true;
+    if (personActedSince(Date.now() - 1_500)) this.performanceStage.finishNow();
     this.localChangeVersion += 1;
     this.updateSynchronizationState();
   };
@@ -917,9 +919,11 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
    * its local performance: the same record shape a live peer publishes.
    */
   private publishPresence() {
-    const entries = this.awarenessEntries.map((entry) => {
+    const entries = this.awarenessEntries.flatMap((entry) => {
       const user = entry.user && typeof entry.user === "object" ? (entry.user as Record<string, unknown>) : {};
       const clientId = typeof user.clientId === "string" ? user.clientId : String(entry.clientId);
+      // The run's next edit has its own connection already, while the one before is still being written here.
+      if (typeof user.runId === "string" && this.performanceStage.isShownAsAnother(user.runId, clientId)) return [];
       const performed = this.performanceStage.presence().get(clientId);
       return performed ? { clientId: entry.clientId, user: { ...user, ...performed } } : entry;
     });

@@ -1,6 +1,7 @@
 "use client";
 
 import { commandTarget } from "./spectra-targets";
+import { layerContainer } from "./layer-root";
 import { type GlyphIcon } from "@/components/icons/glyph-icons";
 import * as React from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
@@ -44,7 +45,7 @@ const DropdownMenuContent = React.forwardRef<
     const layer = useFloatingLayer(explicitLayer);
     // Usable at once; its rows gather from what opened it.
     return (
-      <DropdownMenuPrimitive.Portal>
+      <DropdownMenuPrimitive.Portal container={layerContainer()}>
         <DropdownMenuPrimitive.Content
           ref={ref}
           sideOffset={sideOffset}
@@ -190,12 +191,13 @@ function DropdownMenuDisclosure({
 
 /** A row that opens related options beside it, to the right where there is room. */
 /*
- * A submenu is a second page of the same menu, set beside it: the same width,
- * at least the same height, and level with its top, so the two read as one
- * pair rather than a small list hanging off one row. The trigger measures its
- * menu just before the submenu opens.
+ * A submenu is as big as what it holds and opens level with the row it belongs
+ * to, just clear of the menu's edge. The trigger measures how far that edge is
+ * just before the submenu opens.
  */
-type SubFrame = { width: number; height: number; alignOffset: number; sideOffset: number };
+/** The menu's own padding and edge, so its first row stands beside the row that opened it. */
+const FIRST_ROW = -7;
+type SubFrame = { sideOffset: number };
 const SubFrameContext = React.createContext<{ frame: SubFrame | null; measure: (trigger: HTMLElement) => void } | null>(null);
 
 function DropdownMenuSub(props: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
@@ -209,9 +211,6 @@ function DropdownMenuSub(props: React.ComponentProps<typeof DropdownMenuPrimitiv
         const outer = menu.getBoundingClientRect();
         const row = trigger.getBoundingClientRect();
         setFrame({
-          width: outer.width,
-          height: outer.height,
-          alignOffset: outer.top - row.top,
           sideOffset: outer.right - row.right + 4,
         });
       },
@@ -258,14 +257,14 @@ const DropdownMenuSubContent = React.forwardRef<
   const layer = useFloatingLayer(explicitLayer);
   const frame = React.useContext(SubFrameContext)?.frame;
   return (
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal container={layerContainer()}>
       <DropdownMenuPrimitive.SubContent
         ref={ref}
         sideOffset={sideOffset ?? frame?.sideOffset ?? 4}
-        alignOffset={alignOffset ?? frame?.alignOffset}
+        alignOffset={alignOffset ?? FIRST_ROW}
         collisionPadding={typeof collisionPadding === "number" ? clearOfIsland(layer, collisionPadding) : collisionPadding}
         className={cn(
-          "max-h-[min(70dvh,32rem)] min-w-[12rem] overflow-y-auto rounded-card border border-[var(--border-default)] p-1.5 text-[var(--text-primary)] shadow-[var(--shadow-lg)]",
+          "max-h-[min(70dvh,32rem)] min-w-[10rem] max-w-[min(20rem,calc(100vw-24px))] overflow-y-auto rounded-card border border-[var(--border-default)] p-1.5 text-[var(--text-primary)] shadow-[var(--shadow-lg)]",
           LAYER_CLASS[layer],
           "spectra-float origin-[var(--radix-dropdown-menu-content-transform-origin)]",
           className,
@@ -273,7 +272,6 @@ const DropdownMenuSubContent = React.forwardRef<
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-default)",
-          ...(frame ? { width: frame.width, minWidth: frame.width, maxWidth: frame.width, minHeight: frame.height } : null),
           ...style,
         }}
         {...props}
@@ -354,8 +352,8 @@ export function OverflowMenu<T extends string>({
   icon?: GlyphIcon | IconName;
   triggerClassName?: string;
   contentClassName?: string;
-  /** Menu items count as Follow controls so choosing Follow AI does not
-      immediately cancel the mode. */
+  /** Menu items count as follow controls, so choosing Watch in the menu does not
+      end it at once. */
   followSafe?: boolean;
   /** False inside an editor's own node views: a modal menu hides the page
       around it, which the editor reads as a change to its document. */

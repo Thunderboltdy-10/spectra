@@ -45,6 +45,15 @@ const TIME: Reply = {
   text: `${day(LAB_TIME)}, 16:30 to 17:45, after your last lesson. It is in your calendar, and you can move it.`,
 };
 
+const BETTER: Reply = {
+  key: "how-better",
+  matches: (text) => /do better|next time/i.test(text),
+  title: "What to do better",
+  steps: [{ label: "Read Yeast lab report", work: LAB_REPORT._id }],
+  text: "It is at the end of your lab report.",
+  touched: [{ id: LAB_REPORT._id, type: "document", title: LAB_REPORT.title, action: "edited" }],
+};
+
 const ELSE: Reply = {
   key: "how-else",
   matches: () => true,
@@ -53,4 +62,4 @@ const ELSE: Reply = {
   text: "On this page I only know one student's example work. Ask what is due, ask for flashcards, or ask for time to write the lab report. In your own Spectra I answer from your classes and your files.",
 };
 
-export const islandReply = (text: string) => [CARDS, TIME, WEEK, ELSE].find((reply) => reply.matches(text))!;
+export const islandReply = (text: string) => [BETTER, CARDS, TIME, WEEK, ELSE].find((reply) => reply.matches(text))!;

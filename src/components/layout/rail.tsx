@@ -27,6 +27,7 @@ import { useClassBook } from "@/features/spectra/school/use-class-book";
 import { threadName } from "@/features/spectra/threads/threads-model";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { cn } from "@/lib/utils";
+import { CodeRailLink } from "@/features/spectra/code/projects/rail-link";
 import { AccountMenu } from "./account-menu";
 import { FeedbackButton } from "./feedback-button";
 import { WorkingMark } from "@/components/ui/skeleton";
@@ -363,8 +364,9 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
               ) : (
                 item
               );
-            return groupStart ? [groupStart, placed] : placed;
+            return groupStart ? [<CodeRailLink key="code" collapsed={collapsed} />, groupStart, placed] : placed;
           })}
+          {destinations.some((item) => item.group === "admin") ? null : <CodeRailLink collapsed={collapsed} />}
         </nav>
 
         {collapsed ? <div className="flex-1" /> : (

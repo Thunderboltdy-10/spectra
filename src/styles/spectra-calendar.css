@@ -375,17 +375,16 @@
   color: var(--text-secondary);
   transition:
     background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
 }
 
 .cal-add {
-  border: 1px dashed var(--border-default);
+  border: 0;
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .cal-add:hover,
 .cal-add[data-open] {
-  border-color: color-mix(in oklab, var(--brand-primary) 55%, transparent);
   background: color-mix(in oklab, var(--brand-primary) 6%, transparent);
   color: var(--brand-primary);
 }
@@ -555,7 +554,7 @@
   height: 30px;
   flex-shrink: 0;
   padding: 0 13px;
-  border: 1px solid color-mix(in oklab, var(--brand-primary) 45%, var(--border-default));
+  border: 0;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--brand-primary) 7%, var(--cal-sheet));
   font-size: 13px;
@@ -563,7 +562,6 @@
   color: var(--brand-primary);
   transition:
     background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-base) var(--ease-standard),
     color var(--motion-base) var(--ease-standard);
 }
 
@@ -572,7 +570,6 @@
 }
 
 .cal-today[data-here] {
-  border-color: var(--border-default);
   background: transparent;
   color: var(--text-secondary);
 }
@@ -1567,12 +1564,13 @@
   gap: 8px;
   margin-top: 12px;
   padding: 6px 12px;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-pill);
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   transition: background-color var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .calendar-card-open:hover {
@@ -2113,24 +2111,23 @@
   align-items: center;
   gap: 7px;
   padding: 0 12px;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-pill);
-  background: var(--card-paper);
   font-size: 13px;
   font-weight: 550;
   color: var(--text-primary);
   transition:
-    border-color var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard),
     transform var(--motion-base) var(--ease-out-expo);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .tasks-action:hover {
   transform: translateY(-1px);
+  background: color-mix(in oklab, var(--text-primary) 9%, transparent);
 }
 
 .tasks-action.is-quiet {
-  border-color: transparent;
   background: transparent;
   color: var(--text-tertiary);
 }
@@ -2511,6 +2508,5 @@
 }
 
 .own-plan.tasks-action:hover {
-  border-color: color-mix(in oklab, var(--brand-primary) 45%, var(--border-default));
   color: var(--brand-primary);
 }

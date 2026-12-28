@@ -6,7 +6,7 @@ import { DEFAULT_SPECTRA_PREFERENCES } from "../settings/schema";
 
 const harness = vi.hoisted(() => ({ phase: "loading_classes", tour: "done", completedAt: 0, schedule: vi.fn(), request: vi.fn() }));
 vi.mock("convex/react", () => ({
-  useQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) => args === "skip" ? undefined : getFunctionName(ref) === "managebac:onboardingStatus" ? { phase: harness.phase, completedAt: harness.completedAt } : null,
+  useQuery: (ref: Parameters<typeof getFunctionName>[0], args: unknown) => args === "skip" ? undefined : getFunctionName(ref) === "managebac:onboardingStatus" ? { phase: harness.phase, completedAt: harness.completedAt, setupComplete: harness.tour === "done" } : null,
   useMutation: () => harness.schedule,
 }));
 vi.mock("../data/use-authed-args", () => ({ useAuthedArgs: (args: unknown) => args }));

@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActorIdentity, InteractionState } from "@/features/spectra/collaboration/interaction-model";
 import { InlineStudio } from "../../kit/inline-studio";
 import { perform } from "../../kit/perform";
 import { Surface, usePresence } from "../../kit/presence";
+import { PEOPLE, useHands, type Hand } from "../../spectra/hands";
 import { useLoop, type Beat } from "../../spectra/loop";
 import { Scaled } from "../../spectra/window";
 import { LEO, PRESENTATION, SPECTRA } from "./how-world";
@@ -13,7 +14,8 @@ import { Thought, tone } from "./thought";
 /*
  * One deck, three of you in it. Leo writes on a slide and asks for something,
  * and Spectra does it on the slide with its own cursor. The visitor can edit
- * the same slide while they do.
+ * the same slide while they do. Their cursors come in from the sides with the
+ * scroll, so they are at work by the time the deck is in the middle.
  */
 
 type Deck = { slides: Array<{ id: string; objects: Array<{ id: string }> }> };
@@ -38,12 +40,22 @@ const ONE = withText(START, "s3-yield-2", "2 ATP, 6 NADH", "2 ATP, 6 NADH, 2 FAD
 const TWO = withText(ONE, "s3-title", "Four stages", "Four stages, about 32 ATP");
 const pathOf = (object: string) => `/slides/0/objects/${START.slides[0]!.objects.findIndex((entry) => entry.id === object)}`;
 
+/** Where each cursor comes in to, and from which side. */
+const ENTER = [
+  { object: "s3-card-0", side: -1, aim: [0.72, 0.6] },
+  { object: "s3-card-2", side: 1, aim: [0.72, 0.6] },
+] as const;
+
 export function Together() {
   const sceneRef = useRef<HTMLElement>(null);
   const studioRef = useRef<HTMLDivElement>(null);
   const { states, put, leave } = usePresence("how-together");
   const [deck, setDeck] = useState(OPENED);
   const mine = useRef(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const { layer, hand } = useHands();
+  /** Called to have both cursors at the deck, wherever the scroll is; resolves once they are. */
+  const arrive = useRef<() => Promise<void>>(async () => undefined);
   const show = useCallback((content: unknown) => setDeck((was) => ({ ...was, content, updatedAt: was.updatedAt + 1 })), []);
 
   const at = (who: "maya" | "henryAi", actor: ActorIdentity, object: string, note?: string) =>
@@ -56,10 +68,57 @@ export function Together() {
     at("maya", LEO, object, note);
   };
 
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let hands: Hand[] = [];
+    let raf = 0;
+    let hurried = 0;
+    let there: () => void = () => undefined;
+    const arrived = new Promise<void>((resolve) => (there = resolve));
+    const leaveHands = () => {
+      for (const each of hands) each.remove();
+      hands = [];
+    };
+    const draw = () => {
+      raf = 0;
+      const box = stage.getBoundingClientRect();
+      const height = window.innerHeight;
+      const along = Math.max((height - box.top) / (height * 0.62), hurried ? (performance.now() - hurried) / 620 : 0);
+      if (along <= 0 || !stage.querySelector("[data-spectra-target]")) return hurried ? ask() : undefined;
+      if (!hands.length) hands = [hand(PEOPLE.leo), hand(PEOPLE.spectra)];
+      ENTER.forEach(({ object, side, aim }, index) => {
+        const k = 1 - Math.pow(1 - Math.min(1, along), 2.4);
+        const target = stage.querySelector(`[data-spectra-target="${pathOf(object)}"]`)?.getBoundingClientRect();
+        const to = target ? [target.left - box.left + target.width * aim[0], target.top - box.top + target.height * aim[1]] : [box.width * (0.4 + index * 0.25), box.height * 0.5];
+        const from = side < 0 ? -box.left - 90 : window.innerWidth - box.left + 20;
+        hands[index]!.stand([from + (to[0]! - from) * k, to[1]! + (1 - k) * (index ? -190 : 150)], side * -10 * Math.sin(Math.PI * k));
+      });
+      if (along < 1) return hurried ? ask() : undefined;
+      window.removeEventListener("scroll", ask);
+      there();
+    };
+    const ask = () => void (raf ||= requestAnimationFrame(draw));
+    arrive.current = async () => {
+      hurried ||= performance.now();
+      ask();
+      await arrived;
+      window.setTimeout(leaveHands, 90);
+    };
+    window.addEventListener("scroll", ask, { passive: true });
+    ask();
+    return () => {
+      window.removeEventListener("scroll", ask);
+      cancelAnimationFrame(raf);
+      leaveHands();
+    };
+  }, [hand]);
+
   useLoop(sceneRef, {
+    threshold: 0.24,
     round: async (beat) => {
       const { wait, signal } = beat;
-      for (let tries = 0; !studioRef.current?.querySelector('button[aria-label="Next slide"]') && tries < 50 && !signal.aborted; tries += 1) await wait(120);
+      for (let tries = 0; !studioRef.current?.querySelector("[data-spectra-target]") && tries < 50 && !signal.aborted; tries += 1) await wait(120);
       // The slide is the visitor's while they work on it.
       while (mine.current && !signal.aborted) {
         mine.current = false;
@@ -67,10 +126,10 @@ export function Together() {
       }
       if (signal.aborted) return;
       const spectra = { surface: "how-together", show: (state: InteractionState | null) => put("henryAi", state), apply: (content: unknown) => (mine.current ? undefined : show(content)), wait, signal };
+      await arrive.current();
       at("maya", LEO, "s3-card-0", "I'll present this one");
-      await wait(500);
       at("henryAi", SPECTRA, "s3-card-2", "Checking this against your notes");
-      await wait(800);
+      await wait(620);
       await perform(OPENED, START, ONE, SPECTRA, "how-one", spectra);
       await wait(500);
       await say("s3-title", "can you add the total?", beat);
@@ -79,9 +138,9 @@ export function Together() {
       await wait(700);
       leave("henryAi");
       await say("s3-title", "perfect, thanks", beat);
-      await wait(2400);
+      await wait(1800);
       leave("maya");
-      await wait(900);
+      await wait(600);
       if (!mine.current) show(START);
       await wait(500);
     },
@@ -92,7 +151,7 @@ export function Together() {
       <Thought id="hw-together" text="You can work on it together.">
         You, your friends and Spectra can be in the same artifact at the same time. Nobody has to send versions around.
       </Thought>
-      <div className="hw-stage hw-together" onPointerDownCapture={() => { mine.current = true; }}>
+      <div ref={stageRef} className="hw-stage hw-together" onPointerDownCapture={() => { mine.current = true; }}>
         <Scaled width={1160} height={584} shortest={340} least={0.5}>
           <Surface id="how-together" states={states} className="hw-deck">
           <div ref={studioRef} className="hw-deck-studio">
@@ -100,6 +159,7 @@ export function Together() {
           </div>
           </Surface>
         </Scaled>
+        {layer}
       </div>
     </section>
   );

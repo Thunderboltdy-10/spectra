@@ -22,7 +22,7 @@ export function applyRuntimeChoice(runtime: Ai["runtime"], update: (patch: Parti
 
 function Row({ label, description, control, mark }: { label: string; description?: string; control: ReactNode; mark?: ReactNode }) {
   return (
-    <div className="flex min-h-[68px] items-center gap-4 rounded-card px-3.5 py-3 transition-colors hover:bg-[var(--bg-secondary)] sm:px-4">
+    <div data-setting-row data-setting-meaning={label} className="flex min-h-[68px] items-center gap-4 rounded-card px-3.5 py-3 transition-colors hover:bg-[var(--bg-secondary)] sm:px-4">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-ui font-medium text-[var(--text-primary)]">{mark}{label}</div>
         {description ? <div className="mt-0.5 max-w-2xl text-micro leading-[18px] text-[var(--text-secondary)]">{description}</div> : null}
@@ -34,7 +34,7 @@ function Row({ label, description, control, mark }: { label: string; description
 
 function Group({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   return (
-    <section className="grid gap-5 @min-[860px]/settings:grid-cols-[220px_minmax(0,1fr)] @min-[860px]/settings:gap-10">
+    <section data-setting-group className="grid gap-5 @min-[860px]/settings:grid-cols-[220px_minmax(0,1fr)] @min-[860px]/settings:gap-10">
       <header className="pt-2">
         <h2 className="font-display text-heading font-semibold text-[var(--text-primary)]">{title}</h2>
         <p className="mt-1 max-w-2xl text-caption leading-5 text-[var(--text-secondary)]">{description}</p>
@@ -148,7 +148,7 @@ export function RuntimeSettings() {
         description="Spectra AI answers unless you choose your own Codex or Claude Code subscription, which runs through Spectra for desktop with the same tools. Scheduled runs always use Spectra AI."
       >
         <Row
-          label="Default"
+          label="Default AI"
           control={
             <SelectField
               ariaLabel="Default AI"

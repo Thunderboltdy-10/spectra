@@ -9,6 +9,7 @@ import {
   type ReactElement,
 } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 
 /* Tooltips wait about 500 ms the first time, then show at once while the
    pointer moves between controls (MOTION.md). */
@@ -209,7 +210,7 @@ export function Tooltip({
                 <kbd className="ml-2 font-sans text-micro font-medium opacity-60">{shortcut}</kbd>
               ) : null}
             </div>,
-            document.body,
+            layerRoot(),
           )
         : null}
     </>

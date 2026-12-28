@@ -26,6 +26,7 @@ import {
   isSchoolSyncKind,
   SCHOOL_FILE_MAX_BYTES,
   SCHOOL_FILE_TEXT_MAX_CHARS,
+  SCHOOL_REFUSAL_CODES,
   SCHOOL_SYNC_KINDS,
   joinsPageSync,
   type SchoolSyncKind,
@@ -2809,12 +2810,15 @@ export async function POST(request: NextRequest) {
       const result = await runStudentSync(
         actor, context, secret.value, loginAttempt?.classesOnly ? "classes" : isSchoolSyncKind(body.kind) ? body.kind : undefined,
       );
+      const refused = result.jobs.filter((job) => job.errorCode && SCHOOL_REFUSAL_CODES.has(job.errorCode));
+      const answered = result.jobs.filter((job) => !refused.includes(job));
       if (loginAttempt?.attemptAt !== undefined && !result.queued.length &&
-          result.jobs.every((job) => !job.errorCode && !job.suspended && ["completed", "awaiting_review"].includes(String(object(job.completion).status)))) {
+          answered.every((job) => !job.errorCode && !job.suspended && ["completed", "awaiting_review"].includes(String(object(job.completion).status)))) {
         // Older changes waiting for review stay in School; they do not hold setup back.
         await convexMutation("managebac:finishLoginSync", {
           attemptAt: loginAttempt.attemptAt,
-          runIds: result.jobs.map((job) => job.syncRunId),
+          runIds: answered.map((job) => job.syncRunId),
+          ...(refused.length ? { refused: refused.map((job) => job.kind) } : {}),
         });
       }
       return ok({ ...result, ...(loginAttempt ? { nextAttemptAt: loginAttempt.nextAttemptAt } : {}) });

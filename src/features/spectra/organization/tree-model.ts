@@ -8,7 +8,7 @@ import { compareOrderKeys } from "./order-key";
  * inside render callbacks is a file manager that loses your selection.
  */
 
-export type SortKey = "name" | "updated" | "type";
+export type SortKey = "name" | "updated" | "size" | "type";
 /** The list's order: the sections Cards has, their own arrangement, or one column. */
 export type ListOrder = "sections" | "manual" | SortKey;
 export type SortDirection = "asc" | "desc";
@@ -28,13 +28,6 @@ export const EMPTY_SELECTION: RowSelection = {
   anchorId: null,
   cursorId: null,
 };
-
-/** The selected folder stays visible; only its ancestors must stay expanded. */
-export function expandedAncestorsForPath(path: {
-  ancestors: readonly { nodeId: string }[];
-}): string[] {
-  return path.ancestors.map((node) => node.nodeId);
-}
 
 export type ClickIntent = "replace" | "toggle" | "range";
 
@@ -289,7 +282,6 @@ export function sortRows(
   direction: SortDirection,
 ): TreeNode[] {
   const factor = direction === "asc" ? 1 : -1;
-  const activity = (row: TreeNode) => row.source?.updatedAt ?? row.updatedAt;
   return [...rows].sort((a, b) => {
     /* Containers lead every ordering: a reader scanning for a folder should not
        have to read past forty documents to find it. */
@@ -298,7 +290,8 @@ export function sortRows(
       return (
         factor * a.name.localeCompare(b.name, undefined, { numeric: true })
       );
-    if (key === "updated") return factor * (activity(a) - activity(b));
+    if (key === "updated") return factor * (a.activityAt - b.activityAt);
+    if (key === "size") return factor * ((a.size ?? -1) - (b.size ?? -1));
     if (KIND_RANK[a.kind] !== KIND_RANK[b.kind])
       return factor * (KIND_RANK[a.kind] - KIND_RANK[b.kind]);
     const typeA = a.source?.blueprintKey ?? "";

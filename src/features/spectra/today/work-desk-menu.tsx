@@ -7,6 +7,7 @@ import { Icon, type IconName } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { useAuthedArgs } from "../data/use-authed-args";
+import { openShare } from "../components/share/share-anywhere";
 import type { SpectraArtifact } from "../data/api";
 import { useTreeActions } from "../organization/tree-client";
 
@@ -94,6 +95,10 @@ export function WorkDeskMenu({
           </DropdownMenuItem>
           {shared ? null : (
             <>
+              <DropdownMenuItem onSelect={() => openShare({ resourceType: menu.work.blueprintKey === "agent" ? "agent" : "artifact", resourceId: menu.work._id, title: menu.work.title, storageHome: menu.work.storageHome })}>
+                <Glyph name="share" />
+                Share…
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem className="text-[var(--danger)]" onSelect={() => void trash(menu.work)}>
                 <span className="grid size-4 shrink-0 place-items-center">

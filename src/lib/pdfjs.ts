@@ -10,6 +10,18 @@ export function pdfWorkerUrl(version: string) {
 }
 
 /**
+ * What pdf.js fetches only for the files that need it, vendored like the
+ * worker: the decoders for the fax and JPEG 2000 pictures most scanners write
+ * (without them those pages come out blank), the letters of Asian fonts, the
+ * fonts a file names without bringing, and print colours.
+ */
+export function pdfParts(version: string): { wasmUrl?: string; cMapUrl?: string; cMapPacked?: boolean; standardFontDataUrl?: string; iccUrl?: string } {
+  if (typeof window === "undefined") return {};
+  const at = new URL(`/vendor/pdfjs-${version}/`, window.location.origin).href;
+  return { wasmUrl: `${at}wasm/`, cMapUrl: `${at}cmaps/`, cMapPacked: true, standardFontDataUrl: `${at}fonts/`, iccUrl: `${at}iccs/` };
+}
+
+/**
  * A server reads the words of a PDF and draws nothing, so it needs neither the
  * native canvas pdf.js looks for nor its worker file. Without the canvas pdf.js
  * stops while loading ("DOMMatrix is not defined"), and it opens its worker by

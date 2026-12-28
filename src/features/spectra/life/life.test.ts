@@ -262,6 +262,15 @@ describe("life engine", () => {
     expect(of(3)).toContain("formed");
   });
 
+  it("sends a ring of light across the page, and sleeps once it is out", () => {
+    const { life, events, run } = engine();
+    life.handle({ type: "shine", x: 200, y: 200, strength: 1 });
+    run(0.5);
+    expect(events.at(-1)?.type).not.toBe("asleep");
+    run(12);
+    expect(events.at(-1)?.type).toBe("asleep");
+  });
+
   it("falls asleep when nothing moves", () => {
     const { life, events, run } = engine();
     life.handle({ type: "pulse", x: 200, y: 200, strength: 1 });

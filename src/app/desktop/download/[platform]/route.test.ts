@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GET } from "./route";
 
@@ -18,7 +21,10 @@ async function download(platform: string, query = "", release: unknown = RELEASE
   return { status: response.status, location: response.headers.get("location") };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("Spectra for desktop download", () => {
   it("sends each computer to its own installer from the latest release", async () => {
@@ -31,6 +37,22 @@ describe("Spectra for desktop download", () => {
     expect((await download("windows", "", {}, false)).location).toMatch(/\/releases\/latest$/);
     expect((await download("windows", "", { assets: [] })).location).toMatch(/\/releases\/latest$/);
     expect((await download("linux")).location).toMatch(/\/releases\/latest$/);
+  });
+
+  it("sends the installer built here only to Spectra opened on this computer", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "spectra-installer-"));
+    const file = path.join(folder, "Spectra Dev_0.1.3_x64-setup.exe");
+    await writeFile(file, "the installer");
+    vi.stubEnv("SPECTRA_DESKTOP_LOCAL_INSTALLER", file);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(RELEASE), { status: 200 })));
+    const from = (origin: string) => GET(new Request(`${origin}/desktop/download/windows`), { params: Promise.resolve({ platform: "windows" }) });
+    const here = await from("http://localhost:3180");
+    expect(here.headers.get("content-disposition")).toContain("Spectra Dev_0.1.3_x64-setup.exe");
+    expect(await here.text()).toBe("the installer");
+    expect((await from("https://spectra.ink")).headers.get("location")).toBe("https://example.test/win-setup.exe");
+    vi.stubEnv("SPECTRA_DESKTOP_LOCAL_INSTALLER", path.join(folder, "gone.exe"));
+    expect((await from("http://localhost:3180")).headers.get("location")).toBe("https://example.test/win-setup.exe");
+    await rm(folder, { recursive: true });
   });
 
   it("tries the old releases repository when the new one has no release yet", async () => {

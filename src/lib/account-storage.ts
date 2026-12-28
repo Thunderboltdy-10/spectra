@@ -1,5 +1,6 @@
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import { clearRunLedger } from "@/features/spectra/collaboration/run-ledger";
+import { clearKeptBodies } from "@/features/spectra/data/kept-bodies";
 import { clearThreadCache } from "@/features/spectra/data/thread-cache";
 import { clearKeptThreadIndex } from "@/features/spectra/data/api";
 import { clearLibraryIndex } from "@/features/spectra/library-index/library-index";
@@ -19,6 +20,8 @@ const ACCOUNT_LOCAL_PREFIXES = [
   // Kept copies shown while fresh ones load: another account must never see them.
   "spectra:thread-cache:",
   "spectra.threads.",
+  // What a page's upper sections said last (data/use-last-answer.ts).
+  "spectra.last.",
   "spectra:calendar-overview:",
   "spectra.agent.",
   "spectra.island.",
@@ -47,6 +50,7 @@ export function clearAccountScopedStorage() {
   }
   clearRunLedger();
   clearThreadCache();
+  clearKeptBodies();
   clearKeptThreadIndex();
   clearLibraryIndex();
   resetPanes();

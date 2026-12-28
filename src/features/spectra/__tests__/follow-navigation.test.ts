@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NAVIGATION_DESTINATIONS } from "@/app/api/spectra/run/harness/application-commands";
 import { OPEN_IN_SPECTRA_DESTINATIONS } from "../ai/harness/tools/app";
-import { __resetFollowAi, followAiActor, setFollowingAi } from "../collaboration/follow-ai";
+import { __resetFollowAi, disengageFollowAi, followAiActor, noteAiSurface, setFollowingAi } from "../collaboration/follow-ai";
 import {
   FOLLOW_ROUTES,
   followRouteHref,
@@ -31,6 +31,14 @@ describe("follow navigation", () => {
     stop = startFollowNavigation(push);
   });
   afterEach(() => stop());
+
+  it("does not open the page Spectra was on its way to once they take the page back", async () => {
+    followAiActor("run");
+    noteAiSurface({ actorId: "run", route: "calendar" });
+    await vi.waitFor(() => expect(push).toHaveBeenCalledWith("/calendar"));
+    disengageFollowAi();
+    expect(push).toHaveBeenLastCalledWith("/chat");
+  });
 
   it("plays choreography on every page it can follow to, from the same list", () => {
     for (const route of FOLLOW_ROUTES) {

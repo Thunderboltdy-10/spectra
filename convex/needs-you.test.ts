@@ -86,6 +86,20 @@ describe("Needs you", () => {
     expect((await open()).count).toBe(0);
   });
 
+  it("asks nothing about a cause that went away without saying so", async () => {
+    const { t, run, open, accountId, workId, now } = await setup();
+    const conflictId = await run({
+      table: "syncConflicts",
+      fields: {
+        accountId, workId, replicaIds: [], regionIds: [], partNames: [],
+        localRevision: "a", spectraRevision: "b", state: "open", createdAt: now,
+      },
+    });
+    // Removed past the triggers: the row that asks is left behind.
+    await t.run((ctx) => ctx.db.delete(ctx.db.normalizeId("syncConflicts", conflictId)!));
+    expect(await open()).toMatchObject({ count: 0, entries: [] });
+  });
+
   it("tells lost access from a failed write, and settles when the binding moves on", async () => {
     const { t, run, open, accountId, workId, now } = await setup();
     const connectionId = await t.run((ctx) =>

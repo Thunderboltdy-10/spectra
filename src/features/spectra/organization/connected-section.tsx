@@ -3,6 +3,7 @@
 import { useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { IconName } from "@/components/icons/glyphs";
+import { useLastAnswer } from "../data/use-last-answer";
 import type { SyncState } from "../sync/states";
 
 /*
@@ -20,6 +21,8 @@ export type ConnectedSource = {
   name: string;
   state: SyncState;
   why?: string;
+  /** A Microsoft account of someone's own, not a school's or a job's. */
+  personal?: boolean;
 };
 
 /** Where things are connected: the Connect sheet on Connections. */
@@ -39,5 +42,5 @@ export function sourceTint(source: Pick<ConnectedSource, "kind" | "colour">) {
 }
 
 export function useConnectedSources() {
-  return useQuery(api.connections.list, {});
+  return useLastAnswer("connections", useQuery(api.connections.list, {}));
 }

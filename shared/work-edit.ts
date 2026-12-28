@@ -42,3 +42,14 @@ export function workEdited(before: Work, after: Work) {
 
 /** The date of a write that is not an edit: the row still moves on for whoever compares it, the list does not. */
 export const unedited = (updatedAt: number) => updatedAt + 1;
+
+/** A thing whose own date isn't known: it stands after every dated one, and no date is shown for it. */
+export const UNDATED = Date.UTC(2001, 0, 1);
+
+/**
+ * When something brought in was last edited: the file's own date, never the
+ * moment it came in, so a big import doesn't bury what the person works on.
+ */
+export function sourceDate(modifiedAt: number | undefined, now: number) {
+  return modifiedAt !== undefined && Number.isFinite(modifiedAt) && modifiedAt > UNDATED ? Math.min(Math.trunc(modifiedAt), now) : UNDATED;
+}

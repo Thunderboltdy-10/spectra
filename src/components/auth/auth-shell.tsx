@@ -20,10 +20,10 @@ export function AuthShell({ home, children }: { home: AuthHomeKind; children: Re
           <Link
             href="/"
             aria-label="Spectra home"
-            className="inline-flex w-fit items-center gap-2.5 rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
+            className="auth-brand rounded-control"
           >
-            <PrismLoader size={26} optics="dormant" interactive />
-            <span className="font-display text-subhead font-semibold text-[var(--text-primary)]">Spectra</span>
+            <PrismLoader size={52} optics="dormant" interactive />
+            <span>Spectra</span>
           </Link>
           {children}
         </div>

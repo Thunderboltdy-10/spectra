@@ -412,6 +412,16 @@ const info: Glyph = () => (
   </>
 );
 
+/** A label's card: what something is, and what goes with it. */
+const about: Glyph = () => (
+  <>
+    <rect x={2.5} y={4.25} width={15} height={11.5} rx={2} fill="currentColor" fillOpacity={0.1} />
+    <rect x={2.5} y={4.25} width={15} height={11.5} rx={2} />
+    <rect x={5.25} y={7.25} width={3.5} height={5.5} rx={0.9} fill={ACCENT} stroke="none" />
+    <path d="M11.5 8h3.25M11.5 12h2" />
+  </>
+);
+
 const done: Glyph = () => (
   <>
     <circle cx={10} cy={10} r={7.25} fill="currentColor" fillOpacity={0.1} />
@@ -1317,6 +1327,7 @@ export const GLYPHS = {
   versions,
   problem,
   info,
+  about,
   done,
   working,
   clock,
@@ -1456,7 +1467,7 @@ export type IconName = keyof typeof GLYPHS;
 export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "Artifact types", names: ["document", "slides", "sheet", "quiz", "flashcards", "whiteboard", "code", "task", "timetable", "pdf", "folder", "agent", "conversations"] },
   { family: "Navigation", names: ["home", "library", "calendar", "conversations", "school", "agents", "devices", "settings"] },
-  { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "done", "working", "clock", "shield", "help", "unlinked", "needsYou"] },
+  { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "about", "done", "working", "clock", "shield", "help", "unlinked", "needsYou"] },
   {
     family: "Actions",
     names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "person", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "cut", "paste", "download", "edit", "eyedropper", "grip"],

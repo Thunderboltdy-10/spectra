@@ -1,6 +1,7 @@
 import type { ArtifactCardView } from "./artifact-card";
 import type { SpectraArtifact, SpectraWorkspace, SpectraWorkspaceItem } from "../data/api";
 import { previewText } from "./preview-text";
+import { UNDATED } from "../../../../shared/work-edit";
 
 const demoWorkspaceOrder = ["Biology", "Maths EE", "Spectra", "Economics", "English"];
 
@@ -45,6 +46,8 @@ export function formatShortDate(value: number) {
 }
 
 export function formatRelativeTime(value: number) {
+  // Brought in with no date of its own: none is made up.
+  if (value <= UNDATED) return "";
   const diff = Date.now() - value;
   const minutes = Math.max(1, Math.round(diff / 60000));
   if (minutes < 60) return `${minutes}m ago`;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
+import { BlockFace } from "@/features/spectra/calendar/ui/block-face";
 import { DueTask } from "@/features/spectra/organization/due-task";
 import { WorkspaceTiles } from "@/features/spectra/organization/library-shelf";
 import { inkStyle, useClassBook } from "@/features/spectra/school/use-class-book";
@@ -11,6 +12,8 @@ import { schoolTask, schoolDay } from "../../world/school";
 import { CLASSES, type ClassKey } from "../../world/works";
 import { dayAt } from "../../world/story";
 import type { HowWorld } from "../how-it-works/how-world";
+import { TaskLine } from "../outside/managebac";
+import { Web } from "../outside/marks";
 import { Thought, tone } from "../how-it-works/thought";
 import { Branches } from "./branches";
 import { AppIcon } from "./icons";
@@ -40,6 +43,20 @@ const NEXT: Partial<Record<ClassKey, SchoolTask>> = {
 };
 const noop = () => undefined;
 
+/** The same class as ManageBac has it: its name in the list of classes, its lesson in the timetable, and the task. */
+function Theirs({ subject, task, lesson }: { subject: ClassKey; task: SchoolTask; lesson: Lesson }) {
+  const at = new Date(task.dueAt ?? 0);
+  const course = `IB DP ${CLASSES[subject].title} (DP 1)`;
+  return (
+    <div className="wx-mb cn-mb">
+      <span className="cn-mb-class"><i><Web icon="map" size={20} /></i><span><b>{course}</b><small>{CLASSES[subject].teacher}</small></span></span>
+      <span className="cn-mb-lesson"><b>{lesson.from} - {lesson.to}</b><small>{lesson.room}</small></span>
+      <div className="wx-mb-task"><TaskLine task={{ title: task.title, when: `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`, of: course, tags: [TAGS[subject]], hue: TAGS[subject] === "Test" ? "amber" : TAGS[subject] === "Summative" ? "red" : "navy" }} /></div>
+    </div>
+  );
+}
+const TAGS = { biology: "Test", history: "Formative", maths: "Formative", english: "Summative", spanish: "Summative" } as const;
+
 /** ManageBac: the classes, their lessons and what is due in each. */
 export function ManageBac() {
   const world = useWorld() as HowWorld;
@@ -63,12 +80,12 @@ export function ManageBac() {
           return {
             id: key,
             carries: <AppIcon of="managebac" size={30} />,
+            before: <Theirs subject={key} task={set[key]} lesson={lesson} />,
             children: (
               <div className="cn-class cal-sheet" style={inkStyle(identity)}>
                 <div className="cn-class-cover" data-port><WorkspaceTiles nodes={places.filter(({ nodeId }) => nodeId === folderOf(key))} now={now} onOpen={noop} onMenu={noop} /></div>
                 <button type="button" className="spectra-calendar-block group overflow-hidden text-left" style={{ "--block-ink": "var(--class-ink)" } as CSSProperties}>
-                  <span className="spectra-calendar-block-time">{lesson.from} – {lesson.to}</span>
-                  <span className="spectra-calendar-block-title">{lesson.room}</span>
+                  <BlockFace from={lesson.from} until={lesson.to} title={lesson.room} />
                 </button>
                 <div className="class-due" data-thing={`due-${key}`}><DueTask task={set[key]} now={now} open={{ onClick: noop }} /></div>
               </div>

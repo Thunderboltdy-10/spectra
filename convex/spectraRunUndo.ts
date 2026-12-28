@@ -91,7 +91,10 @@ export async function undoStateFor(ctx: MutationCtx, accountId: Id<"accounts">, 
       const layer = await ctx.db.query("accountPreferences")
         .withIndex("by_account_scope_key", (q) => q.eq("accountId", accountId).eq("scope", "account").eq("scopeKey", "account"))
         .unique();
-      return { values: layer?.values ?? null };
+      const own = await ctx.db.query("accountPreferences")
+        .withIndex("by_account_scope_key", (q) => q.eq("accountId", accountId).eq("scope", "device"))
+        .collect();
+      return { values: layer?.values ?? null, ...(own.length ? { devices: own.map((row) => ({ scopeKey: row.scopeKey, values: row.values })) } : {}) };
     }
     case "change_sync_policy": {
       const items = await Promise.all(strings(args.targetIds).map(async (itemId) => {
@@ -178,7 +181,7 @@ function inverseFor(command: string, args: Row, result: Row, state: Row, runId: 
         args: { threadId: args.threadId, title: state.title, pinned: state.pinned, workspaceId: state.workspaceId, status: state.status },
       };
     case "change_spectra_settings":
-      return { kind: "settings", name: "spectraRunUndo:restoreSettingsLayer", args: { values: state.values ?? null } };
+      return { kind: "settings", name: "spectraRunUndo:restoreSettingsLayer", args: { values: state.values ?? null, ...(state.devices ? { devices: state.devices } : {}) } };
     case "change_sync_policy":
       return {
         kind: "settings",
@@ -431,10 +434,17 @@ export const putBackCopiedItem = mutation({
 });
 
 export const restoreSettingsLayer = mutation({
-  args: { values: v.any() },
+  args: { values: v.any(), devices: v.optional(v.array(v.object({ scopeKey: v.string(), values: v.any() }))) },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    // What was kept for one computer alone comes back with it.
+    for (const kept of args.devices ?? []) {
+      const row = await ctx.db.query("accountPreferences")
+        .withIndex("by_account_scope_key", (q) => q.eq("accountId", actor.accountId).eq("scope", "device").eq("scopeKey", kept.scopeKey))
+        .unique();
+      if (row) await ctx.db.patch(row._id, { values: kept.values, updatedAt: Date.now() });
+    }
     const layer = await ctx.db.query("accountPreferences")
       .withIndex("by_account_scope_key", (q) => q.eq("accountId", actor.accountId).eq("scope", "account").eq("scopeKey", "account"))
       .unique();

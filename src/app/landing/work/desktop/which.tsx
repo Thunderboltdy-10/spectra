@@ -16,6 +16,8 @@ type Which = {
   /** The page is open on a phone or a tablet, which Spectra for desktop is not for. */
   away: boolean;
   choose: (os: Os) => void;
+  /** How many times the keys that bring Spectra up were pressed, anywhere on the page. */
+  called: number;
   /** Has the place Spectra is downloaded put in before it is near. */
   ready: () => void;
 };
@@ -24,5 +26,3 @@ export const useWhich = () => useContext(WhichContext)!;
 
 /** The keys that bring Spectra up, as each keyboard names them. */
 export const KEYS: Record<Os, [string, string]> = { mac: ["control", "space"], windows: ["Ctrl", "Space"] };
-/** A file is looked for in one of these. */
-export const FILES_APP: Record<Os, string> = { mac: "Finder", windows: "File Explorer" };

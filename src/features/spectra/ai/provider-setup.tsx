@@ -9,6 +9,8 @@ import { toast } from "@/components/ui/toast";
 import { bridgePlatform, type BridgePlatform } from "../bridge/client";
 import { bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
 import { PROVIDER_LABEL, agentRuntimeNow, recheckAgentRuntime, useAgentRuntime, type AgentProviderStatus, type AgentRuntimeStatus, type SubscriptionUsage } from "./use-agent-runtime";
+import { RuntimeLogo } from "./runtime-logo";
+import { hasKeptUsage, keptUsage, measureUsage, measuringUsage, subscribeUsage, usageVersion } from "./subscription-usage";
 
 /*
  * Getting Codex or Claude Code onto this computer, for someone who pays for
@@ -257,9 +259,12 @@ function ProviderRow({ provider, entry, checking, usage }: { provider: Provider;
   return (
     <li className="grid gap-1">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <div className="text-ui font-medium text-[var(--text-primary)]">{PROVIDER_LABEL[provider]}</div>
-          <div className="text-micro text-[var(--text-secondary)]">{providerLine(entry, checking)}</div>
+        <div className="flex min-w-0 items-center gap-3">
+          <RuntimeLogo provider={provider} size={22} />
+          <div className="min-w-0">
+            <div className="text-ui font-medium text-[var(--text-primary)]">{PROVIDER_LABEL[provider]}</div>
+            <div className="text-micro text-[var(--text-secondary)]">{providerLine(entry, checking)}</div>
+          </div>
         </div>
         <ProviderSetupButton provider={provider} state={entry?.state} />
       </div>
@@ -302,47 +307,26 @@ function ProviderUsage({ usage }: { usage: SubscriptionUsage | null }) {
 
 const PROVIDERS = ["codex", "claude"] as const;
 
-/** One measurement shared by every place that shows usage, fresh for a minute: opening a menu twice asks once. */
-const USAGE_FRESH_MS = 60_000;
-let usageCache: { key: string; at: number; result: Promise<AgentRuntimeStatus | null> } | null = null;
-
-function measureUsage(key: string): Promise<AgentRuntimeStatus | null> {
-  if (usageCache && usageCache.key === key && Date.now() - usageCache.at < USAGE_FRESH_MS) return usageCache.result;
-  const result = fetch("/api/spectra/agent-runtime?usage=1", { cache: "no-store" })
-    .then((response) => (response.ok ? (response.json() as Promise<AgentRuntimeStatus>) : null))
-    .catch(() => null);
-  usageCache = { key, at: Date.now(), result };
-  return result;
-}
-
 /**
- * The 5-hour and weekly use of each signed-in subscription, measured once when
- * shown (and again after a minute, when shown again). `null` while measuring.
+ * The 5-hour and weekly use of each signed-in subscription: the last numbers at
+ * once, and new ones read behind them when they are more than a minute old.
  */
 export function useSubscriptionUsage(enabled = true) {
   const { status, checking, recheck } = useAgentRuntime();
   const unavailable = bridgeUnavailableReason(useBridgeAvailability());
-  const [measurement, setMeasurement] = useState<{ forStatus: AgentRuntimeStatus; result: AgentRuntimeStatus | null }>();
-  const canMeasure = enabled && status && !unavailable && PROVIDERS.some((provider) => status[provider].state === "ready");
-  const measuring = Boolean(canMeasure && measurement?.forStatus !== status);
-
+  useSyncExternalStore(subscribeUsage, usageVersion, () => 0);
+  /* A subscription read before is read again without waiting for the status,
+     which starts the same CLI: the two are asked side by side. */
+  const ask = PROVIDERS.filter((provider) => enabled && !unavailable && (status ? status[provider].state === "ready" : hasKeptUsage(provider))).join(" ");
   useEffect(() => {
-    if (!status || !canMeasure) return;
-    let live = true;
-    const key = PROVIDERS.map((provider) => `${provider}:${status[provider].state}:${status[provider].account ?? ""}`).join("|");
-    void measureUsage(key).then((result) => {
-      if (live) setMeasurement({ forStatus: status, result });
-    });
-    return () => {
-      live = false;
-    };
-  }, [canMeasure, status]);
+    for (const provider of PROVIDERS) if (ask.split(" ").includes(provider)) void measureUsage(provider);
+  }, [ask, status]);
+  const measuring = PROVIDERS.some((provider) => measuringUsage(provider) && !hasKeptUsage(provider));
 
   const usage = (provider: Provider): SubscriptionUsage | undefined => {
     const entry = status?.[provider];
-    const measured = measurement?.result?.[provider];
-    if (unavailable || entry?.state !== "ready" || measured?.state !== "ready") return;
-    if (entry.account === measured.account && entry.plan === measured.plan) return measured.usage;
+    if (unavailable || (entry && entry.state !== "ready")) return;
+    return keptUsage(provider, entry);
   };
   /** "12% / 40%": 5-hour, then weekly; undefined when there is nothing to show. */
   const shortUsage = (provider: Provider) => {

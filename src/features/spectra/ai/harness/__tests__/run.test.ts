@@ -9,7 +9,8 @@ import {
   threadFold,
   threadFoldTranscript,
 } from "../compaction";
-import { ALREADY_READ_RESULT, type ModelCaller } from "../loop";
+import { ALREADY_READ_RESULT, UNCHANGED_RESULT, type ModelCaller } from "../loop";
+import { authorNew } from "../authoring";
 import { MemoryBackend } from "../memory-backend";
 import { DEFAULT_PERMISSION_PREFS } from "../permissions";
 import { SPECTRA_SYSTEM_PROMPT, buildSystemPrompt, environmentBlock } from "../prompt";
@@ -246,6 +247,56 @@ describe("runHarness", () => {
     expect(opening.at(-1)).toMatchObject({ role: "user" });
     expect(seen[1]!.at(-1)).toEqual({ role: "tool", tool_call_id: "s2", content: ALREADY_READ_RESULT });
     expect(second.carriedReads).toEqual(first.carriedReads);
+  });
+
+  it("starts with the guide a thread was given, and keeps it, but doesn't carry one a run loaded itself", async () => {
+    const backend = new MemoryBackend();
+    const given = { name: "load_skill", arguments: JSON.stringify({ name: "first-tidy" }) };
+    const seen: HarnessMessage[][] = [];
+    const run = (carriedReads: (typeof given)[], turns: Parameters<typeof model>[0]) => {
+      const answer = model(turns);
+      return runHarness({
+        backend, environment: { now: 0 }, permissions: DEFAULT_PERMISSION_PREFS, titleWriter: null, compactor: null, sink: { emit: () => {}, checkpoint: async () => {} },
+        runId: "r1", signal: new AbortController().signal, prompt: "Get that ready", history: [{ role: "assistant", content: "What are you in the middle of?" }], carriedReads,
+        callModel: (turn) => (seen.push([...turn.messages]), answer(turn)),
+      });
+    };
+    const first = await run([given], [{ text: "Ready.", toolCalls: [] }]);
+    expect(seen[0]!.find((message) => message.role === "tool")).toMatchObject({ content: expect.stringContaining("# Putting everything in order") });
+    expect(first.carriedReads).toEqual([given]);
+    const loaded = await run([], [{ text: "", toolCalls: [{ id: "s1", ...given }] }, { text: "Ready.", toolCalls: [] }]);
+    expect(loaded.carriedReads).toEqual([]);
+  });
+
+  it("starts a follow-up with the artifact as it stands now, and says so in a line when it is read once more", async () => {
+    const backend = new MemoryBackend();
+    const markdown = (word: string) => ({ markdown: `# Waves\n\n${`${word} travel through water and carry energy from one place to another. `.repeat(20)}` });
+    const { id } = await backend.createArtifact({ type: "document", title: "Waves", content: authorNew("document", markdown("Waves"), { timeZone: "UTC" }).content as Record<string, unknown>, summary: "", toolCallId: "t0" });
+    const base = { backend, environment: { now: 0 }, permissions: DEFAULT_PERMISSION_PREFS, titleWriter: null, compactor: null, sink: { emit: () => undefined, checkpoint: async () => undefined } };
+    const read = { id: "a1", name: "read_artifact", arguments: JSON.stringify({ id }) };
+    const first = await runHarness({
+      ...base, runId: "r1", signal: new AbortController().signal, prompt: "Is my waves page any good?",
+      callModel: model([{ text: "", toolCalls: [read] }, { text: "It is.", toolCalls: [] }]),
+    });
+    expect(first.carriedReads).toEqual([{ name: "read_artifact", arguments: read.arguments }]);
+
+    // They changed it themselves in between.
+    await backend.updateArtifact({ id, type: "document", content: authorNew("document", markdown("Ripples"), { timeZone: "UTC" }).content as Record<string, unknown>, summary: "", toolCallId: "t1" } as never);
+    const seen: HarnessMessage[][] = [];
+    await runHarness({
+      ...base, runId: "r2", signal: new AbortController().signal, prompt: "And the first line?",
+      history: [{ role: "user", content: "Is my waves page any good?" }, { role: "assistant", content: "It is." }],
+      carriedReads: first.carriedReads,
+      callModel: async ({ messages, onText }) => {
+        seen.push(messages);
+        if (seen.length === 1) return { text: "", toolCalls: [{ ...read, id: "a2" }] };
+        onText("Ripples.");
+        return { text: "Ripples.", toolCalls: [] };
+      },
+    });
+    const carried = seen[0]!.find((message) => message.role === "tool");
+    expect(String(carried?.content)).toContain("Ripples travel");
+    expect(seen[1]!.at(-1)).toEqual({ role: "tool", tool_call_id: "a2", content: UNCHANGED_RESULT });
   });
 
   it("never shows loading a skill as a step", async () => {

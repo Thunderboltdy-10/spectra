@@ -1,5 +1,6 @@
 "use client";
 
+import { Code2 } from "@/components/icons/glyph-icons";
 import { CODE_LIBRARIES, librariesUsed } from "../code/libraries";
 import { SheetRangeInput } from "./sheet-range-input";
 import { draftPage, useWorkVisualDraft } from "../widgets/visual-drafts";
@@ -59,9 +60,14 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { readSpectraSandboxTheme } from "../embed/theme-tokens";
 import { accessibilityTips } from "./code/accessibility-tips";
 import { codeColors } from "./code/code-colors";
+import { faceOf, useCodeHome } from "./code/code-home";
+import { ProjectFace } from "./code/project-face";
+import { CODE_AVAILABLE, codeHref } from "../code/projects/available";
+import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { CodeTray, type CodeProblem, type ConsoleEntry, type TrayPanel } from "./code/code-tray";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -75,6 +81,7 @@ import {
   importCodeFiles,
   languageForPath,
   normalizeCodeContent,
+  keptCodePath,
   normalizeCodePath,
   preferredEntry,
   reconcileLineIds,
@@ -469,17 +476,26 @@ export function CodeStudio({
   const [activeFileId, setActiveFileId] = useState(incoming.entryFileId);
   // Full screen shows code and what it makes side by side. The panel has room for
   // one, so it opens on what the code makes, when it makes something.
-  const [surface, setSurface] = useState<CodeSurface>(() => {
+  // In the Library a project is what it makes. Its code is on the Code page.
+  const inLibrary = useCodeHome() === "library";
+  const router = useSpectraRouter();
+  const openInCode = () => router.push(codeHref(artifactId, incoming.project?.id));
+  const [chosenSurface, setSurface] = useState<CodeSurface>(() => {
     const makesSomething =
       incoming.runtime !== "none" && incoming.runtime !== "python" && incoming.visualisation.enabled !== false;
     const chosen = rememberedSurface(artifactId);
     // The split only exists at full width; narrower, it reads as the code.
     if (chosen === "split" && contract.surface !== "full") return "code";
     if (chosen && (chosen === "code" || makesSomething)) return chosen;
+    // On the Code page a project opens on its code, beside what it makes.
+    if (CODE_AVAILABLE && !inLibrary) return makesSomething && contract.surface === "full" ? "split" : "code";
     const mode = incoming.visualisation.openMode;
     if (mode === "preview" || mode === "source") return mode === "preview" ? "preview" : "code";
     return makesSomething ? "preview" : "code";
   });
+  const surface = inLibrary ? "preview" : chosenSurface;
+  // A visual saved from a chat is only itself here: its code waits in the menu.
+  const isVisual = inLibrary && workbook.files.length === 1 && workbook.visualisation.openMode === "preview" && faceOf(workbook).is === "made";
   const [sourceMode, setSourceMode] = useState<"code" | "parameters">("code");
   const [fileQuery, setFileQuery] = useState("");
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{
@@ -773,7 +789,7 @@ export function CodeStudio({
 
   useEffect(() => () => pythonRunRef.current?.cancel(), []);
 
-  // Follow AI: a reveal request names a file path; open that file so the
+  // Watching Spectra: a reveal request names a file path; open that file so the
   // scroll-reveal that follows lands on the exact line.
   useEffect(() => {
     function onReveal(detail: { workId: string; path?: string }) {
@@ -939,7 +955,7 @@ export function CodeStudio({
   function createFile() {
     if (!newFilePath.trim()) return;
     try {
-      const path = normalizeCodePath(newFilePath);
+      const path = keptCodePath(newFilePath);
       if (
         workbook.files.some(
           (file) => file.path.toLowerCase() === path.toLowerCase(),
@@ -972,7 +988,7 @@ export function CodeStudio({
     const id = renamingFileId;
     if (!id) return;
     try {
-      const path = normalizeCodePath(renameDraft);
+      const path = keptCodePath(renameDraft);
       if (
         workbook.files.some(
           (file) =>
@@ -982,6 +998,7 @@ export function CodeStudio({
         throw new Error("A file with this path already exists.");
       mutate((draft) => {
         const file = draft.files.find((candidate) => candidate.id === id);
+        if (file && draft.shows === file.path) draft.shows = path;
         if (!file) return;
         file.path = path;
         file.language = languageForPath(path);
@@ -2292,7 +2309,7 @@ export function CodeStudio({
 
   // What the page found wrong with its own accessibility; a clean page says
   // nothing, so the preview is only the preview.
-  const a11yIssues = a11y
+  const a11yIssues = a11y && !inLibrary
     ? a11y.imagesWithoutAlt +
       a11y.unnamedControls +
       a11y.unlabelledGraphics +
@@ -2312,6 +2329,7 @@ export function CodeStudio({
         <button
           type="button"
           onClick={() => {
+            if (inLibrary) return openInCode();
             setFullPreview(false);
             if (surface !== "split" && surface !== "code") setSurface("split");
             setPanel("problems");
@@ -2320,7 +2338,7 @@ export function CodeStudio({
         >
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{runMessage}</span>
-          <span className="code-preview-alert-link">Show problems</span>
+          <span className="code-preview-alert-link">{inLibrary ? "Open in Code" : "Show problems"}</span>
         </button>
       ) : null}
       <div className="code-preview-controls">
@@ -2516,6 +2534,13 @@ export function CodeStudio({
     },
   ];
   const editingSource = sourcePaneVisible && sourceMode === "code";
+  // Tools for working on the code stay with it, on the Code page.
+  const face = inLibrary ? faceOf(workbook).is : null;
+  const inTheLibrary = (id: string) =>
+    id === "open-in-code" ? true
+      : face === "folder" || id === "settings" || id.startsWith("import-") ? false
+        : id === "download-file" || id === "export-archive" ? !isVisual
+          : face === "made" || !id.startsWith("export-");
   const exportReady = Boolean(previewFiles) && runState === "ready";
   /**
    * Control grammar: modes lead, the active file is the context chip, tools sit
@@ -2613,6 +2638,19 @@ export function CodeStudio({
                   onSelect: () => setEntryFile(activeFile.id),
                 },
                 {
+                  id: "file-show",
+                  label: workbook.shows === activeFile.path ? "Stop showing in the Library" : "Show in the Library",
+                  tab: "Files",
+                  icon: Eye,
+                  priority: "secondary" as const,
+                  requires: "edit" as const,
+                  hint: "The Library shows this file instead of what the project makes",
+                  onSelect: () => mutate((draft) => {
+                    if (draft.shows === activeFile.path) delete draft.shows;
+                    else draft.shows = activeFile.path;
+                  }),
+                },
+                {
                   id: "file-delete",
                   label: "Delete file",
                   tab: "Files",
@@ -2643,6 +2681,9 @@ export function CodeStudio({
             : []),
         ]
       : []),
+    ...(isVisual
+      ? [{ id: "open-in-code", label: "Open in Code", icon: Code2, priority: "advanced" as const, onSelect: openInCode }]
+      : []),
     {
       id: "settings",
       label: "Settings",
@@ -2668,7 +2709,7 @@ export function CodeStudio({
           : publishedBuild && !publishedStale
             ? Check
             : CloudUpload,
-      priority: "essential" as const,
+      priority: isVisual ? "advanced" as const : "essential" as const,
       keepLabel: true,
       requires: "edit" as const,
       active: Boolean(publishedBuild && !publishedStale),
@@ -2801,7 +2842,7 @@ export function CodeStudio({
           },
         ]
       : []),
-  ]);
+  ].filter(({ id }) => !inLibrary || inTheLibrary(id)).map((action) => (isVisual ? { ...action, tab: undefined } : action)));
 
   return (
     <div className="code-studio flex h-full min-h-0 w-full min-w-0 flex-col">
@@ -2811,7 +2852,7 @@ export function CodeStudio({
       <ArtifactWorkbar
         label="Code actions"
         modes={
-          isFullscreen
+          inLibrary ? [] : isFullscreen
             ? {
                 registry: true,
                 value: MODE_ID_BY_SURFACE[surface],
@@ -2844,7 +2885,11 @@ export function CodeStudio({
             />
           ) : undefined
         }
-        primary={surface === "preview" && running ? undefined : {
+        primary={isVisual ? undefined : inLibrary ? {
+          label: "Open in Code",
+          icon: Code2,
+          onSelect: openInCode,
+        } : surface === "preview" && running ? undefined : {
           label: running ? "Stop" : "Run",
           icon: running ? CircleStop : Play,
           requires: "execute",
@@ -2953,7 +2998,7 @@ export function CodeStudio({
           />
         ) : null}
         {surface === "preview" ? (
-          <div className="flex min-h-0 min-w-0 flex-1">{preview}</div>
+          <div className="flex min-h-0 min-w-0 flex-1">{face && face !== "made" ? <ProjectFace content={workbook} artifactId={artifactId} name={title} /> : preview}</div>
         ) : null}
         {surface === "code" || surface === "split" ? (
           <>
@@ -3172,7 +3217,7 @@ export function CodeStudio({
               </header>
               <div className="flex min-h-0 flex-1 p-4">{preview}</div>
             </div>,
-            document.body,
+            layerRoot(),
           )
         : null}
     </div>
@@ -4168,7 +4213,7 @@ function CodeSettings({
                       readOnly ||
                       approvedNetworkOrigins.length >= MAX_CODE_NETWORK_ORIGINS
                     }
-                    className="code-small-action border border-[var(--border-default)]"
+                    className="code-small-action"
                     onClick={() => {
                       const inspected =
                         inspectCodeNetworkOrigin(networkOriginDraft);
@@ -4348,7 +4393,7 @@ function CodeSettings({
                 <button
                   type="button"
                   disabled={readOnly}
-                  className="code-small-action border border-[var(--border-default)]"
+                  className="code-small-action"
                   onClick={() =>
                     onChange((draft) => {
                       draft.environmentSchema = [
@@ -4470,7 +4515,7 @@ function CodeSettings({
             </div>
             <button
               type="button"
-              className="code-small-action border border-[var(--border-default)]"
+              className="code-small-action"
               disabled={readOnly || assetUploading}
               onClick={() => assetInputRef.current?.click()}
             >
@@ -4515,7 +4560,7 @@ function CodeSettings({
                   <button
                     type="button"
                     disabled={readOnly}
-                    className="code-small-action border border-[var(--border-default)]"
+                    className="code-small-action"
                     onClick={() =>
                       onChange((draft) => {
                         draft.assets = (draft.assets ?? []).filter(
@@ -4530,7 +4575,7 @@ function CodeSettings({
                     <button
                       type="button"
                       disabled={readOnly}
-                      className="code-small-action border border-[color-mix(in_oklab,var(--danger)_28%,var(--border-default))] text-[var(--danger)]"
+                      className="code-small-action text-[var(--danger)]"
                       onClick={() =>
                         setPendingAssetRevocation({
                           assetId: reference.assetId,
@@ -4572,7 +4617,7 @@ function CodeSettings({
                           !asset.bytes ||
                           !asset.sha256
                         }
-                        className="code-small-action border border-[var(--border-default)]"
+                        className="code-small-action"
                         onClick={() => {
                           const currentBytes = (content.assets ?? [])
                             .filter(
@@ -4862,7 +4907,7 @@ function CodeSettings({
                 {item.downloadUrl ? (
                   <a
                     href={item.downloadUrl}
-                    className="code-small-action border border-[var(--border-default)]"
+                    className="code-small-action"
                     download={item.name || true}
                   >
                     <Download className="h-3 w-3" />
@@ -4923,7 +4968,7 @@ function CodeSettings({
             <button
               type="button"
               disabled={readOnly}
-              className="code-small-action border border-[var(--border-default)]"
+              className="code-small-action"
               onClick={() =>
                 onChange((draft) => {
                   draft.tests = [

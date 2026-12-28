@@ -1,7 +1,8 @@
 "use client";
 
 import { useTypeHidden } from "./hidden-types";
-import { PlaceProposals } from "../proposals/proposal-list";
+import { SuggestedPlace } from "../proposals/suggestion-card";
+import { useSuggestionsAt } from "../proposals/suggestions";
 import { AllWorks, LibraryWorks } from "../work-units/works-sections";
 import { ShelfSection } from "./shelf-fold";
 import { useMemo, useState } from "react";
@@ -18,6 +19,7 @@ import {
   type ClassBook,
 } from "../school/use-class-book";
 import { useAuthedArgs } from "../data/use-authed-args";
+import { useLastAnswer } from "../data/use-last-answer";
 import { schoolTaskHref, useOpenSchoolTask } from "../school/open-school-task";
 import { startOfDay } from "../school/school-model";
 import { classWorkspaceIdentity, isClassWorkspace } from "./class-shelf";
@@ -191,6 +193,8 @@ export function LibraryShelf({
     return place ? [place] : [];
   });
   const beginDrag = useShelfGather();
+  const suggested = useSuggestionsAt(null, "workspace");
+  const suggestedFolders = useSuggestionsAt(null, "folder", "tidy");
   // Folders kept at the top wear the same folders as inside a workspace; the rare loose work sits beside.
   const folders = nodes.filter((node) => node.kind !== "workspace" && isPlaceNode(node));
   const loose = nodes.filter((node) => !isPlaceNode(node));
@@ -222,6 +226,9 @@ export function LibraryShelf({
           hold={tileOrder.itemProps(node.nodeId)}
         />
       ))}
+      {suggested.map((proposal) => (
+        <SuggestedPlace key={proposal.proposalId} proposal={proposal} />
+      ))}
       {onNewWorkspace ? (
         <button type="button" data-life-launch onClick={onNewWorkspace} className="library-shelf-new library-shelf-new--cover">
           New workspace
@@ -234,9 +241,8 @@ export function LibraryShelf({
   return (
     <div className="library-shelf">
       <div className="min-w-0">
-        <PlaceProposals nodeId={null} />
         <LibraryWorks />
-        {workspaces.length || onNewWorkspace ? (
+        {workspaces.length || suggested.length || onNewWorkspace ? (
           <ShelfSection foldKey="library:workspaces" id="shelf-workspaces" title="Workspaces" count={workspaces.length}>
             {workspaceTiles}
             {workspaces.length > WORKSPACES_SHOWN ? (
@@ -252,9 +258,9 @@ export function LibraryShelf({
           </ShelfSection>
         ) : null}
 
-        {folders.length ? (
+        {folders.length || suggestedFolders.length ? (
           <ShelfSection foldKey="library:folders" id="shelf-folders" title="Folders" count={folders.length}>
-            <FolderCards folders={folders} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={beginDrag} />
+            <FolderCards folders={folders} suggested={suggestedFolders} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={beginDrag} />
           </ShelfSection>
         ) : null}
 
@@ -341,7 +347,7 @@ export function LibraryShelf({
  * stay in their class and in School; the top of the Library looks ahead.
  */
 export function useComingUp(now: number, on = true) {
-  const school = useQuery(api.school.tasks, useAuthedArgs(on ? { view: "current" as const } : "skip"));
+  const school = useLastAnswer(on ? "school-tasks" : null, useQuery(api.school.tasks, useAuthedArgs(on ? { view: "current" as const } : "skip")));
   const today = startOfDay(now);
   return useMemo(
     () =>

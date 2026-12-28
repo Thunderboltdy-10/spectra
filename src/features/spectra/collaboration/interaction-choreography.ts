@@ -47,6 +47,8 @@ export type AiStreamBeat = {
   gesturePhase?: "start" | "move" | "release";
   /** Exact sub-control for composite gestures, such as a resize handle. */
   focusPart?: string;
+  /** The button pressed for the selected words, by the name on it. */
+  press?: string;
   /** A work carried into the page: its card lifts, travels and settles as the embed. */
   carry?: CarryBeat;
 };

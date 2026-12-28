@@ -123,5 +123,3 @@ export const GALLERY = {
   code: made("work-enzyme", "code", "Catalase and temperature", "biology", ENZYME, "A simulation of enzyme activity to drag through."),
   planner_task: made("work-task", "planner_task", DEADLINES.sourceAnalysis.title, "history", TASK, "Due with two steps to go."),
 } satisfies Record<string, SpectraArtifact>;
-
-export type GalleryKey = keyof typeof GALLERY;

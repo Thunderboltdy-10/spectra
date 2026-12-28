@@ -2489,11 +2489,13 @@ export const connectionCard = query({
       ctx.db.query("externalSyncConflicts").withIndex("by_account_status", (q) => q.eq("accountId", actor.accountId).eq("status", "open")).take(20),
     ]);
     const own = runs.filter((run) => run.integrationId === integration._id);
+    // A kind the school's key was never given is no fault to look at: the last run that could work says how it is.
+    const latest = own.find((run) => !(run.status === "failed" && run.errorCode && SCHOOL_REFUSAL_CODES.has(run.errorCode)));
     const settled = own.find((run) => run.status === "completed" || run.status === "awaiting_review" || run.status === "partial");
     return {
       status: integration.status,
       running: own.some((run) => run.status === "queued" || run.status === "leased" || run.status === "running"),
-      failed: own[0]?.status === "failed",
+      failed: latest?.status === "failed",
       updatedAt: settled?.completedAt ?? settled?.updatedAt,
       classes: selections.filter((row) => row.selected).length,
       toReview: conflicts.filter((row) => row.integrationId === integration._id).length,
@@ -2562,7 +2564,7 @@ const SETTLED_RUN = new Set(["completed", "awaiting_review"]);
 
 /** Only settled runs belonging to this account can finish its bootstrap. */
 export const finishLoginSync = mutation({
-  args: { attemptAt: v.number(), runIds: v.array(v.id("externalSyncRuns")) },
+  args: { attemptAt: v.number(), runIds: v.array(v.id("externalSyncRuns")), /** Kinds the school's ManageBac doesn't give: checked against what the sync itself wrote. */ refused: v.optional(v.array(vSchoolSyncKind)) },
   handler: async (ctx, args) => {
     const actor = await requireActor(ctx);
     const integration = await integrationForSchool(ctx, actor.schoolId);
@@ -2578,7 +2580,14 @@ export const finishLoginSync = mutation({
       !run || run.accountId !== actor.accountId || run.integrationId !== integration._id ||
       run.createdAt < attempt.lastAttemptAt || !SETTLED_RUN.has(run.status)))
       return { completed: false };
-    if (!runs.length) {
+    // A kind the school's key was never given has had its answer; without the class list there is nothing to choose from.
+    const refused = args.refused ?? [];
+    if (refused.length > SCHOOL_SYNC_KINDS.length || refused.includes("classes")) return { completed: false };
+    for (const kind of refused) {
+      const state = await syncStateFor(ctx, actor.accountId, integration._id, kind);
+      if (!state?.errorCode || !SCHOOL_REFUSAL_CODES.has(state.errorCode)) return { completed: false };
+    }
+    if (!runs.length && !refused.length) {
       const preferences = await loadSyncPreferences(ctx, actor.accountId, integration._id);
       if (SCHOOL_SYNC_KINDS.some((kind) => SCHOOL_SYNC_KIND_INFO[kind].availability === "available" && preferences.hasAny(kind) && joinsPageSync(kind, preferences.hasAuto(kind)))) return { completed: false };
     }

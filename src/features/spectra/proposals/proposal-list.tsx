@@ -5,19 +5,26 @@ import { Icon } from "@/components/icons";
 import type { ProposalRead } from "../../../../convex/proposals";
 import { ProposalCard } from "./proposal-card";
 import { SetUpCard } from "./setup-card";
+import { SuggestionCard } from "./suggestion-card";
 import { answeredWords, failureWords, proposalLine } from "./proposal-words";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useQuery } from "../data/use-kept-query";
 import { api } from "../../../../convex/_generated/api";
-import { useOpenDone, useProposalAnswers, useProposals, useProposalsAt, type Answered } from "./use-proposals";
+import { useOpenDone, useProposalAnswers, type Answered } from "./use-proposals";
 
 /*
- * Proposals where they show: the first one drawn whole, the others a line
- * each until they are pressed. An answer leaves one line behind with Open and
+ * Proposals in a conversation: one is drawn whole, several stand side by side
+ * as cards (in ChatGPT and Claude, the others a line each until pressed). On
+ * Home and in the Library each is a card among the others (suggestion-card.tsx). An answer leaves one line behind with Open and
  * Undo, so nothing jumps to somewhere else on the screen.
  */
-export function ProposalList({ proposals, onOpen, onAnswered, onUndone }: {
+/** What was answered since this tab opened: its Undo stays when the card is drawn anew, as when the reply it came with is saved. */
+const answeredHere = new Map<string, Answered>();
+
+export function ProposalList({ proposals, onOpen, onAnswered, onUndone, cards = false }: {
   proposals: readonly ProposalRead[];
+  /** Several stand side by side as cards, a press away from the whole drawing. */
+  cards?: boolean;
   onOpen: (done: NonNullable<ProposalRead["done"]>, title: string) => void;
   onAnswered?: (answered: Answered) => void;
   onUndone?: () => void;
@@ -32,14 +39,27 @@ export function ProposalList({ proposals, onOpen, onAnswered, onUndone }: {
   const past = proposals.filter((proposal) => proposal.status === "accepted" && proposal.done && !settled.has(proposal.proposalId));
   const whole = open.find((proposal) => proposal.proposalId === picked) ?? open[0];
   const settle = (given: Answered) => {
+    answeredHere.set(given.proposalId, given);
     setAnswers((now) => [...now, given]);
     onAnswered?.(given);
+  };
+
+  const undo = (given: Answered) => {
+    setFailed(null);
+    takeBack(given).then(
+      () => {
+        answeredHere.delete(given.proposalId);
+        setAnswers((now) => now.filter((other) => other.proposalId !== given.proposalId));
+        onUndone?.();
+      },
+      (error: unknown) => setFailed(failureWords(error)),
+    );
   };
 
   return (
     <div className="proposals">
       {past.map(({ proposalId, title, done, setUp }) => (
-        <Done key={proposalId} given={{ proposalId, title, accepted: true, also: [], done, ...(setUp ? { setUp: true } : {}) }} onOpen={onOpen} />
+        <Done key={proposalId} given={{ proposalId, title, accepted: true, also: [], done, ...(setUp ? { setUp: true } : {}) }} onOpen={onOpen} onUndo={answeredHere.has(proposalId) ? () => undo(answeredHere.get(proposalId)!) : undefined} />
       ))}
       {answers.map((given) => (
         <Done
@@ -47,16 +67,7 @@ export function ProposalList({ proposals, onOpen, onAnswered, onUndone }: {
           given={given}
           onOpen={onOpen}
           // A setup they said no to isn't kept, so there is nothing to bring back.
-          onUndo={given.setUp && !given.accepted ? undefined : () => {
-            setFailed(null);
-            takeBack(given).then(
-              () => {
-                setAnswers((now) => now.filter((other) => other !== given));
-                onUndone?.();
-              },
-              (error: unknown) => setFailed(failureWords(error)),
-            );
-          }}
+          onUndo={given.setUp && !given.accepted ? undefined : () => undo(given)}
         />
       ))}
       {failed ? (
@@ -64,7 +75,14 @@ export function ProposalList({ proposals, onOpen, onAnswered, onUndone }: {
           {failed}
         </p>
       ) : null}
-      {open.map((proposal) =>
+      {cards && open.length > 1 ? (
+        <div className="unit-desk proposal-desk">
+          {open.map((proposal) => (
+            <SuggestionCard key={proposal.proposalId} proposal={proposal} onAnswered={settle} />
+          ))}
+        </div>
+      ) : null}
+      {(cards && open.length > 1 ? [] : open).map((proposal) =>
         proposal !== whole ? (
           <Row key={proposal.proposalId} proposal={proposal} onPick={() => setPicked(proposal.proposalId)} />
         ) : proposal.setUp ? (
@@ -108,32 +126,6 @@ function Done({ given, onOpen, onUndo }: { given: Answered; onOpen: (done: NonNu
   );
 }
 
-/** On Home: everything waiting, whatever it is about. */
-export function HomeProposals() {
-  const proposals = useProposals();
-  return <Section proposals={proposals} title="Suggested for your Library" />;
-}
-
-/** In the Library, at the place they are about. */
-export function PlaceProposals({ nodeId }: { nodeId: string | null }) {
-  const proposals = useProposalsAt(nodeId);
-  return <Section key={nodeId ?? "top"} proposals={proposals} title="Suggested here" />;
-}
-
-function Section({ proposals, title }: { proposals: readonly ProposalRead[]; title: string }) {
-  const open = useOpenDone();
-  // Once there was one, the section stays for the line its answer leaves.
-  const [had, setHad] = useState(false);
-  if (proposals.length && !had) setHad(true);
-  if (!proposals.length && !had) return null;
-  return (
-    <section aria-label={title} className="proposal-section">
-      {proposals.length ? <h2>{title}</h2> : null}
-      <ProposalList proposals={proposals} onOpen={open} />
-    </section>
-  );
-}
-
 /** Under the reply that made them. */
 export function ReplyProposals({ threadId, runId }: { threadId: string | null | undefined; runId: string | null | undefined }) {
   const all: ProposalRead[] | undefined = useQuery(api.proposals.inThread, useAuthedArgs(threadId && runId ? { threadId } : "skip"));
@@ -145,7 +137,7 @@ export function ReplyProposals({ threadId, runId }: { threadId: string | null | 
   if (!here.length && !had) return null;
   return (
     <div className="reply-proposals">
-      <ProposalList proposals={here} onOpen={open} />
+      <ProposalList cards proposals={here} onOpen={open} />
     </div>
   );
 }

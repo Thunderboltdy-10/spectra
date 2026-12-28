@@ -266,7 +266,7 @@ export function WorkbenchInspectorTabs({
           <div className="mt-3 space-y-2">
             {loading ? <LoadingState /> : null}
             {!loading && !commentsError && visibleComments.length === 0 ? <EmptyState icon={MessageSquare} text="No comments yet. Add a general comment or select content in the editor to anchor one precisely." /> : null}
-            {commentsError ? <div role="alert" className="text-micro text-[var(--text-secondary)]"><p>{commentsError}</p><button type="button" disabled={loading} onClick={() => void refreshComments()} className="mt-2 h-8 rounded-control border border-[var(--border-default)] px-3">Retry comments</button></div> : null}
+            {commentsError ? <div role="alert" className="text-micro text-[var(--text-secondary)]"><p>{commentsError}</p><button type="button" disabled={loading} onClick={() => void refreshComments()} className="mt-2 h-8 rounded-control px-3 hover:bg-[var(--bg-hover)]">Retry comments</button></div> : null}
             {visibleComments.map((comment) => {
               const orphaned = comment.status === "orphaned";
               return (
@@ -317,7 +317,7 @@ export function WorkbenchInspectorTabs({
             ))}
             {historyError ? <p role="alert" className="py-2 text-micro text-[var(--text-secondary)]">{historyError}</p> : null}
             {historyLoading ? <LoadingState /> : historyCursor || historyError ? (
-              <button type="button" onClick={() => void loadHistory(historyCursor ?? undefined)} className="mt-2 h-8 rounded-control border border-[var(--border-default)] px-3 text-micro text-[var(--text-primary)]">
+              <button type="button" onClick={() => void loadHistory(historyCursor ?? undefined)} className="mt-2 h-8 rounded-control px-3 hover:bg-[var(--bg-hover)] text-micro text-[var(--text-primary)]">
                 {historyError ? "Retry history" : "Load older versions"}
               </button>
             ) : null}

@@ -190,6 +190,8 @@ const integrationsSchema = z.object({
   setupStatus: z.enum(["pending", "done"]).default("pending"),
   /** The Setup screen on screen, so a reload or another computer carries on there. */
   setupStep: z.string().max(32).default(""),
+  /** Spectra for desktop's own few questions (onboarding/desktop-setup.tsx): answered in Setup or the first time it is seen. */
+  desktopSetup: z.enum(["pending", "done"]).default("pending"),
   /** First run (08): when it began for this account; 0 for accounts from before it. */
   firstRunSince: z.number().int().min(0).default(0),
   /** Open hints used or closed (08): a used button's hint never returns. */
@@ -204,12 +206,12 @@ const integrationsSchema = z.object({
   finishSetup: z.enum(["shown", "hidden"]).default("shown"),
   /**
    * Where the person moved each connection on the Connections map: an offset from its own place, in pixels.
-   * `around` marks offsets from a corner of the polygon layout; older ones (from the columns) are ignored.
+   * `beside` marks offsets in today's two columns; ones from an older layout are ignored.
    */
   mapPlaces: z
     .record(
       z.string().min(1).max(160),
-      z.object({ x: z.number().min(-4000).max(4000), y: z.number().min(-4000).max(4000), around: z.literal(true).optional() }),
+      z.object({ x: z.number().min(-4000).max(4000), y: z.number().min(-4000).max(4000), around: z.literal(true).optional(), beside: z.literal(true).optional() }),
     )
     .default({}),
 });
@@ -514,6 +516,7 @@ export function restoreDefaultPreferences(
       classShelfRecordIds: [...current.integrations.classShelfRecordIds],
       setupStatus: current.integrations.setupStatus,
       setupStep: current.integrations.setupStep,
+      desktopSetup: current.integrations.desktopSetup,
       firstRunSince: current.integrations.firstRunSince,
       hintsDone: [...current.integrations.hintsDone],
       introsSeen: [...current.integrations.introsSeen],

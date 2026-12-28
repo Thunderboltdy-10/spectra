@@ -1,3 +1,6 @@
+import type { TreeNode } from "./tree-client";
+import { sortRows, type ListOrder, type SortDirection } from "./tree-model";
+import { UNDATED } from "../../../../shared/work-edit";
 import { startOfDay } from "../school/school-model";
 
 /*
@@ -6,6 +9,16 @@ import { startOfDay } from "../school/school-model";
  * keeps going as the reader scrolls, so the headings are what keep a long
  * stretch of cards findable.
  */
+
+/** The order the person chose for the Library, as a shelf takes it. */
+export type ShelfOrder = { key: ListOrder; direction: SortDirection };
+export const BY_DATE: ShelfOrder = { key: "sections", direction: "asc" };
+export const byDate = ({ key }: ShelfOrder) => key === "sections" || key === "updated";
+/** How a shelf's work is read: newest first until another order is chosen. */
+export const shelfSort = ({ key, direction }: ShelfOrder) =>
+  key === "sections" || key === "updated" ? ({ sortKey: "updated", direction: "desc" } as const) : { sortKey: key, direction };
+/** Folders keep the person's own order, except by name. */
+export const placesInOrder = (places: TreeNode[], { key, direction }: ShelfOrder) => (key === "name" ? sortRows(places, "name", direction) : places);
 
 export type WhenGroup<T> = { key: string; label: string; items: T[] };
 
@@ -19,6 +32,7 @@ const monthName = (withYear: boolean) => {
 };
 
 function whenOf(at: number, now: number, today = startOfDay(now)): { key: string; label: string } {
+  if (at <= UNDATED) return { key: "undated", label: "Brought in, not edited yet" };
   if (at >= today) return { key: "today", label: "Today" };
   if (at >= today - DAY) return { key: "yesterday", label: "Yesterday" };
   if (at >= today - 6 * DAY) return { key: "week", label: "Earlier this week" };

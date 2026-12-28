@@ -1,6 +1,7 @@
 "use client";
 
 import { getSpectraThread, type SpectraThreadDetail } from "./api";
+import { isPracticeId } from "./practice";
 
 /*
  * Threads already read show at once the next time they open (the island's
@@ -38,6 +39,7 @@ function saveKept() {
     let bytes = 0;
     for (const [id, entry] of [...memory.entries()].sort((a, b) => b[1].at - a[1].at)) {
       if (rows.length >= KEEP_COUNT) break;
+      if (isPracticeId(id)) continue;
       const size = JSON.stringify(entry).length;
       if (size > KEEP_MAX_BYTES || bytes + size > KEEP_MAX_BYTES * 3) continue;
       bytes += size;
@@ -76,6 +78,11 @@ export function clearThreadCache() {
   memory.clear();
   pending.clear();
   loadedKept = true;
+}
+
+/** What was practised with in Setup goes with it. */
+export function forgetPractice() {
+  for (const id of [...memory.keys()]) if (isPracticeId(id)) memory.delete(id);
 }
 
 export function forgetThread(threadId: string) {

@@ -19,7 +19,7 @@ import { bringEach } from "./import-kinds";
 import { SyncStateMark } from "../sync/sync-state-mark";
 import { runLocalDeviceAction, thisComputerId } from "../devices/device-actions";
 import { ContainerRows } from "../devices/place-in-menu";
-import { DEVICES_HREF, type BridgeFile, type BridgeFilesSelected } from "../bridge/client";
+import { addFoundOnBridge, DEVICES_HREF, filesFoundOnBridge, readFoundOnBridge, type BridgeFile, type BridgeFilesSelected, type BridgeFound } from "../bridge/client";
 import { placeWhenSynced } from "../bridge/place-synced";
 import { useBridgeHealth } from "../bridge/use-bridge";
 import {
@@ -51,7 +51,9 @@ import { openConnectSheet } from "../connections/connect-sheet-store";
 import { SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
 import type { SourceData } from "./source-data";
 import { reach } from "../onboarding/first-run";
+import { useSetupScene } from "../onboarding/setup-scene";
 import { OnenoteNotebooks } from "../devices/onenote-notebooks";
+import { matchNotes, syncNotes, useFoundHere, useNotesHere, type NoteHit } from "./add-sheet-here";
 import { PlanStrip, placesOf, useAddPlan, useGuessedPlaces, type PickedItem } from "./add-sheet-plan";
 import type { PlanLine } from "../../../../shared/add-plan";
 
@@ -104,6 +106,18 @@ type Into = {
   /** Nobody chose the place and nothing said it: something named only later (a folder on a computer) can still be placed by its name. */
   open: boolean;
 };
+
+/** What there is to look at in Setup when nothing of theirs can be ticked right here: a Drive like anyone's. */
+const EXAMPLE_SOURCE: ConnectedSource = { key: "example", kind: "google", glyph: "google", name: "Google Drive", state: "synced" };
+/** Its things are listed in the sheet itself: a computer has a window of its own to pick in, and so does Google. */
+const listsHere = (source: ConnectedSource) => (source.kind === "microsoft" || source.kind === "notion") && source.state === "synced";
+const EXAMPLE_ROWS: Row[] = [
+  { id: "economics", name: "Economics", glyph: "folder", detail: "12 files" },
+  { id: "biology", name: "Biology", glyph: "folder", detail: "8 files" },
+  { id: "essay", name: "History essay draft.docx", glyph: "document", detail: "Yesterday" },
+  { id: "results", name: "Lab results.xlsx", glyph: "sheet", detail: "Monday" },
+  { id: "slides", name: "Group presentation.pptx", glyph: "slides", detail: "12 Dec" },
+];
 
 /** What a source's browser has ticked, as the footer needs it. */
 type Picked = {
@@ -175,9 +189,11 @@ type SheetProps = {
 };
 
 export function AddSheet({ request, ...props }: SheetProps & { request: AddSheetRequest | null }) {
+  // Setup is showing it (08): the page and Setup's words stay in reach beside it, and nothing it picks is really added.
+  const { rehearsal } = useSetupScene();
   return (
-    <Dialog open={request !== null} onOpenChange={(open) => !open && props.onClose()}>
-      {request ? <AddSheetBody request={request} {...props} /> : null}
+    <Dialog modal={!rehearsal} open={request !== null} onOpenChange={(open) => !open && props.onClose()}>
+      {request ? <AddSheetBody request={request} rehearsal={rehearsal} {...props} /> : null}
     </Dialog>
   );
 }
@@ -186,10 +202,16 @@ const DONE_PAUSE_MS = 650;
 const NO_UPLOAD = () => Promise.resolve(null);
 const NONE_SKIPPED: ReadonlySet<string> = new Set();
 
-function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }: SheetProps & { request: AddSheetRequest }) {
+function AddSheetBody({ request, rehearsal, onClose, onUpload, onShow, onOpen, lockSource }: SheetProps & { request: AddSheetRequest; rehearsal: boolean }) {
   const connected = useConnectedSources();
-  const sources = useMemo(() => (connected?.sources ?? []) as ConnectedSource[], [connected]);
-  const [sourceKey, setSourceKey] = useState(request.sourceKey ?? (lockSource ? DEVICE_KEY : ANYWHERE_KEY));
+  const sources = useMemo(() => {
+    const mine = (connected?.sources ?? []) as ConnectedSource[];
+    if (!rehearsal || !connected || mine.some(listsHere)) return mine;
+    return [{ ...EXAMPLE_SOURCE, ...(mine.length ? { name: "An example", glyph: "folder" as const } : {}) }, ...mine];
+  }, [connected, rehearsal]);
+  const [asked, setSourceKey] = useState(request.sourceKey ?? (lockSource ? DEVICE_KEY : rehearsal ? "" : ANYWHERE_KEY));
+  // Being shown, it opens on what there is to pick from.
+  const sourceKey = asked || (sources.find(listsHere) ?? sources[0])?.key || ANYWHERE_KEY;
   const source = sources.find((entry) => entry.key === sourceKey) ?? null;
   const [picked, setPicked] = useState<Picked | null>(null);
   const [placeChoice, setPlaceChoice] = useState<Record<string, Place>>({});
@@ -217,7 +239,9 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
   const adding = nothingToSync ? items : syncing;
   const places = placesOf(adding, placeFor);
   const place = places.length === 1 ? places[0]!.place : places.length ? { nodeId: null, name: `${places.length} places` } : fallback;
-  const lines = [...(picked?.note ? [picked.note] : []), ...plan.lines, ...placeLines(adding, places, guessing ? guessed : new Map())];
+  /** Shown, not used: what the press would have done, for as long as that is what is ticked. */
+  const [shown, setShown] = useState<{ of: Picked; text: string } | null>(null);
+  const lines = shown && shown.of === picked ? [{ key: "shown", kind: "place" as const, text: shown.text }] : [...(picked?.note ? [picked.note] : []), ...plan.lines, ...placeLines(adding, places, guessing ? guessed : new Map())];
   const [running, setRunning] = useState<{ mode: Mode; done: number; total: number } | null>(null);
   const [finished, setFinished] = useState(false);
   const [grouping, setGrouping] = useState<{ on: boolean; name: string }>({ on: false, name: "" });
@@ -306,6 +330,10 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
 
   const run = async (mode: Mode) => {
     if (!picked || running || (mode === "sync" && nothingToSync)) return;
+    if (rehearsal) {
+      setShown({ of: picked, text: `${picked.summary} would ${mode === "sync" ? "come in and stay in sync" : "come in as a copy"}. Nothing was added this time.` });
+      return;
+    }
     setRunning({ mode, done: 0, total: 0 });
     /* A folder comes in over minutes anyway: the sheet goes at once and a word says what is happening,
        then becomes what happened. */
@@ -367,8 +395,8 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
       data-finished={finished ? "" : undefined}
       onEscapeKeyDown={(event) => running && event.preventDefault()}
       onInteractOutside={(event) => {
-        // Google's picker opens over the sheet, outside it in the page: using it must not close the sheet.
-        if (running || (event.target instanceof Element && event.target.closest(".picker-dialog, .picker-dialog-bg"))) event.preventDefault();
+        // Google's picker opens over the sheet, outside it in the page: using it must not close the sheet. Nor must answering Setup beside it.
+        if (running || rehearsal || (event.target instanceof Element && event.target.closest(".picker-dialog, .picker-dialog-bg"))) event.preventDefault();
       }}
     >
       <header className="add-sheet-head">
@@ -434,6 +462,7 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
           <AnywherePane
             sources={sources}
             onPicked={setPicked}
+            onUpload={onUpload}
             onChoose={choose}
             onLeave={(go) => { onClose(); go(); }}
             onOpen={onOpen ? (target) => { onClose(); onOpen(target); } : undefined}
@@ -452,6 +481,8 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
               }}
             />
           </div>
+        ) : source?.key === EXAMPLE_SOURCE.key ? (
+          <ExamplePane onPicked={setPicked} />
         ) : !source ? (
           <p className="add-sheet-quiet">This isn&apos;t connected anymore.</p>
         ) : source.kind === "computer" ? (
@@ -798,9 +829,26 @@ function useTicks(initial: Iterable<string> = []) {
   return { ticked, setTicked, toggle };
 }
 
+/** The example's files, to tick and try. */
+function ExamplePane({ onPicked }: { onPicked: (picked: Picked | null) => void }) {
+  const { ticked, toggle } = useTicks();
+  useEffect(() => {
+    const chosen = EXAMPLE_ROWS.filter((row) => ticked.has(row.id));
+    const folders = chosen.filter((row) => row.glyph === "folder").length;
+    onPicked(chosen.length ? { summary: pickedSummary([[folders, "folder"], [chosen.length - folders, "file"]]), count: chosen.length, modes: ["copy", "sync"], run: async () => null } : null);
+  }, [onPicked, ticked]);
+  return (
+    <>
+      <p className="add-sheet-quiet">An example, to try it with.</p>
+      <PickList rows={EXAMPLE_ROWS} ticked={ticked} onToggle={toggle} label="An example" />
+    </>
+  );
+}
+
 /* ------------------------------------------------------------ This device */
 
-type Upload = { id: string; file: File; path: string };
+/** A file read only when its turn comes (`read`) is one this computer's Spectra hands over. */
+type Upload = { id: string; name: string; path: string; size?: number } & ({ file: File } | { read: () => Promise<File> });
 /** A folder from this device is one thing to place, however many files are in it. */
 const FOLDER_UPLOAD = "folder";
 
@@ -831,12 +879,13 @@ function useUploadAll(onUpload: (file: File, parentNodeId: string | null) => Pro
     const parents: Array<string | null> = [];
     for (const upload of uploads) parents.push(upload.path.includes("/") ? await folderFor(upload.path) : placeOf(upload).nodeId);
     const works = await bringEach(uploads, async (upload, index) => {
-      const workId = await onUpload(upload.file, parents[index]!);
+      const file = "file" in upload ? upload.file : await upload.read().catch(() => null);
+      const workId = file ? await onUpload(file, parents[index]!) : null;
       progress(++done, uploads.length);
       return workId;
     });
     const added = works.filter(Boolean).length;
-    const missed = uploads.filter((_, index) => !works[index]).map((upload) => upload.file.name);
+    const missed = uploads.filter((_, index) => !works[index]).map((upload) => upload.name);
     const firstWork = works.find(Boolean);
     const top = uploads[0]?.path.includes("/") ? uploads[0].path.split("/")[0]! : null;
     const topId = top ? folders.get(top) : undefined;
@@ -851,6 +900,8 @@ function filesOf(list: FileList | null, folder: boolean): Upload[] {
   return kept
     .map((file, index) => ({
       id: `${index}:${file.name}:${file.size}`,
+      name: file.name,
+      size: file.size,
       file,
       path: folder ? (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name : file.name,
     }));
@@ -887,7 +938,7 @@ function DevicePane({
             modes: ["copy"],
             items: folders
               ? [{ id: FOLDER_UPLOAD, name: chosen[0]!.path.split("/")[0]!, folder: true }]
-              : chosen.map((upload) => ({ id: upload.id, name: upload.file.name })),
+              : chosen.map((upload) => ({ id: upload.id, name: upload.name })),
             run: async (_mode, into, progress) => {
               return { ...(await uploadAll(chosen, (upload) => into.at(folders ? FOLDER_UPLOAD : upload.id), progress)), noun: "file" };
             },
@@ -932,7 +983,7 @@ function DevicePane({
       {uploads.length ? (
         <PickList
           label="Chosen files"
-          rows={uploads.map((upload) => ({ id: upload.id, name: upload.path, glyph: "document", detail: sizeWord(upload.file.size) }))}
+          rows={uploads.map((upload) => ({ id: upload.id, name: upload.path, glyph: "document", detail: sizeWord((upload.size ?? 0)) }))}
           ticked={ticked}
           onToggle={toggle}
         />
@@ -1190,14 +1241,20 @@ function alreadyOf(found: AlreadyIn[] | undefined, again: () => Promise<{ workId
 
 /**
  * Where the Add sheet starts (01-map, "New and Add"): a name typed once is
- * looked for in every connected account at once; or the person says where the
- * thing is kept and the sheet opens there, by the route that suits it
+ * looked for in every connected account, on this computer and in its OneNote,
+ * all at once; or the person says where the thing is kept and the sheet opens there, by the route that suits it
  * (Microsoft before a computer for OneDrive; a computer for OneNote).
  */
 type Hit =
   | { key: string; source: ConnectedSource; provider: "microsoft"; name: string; item: OneDriveHit }
   | { key: string; source: ConnectedSource; provider: "google"; name: string; item: DrivePick }
-  | { key: string; source: ConnectedSource; provider: "notion"; name: string; item: NotionPageChoice };
+  | { key: string; source: ConnectedSource; provider: "notion"; name: string; item: NotionPageChoice }
+  | { key: string; source: ConnectedSource; provider: "computer"; name: string; item: BridgeFound & { id: string } }
+  | { key: string; source: ConnectedSource; provider: "onenote"; name: string; item: NoteHit };
+type HereHit = Extract<Hit, { provider: "computer" | "onenote" }>;
+type CloudHit = Exclude<Hit, HereHit>;
+const isHere = (hit: Hit): hit is HereHit => hit.provider === "computer" || hit.provider === "onenote";
+const isFolder = (hit: Hit) => hit.provider !== "notion" && Boolean(hit.item.folder);
 
 type Found = { state: "looking" } | { state: "failed"; why: string } | { state: "done"; hits: Hit[] };
 
@@ -1206,12 +1263,15 @@ const FIND_MIN = 2;
 function AnywherePane({
   sources,
   onPicked,
+  onUpload,
   onChoose,
   onLeave,
   onOpen,
 }: {
   sources: ConnectedSource[];
   onPicked: (picked: Picked | null) => void;
+  /** Left out where files can't be copied in from here: only what syncs is offered then. */
+  onUpload?: (file: File, parentNodeId: string | null) => Promise<string | null>;
   onChoose: (key: string) => void;
   /** Somewhere outside the sheet: Connect, or the computers page. */
   onLeave: (go: () => void) => void;
@@ -1220,6 +1280,9 @@ function AnywherePane({
   const [query, setQuery] = useState("");
   const term = query.trim();
   const searchable = useMemo(() => sources.filter((source) => source.kind !== "computer"), [sources]);
+  const convex = useConvex();
+  const uploadAll = useUploadAll(onUpload ?? NO_UPLOAD);
+  const canCopy = Boolean(onUpload);
   const [found, setFound] = useState<Record<string, Found>>({});
   const known = useRef(new Map<string, Hit>());
   const { ticked, setTicked, toggle } = useTicks();
@@ -1241,6 +1304,27 @@ function AnywherePane({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleKeys]);
+  // This computer, when the page is on it. A cloud drive's folder here is left to its account when that is connected.
+  const bridge = useBridgeHealth();
+  const thisId = thisComputerId();
+  const computer = sources.find((source) => source.key === `computer:${thisId}`);
+  const covered = useMemo(
+    () => [...new Set(searchable.flatMap((source) =>
+      source.kind === "microsoft" ? [source.personal ? "onedrive/personal" : "onedrive/work"] : source.kind === "google" && !narrowDrive.has(source.key) ? ["google"] : []))],
+    [narrowDrive, searchable],
+  );
+  const reachable = Boolean(computer) && bridge.state === "connected";
+  const here = useFoundHere(term.length >= FIND_MIN ? term : "", reachable, covered);
+  const notes = useNotesHere(reachable);
+  const hereHits = useMemo<Hit[]>(
+    () => (computer && here.found.state === "done" ? here.found.hits.filter((item) => canCopy || item.syncs).map((item) => ({ key: `here|${item.handle}`, source: computer, provider: "computer" as const, name: item.name, item: { ...item, id: item.handle } })) : []),
+    [canCopy, computer, here.found],
+  );
+  const noteHits = useMemo<Hit[]>(
+    () => (computer && notes.found.state === "done" && term.length >= FIND_MIN ? matchNotes(notes.found.hits, term).map((item) => ({ key: `note|${item.id}`, source: computer, provider: "onenote" as const, name: item.name, item })) : []),
+    [computer, notes.found, term],
+  );
+  for (const hit of [...hereHits, ...noteHits]) known.current.set(hit.key, hit);
   const [lookingWider, setLookingWider] = useState<string | null>(null);
   /** Drive's own window, already searching for the words: what is picked there joins the matches, ticked. */
   const lookWider = async (source: ConnectedSource) => {
@@ -1299,25 +1383,52 @@ function AnywherePane({
   useEffect(() => {
     const chosen = [...ticked].flatMap((key) => (known.current.get(key) ? [known.current.get(key)!] : []));
     if (!chosen.length) return onPicked(null);
-    const folders = chosen.filter((hit) => hit.provider !== "notion" && hit.item.folder);
-    const pages = chosen.filter((hit) => hit.provider === "notion");
+    const folders = chosen.filter(isFolder);
+    const pages = chosen.filter((hit) => hit.provider === "notion" || hit.provider === "onenote");
     const files = chosen.length - folders.length - pages.length;
+    const cloud = chosen.filter((hit): hit is CloudHit => !isHere(hit));
+    // A notebook only syncs; a PDF from this computer only comes in as a copy, whatever the rest does.
+    const modes: Mode[] = chosen.some((hit) => hit.provider === "onenote") || (!canCopy && chosen.some(isHere))
+      ? ["sync"]
+      : chosen.every((hit) => hit.provider === "computer" && !hit.item.syncs) ? ["copy"] : ["copy", "sync"];
     onPicked({
       summary: pickedSummary([[files, "file"], [pages.length, "page"], [folders.length, "folder"]]),
       count: chosen.length,
-      modes: ["copy", "sync"],
-      background: folders.length > 0 || pages.length > 1,
+      modes,
+      background: cloud.some(isFolder) || cloud.filter((hit) => hit.provider === "notion").length > 1,
       items: chosen.map((hit) => ({
-        id: hit.key, name: hit.name, folder: hit.provider !== "notion" && hit.item.folder,
+        id: hit.key, name: hit.name, folder: isFolder(hit),
         ...(hit.provider === "microsoft" && hit.item.path ? { path: hit.item.path } : {}),
-        from: { provider: hit.provider, connectionId: connectionIdOf(hit.source), externalId: hit.item.id },
+        ...(hit.provider === "computer" ? { path: hit.item.within.join("/") } : hit.provider === "onenote" ? { path: hit.item.within } : {}),
+        ...(isHere(hit) ? {} : { from: { provider: hit.provider, connectionId: connectionIdOf(hit.source), externalId: hit.item.id } }),
       })),
       run: async (mode, into, progress) => {
         let first: AddedTarget | undefined;
         const coming: string[] = [];
         const already: AlreadyHere[] = [];
         const copy = mode === "copy";
-        const { added, missed } = await each(chosen.filter((hit) => !into.skip.has(hit.key)), progress, async (hit) => {
+        const wanted = chosen.filter((hit) => !into.skip.has(hit.key));
+        const notesIn = wanted.flatMap((hit) => (hit.provider === "onenote" ? [hit.item] : []));
+        if (notesIn.length) await syncNotes(notesIn);
+        const { added, missed } = await each(wanted.filter((hit) => hit.provider !== "onenote"), progress, async (hit) => {
+          if (hit.provider === "computer") {
+            const place = into.at(hit.key);
+            if (mode === "sync" && hit.item.syncs) {
+              const synced = await addFoundOnBridge(hit.item.handle);
+              if (place.nodeId || into.open) void placeWhenSynced(convex, [synced], place.nodeId);
+              return 1;
+            }
+            const files = hit.item.folder ? (await filesFoundOnBridge(hit.item.handle)).files : [{ handle: hit.item.handle, path: "" }];
+            const uploads: Upload[] = files.map((file) => {
+              const name = file.path.split("/").at(-1) || hit.name;
+              return { id: file.handle, name, path: hit.item.folder ? `${hit.name}/${file.path}` : name, read: () => readFoundOnBridge(file.handle, name) };
+            });
+            if (!uploads.length) throw new Error("Nothing in it that Spectra can take.");
+            const came = await uploadAll(uploads, () => place, () => undefined);
+            if (came.first) first ??= came.first;
+            if (!came.added) throw new Error("It didn't come in.");
+            return came.added;
+          }
           const place = into.at(hit.key);
           const connectionId = connectionIdOf(hit.source);
           if (hit.provider === "notion") {
@@ -1350,7 +1461,10 @@ function AnywherePane({
           if (made.workId) first ??= { workId: made.workId };
           return made.workId ? 1 : 0;
         });
-        return { added, missed, noun: "file", first, coming, already };
+        return {
+          added: added + notesIn.length, missed, noun: notesIn.length ? (added ? "thing" : "page") : "file", first, coming, already,
+          ...(notesIn.length ? { note: "OneNote pages come in as whiteboards, a little at a time." } : {}),
+        };
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1363,20 +1477,47 @@ function AnywherePane({
     inSpectra !== undefined &&
     !libraryHits.length &&
     !narrowDrive.size &&
+    !hereHits.length && !noteHits.length && here.found.state !== "looking" && here.found.state !== "ask" && notes.found.state !== "looking" && notes.found.state !== "closed" &&
     searchable.every((source) => found[source.key]?.state === "done" && !(found[source.key] as { hits: Hit[] }).hits.length);
 
   return (
     <div className="add-sheet-pane add-anywhere">
       <SearchField
-        label={searchable.length ? `Find by name in ${namesOf(searchable)}` : "Find by name in your Library"}
+        label={searchable.length || reachable ? `Find by name ${wordsFor(searchable, reachable)}` : "Find by name in your Library"}
         value={query}
         onChange={setQuery}
         autoFocus
       />
       {!looking ? (
-        <WhereList sources={sources} onChoose={onChoose} onLeave={onLeave} />
+        <>
+          {computer ? <HereGroup title="Changed lately on this computer" source={computer} here={here} hits={hereHits.slice(0, LATELY)} ticked={ticked} onToggle={toggle} quiet /> : null}
+          <WhereList sources={sources} onChoose={onChoose} onLeave={onLeave} />
+        </>
       ) : (
         <div className="add-anywhere-results" aria-live="polite">
+          {computer ? <HereGroup title="This computer" source={computer} here={here} hits={hereHits} ticked={ticked} onToggle={toggle} /> : null}
+          {computer && notes.found.state !== "off" && (noteHits.length || notes.found.state !== "done") ? (
+            <section className="add-anywhere-group" aria-label="OneNote" aria-busy={notes.found.state === "looking" || undefined}>
+              <h3 className="add-anywhere-head">
+                <Icon name="onenote" size={14} style={{ color: "var(--hue-violet)" }} />
+                <span className="min-w-0 truncate">OneNote</span>
+                <span className="add-anywhere-note">{notes.found.state === "looking" ? "Looking…" : notes.found.state === "closed" ? "" : count(noteHits.length, "match", "matches")}</span>
+              </h3>
+              {notes.found.state === "closed" ? (
+                <button type="button" className="add-anywhere-wider" onClick={notes.open}>
+                  <Icon name="search" size={14} />
+                  <span className="min-w-0 truncate">Open OneNote to search your notebooks</span>
+                </button>
+              ) : (
+                <PickList
+                  label="OneNote matches"
+                  rows={noteHits.flatMap((hit) => (hit.provider === "onenote" ? [{ id: hit.key, name: hit.name, glyph: hitGlyph(hit), inLibrary: hit.item.synced ? "sync already" : undefined, detail: hit.item.within || "Notebook" }] : []))}
+                  ticked={ticked}
+                  onToggle={toggle}
+                />
+              )}
+            </section>
+          ) : null}
           {searchable.map((source) => (
             <HitGroup
               key={source.key}
@@ -1425,6 +1566,61 @@ function AnywherePane({
         </div>
       )}
     </div>
+  );
+}
+
+/** How many of the documents changed last are offered before anything is typed. */
+const LATELY = 6;
+
+function wordsFor(sources: ConnectedSource[], here: boolean) {
+  const names = namesOf(sources);
+  return !here ? `in ${names}` : names ? `on this computer, in ${names}` : "on this computer";
+}
+
+/** This computer's own answers. Until the person has said yes on it, one row asks. */
+function HereGroup({
+  title,
+  source,
+  here,
+  hits,
+  ticked,
+  onToggle,
+  quiet = false,
+}: {
+  title: string;
+  source: ConnectedSource;
+  here: ReturnType<typeof useFoundHere>;
+  hits: Hit[];
+  ticked: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  /** Before anything is typed: it only shows when it has something. */
+  quiet?: boolean;
+}) {
+  const { found } = here;
+  if (found.state === "off" || (quiet && found.state !== "ask" && !hits.length)) return null;
+  const note = found.state === "looking" || (found.state === "done" && found.more) ? "Looking…" : found.state === "failed" ? found.why : quiet || found.state === "ask" ? "" : count(hits.length, "match", "matches");
+  if (!quiet && found.state === "done" && !found.more && !hits.length) return null;
+  return (
+    <section className="add-anywhere-group" aria-label={title} aria-busy={found.state === "looking" || undefined}>
+      <h3 className="add-anywhere-head">
+        <Icon name="computer" size={14} style={{ color: sourceTint(source) }} />
+        <span className="min-w-0 truncate">{found.state === "ask" ? "This computer" : title}</span>
+        <span className="add-anywhere-note" data-tone={found.state === "failed" ? "problem" : undefined}>{note}</span>
+      </h3>
+      {found.state === "ask" ? (
+        <button type="button" className="add-anywhere-wider" onClick={() => void here.allow()} disabled={here.asking}>
+          <Icon name={here.asking ? "syncing" : "search"} size={14} animate={here.asking} />
+          <span className="min-w-0 truncate">{here.asking ? "Answer in the window that opened" : "Search the files on this computer too"}</span>
+        </button>
+      ) : hits.length ? (
+        <PickList
+          label={title}
+          rows={hits.flatMap((hit) => (hit.provider === "computer" ? [{ id: hit.key, name: hit.name, glyph: hitGlyph(hit), inLibrary: hit.item.grantId ? "sync already" : undefined, detail: hit.item.within.slice(-2).join(" › ") }] : []))}
+          ticked={ticked}
+          onToggle={onToggle}
+        />
+      ) : null}
+    </section>
   );
 }
 
@@ -1522,10 +1718,15 @@ function GroupHead({ source, note, tone }: { source: ConnectedSource; note: stri
 
 function hitGlyph(hit: Hit): IconName {
   if (hit.provider === "notion") return "notion";
+  if (hit.provider === "onenote") return "onenote";
   if (hit.item.folder) return "folder";
+  if (hit.provider === "computer") return fileGlyph(hit.name);
   if (hit.provider === "google") return driveGlyph(hit.item);
   return hit.item.kind === "onedrive_xlsx" ? "excel" : hit.item.kind === "onedrive_pptx" ? "powerpoint" : "word";
 }
+
+const FILE_GLYPH: Record<string, IconName> = { docx: "word", doc: "word", dotx: "word", xlsx: "excel", xls: "excel", csv: "excel", pptx: "powerpoint", ppt: "powerpoint", ppsx: "powerpoint", pdf: "pdf", png: "image", jpg: "image", jpeg: "image", heic: "image", webp: "image", gif: "image" };
+const fileGlyph = (name: string): IconName => FILE_GLYPH[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? "document";
 
 type Spot = { id: string; name: string; glyph: IconName; tint?: string; route: string; act: () => void; also?: { label: string; act: () => void } };
 

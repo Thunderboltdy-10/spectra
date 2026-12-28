@@ -5,14 +5,15 @@ import type { SpectraArtifact } from "../../data/api";
 import { fakePdfjs, stubViewerBrowser } from "../../files/__tests__/fake-pdfjs";
 
 const pdf = vi.hoisted(() => ({ current: null as unknown }));
-vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current }));
+vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current, pdfParts: () => ({}) }));
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), fetch: vi.fn(), replicas: [] as Array<Record<string, unknown>> }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), fetch: vi.fn(), kept: null as { url: string } | null, replicas: [] as Array<Record<string, unknown>> }));
 
 vi.mock("convex/react", () => ({
   // activeMounts is the one query called with no arguments.
   useQuery: (_query: unknown, args: object) => (Object.keys(args).length === 0 ? [] : { replicas: mocks.replicas }),
   useMutation: () => vi.fn(),
+  useConvex: () => ({ query: async () => mocks.kept }),
 }));
 vi.mock("../../data/use-authed-args", () => ({ useAuthedArgs: <T,>(args: T) => args }));
 vi.mock("@/features/spectra/hooks/use-spectra-router", () => ({ useSpectraRouter: () => ({ push: vi.fn() }) }));
@@ -51,7 +52,7 @@ describe("A Library file's read-only view", () => {
   it("opens a PDF in Spectra's viewer right on the page, never as a download", async () => {
     render(<ResourceSurface artifact={artifact("Syllabus.pdf", "pdf")} onClose={() => {}} />);
     expect(await screen.findByRole("toolbar", { name: "PDF controls" })).toBeTruthy();
-    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith({ url: "/api/spectra/native?artifactId=work-pdf" });
+    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith(expect.objectContaining({ url: "/api/spectra/native?artifactId=work-pdf" }));
     expect(screen.queryByRole("button", { name: "View" })).toBeNull();
     expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "File settings" })).toBeTruthy();

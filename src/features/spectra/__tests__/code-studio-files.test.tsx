@@ -4,9 +4,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeStudio } from "../components/code-studio";
+import { CodeHomeContext, faceOf } from "../components/code/code-home";
 import { StudioContractProvider, type StudioContract } from "../components/studio-contract";
-import { normalizeCodeContent } from "../code/model";
+import { keptCodePath, normalizeCodeContent } from "../code/model";
+import { workPreview } from "../artifacts/work-preview";
+import { presentArtifact } from "../artifacts/presentation";
+import { widgetArtifactArgs } from "../widgets/widget-artifact";
+import { shownFormat } from "../../../../shared/saved-visual";
+import { applyCodeEdits } from "../ai/harness/authoring/code";
+import { codeContentSchema } from "../artifacts/schemas";
+import { CodeYjsAdapter } from "../work/models/yjs/code-adapter";
 
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", async (original) => ({ ...(await original<typeof import("next/navigation")>()), useRouter: () => ({ push }) }));
 vi.mock("../settings/preference-store", () => ({
   useSpectraPreferences: () => ({
     preferences: { workbar: {}, writing: { smartCompletion: false } },
@@ -67,7 +77,7 @@ describe("CodeStudio file operations", () => {
         }),
       );
       return (
-        <StudioContractProvider value={contract}>
+        <CodeHomeContext value="code"><StudioContractProvider value={contract}>
           <CodeStudio
             artifactId="code-1"
             artifacts={[]}
@@ -80,7 +90,7 @@ describe("CodeStudio file operations", () => {
             readOnly={false}
             synchronizationReady
           />
-        </StudioContractProvider>
+        </StudioContractProvider></CodeHomeContext>
       );
     }
     render(<Host />);
@@ -111,7 +121,7 @@ describe("CodeStudio file operations", () => {
       }),
     );
     return (
-      <StudioContractProvider value={{ ...contract, surface: "panel" }}>
+      <CodeHomeContext value="code"><StudioContractProvider value={{ ...contract, surface: "panel" }}>
         <CodeStudio
           artifactId="code-1"
           artifacts={[]}
@@ -124,7 +134,7 @@ describe("CodeStudio file operations", () => {
           readOnly={false}
           synchronizationReady
         />
-      </StudioContractProvider>
+      </StudioContractProvider></CodeHomeContext>
     );
   }
 
@@ -174,5 +184,94 @@ describe("CodeStudio file operations", () => {
     fireEvent.keyDown(path, { key: "Enter" });
 
     await waitFor(() => expect(normalizeCodeContent(latest).files.map((file) => file.path)).toEqual(["main.js"]));
+  });
+});
+
+describe("a code project in the Library", () => {
+  const page = { runtime: "browser", files: [{ id: "a", path: "index.html", source: "<main>hi</main>" }], entryFileId: "a", visualisation: { enabled: true, openMode: "split" } };
+  const notes = { id: "r", path: "README.md", source: "# What it is" };
+
+  function show(content: unknown, home: "library" | "code" = "library") {
+    return render(
+      <CodeHomeContext value={home}>
+        <StudioContractProvider value={contract}>
+          <CodeStudio artifactId="code-1" artifacts={[]} title="Code" content={content} onChange={() => undefined} readOnly={false} synchronizationReady />
+        </StudioContractProvider>
+      </CodeHomeContext>,
+    );
+  }
+
+  it("shows what it makes, then its README, unless a file was chosen", () => {
+    const face = (content: object) => faceOf(normalizeCodeContent(content));
+    expect(face(page)).toEqual({ is: "made" });
+    expect(face({ ...page, files: [...page.files, notes] })).toEqual({ is: "made" });
+    expect(face({ ...page, files: [...page.files, notes], shows: "README.md" })).toMatchObject({ is: "file", file: { path: "README.md" } });
+    expect(face({ ...page, files: [...page.files, notes], shows: "index.html" })).toEqual({ is: "made" });
+    expect(face({ ...page, shows: "gone.md" })).toEqual({ is: "made" });
+    expect(face({ runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }, notes] })).toMatchObject({ is: "file", file: { path: "README.md" } });
+    expect(face({ runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }] })).toEqual({ is: "nothing" });
+    expect(face({ ...page, project: { id: "p", computer: "Desk" } })).toEqual({ is: "folder" });
+  });
+
+  it("never shows its code there, and opens it on the Code page", async () => {
+    // Someone had the code open here before the two were parted.
+    window.localStorage.setItem("spectra:code-surface:code-1", "split");
+    const { container } = show({ runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }, notes], entryFileId: "b" });
+    expect(await screen.findByText("What it is")).toBeTruthy();
+    expect(container.querySelector(".cm-editor")).toBeNull();
+    expect(screen.queryByRole("group", { name: "View" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+    expect(push).toHaveBeenLastCalledWith("/code?artifact=code-1");
+  });
+
+  it("shows a visual saved from a chat as itself alone", () => {
+    const saved = widgetArtifactArgs({ title: "Waves", html: "<svg></svg><script>1</script>" });
+    show(saved.content);
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^(Files|Settings|Import files)$/ })).toBeNull();
+    const work = { blueprintKey: "code", createdFrom: { contextSummary: saved.contextSummary } };
+    expect(presentArtifact(work).label).toBe("Visual");
+    expect(presentArtifact({ blueprintKey: "code" }).label).toBe("Code");
+    // One is told apart by how it was saved, so ones from before are visuals too.
+    expect(shownFormat({ ...work, createdFrom: { contextSummary: "Saved from a Spectra widget as code (browser runtime): only code keeps its script interactive." } })).toBe("visual");
+  });
+
+  it("is drawn on its card by words, never by markup", () => {
+    const card = (content: object) => workPreview("code", content);
+    expect(card({ ...page, files: [{ id: "a", path: "index.html", source: "<!doctype html><body><div></div></body>" }] })).toBeNull();
+    expect(card(page)).toMatchObject({ kind: "text", heading: "hi" });
+    expect(card({ runtime: "none", files: [{ id: "b", path: "main.rs", source: "fn main() {}" }, notes], entryFileId: "b" })).toMatchObject({ kind: "text", heading: "What it is" });
+    expect(card({ ...page, project: { id: "p", computer: "Desk" } })).toBeNull();
+  });
+
+  it("opens one from before the two were joined exactly as it was kept", () => {
+    const old = { runtime: "react", runtimeVersion: "spectra-react-es2022-v2", entryFileId: "f", files: [{ id: "f", path: "App.tsx", language: "typescript", source: "export default () => null", lineIds: ["f:line:1"] }], visualisation: { enabled: true, title: "T", openMode: "source" } };
+    const now = normalizeCodeContent(old);
+    expect(now).toMatchObject(old);
+    expect("shows" in now || "project" in now).toBe(false);
+    expect(codeContentSchema.safeParse(now).success).toBe(true);
+    expect(faceOf(now)).toEqual({ is: "made" });
+    expect(codeContentSchema.safeParse(normalizeCodeContent({ ...old, shows: "App.tsx", project: { id: "p", computer: "Desk" } })).success).toBe(true);
+  });
+
+  it("keeps what is shown through live editing", () => {
+    const adapter = new CodeYjsAdapter();
+    const content = normalizeCodeContent({ ...page, files: [...page.files, notes], shows: "README.md" });
+    expect(adapter.project(adapter.createDocument(content))).toMatchObject({ shows: "README.md" });
+  });
+
+  it("is never given a file with passwords or keys, by a person or the AI", () => {
+    for (const path of [".env", "server/.env.local", ".ENV", "a/id_rsa", "cert.pem", ".npmrc"]) {
+      expect(() => keptCodePath(path)).toThrow(/never kept/);
+      expect(() => applyCodeEdits(page, [{ op: "write_file", path, source: "KEY=1" }])).toThrow(/never kept/);
+      expect(() => applyCodeEdits(page, [{ op: "rename_file", path: "index.html", to: path }])).toThrow(/never kept/);
+    }
+    for (const path of [".env.example", "src/environment.ts", "keyboard.ts"]) expect(keptCodePath(path)).toBe(path);
+  });
+
+  it("lets the AI choose what is shown, and follows a new name", () => {
+    const shown = applyCodeEdits({ ...page, files: [...page.files, notes] }, [{ op: "set_shown", path: "README.md" }, { op: "rename_file", path: "README.md", to: "docs/about.md" }]);
+    expect(shown.shows).toBe("docs/about.md");
+    expect(applyCodeEdits(shown, [{ op: "set_shown" }]).shows).toBeUndefined();
   });
 });

@@ -140,7 +140,7 @@ function Providers({ state }: { state: NonNullable<ConnectSheetState> }) {
                   {tile.name}
                   {tile.soon ? <span className="cx-soon">Soon</span> : null}
                 </span>
-                <span className="cx-provider-brings">{tile.brings}</span>
+                <span className="cx-provider-brings">{mine.length ? `Add another account, besides ${mine.length === 1 ? mine[0]!.nickname : `your ${mine.length}`}` : tile.brings}</span>
               </span>
               {mine.length ? (
                 <span className="cx-provider-mine" aria-label={`${mine.length} connected`}>

@@ -114,20 +114,19 @@
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  border: 1px solid var(--card-border);
+  border: 0;
   border-radius: 6px;
-  background: var(--card-paper);
   color: var(--text-secondary);
   font-size: var(--text-caption);
   transition:
     background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 .sheet-chip:hover:not(:disabled) {
-  border-color: var(--border-strong);
   color: var(--text-primary);
+  background: color-mix(in oklab, var(--text-primary) 9%, transparent);
 }
 .sheet-chip:active:not(:disabled) {
   transform: scale(0.96);

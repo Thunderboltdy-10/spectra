@@ -4,9 +4,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { IconButton } from "@/components/ui/icon-button";
 import { ProblemState } from "@/components/ui/page-state";
-import { loadPdfjs } from "@/lib/pdfjs";
+import { loadPdfjs, pdfParts } from "@/lib/pdfjs";
 import { useSpectraMotion } from "../motion/motion-level";
 import { DockGap, takeKeys, typingInField, viewerOwnsKeys, ViewerDock, ZoomGroup } from "./viewer-dock";
+import { createPageQueue, type PageQueue } from "./page-queue";
 import { clampZoom, findInPages, MOST_PDF_MATCHES, matchPieces, pageAt, stepZoom, type FoundWord, type PageText } from "./viewer-math";
 
 /*
@@ -28,8 +29,42 @@ const THUMB_WIDTH = 104;
 /** "Fit" fills the width, but never past a comfortable reading size. */
 const FIT_CAP = 1.5;
 const REDRAW_MS = 140;
+/** The most one page's drawing holds; past it a deep zoom costs memory and shows nothing more. */
+const PAGE_PIXELS = 16_000_000;
+/** Read in parts this big where the storage gives parts, so a long file starts at its first pages. */
+const PART_BYTES = 512 * 1024;
+/** Thumbnails wait for every page near the view. */
+const THUMB_RANK = 10_000;
 
-export default function PdfView({ url, filename, onFailed }: { url: string; filename: string; onFailed?: () => void }) {
+/** The pages already drawn, small: a thumbnail of one costs nothing. */
+type Faces = { kept: Map<number, HTMLCanvasElement>; waiting: Map<number, (face: HTMLCanvasElement) => void> };
+
+function keepFace(faces: Faces, index: number, drawn: HTMLCanvasElement) {
+  const tell = faces.waiting.get(index);
+  if (!tell && faces.kept.has(index)) return;
+  const face = document.createElement("canvas");
+  face.width = THUMB_WIDTH * 2;
+  face.height = Math.max(1, Math.round((drawn.height / Math.max(1, drawn.width)) * face.width));
+  const pen = face.getContext("2d");
+  if (!pen) return;
+  pen.imageSmoothingQuality = "high";
+  pen.drawImage(drawn, 0, 0, face.width, face.height);
+  faces.kept.set(index, face);
+  tell?.(face);
+}
+
+export default function PdfView({
+  url,
+  direct,
+  filename,
+  onFailed,
+}: {
+  url: string;
+  /** Where the bytes are kept, when the browser may read them there itself; `url` answers when it can't. */
+  direct?: Promise<string | null>;
+  filename: string;
+  onFailed?: () => void;
+}) {
   const motionLevel = useSpectraMotion();
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -41,6 +76,8 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
   const [current, setCurrent] = useState(0);
   const [range, setRange] = useState<[number, number]>([0, 2]);
   const [railOpen, setRailOpen] = useState<boolean | null>(null);
+  const [queue] = useState(createPageQueue);
+  const [faces] = useState<Faces>(() => ({ kept: new Map(), waiting: new Map() }));
   const anchorRef = useRef<{ x: number; y: number; page: number; within: number; ratioX: number } | null>(null);
 
   // Open the file. pdf.js arrives on first use and its worker reads the bytes.
@@ -49,14 +86,25 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
     let task: ReturnType<Pdfjs["getDocument"]> | null = null;
     void (async () => {
       try {
-        const pdfjs = await loadPdfjs();
+        const [pdfjs, kept] = await Promise.all([loadPdfjs(), direct?.catch(() => null)]);
         if (cancelled) return;
-        task = pdfjs.getDocument({ url });
-        task.onPassword = () => {
-          if (!cancelled) setState("locked");
-          void task?.destroy();
+        let locked = false;
+        const open = (from: string) => {
+          const opening = pdfjs.getDocument({ url: from, rangeChunkSize: PART_BYTES, ...pdfParts(pdfjs.version) });
+          opening.onPassword = () => {
+            locked = true;
+            if (!cancelled) setState("locked");
+            void opening.destroy();
+          };
+          task = opening;
+          return opening.promise;
         };
-        const opened = await task.promise;
+        const opened = await (kept
+          ? open(kept).catch((error) => {
+              if (cancelled || locked) throw error;
+              return open(url);
+            })
+          : open(url));
         if (cancelled) return;
         const first = (await opened.getPage(1)).getViewport({ scale: 1 });
         setSizes(Array.from({ length: opened.numPages }, () => ({ width: first.width, height: first.height })));
@@ -72,7 +120,7 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
       cancelled = true;
       void task?.destroy();
     };
-  }, [url, onFailed]);
+  }, [url, direct, onFailed]);
 
   // Pages are mostly one size; a page that differs reports its own once drawn.
   const learnSize = useCallback((index: number, size: Size) => {
@@ -98,6 +146,16 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
   const widest = useMemo(() => sizes.reduce((most, size) => Math.max(most, size.width), 0), [sizes]);
   const fitted = widest > 0 && box.width > 0 ? Math.min(FIT_CAP, (box.width - PAD * 2) / widest) : 1;
   const scale = clampZoom(zoom === "fit" ? fitted : zoom);
+  // While the view is being resized or zoomed, what is drawn stretches; it is drawn again once, at the size it comes to rest at.
+  const [sharp, setSharp] = useState<number | null>(null);
+  const measured = Boolean(doc) && box.width > 0;
+  useEffect(() => {
+    if (!measured || sharp === scale) return;
+    if (sharp === null) return setSharp(scale);
+    const timer = window.setTimeout(() => setSharp(scale), REDRAW_MS);
+    return () => window.clearTimeout(timer);
+  }, [measured, scale, sharp]);
+  const settling = sharp !== null && sharp !== scale;
   const showRail = railOpen ?? (box.width >= 760 && sizes.length > 1);
 
   const layout = useMemo(() => {
@@ -126,6 +184,9 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
     while (last + 1 < layout.tops.length && layout.tops[last + 1]! <= to) last++;
     setRange((now) => (now[0] === first && now[1] === last ? now : [first, last]));
   }, [layout]);
+
+  const reading = useRef(0);
+  useEffect(() => void (reading.current = current), [current]);
 
   // After a zoom, put the spot that was under the pointer back under it.
   useLayoutEffect(() => {
@@ -302,9 +363,9 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
     return <ProblemState compact title={`${filename} is locked with a password.`} detail="Download it and open it in an app that can unlock it." />;
 
   const pageCount = sizes.length;
-  const reading = finding && !texts && doc ? Math.round((readPages / doc.numPages) * 100) : null;
+  const readSoFar = finding && !texts && doc ? Math.round((readPages / doc.numPages) * 100) : null;
   return (
-    <div ref={rootRef} className="pdf-view" data-pdf-view={state} data-rail={showRail || undefined} tabIndex={-1} onPointerDown={takeKeys}>
+    <div ref={rootRef} className="pdf-view" data-pdf-view={state} data-rail={showRail || undefined} data-settling={settling || undefined} tabIndex={-1} onPointerDown={takeKeys}>
       <AnimatePresence initial={false}>
         {showRail && doc ? (
           <motion.nav
@@ -317,7 +378,7 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
             transition={{ duration: motionLevel.reduced ? 0.06 : 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
             {sizes.map((size, index) => (
-              <Thumb key={index} doc={doc} index={index} size={size} current={index === current} found={hitsByPage.has(index)} onPick={() => goTo(index)} />
+              <Thumb key={index} doc={doc} queue={queue} faces={faces} index={index} size={size} current={index === current} found={hitsByPage.has(index)} onPick={() => goTo(index)} />
             ))}
           </motion.nav>
         ) : null}
@@ -339,7 +400,10 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
                 top={layout.tops[index]!}
                 width={size.width * scale}
                 height={size.height * scale}
-                scale={scale}
+                scale={sharp}
+                queue={queue}
+                faces={faces}
+                reading={reading}
                 near={index >= range[0] && index <= range[1]}
                 hits={hitsByPage.get(index)}
                 activeHit={activeMatch?.page === index ? matches.indexOf(activeMatch) : -1}
@@ -386,7 +450,7 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
             <IconButton icon="chevronUp" label="Previous match" shortcut="Shift+Enter" size="compact" disabled={!matches.length} onClick={() => step(-1)} />
             <IconButton icon="chevronDown" label="Next match" shortcut="Enter" size="compact" disabled={!matches.length} onClick={() => step(1)} />
             <IconButton icon="close" label="Close find" shortcut="Esc" size="compact" onClick={() => setFinding(false)} />
-            {reading !== null ? <span className="pdf-find-reading" style={{ transform: `scaleX(${Math.max(0.04, reading / 100)})` }} aria-hidden="true" /> : null}
+            {readSoFar !== null ? <span className="pdf-find-reading" style={{ transform: `scaleX(${Math.max(0.04, readSoFar / 100)})` }} aria-hidden="true" /> : null}
           </motion.div>
         ) : null}
       </AnimatePresence>
@@ -454,7 +518,12 @@ type PageProps = {
   top: number;
   width: number;
   height: number;
-  scale: number;
+  /** The size it is drawn at; null until the view has been measured. */
+  scale: number | null;
+  queue: PageQueue;
+  faces: Faces;
+  /** The page being read: those near it are drawn first. */
+  reading: { readonly current: number };
   near: boolean;
   hits?: Array<FoundWord & { index: number }>;
   activeHit: number;
@@ -463,7 +532,7 @@ type PageProps = {
 };
 
 /** One page: a sheet that develops when it comes near, with its words laid over it to select. */
-const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, near, hits, activeHit, texts, onSize }: PageProps) {
+const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, queue, faces, reading, near, hits, activeHit, texts, onSize }: PageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<PdfPageProxy | null>(null);
@@ -497,14 +566,22 @@ const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, n
     };
   }, [doc, index, near, onSize]);
 
-  // Drawn at the zoom it is shown at. While a zoom settles the old drawing stretches, then the sharp one swaps in.
+  // Drawn at the size it is shown at. The first drawing always finishes: stopped by every change of size, it never came.
+  const gone = useRef(false);
   useEffect(() => {
     if (!page) return;
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, [page]);
+  useEffect(() => {
+    if (!page || scale === null) return;
     let cancelled = false;
     let task: ReturnType<PdfPageProxy["render"]> | null = null;
-    const waits = (canvasRef.current?.width ?? 0) > 0;
-    const timer = window.setTimeout(async () => {
-      const ratio = Math.min(window.devicePixelRatio || 1, 2.5);
+    const first = !(canvasRef.current?.width ?? 0);
+    const stopped = () => gone.current || (cancelled && !first);
+    const leave = queue.add(() => Math.abs(index - reading.current), async () => {
+      const natural = page.getViewport({ scale });
+      const ratio = Math.min(window.devicePixelRatio || 1, 2.5, Math.sqrt(PAGE_PIXELS / Math.max(1, natural.width * natural.height)));
       const viewport = page.getViewport({ scale: scale * ratio });
       const canvas = document.createElement("canvas");
       canvas.width = Math.floor(viewport.width);
@@ -513,27 +590,28 @@ const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, n
         task = page.render({ canvas, viewport });
         await task.promise;
       } catch {
-        return; // Cancelled: the page moved away or the zoom changed again.
+        return; // Cancelled: the page moved away or the size changed again.
       }
       const shown = canvasRef.current;
-      if (cancelled || !shown) return;
+      if (stopped() || !shown) return;
       shown.width = canvas.width;
       shown.height = canvas.height;
       shown.getContext("2d")?.drawImage(canvas, 0, 0);
+      keepFace(faces, index, canvas);
       canvas.width = 0;
       setDrawn(true);
-    }, waits ? REDRAW_MS : 0);
+    });
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
-      task?.cancel();
+      leave();
+      if (stopped()) task?.cancel();
     };
-  }, [page, scale]);
+  }, [faces, index, page, queue, reading, scale]);
 
-  // The words, laid once per visit; the page's scale variable keeps them in place through every zoom.
+  // The words, laid once per visit after the drawing, so they never hold it up; the page's scale variable keeps them in place through every zoom.
   useEffect(() => {
     const container = textRef.current;
-    if (!page || !container) return;
+    if (!page || !drawn || !container) return;
     let cancelled = false;
     let layer: { cancel: () => void } | null = null;
     void (async () => {
@@ -555,7 +633,7 @@ const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, n
       cancelled = true;
       layer?.cancel();
     };
-  }, [page]);
+  }, [drawn, page]);
 
   // Found words: marks inside the pieces of text they cover; the current one is brought to the middle once.
   useEffect(() => {
@@ -603,7 +681,7 @@ const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, n
       className="pdf-page"
       data-page={index + 1}
       data-drawn={drawn || undefined}
-      style={{ top, width, height, ["--total-scale-factor" as string]: scale }}
+      style={{ top, width, height, ["--total-scale-factor" as string]: scale ?? 1 }}
       aria-label={`Page ${index + 1}`}
       role="group"
     >
@@ -623,8 +701,8 @@ function centreIn(element: HTMLElement) {
   if (rect.left < box.left || rect.right > box.right) scroller.scrollLeft += rect.left - box.left - (box.width - rect.width) / 2;
 }
 
-/** A small page in the rail: drawn once, the first time it is scrolled to. */
-const Thumb = memo(function Thumb({ doc, index, size, current, found, onPick }: { doc: PdfDocument; index: number; size: Size; current: boolean; found: boolean; onPick: () => void }) {
+/** A small page in the rail: taken from the page when that has been drawn, else drawn once, after the pages in view. */
+const Thumb = memo(function Thumb({ doc, queue, faces, index, size, current, found, onPick }: { doc: PdfDocument; queue: PageQueue; faces: Faces; index: number; size: Size; current: boolean; found: boolean; onPick: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [seen, setSeen] = useState(false);
@@ -643,7 +721,17 @@ const Thumb = memo(function Thumb({ doc, index, size, current, found, onPick }: 
     if (!seen) return;
     let cancelled = false;
     let task: ReturnType<PdfPageProxy["render"]> | null = null;
-    void (async () => {
+    const take = (face: HTMLCanvasElement) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.width = face.width;
+      canvas.height = face.height;
+      canvas.getContext("2d")?.drawImage(face, 0, 0);
+      setDrawn(true);
+    };
+    const kept = faces.kept.get(index);
+    if (kept) return take(kept);
+    const leave = queue.add(() => THUMB_RANK + index, async () => {
       try {
         const page = await doc.getPage(index + 1);
         const canvas = canvasRef.current;
@@ -658,12 +746,18 @@ const Thumb = memo(function Thumb({ doc, index, size, current, found, onPick }: 
       } catch {
         // Cancelled when the viewer closed.
       }
-    })();
+    });
+    faces.waiting.set(index, (face) => {
+      leave();
+      if (!task) take(face);
+    });
     return () => {
       cancelled = true;
+      faces.waiting.delete(index);
+      leave();
       task?.cancel();
     };
-  }, [doc, index, seen]);
+  }, [doc, faces, index, queue, seen]);
 
   // The current page's thumbnail stays in sight as the pages scroll.
   useEffect(() => {

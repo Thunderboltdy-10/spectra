@@ -1,4 +1,4 @@
-import { loadPdfjs } from "@/lib/pdfjs";
+import { loadPdfjs, pdfParts } from "@/lib/pdfjs";
 import type { JSONContent } from "@tiptap/core";
 import type { ArtifactTypeKey } from "../artifacts/types";
 import { bytesToArrayBuffer, enforcePdfInput, OFFICE_ARCHIVE_LIMITS, readBoundedArchive } from "../../../../shared/parser-limits";
@@ -222,6 +222,7 @@ async function documentContentFromPdf(file: File) {
   const bytes = await file.arrayBuffer();
   enforcePdfInput(new Uint8Array(bytes));
   const pdfOptions = {
+    ...pdfParts(pdfjs.version),
     data: new Uint8Array(bytes),
     useWorkerFetch: false,
     disableFontFace: true,
@@ -316,6 +317,7 @@ export async function importLibraryResourceFile(
   if (options?.workspaceId) body.set("workspaceId", options.workspaceId);
   if (options?.parentNodeId) body.set("parentNodeId", options.parentNodeId);
   body.set("mimeType", file.type || "application/octet-stream");
+  body.set("modifiedAt", String(file.lastModified));
   const response = await requestSpectra("/api/spectra/resources", {
     method: "POST",
     body,

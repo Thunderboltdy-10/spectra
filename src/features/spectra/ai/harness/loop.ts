@@ -179,6 +179,8 @@ export type ToolStepInfo = {
   args?: Record<string, unknown>;
   label: string;
   effect: ToolEffect;
+  /** It is shown but will not run (declined, stopped, not allowed): nothing on the page is pressed for it. */
+  refused?: true;
 };
 
 export type LoopHooks = {
@@ -292,6 +294,11 @@ function isAbort(error: unknown, signal: AbortSignal) {
 
 export const ALREADY_READ_RESULT =
   "You already made this exact call in this conversation, and its full result is above, unchanged. Use that result instead of calling again. If it is no longer in your context, make the same call once more and it will run.";
+
+/** Shorter answers cost less than the words that would point at them. */
+const POINT_BACK_FROM = 600;
+export const UNCHANGED_RESULT =
+  "Read again just now: it is exactly as in the result you already have above in this conversation. Use that. If it is no longer in your context, make the same call once more and it comes in full.";
 
 function canonicalArguments(raw: string) {
   try {
@@ -546,6 +553,16 @@ export async function runHarnessLoop(
     return false;
   };
 
+  /** A read that ran and found exactly what the conversation already holds: said in a line, not sent in full a second time. */
+  const sameAsAbove = (prepared: Prepared, outcome: ToolOutcome): ToolOutcome => {
+    if (!outcome.ok || prepared.effect !== "read" || outcome.parts?.length || outcome.content.length < POINT_BACK_FROM) return outcome;
+    const signature = `same:${prepared.call.name}:${hashText(outcome.content)}`;
+    if (pointedBack.has(signature)) return outcome;
+    if (!state.messages.some((message) => message.role === "tool" && typeof message.content === "string" && message.content.endsWith(outcome.content))) return outcome;
+    pointedBack.add(signature);
+    return { ...outcome, content: UNCHANGED_RESULT };
+  };
+
   const repeatKey = (prepared: Prepared) => hashText(`${prepared.call.name}:${canonicalArguments(prepared.call.arguments)}`);
 
   /** The answer to a call that has only ever failed the same way, without running it once more. */
@@ -620,9 +637,10 @@ export async function runHarnessLoop(
       label: prepared.label,
       effect: prepared.effect,
     };
-    hooks.onToolStart?.(step);
-    let outcome: ToolOutcome;
     const hopeless = failsEveryTime(prepared);
+    const denied = deps.policy(prepared.effect, prepared.category, prepared.area) === "deny";
+    hooks.onToolStart?.(hopeless || denied || prepared.error || deps.signal.aborted ? { ...step, refused: true } : step);
+    let outcome: ToolOutcome;
     if (hopeless) {
       outcome = hopeless;
     } else if (prepared.error || !prepared.tool || !prepared.args) {
@@ -631,7 +649,7 @@ export async function runHarnessLoop(
       outcome = { ok: false, content: STOPPED_RESULT };
     } else if (answeredAbove(prepared)) {
       outcome = { ok: true, content: ALREADY_READ_RESULT, doneLabel: "Used what it already read" };
-    } else if (deps.policy(prepared.effect, prepared.category, prepared.area) === "deny") {
+    } else if (denied) {
       outcome = { ok: false, content: deniedResult(prepared.category, prepared.area) };
     } else {
       const limit = deps.toolLimitMs ?? TOOL_LIMIT_MS;
@@ -694,7 +712,7 @@ export async function runHarnessLoop(
       }
     }
     if (!outcome.pause) {
-      if (!hopeless) outcome = noteRepeat(prepared, outcome);
+      if (!hopeless) outcome = sameAsAbove(prepared, noteRepeat(prepared, outcome));
       finishStep(prepared, outcome, startedAt);
     }
     return outcome;
@@ -730,6 +748,7 @@ export async function runHarnessLoop(
               args: prepared.args,
               label: prepared.label,
               effect: prepared.effect,
+              refused: true,
             });
           outcome = pendingAnswer.allowed
             ? await executeOne(prepared, true)
@@ -773,7 +792,7 @@ export async function runHarnessLoop(
             });
           } catch (error) {
             const startedAt = now();
-            hooks.onToolStart?.({ call, tool: prepared.tool, args: prepared.args, label: prepared.label, effect: prepared.effect });
+            hooks.onToolStart?.({ call, tool: prepared.tool, args: prepared.args, label: prepared.label, effect: prepared.effect, refused: true });
             const outcome: ToolOutcome = isAbort(error, deps.signal)
               ? { ok: false, content: STOPPED_RESULT }
               : { ok: false, content: describeToolFailure(prepared.tool.name, error) };

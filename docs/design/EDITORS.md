@@ -77,6 +77,31 @@ of it and back.
 
 **Words.** Nothing technical: no file system paths beyond a friendly folder trail, and no lock or replica jargon.
 
+## About, Comments and History
+
+Everything around an artifact that is not its content opens in one pane (`components/studio-pane.tsx`): **About**,
+**Comments** and **History**, as words along its top. It never opens by itself. The bar has the same buttons in the same
+order wherever the artifact is, full screen or beside something: Share, About, Comments. They step into More, the last
+one first, only when the name needs the room.
+
+About (`components/about-artifact.tsx`), from the top:
+
+1. **What is suggested for it:** where it would go, a clearer name, the work it could start, with Accept and Decline
+   ([PROPOSALS.md](../product/PROPOSALS.md)). While one waits, About has a dot.
+2. **What it is about,** in the person's words, and its tags.
+3. **A line for each thing around it,** with the one thing to do about it at the end: where it is kept (Move), who has it
+   (Share), what it syncs with, how it is stored (Change).
+4. **Goes with** (`goes-with.tsx`): what is in the page and what is linked to it. Add offers the closest four and finds the
+   rest. A press puts one in the page where the person is; the link beside it only links.
+5. **Threads** about it, the latest three, and Ask Spectra.
+6. One quiet line of facts: kind, length, when it was made and changed.
+
+No dividers, no table of facts, no boxes. More holds only what is done now and then: favorites, copies, export and
+files, history and drafts, archive, in groups.
+
+**Share is one dialog** (`components/share/share-anywhere.tsx`), opened with `openShare` from the bar, About, a right
+click on an artifact in the Library, on Home, in a work or in the page, and a workspace's menu.
+
 ## Shared rich content
 
 Text looks and behaves the same in every artifact type:

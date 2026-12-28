@@ -178,9 +178,10 @@ threads last changed and which runs are moving. It replaces polling the lists. A
 device, a run finishing in another tab, a title arriving) becomes the `threads.changed` and `run.changed` events the
 rail, the island and the threads view already refresh on, settled to one refresh per burst.
 
-**First run.** The tour is removed. Setup is six short screens, and each page introduces itself the first time it is
-opened, with a "?" help panel beside its title (`docs/workspace/08-first-run.md`). Only setup's spotlight dims the
-screen.
+**First run.** Setup has the whole window first, on Spectra's own background, and then goes from page to page with the
+person, beside the page on a computer and below it on a phone (`docs/workspace/08-first-run.md`). Until it is done the app goes
+only where Setup goes, and `onboarding/setup-scene.ts` says what of the app is out. A "?" beside each
+page's title opens its help panel. Nothing dims the screen: what matters is lit ([MOTION.md](MOTION.md#the-highlight)).
 
 ## The rail
 

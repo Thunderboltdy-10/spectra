@@ -4,6 +4,7 @@ import { evaluateAccessForActor, listDirectlyGrantedResourceIds } from "./author
 import type { AuthenticatedActor } from "./identityShared";
 import { retainSnapshotObject } from "./artifactSnapshots";
 import { linkOf } from "./workspaceLinksShared";
+import { isSavedVisual } from "../shared/saved-visual";
 
 /*
  * What sending copies and assignments share (11-sharing.md): who is in a
@@ -101,6 +102,8 @@ export type FrozenArtifact = {
   content: unknown;
   tags: string[];
   nativeFormat?: string;
+  /** A copy of a saved visual is one too. */
+  contextSummary?: string;
 };
 
 /** The artifact as it stands now, as a sent copy or hand-in keeps it. */
@@ -114,6 +117,7 @@ export function frozenOf(artifact: Doc<"spectraArtifacts">): FrozenArtifact {
     content: artifact.content ?? null,
     tags: artifact.tags ?? [],
     ...(artifact.nativeFormat ? { nativeFormat: artifact.nativeFormat } : {}),
+    ...(isSavedVisual(artifact) ? { contextSummary: artifact.createdFrom!.contextSummary! } : {}),
   };
 }
 
@@ -136,6 +140,7 @@ export function asFrozen(payload: unknown): FrozenArtifact {
     content: value.content ?? null,
     tags: Array.isArray(value.tags) ? value.tags.filter((tag): tag is string => typeof tag === "string") : [],
     ...(typeof value.nativeFormat === "string" ? { nativeFormat: value.nativeFormat } : {}),
+    ...(typeof value.contextSummary === "string" ? { contextSummary: value.contextSummary } : {}),
   };
 }
 

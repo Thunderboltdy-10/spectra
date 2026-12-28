@@ -36,8 +36,9 @@ const ESTABLISHED_AFTER_MS = 48 * 60 * 60 * 1_000;
 export async function schoolSetupForAccount(ctx: Ctx, accountId: Id<"accounts">) {
   const actor = await getActorForAccountId(ctx, accountId);
   const preferences = await ctx.db.query("accountPreferences").withIndex("by_account_scope_key", (q) => q.eq("accountId", accountId).eq("scope", "account").eq("scopeKey", "account")).unique();
-  // Setup finished (or put off with Finish later) stands where the retired tour did.
-  const setupComplete = preferences?.values?.integrations?.setupStatus === "done";
+  // Setup finished, or at its last screen, which waits for the first brief so Home opens with it.
+  const integrations = preferences?.values?.integrations;
+  const setupComplete = integrations?.setupStatus === "done" || integrations?.setupStep === "finish";
   const account = await ctx.db.get(accountId);
   const establishedAt = account ? account._creationTime + ESTABLISHED_AFTER_MS : null;
   const base = { accountId, setupComplete, establishedAt, schoolAdmin: actor?.schoolRole === "school_admin", completedAt: null as number | null, integrationId: null as Id<"schoolIntegrations"> | null };
@@ -142,13 +143,7 @@ type StateScope = {
 };
 type StatePatch = Partial<Omit<Doc<"schoolSyncStates">, "_id" | "_creationTime" | "accountId" | "schoolId" | "integrationId" | "kind">>;
 
-/**
- * Problems that say the school's ManageBac does not give a kind at all (the key
- * was never granted the route, or the API has none). They stand until a sync
- * of that kind succeeds, not merely starts, so the kind never flashes back
- * into School's choices while a sync runs.
- */
-export const SCHOOL_REFUSAL_CODES: ReadonlySet<string> = new Set(["INTEGRATION_PERMISSION_DENIED", "INTEGRATION_ENDPOINT_UNAVAILABLE"]);
+export { SCHOOL_REFUSAL_CODES } from "../shared/school-sync";
 
 /**
  * When a job that just failed may run again. Every run is a new row with its

@@ -6,6 +6,7 @@ import type { IconName } from "@/components/icons";
 import { shine } from "../../spectra/light/light";
 import { useLoop, type Beat } from "../../spectra/loop";
 import { useTheirs } from "../how-it-works/theirs";
+import { along, boxOf, drawn } from "./traces";
 import { landing } from "./travel";
 
 /*
@@ -22,6 +23,8 @@ export type Branch = {
   name?: string;
   /** What goes along the line when something new comes. */
   carries?: ReactNode;
+  /** The same thing as the provider has it: what is seen first, until it turns into Spectra's. */
+  before?: ReactNode;
   children: ReactNode;
 };
 /** `send` lets something come along a branch's line, or go `back` along it; it resolves as it gets there. */
@@ -29,24 +32,10 @@ export type Story = Beat & { send: (id: string, back?: boolean) => Promise<void>
 
 type Line = { id: string; d: string };
 
-/** Where things are as laid out, whatever is moving them just then. */
-function boxOf(node: HTMLElement, stage: HTMLElement) {
-  let left = 0;
-  let top = 0;
-  for (let each: HTMLElement | null = node; each && each !== stage; each = each.offsetParent as HTMLElement | null) {
-    left += each.offsetLeft;
-    top += each.offsetTop;
-  }
-  return { left, top, width: node.offsetWidth, height: node.offsetHeight, x: left + node.offsetWidth / 2, y: top + node.offsetHeight / 2 };
-}
-
 function useLines(stageRef: RefObject<HTMLElement | null>) {
   const [lines, setLines] = useState<Line[]>([]);
-  useEffect(() => {
-    const stage = stageRef.current;
-    const hub = stage?.querySelector<HTMLElement>("[data-hub]");
-    if (!stage || !hub) return;
-    const draw = () => {
+  useEffect(
+    () => drawn(stageRef, (stage, hub) => {
       const from = boxOf(hub, stage);
       const reach = from.width / 2 + 6;
       // On a narrower page the things stand at its sides whatever it is.
@@ -70,35 +59,41 @@ function useLines(stageRef: RefObject<HTMLElement | null>) {
           return { id: branch.dataset.branch!, d: `M${x} ${from.y} C${x + bend} ${from.y} ${end - bend} ${to.y} ${end} ${to.y}` };
         }),
       );
-    };
-    draw();
-    const sized = new ResizeObserver(draw);
-    sized.observe(stage);
-    for (const branch of stage.querySelectorAll("[data-branch]")) sized.observe(branch);
-    return () => sized.disconnect();
-  }, [stageRef]);
+    }),
+    [stageRef],
+  );
   return lines;
 }
 
-const EASE = "cubic-bezier(0.45, 0.05, 0.45, 1)";
-
-export function Branches({ id, glyph, tint, name, way, hues, branches, story }: {
+export function Branches({ id, glyph, mark, tint, name, way, hues, branches, foot, still: settled, story }: {
   /** The section it is in, so what is pressed on the map can land on its mark. */
   id: string;
-  glyph: IconName;
+  glyph?: IconName;
+  /** What stands in the middle, where it is not an app's own mark. */
+  mark?: ReactNode;
   tint: string;
   name: string;
   /** Whether its lines run across to its sides, or up and down. */
   way: "across" | "down";
   hues: [number, number];
   branches: Branch[];
+  /** What stands under it all. */
+  foot?: ReactNode;
+  /** How it is left for someone who asked for less motion. */
+  still?: () => void;
   story: (story: Story) => Promise<void>;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
   const lines = useLines(stageRef);
   const theirs = useTheirs();
   const [out, setOut] = useState(0);
+  const crossing = branches.some(({ before }) => before);
+  const [ours, setOurs] = useState(!crossing);
+  const [turned, setTurned] = useState(false);
+  // The heading says which of the two is seen.
+  useEffect(() => {
+    if (crossing) stageRef.current?.closest("section")?.setAttribute("data-now", ours ? "ours" : "theirs");
+  }, [crossing, ours]);
   const [lit, setLit] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,54 +103,46 @@ export function Branches({ id, glyph, tint, name, way, hues, branches, story }: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const send = useCallback(async (to: string, back = false) => {
-    const line = svgRef.current?.querySelector<SVGPathElement>(`[data-line="${to}"] [data-light]`);
-    const branch = stageRef.current?.querySelector<HTMLElement>(`[data-branch="${to}"]`);
-    const port = branch?.querySelector<HTMLElement>("[data-port]");
-    const hub = stageRef.current?.querySelector<HTMLElement>("[data-hub] > *");
-    if (!line || !branch || !line.getAttribute("d") || svgRef.current?.checkVisibility() === false) return;
-    const nudge = (node?: HTMLElement | null, delay = 0) => node?.animate([{ scale: 1 }, { scale: 1.1, offset: 0.35 }, { scale: 1 }], { duration: 460, delay, easing: "cubic-bezier(0.3, 0.9, 0.3, 1)" });
-    if (!back) nudge(hub);
-    const rider = stageRef.current?.querySelector<HTMLElement>(`[data-rider="${to}"]`);
-    if (rider) {
-      rider.style.offsetPath = `path("${line.getAttribute("d")}")`;
-      const [start, near, far, end] = back ? ["100%", "88%", "10%", "0%"] : ["0%", "10%", "90%", "100%"];
-      rider.animate(
-        [
-          { offsetDistance: start, opacity: 0, transform: "scale(0.4)" },
-          { offsetDistance: near, opacity: 1, transform: "scale(1)", offset: 0.14 },
-          { offsetDistance: far, opacity: 1, transform: "scale(1)", offset: 0.9 },
-          { offsetDistance: end, opacity: 0, transform: "scale(0.6)" },
-        ],
-        { duration: 820, easing: EASE },
-      );
+  const send = useCallback((to: string, back = false) => along(stageRef.current, to, back), []);
+
+  /** The lines go out to them, one after another. */
+  const join = async ({ wait, signal }: Pick<Beat, "wait" | "signal">) => {
+    for (let index = 1; index <= branches.length && !signal.aborted; index += 1) {
+      setOut(index);
+      await wait(crossing ? 90 : 170);
     }
-    const [a, b] = back ? [-100, 26] : [26, -100];
-    await line.animate([{ strokeDashoffset: a, opacity: 1 }, { strokeDashoffset: b, opacity: 1 }], { duration: 760, easing: EASE }).finished.catch(() => undefined);
-    if (back) nudge(hub);
-    else if (port) nudge(port.querySelector<HTMLElement>("[data-icon]") ?? undefined);
-  }, []);
+    await wait(crossing ? 1100 : 1900);
+  };
 
   useLoop(stageRef, {
     threshold: 0.22,
     open: async ({ still, wait, signal }) => {
-      if (still) return setOut(branches.length);
-      await landing(id);
-      for (let index = 1; index <= branches.length && !signal.aborted; index += 1) {
-        setOut(index);
-        await wait(170);
+      if (still) {
+        setOurs(true);
+        settled?.();
+        return setOut(branches.length);
       }
-      await wait(1900);
+      await landing(id);
+      if (!crossing) await join({ wait, signal });
     },
     round: async (beat) => {
       await theirs.done(beat);
+      if (crossing && !beat.signal.aborted) {
+        setOut(0);
+        setOurs(false);
+        await beat.wait(beat.round ? 3000 : 2100);
+        setTurned(true);
+        setOurs(true);
+        await beat.wait(1050);
+        await join(beat);
+      }
       if (!beat.signal.aborted) await story({ ...beat, send, over: () => beat.signal.aborted || theirs.now() });
     },
   });
 
   return (
-    <div ref={stageRef} className="hw-stage cn-out" data-of={id} data-way={way} data-lit={lit ?? undefined} style={{ "--cn-tint": tint } as CSSProperties} {...theirs.on}>
-      <svg ref={svgRef} className="cn-lines" aria-hidden>
+    <div ref={stageRef} className="hw-stage cn-out" data-of={id} data-way={way} data-crossing={crossing || undefined} data-ours={ours || undefined} data-turned={turned || undefined} data-lit={lit ?? undefined} style={{ "--cn-tint": tint } as CSSProperties} {...theirs.on}>
+      <svg className="cn-lines" aria-hidden>
         {lines.map(({ id: to, d }) => (
           <g key={to} data-line={to} data-out={branches.findIndex((each) => each.id === to) < out || undefined} data-lit={lit === to || undefined}>
             <path d={d} pathLength={100} className="cn-line" />
@@ -164,10 +151,10 @@ export function Branches({ id, glyph, tint, name, way, hues, branches, story }: 
         ))}
       </svg>
       <div className="cn-hub" data-hub>
-        <GlyphTile glyph={glyph} tint={tint} size={84} />
+        {mark ?? (glyph ? <GlyphTile glyph={glyph} tint={tint} size={84} /> : null)}
         <span className="sr-only">{name}</span>
       </div>
-      {branches.map(({ id: each, from, name: called, children }, index) => (
+      {branches.map(({ id: each, from, name: called, before, children }, index) => (
         <div
           key={each}
           className="cn-branch"
@@ -180,9 +167,16 @@ export function Branches({ id, glyph, tint, name, way, hues, branches, story }: 
           onPointerLeave={() => setLit(null)}
         >
           {from ? <span className="cn-port" data-port><span data-icon>{from}</span>{called ? <b>{called}</b> : null}</span> : null}
-          <div className="cn-things">{children}</div>
+          {before ? (
+            <div className="cn-things cn-row" style={{ "--wait": `${index * 80}ms` } as CSSProperties}>
+              <div className="cn-theirs" aria-hidden inert>{before}</div>
+              <div className="cn-ours" inert={!ours}>{children}</div>
+              <i className="cn-edge" aria-hidden />
+            </div>
+          ) : <div className="cn-things">{children}</div>}
         </div>
       ))}
+      {foot}
       {branches.map(({ id: each, carries }) => (carries ? <span key={each} className="cn-rider" data-rider={each} aria-hidden>{carries}</span> : null))}
     </div>
   );

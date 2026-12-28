@@ -3,6 +3,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { FolderIssueMark } from "../bridge/folder-issues";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { Icon } from "@/components/icons";
 import { PickMark, pickable, presentNode, type WorkPicking } from "./library-note";
 import { relativeTime } from "./node-identity";
@@ -13,6 +14,8 @@ import { usePeek } from "../components/use-peek";
 import { nameFolder, useNamingFolder } from "./new-folder";
 import { RenameField } from "./organizer-row";
 import type { ShelfGather } from "./shelf-gather";
+import type { ProposalRead } from "../../../../convex/proposals";
+import { SuggestedPlace } from "../proposals/suggestion-card";
 
 /*
  * Folders on a shelf (LIBRARY.md, "The shelf"): each one a kraft folder, wider
@@ -30,6 +33,7 @@ const PEEK_HEIGHT = 320;
 
 export function FolderCards({
   folders,
+  suggested = [],
   now,
   onOpen,
   onMenu,
@@ -37,6 +41,8 @@ export function FolderCards({
   onGather,
 }: {
   folders: readonly TreeNode[];
+  /** What Spectra would make or tidy here, after the folders there are. */
+  suggested?: readonly ProposalRead[];
   now: number;
   onOpen: (node: TreeNode) => void;
   onMenu: (event: React.MouseEvent, node: TreeNode) => void;
@@ -44,7 +50,7 @@ export function FolderCards({
   /** Picks a folder up to drop it in another folder or workspace. */
   onGather?: ShelfGather;
 }) {
-  if (!folders.length) return null;
+  if (!folders.length && !suggested.length) return null;
   return (
     <ul className="library-notes library-folders" aria-label="Folders">
       {folders.map((node) => (
@@ -57,6 +63,11 @@ export function FolderCards({
           picking={picking}
           onGather={onGather}
         />
+      ))}
+      {suggested.map((proposal) => (
+        <li key={proposal.proposalId} className="folder-card-slot">
+          <SuggestedPlace proposal={proposal} />
+        </li>
       ))}
     </ul>
   );
@@ -171,7 +182,7 @@ function FolderCard({
               now={now}
               loading={contents.isLoading}
             />,
-            document.body,
+            layerRoot(),
           )
         : null}
     </li>

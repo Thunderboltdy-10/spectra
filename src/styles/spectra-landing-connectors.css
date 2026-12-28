@@ -9,7 +9,8 @@
 .cn-hero > p { max-width: 760px; }
 .cn-map { width: 100%; max-width: 1240px; margin: clamp(18px, 4vh, 46px) auto 0; container-type: inline-size; }
 @media (min-width: 681px) {
-  .cn-map .cx-map { --cx-rx: min(50% - 170px, 520px); height: clamp(460px, 68vh, 680px); }
+  .cn-map .cx-map { min-height: clamp(460px, 68vh, 680px); }
+  .cn-map .cx-side { gap: 34px; }
   .cn-map .cx-node { max-width: none; }
   .cn-map .cx-node-chips { flex-wrap: nowrap; }
   .cn-map .cx-node[data-face="right"] { align-items: flex-start; }
@@ -57,7 +58,6 @@
 
 /* ---- The things --------------------------------------------------------- */
 
-.cn-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .cn-card { height: 250px; }
 .cn-card .work-card { height: 100%; }
 .cn-days { display: grid; overflow: hidden; border-radius: 16px; width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -66,47 +66,116 @@
 .cn-day > div { position: relative; height: calc(var(--hour) * 4.3); border-left: 1px solid rgb(52 40 28 / 0.1); background: repeating-linear-gradient(rgb(52 40 28 / 0.1) 0 1px, transparent 1px var(--hour)); }
 .cn-day:last-child > div { border-right: 1px solid rgb(52 40 28 / 0.1); }
 .cn-todos .tasks-row { border-color: rgb(52 40 28 / 0.12); }
-.cn-emails { --cal-sheet: transparent; display: grid; grid-template-columns: minmax(0, 1fr); }
-/* Room for the one that comes, so nothing moves when it does. */
-.cn-emails { min-height: 312px; align-content: start; }
-[data-of="google"] .cn-emails { min-height: 348px; }
+.cn-emails { --cal-sheet: transparent; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); }
 .cn-emails .mail-rows { padding: 0; }
 .cn-emails .mail-row-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---- Google: two things on either side ---------------------------------- */
+/* ---- Google and Microsoft: their programs in pieces, and then ours ------- */
 
-.cn-out[data-of="google"] { grid-template: "files hub calendar" auto "tasks hub mail" auto / minmax(0, 1fr) 210px minmax(0, 1fr); gap: 58px 34px; }
-.cn-out[data-of="google"] .cn-branch:is([data-branch="files"], [data-branch="tasks"]) { justify-items: end; }
-.cn-out[data-of="google"] .cn-branch:is([data-branch="calendar"], [data-branch="mail"]) { justify-items: start; }
+.cn-scene h2 > span > span { transition: opacity 0.7s ease; }
+:is(.cn-scene[data-now="theirs"] h2 > span > span):nth-child(n + 3) { opacity: 0.16; }
+.cn-grid.cn-grid { display: grid; width: 100%; max-width: 1360px; margin: 38px auto 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px; }
+.cn-grid[data-of="google"] { grid-template-areas: "docs calendar calendar" "mail hub tasks" "sheets slides files"; grid-template-rows: 240px 212px 240px; }
+.cn-grid[data-of="microsoft"] { grid-template-areas: "mail calendar word" "mail hub word" "tasks excel slides"; grid-template-rows: 248px 196px 248px; }
+.cn-centre { position: relative; z-index: 4; display: grid; grid-area: hub; place-items: center; }
+.cn-core { position: relative; display: grid; justify-items: center; gap: 14px; }
+.cn-core::before { position: absolute; inset: -34px -10px 20px; z-index: -1; border-radius: 50%; background: var(--cn-tint); opacity: 0.26; filter: blur(30px); content: ""; }
+.cn-switch { display: inline-flex; padding: 3px; border-radius: 999px; background: rgb(255 254 251 / 0.82); box-shadow: 0 0 0 1px rgb(52 40 28 / 0.1), 0 10px 20px -14px rgb(52 40 28 / 0.5); }
+.cn-switch button { min-height: 34px; padding: 0 15px; border: 0; border-radius: 999px; background: none; color: var(--wk-soft); font: 600 14px/1 var(--font-sans); cursor: pointer; transition: background 0.4s ease, color 0.4s ease; }
+.cn-switch button[aria-pressed="true"] { background: #1d1b21; color: #fffefb; }
 
-/* ---- Microsoft: down from the mark -------------------------------------- */
+.cn-piece { position: relative; z-index: 1; min-width: 0; transition: opacity 0.3s ease; }
+.cn-grid[data-lit] .cn-piece:not([data-lit]) { opacity: 0.72; }
+/* They come in from where they stand, as the scene is reached. */
+.cn-piece { opacity: 0; scale: 0.9; translate: 0 26px; }
+.cn-grid[data-seen] .cn-piece { opacity: 1; scale: 1; translate: 0 0; transition: opacity 0.4s calc(var(--i) * 45ms) ease, scale 0.7s calc(var(--i) * 45ms) cubic-bezier(0.2, 1.1, 0.3, 1), translate 0.7s calc(var(--i) * 45ms) cubic-bezier(0.2, 1.1, 0.3, 1); }
+.cn-theirs, .cn-ours { position: absolute; inset: 0; --all: 0.72s var(--wait, 0ms) cubic-bezier(0.5, 0.05, 0.3, 1); }
+.cn-theirs { overflow: hidden; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgb(31 31 31 / 0.1), 0 26px 40px -30px rgb(31 31 31 / 0.55); clip-path: inset(-60px -60px -60px -60px); transition: clip-path var(--all), visibility 0s; }
+.cn-ours { clip-path: inset(-60px calc(100% + 60px) -60px -60px); visibility: hidden; transition: clip-path var(--all), visibility 0s calc(0.72s + var(--wait, 0ms)); }
+[data-ours] .cn-theirs { clip-path: inset(-60px -60px -60px calc(100% + 60px)); visibility: hidden; transition: clip-path var(--all), visibility 0s calc(0.72s + var(--wait, 0ms)); }
+[data-ours] .cn-ours { clip-path: inset(-60px -60px -60px -60px); visibility: visible; transition: clip-path var(--all), visibility 0s; }
+.cn-edge { position: absolute; inset: -10px -60px; z-index: 2; overflow: hidden; pointer-events: none; }
+.cn-edge::before { position: absolute; inset: 0; border-left: 3px solid; border-image: linear-gradient(#ffab6b, #e6789a 32%, #9176e8 64%, #4f9fe6) 1; opacity: 0; content: ""; }
+[data-ours] .cn-edge::before { animation: cn-over 0.72s var(--wait, 0ms) cubic-bezier(0.5, 0.05, 0.3, 1); }
+[data-turned]:not([data-ours]) .cn-edge::before { animation: cn-back 0.72s var(--wait, 0ms) cubic-bezier(0.5, 0.05, 0.3, 1); }
+@keyframes cn-over { from { translate: 0; opacity: 1; } 92% { opacity: 1; } to { translate: 100%; opacity: 0; } }
+@keyframes cn-back { from { translate: 100%; opacity: 1; } 92% { opacity: 1; } to { translate: 0; opacity: 0; } }
 
-.cn-out[data-of="microsoft"] { grid-template: "hub hub hub hub" auto "files mail calendar tasks" auto / minmax(0, 0.66fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.92fr); gap: 60px 36px; margin-top: 14px; }
-.cn-out[data-of="microsoft"] .cn-day:nth-child(4), .cn-out[data-of="microsoft"] .tasks-row-place { display: none; }
-.cn-out[data-of="microsoft"] .cn-day:nth-child(3) > div { border-right: 1px solid rgb(52 40 28 / 0.1); }
-.cn-out[data-of="microsoft"] .cn-days { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.cn-out[data-of="microsoft"] .cn-branch:is([data-branch="mail"], [data-branch="calendar"]) { padding-top: 46px; }
-.cn-stack { position: relative; width: min(100%, 212px); height: 300px; margin-inline: auto; }
-.cn-stack > div { position: absolute; inset: 0 0 auto; cursor: pointer; transition: translate 0.6s cubic-bezier(0.2, 0.9, 0.2, 1.02), scale 0.6s cubic-bezier(0.2, 0.9, 0.2, 1.02), rotate 0.6s cubic-bezier(0.2, 0.9, 0.2, 1.02); }
-.cn-stack > [data-at="0"] { z-index: 3; }
-.cn-stack > [data-at="1"] { z-index: 2; translate: 14px 30px; rotate: 4deg; scale: 0.96; }
-.cn-stack > [data-at="2"] { z-index: 1; translate: -14px 50px; rotate: -4deg; scale: 0.93; }
+.cn-ours > .cn-card { height: 100%; }
+/* The piece is as tall as its neighbours, so what is in the work goes on down it. */
+.cn-ours > .cn-card .work-card-preview { max-height: none; }
+.cn-ours > :is(.cn-emails, .cn-todos) { height: 100%; min-height: 0; box-sizing: border-box; overflow: hidden; margin: 0; padding: 8px 14px; border-radius: 18px; background: #fdfcf9; box-shadow: 0 0 0 1px rgb(52 40 28 / 0.09), 0 26px 40px -30px rgb(52 40 28 / 0.5); }
+.cn-ours > .cn-days { height: 100%; border-radius: 18px; }
+.cn-ours > .library-folders { height: 100%; margin: 0; align-content: center; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cn-grid .cn-days { grid-template-columns: repeat(var(--days), minmax(0, 1fr)); }
 
-/* ---- Notion: a hand of pages over the mark ------------------------------ */
+.cn-grid .cn-line { transition-duration: 0.75s; transition-delay: calc(var(--i, 0) * 50ms); }
+.cn-grid .cn-lines { z-index: 2; }
+.cn-meet { position: absolute; z-index: 5; translate: -50% -50%; opacity: 0; scale: 0.3; pointer-events: none; filter: drop-shadow(0 4px 6px rgb(52 40 28 / 0.3)); transition: opacity 0.2s ease, scale 0.5s cubic-bezier(0.2, 1.5, 0.3, 1); }
+.cn-grid[data-joined] .cn-meet { opacity: 1; scale: 1; transition-delay: 0.62s; }
 
-.cn-out[data-of="notion"] { grid-template: "page1 page2 page3 page4 page5" auto "hub hub hub hub hub" auto / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 74px 20px; }
-.cn-out[data-of="notion"] .cn-branch { align-self: start; rotate: var(--turn, 0deg); }
-.cn-out[data-of="notion"] .cn-things { transform-origin: 50% 100%; }
-.cn-out[data-of="notion"] .cn-card { height: 268px; }
-.cn-out [data-branch="page1"] { --turn: -7deg; padding-top: 74px; }
-.cn-out [data-branch="page2"] { --turn: -3.5deg; padding-top: 22px; }
-.cn-out [data-branch="page4"] { --turn: 3.5deg; padding-top: 22px; }
-.cn-out [data-branch="page5"] { --turn: 7deg; padding-top: 74px; }
+/* What the provider's own programs show of the deck, and words as they are written. */
+.cn-slide { position: relative; overflow: hidden; width: 100%; height: 100%; container-type: inline-size; aspect-ratio: 16 / 9; background: #fffafa; color: #1f1d1a; font-family: var(--font-arial, Arial), sans-serif; }
+.cn-slide b { position: absolute; top: 12cqw; left: 7.5cqw; width: 60cqw; font-size: 4.8cqw; line-height: 1.05; }
+.cn-slide p { position: relative; top: 21cqw; width: 52cqw; margin: 0 0 1.6cqw 7.5cqw; font-size: 2.8cqw; line-height: 1.35; }
+.cn-slide[data-of-slide="0"] { background: #4a1223; color: #fff7f8; }
+.cn-slide[data-of-slide="0"] b { top: 17.7cqw; width: 58cqw; font-size: 6.2cqw; }
+.cn-slide[data-of-slide="0"] small { position: absolute; top: 12.4cqw; left: 7.5cqw; color: #ffb3c0; font-size: 2.1cqw; font-weight: 600; }
+.cn-slide[data-of-slide="0"] > i { position: absolute; top: -9.4cqw; left: 62cqw; width: 54cqw; height: 54cqw; border-radius: 50%; background: #c2385a; }
+.cn-slide[data-of-slide="0"] > i + i { top: 34.400cqw; left: 79cqw; width: 27cqw; height: 27cqw; background: #ff8fa3; }
+.cn-slide[data-of-slide="2"] > span { position: absolute; inset: 20cqw 7.5cqw 8cqw; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2cqw; }
+.cn-slide[data-of-slide="2"] > span i { border-radius: 2.4cqw; background: #fbe3e8; }
+.cn-slide[data-of-slide="2"] > span i:last-child { background: #c2385a; }
+.cn-grid[data-seen]:not([data-ours]) .cn-typed > span { animation: cn-typed 0.01s calc(0.5s + var(--n) * 120ms) linear backwards; }
+@keyframes cn-typed { from { opacity: 0; } }
+
+/* ---- Notion: one page, half in each ------------------------------------- */
+
+.cn-both.cn-both { position: relative; width: 100%; max-width: 1180px; margin: 44px auto 0; }
+.cn-both::before { position: absolute; inset: 0; border-radius: 18px; box-shadow: 0 0 0 1px rgb(52 40 28 / 0.12), 0 60px 100px -50px rgb(52 40 28 / 0.6); content: ""; }
+.cn-side { border-radius: 18px; }
+.cn-both .sp-window-app.sp-window-app { box-shadow: none; }
+.cn-side[data-side="notion"] { position: absolute; inset: 0; overflow: hidden; }
+/* Whoever is on the left of the edge is on top, up to it. */
+.cn-both[data-left="spectra"] [data-side="spectra"], .cn-both[data-left="notion"] [data-side="notion"] { position: relative; z-index: 2; clip-path: polygon(-80px -80px, calc(var(--cut, 0%) + var(--lean)) -80px, calc(var(--cut, 0%) - var(--lean)) calc(100% + 80px), -80px calc(100% + 80px)); }
+.cn-both[data-left="notion"] [data-side="notion"] { position: absolute; }
+.cn-split { position: absolute; inset: -14px 0; z-index: 3; overflow: visible; pointer-events: none; translate: var(--cut, 0%); }
+.cn-split::before { position: absolute; top: 0; bottom: 0; left: -2px; width: 4px; border-radius: 4px; background: linear-gradient(#ffab6b, #e6789a 32%, #9176e8 64%, #4f9fe6); box-shadow: 0 0 26px 4px rgb(240 160 75 / 0.5); transform: skewX(calc(-1 * var(--slant, 6deg))); content: ""; }
+.cn-grip { position: absolute; top: 58%; left: var(--cut, 0%); z-index: 4; display: grid; width: 92px; height: 92px; place-items: center; translate: -50% -50%; border-radius: 50%; background: #fffefb; box-shadow: 0 0 0 1px rgb(52 40 28 / 0.08), 0 20px 34px -16px rgb(52 40 28 / 0.6); cursor: ew-resize; touch-action: pan-y; }
+.cn-grip:focus-visible { outline: 3px solid var(--brand-primary); outline-offset: 3px; }
+.cn-split, .cn-grip { transition: opacity 0.3s ease; }
+.cn-both[data-over] :is(.cn-split, .cn-grip) { opacity: 0; }
+.cn-caret { position: absolute; top: 0; left: 0; z-index: 3; width: 2px; border-radius: 2px; background: var(--brand-primary); opacity: 0; pointer-events: none; }
+.cn-caret[data-on] { opacity: 1; }
+.nx-icon { top: 52px; left: 60px; }
+.nx-words { position: absolute; inset: 120px 40px auto 60px; outline: none; color: #37352f; font-size: 16px; line-height: 1.5; white-space: pre-wrap; }
+.nx-words :is(h1, p, ul, li) { margin: 0; padding: 0; }
+.nx-words h1 { font: 700 var(--title, 38px)/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", var(--font-mac), sans-serif; letter-spacing: 0; }
+.nx-words h1 { margin-bottom: 14px; }
+.nx-words :is(p, li) { margin-bottom: 5px; }
+.nx-words li p { margin: 0; }
+.nx-words ul { list-style: none; }
+.nx-words li { position: relative; }
+.nx-words li::before { position: absolute; top: 0.62em; left: -17px; width: 6px; height: 6px; border-radius: 50%; background: currentcolor; content: ""; }
 
 /* ---- ManageBac: a class, its lesson and what is due, line by line ------- */
 
 .cn-out[data-of="managebac"] { max-width: 1120px; grid-template: "hub biology" auto "hub history" auto "hub maths" auto "hub english" auto "hub spanish" auto / 250px minmax(0, 1fr); gap: 16px 60px; }
-.cn-class.cn-class { overflow: visible; border-radius: 0; background: none; box-shadow: none; }
+.cn-class.cn-class { overflow: visible; border: 0; border-radius: 0; outline: 0; background: none; box-shadow: none; }
+.cn-row { position: relative; }
+.cn-row > .cn-ours { position: relative; inset: auto; }
+.cn-row > .cn-theirs { border-radius: 6px; }
+.cn-out[data-crossing][data-seen] .cn-things { opacity: 1; scale: 1; }
+.cn-mb.wx-mb { display: grid; width: 100%; height: 100%; grid-template: none; grid-template-columns: 266px 158px minmax(0, 1fr); align-items: stretch; background: #fff; }
+.cn-mb > span { display: flex; min-width: 0; padding: 0 14px; align-items: center; gap: 12px; border-right: 1px solid #e3e6eb; }
+.cn-mb :is(b, small) { display: block; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; }
+.cn-mb small { color: #5b6676; font-size: 13px; font-weight: 400; }
+.cn-mb-class i { display: grid; width: 40px; height: 40px; flex: none; place-items: center; border-radius: 5px; background: #e8f1fd; color: #2a6fd6; }
+.cn-mb-class > span { min-width: 0; }
+.cn-mb > .cn-mb-lesson { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; box-shadow: inset 4px 0 0 #8fb8ee; background: #f4f8fe; }
+.cn-mb .wx-mb-task { border: 0; }
+.cn-mb .wx-mb-meta u { display: none; }
+.cn-mb .wx-mb-meta em { margin-left: 10px; }
 .cn-class { display: grid; grid-template-columns: 250px 150px minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .cn-class-cover .school-tiles { display: block; }
 .cn-class-cover .workspace-cover { width: 100%; height: 88px; }
@@ -122,43 +191,72 @@
 .cn-out [data-branch="pptx"], .cn-out [data-branch="apkg"] { padding-top: 34px; }
 .cn-out [data-branch="csv"] { padding-top: 58px; }
 .cn-more { display: flex; justify-content: center; margin: 52px 0 0; }
-.cn-chats .cn-more { margin-top: 30px; }
+.cn-chats .cn-more { margin-top: 38px; }
+
+/* ---- ChatGPT, Claude, and the one Spectra between them ------------------ */
+
+.cn-out[data-of="chats"] { max-width: 1240px; grid-template: "chatgpt hub claude" auto "made made made" auto / minmax(0, 1fr) 260px minmax(0, 1fr); gap: 46px 0; }
+.cn-out[data-of="chats"] .cn-branch { align-content: center; }
+.cn-out[data-of="chats"] .cn-hub { width: 176px; height: 176px; }
+.cn-prism { display: grid; place-items: center; }
+.cn-chat { display: grid; gap: 14px; color: var(--wk-ink); text-decoration: none; }
+.cn-chat-name { display: flex; align-items: center; gap: 10px; font: 600 18px/1 var(--font-sans); }
+.cn-chat .ca-box { display: block; width: 100%; max-width: none; background: #fff; color: #0d0d0d; font: 400 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", var(--font-mac), sans-serif; transition: translate 0.3s ease, box-shadow 0.3s ease; }
+.cn-chat:hover .ca-box { translate: 0 -3px; }
+.cn-chat-words { display: block; min-height: 54px; box-sizing: border-box; overflow: hidden; padding: 14px 92px 14px 52px; line-height: 26px; text-overflow: ellipsis; white-space: nowrap; }
+.cn-chat-words[data-empty] { color: #87867f; }
+.cn-chat[data-app="claude"] .cn-chat-words { padding: 15px 18px 4px; line-height: 24px; }
+.cn-chat .ca-send { cursor: inherit; }
+.cn-chat:focus-visible { outline: 3px solid var(--brand-primary); outline-offset: 6px; border-radius: 18px; }
+.cn-made { display: grid; grid-area: made; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.cn-made > [data-made] { opacity: 0; transition: opacity 0.4s ease; }
+.cn-made > [data-in] { opacity: 1; }
 
 /* ---- Narrower ----------------------------------------------------------- */
 
 @media (max-width: 1080px) {
   .cn-hub { width: 108px; height: 108px; }
   .cn-hub .cx-tile { scale: 0.8; }
-  .cn-out .cn-day:nth-child(4), .cn-out .tasks-row-place { display: none; }
-  .cn-out .cn-days.cn-days { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .cn-out[data-of="microsoft"].cn-out { --cn-way: across; }
-  .cn-out[data-of="microsoft"] .cn-branch:is([data-branch="files"], [data-branch="tasks"]) { justify-items: end; }
-  .cn-out[data-of="microsoft"] .cn-branch:is([data-branch="mail"], [data-branch="calendar"]) { justify-items: start; }
-  .cn-out[data-of="google"] { grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1fr); gap: 50px 14px; }
-  .cn-out[data-of="google"] .cn-cards > :nth-child(3) { display: none; }
-  .cn-out[data-of="google"] .cn-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cn-out[data-of="microsoft"] { grid-template: "files hub mail" auto "tasks hub calendar" auto / minmax(0, 1fr) 150px minmax(0, 1fr); gap: 50px 14px; }
-  .cn-out[data-of="microsoft"] .cn-branch.cn-branch { padding-top: 0; }
   .cn-out[data-of="managebac"] { grid-template-columns: 108px minmax(0, 1fr); gap: 14px 40px; }
   .cn-class { grid-template-columns: 238px 108px minmax(0, 1fr); gap: 10px; }
-  .cn-out:is([data-of="notion"], [data-of="computer"]) { column-gap: 12px; }
+  .cn-mb.wx-mb { grid-template-columns: 243px 118px minmax(0, 1fr); }
+  .cn-out[data-of="computer"] { column-gap: 12px; }
   .cn-out .work-card-face { padding-inline: 12px; }
   .cn-map .cx-node-chips { display: none; }
+  .cn-grid.cn-grid { gap: 22px; }
+}
+@media (min-width: 761px) and (max-width: 1080px) {
+  .cn-grid .tasks-row-place { display: none; }
 }
 @media (max-width: 760px) {
   .cn-scene.cn-scene { padding-top: 96px; }
   .cn-lines, .cn-rider { display: none; }
   .cn-out.cn-out { display: flex; flex-direction: column; gap: 38px; margin-top: 26px; }
-  .cn-hub { width: 116px; height: 116px; align-self: flex-start; margin: 0 0 -14px -14px; order: -1; }
+  .cn-hub { width: 116px; height: 116px; align-self: center; margin: 0 0 -14px; order: -1; }
   .cn-out.cn-out .cn-branch.cn-branch { justify-items: start; padding-top: 0; rotate: none; }
-  .cn-out:is([data-of="notion"], [data-of="computer"]) { display: grid; grid-template: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 14px; }
-  .cn-out:is([data-of="notion"], [data-of="computer"]) > * { grid-area: auto !important; }
-  .cn-out:is([data-of="notion"], [data-of="computer"]) .cn-hub { grid-column: 1 / -1 !important; }
-  .cn-out:is([data-of="notion"], [data-of="computer"]) .cn-branch:last-of-type { display: none; }
+  .cn-out[data-of="computer"] { display: grid; grid-template: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 14px; }
+  .cn-out[data-of="computer"] > * { grid-area: auto !important; }
+  .cn-out[data-of="computer"] .cn-hub { grid-column: 1 / -1 !important; }
+  .cn-out[data-of="computer"] .cn-branch:last-of-type { display: none; }
+  .nx nav, .nx-bar :is(b, small, svg) { display: none; }
+  .nx-icon { left: 20px; }
+  .cn-grip { width: 74px; height: 74px; }
+  .cn-grip .cx-tile { scale: 0.8; }
+  .cn-grid.cn-grid { grid-template: none; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .cn-grid.cn-grid > * { grid-area: auto !important; }
+  .cn-grid > .cn-piece { height: 236px; }
+  .cn-grid .cn-centre { padding-bottom: 14px; }
+  .cn-grid[data-of="google"] > :is([data-branch="slides"], [data-branch="files"]), .cn-grid[data-of="microsoft"] > :is([data-branch="slides"], [data-branch="excel"]), .cn-meet { display: none; }
+  .cn-grid > [data-branch="calendar"] { height: 262px; }
   .cn-out[data-of="managebac"] { gap: 18px; }
   .cn-class { grid-template-columns: minmax(0, 1fr) 104px; }
   .cn-class .class-due { grid-column: 1 / -1; }
+  .cn-mb.wx-mb { grid-template-columns: minmax(0, 1fr) 114px; }
+  .cn-mb .wx-mb-task { grid-column: 1 / -1; border-top: 1px solid #e3e6eb; }
   .cn-more { justify-content: flex-start; }
+  .cn-made { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cn-out[data-of="chats"] .cn-hub { order: 1; align-self: center; margin: -10px 0; }
+  .cn-made { order: 2; }
 }
 @media (max-width: 680px) {
   .cn-map .cx-map { height: auto; }
@@ -166,5 +264,7 @@
   .cn-map .cx-node .cx-node-hover, .cn-map .cx-node .cx-node-card.cx-node-card { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cn-line, .cn-port, .cn-things, .cn-stack > div, .cn-map .cx-node-card { transition: none; }
+  .cn-piece, .cn-theirs, .cn-ours, .cn-meet, .cn-scene h2 > span > span { transition: none !important; }
+  .cn-edge { display: none; }
+  .cn-line, .cn-port, .cn-things, .cn-map .cx-node-card { transition: none; }
 }

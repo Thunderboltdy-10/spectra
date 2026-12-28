@@ -267,7 +267,7 @@ button.work-embed-title:hover {
   color: var(--text-secondary);
 }
 
-.work-embed-document > * + * {
+.work-embed-document > :not(:first-child) {
   margin-top: 6px;
 }
 

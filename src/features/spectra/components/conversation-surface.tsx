@@ -4,6 +4,8 @@ import { SKIP_QUESTION, type PartAnswer, type QuestionPart } from "../../../../s
 import { ReplyProposals } from "../proposals/proposal-list";
 import { nextStepsOf, withoutNextSteps } from "../ai/next-steps";
 import { NextStepPills } from "./next-step-pills";
+import { SAID_BUBBLE } from "./said-bubble";
+import { isPracticeId } from "../data/practice";
 import { useClosedNotice } from "@/components/ui/closed-notices";
 import { ReplyVisualDrafts } from "./live-visual-draft";
 import { cachedThread, readThread } from "../data/thread-cache";
@@ -230,10 +232,6 @@ function centreOverIsland(button: HTMLElement | null) {
   const x = bar.left + bar.width / 2 - frame.left;
   if (x > 24 && x < frame.width - 24) button.style.left = `${x}px`;
 }
-
-/** A message the person sent: a soft filled bubble, as in any chat. */
-const USER_BUBBLE =
-  "whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[20px] rounded-br-md bg-[color-mix(in_oklab,var(--accent-cyan)_7%,var(--bg-secondary))] px-4 py-2.5 text-ui leading-6 text-[var(--text-primary)]";
 
 /** What a result card asks the user to decide; a card with one of these is never folded away. */
 const DECISION_ACTIONS = new Set(["confirm", "cancel", "reject", "retry"]);
@@ -1003,7 +1001,7 @@ function RunOutcomeNote({
           type="button"
           onClick={onRetry}
           disabled={retrying}
-          className="flex shrink-0 items-center gap-1.5 rounded-chip border border-[color-mix(in_oklab,var(--accent-gold)_32%,var(--border-default))] px-2 py-1 text-micro font-semibold text-[var(--warning)] transition hover:bg-[color-mix(in_oklab,var(--accent-gold)_8%,var(--bg-primary))] disabled:opacity-50"
+          className="flex shrink-0 items-center gap-1.5 rounded-chip px-2 py-1 text-micro font-semibold text-[var(--warning)] transition hover:bg-[color-mix(in_oklab,var(--accent-gold)_8%,var(--bg-primary))] disabled:opacity-50"
         >
           {retrying ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           Retry unfinished part
@@ -1223,6 +1221,7 @@ function ChronologicalReply({
   startedAt,
   endedAt,
   workedMs,
+  finishedWith,
   renderText,
   onChangeAnswer,
 }: {
@@ -1240,6 +1239,8 @@ function ChronologicalReply({
   startedAt?: number;
   endedAt?: number;
   workedMs?: number;
+  /** Who wrote it, as the saved reply says; its steps only know when the run moved. */
+  finishedWith?: string;
   renderText: (text: string, last: boolean) => ReactNode;
   /** Takes a new answer to a question answered before, while one still counts. */
   onChangeAnswer?: (changed: ChangedAnswer) => void;
@@ -1267,7 +1268,7 @@ function ChronologicalReply({
             startedAt={index === 0 ? startedAt : undefined}
             endedAt={index === 0 ? endedAt : undefined}
             workedMs={index === 0 ? workedMs : undefined}
-            finishedWith={index === 0 ? finishedWithLabel(steps) : undefined}
+            finishedWith={index === 0 ? (finishedWith ?? finishedWithLabel(steps)) : undefined}
             continuation={index > 0}
             current={index === lastIndex}
           />
@@ -1978,7 +1979,7 @@ export function ConversationSurface({
   const observedActiveExecution = useQuery(
     api.spectraThreads.getActiveExecution,
     useAuthedArgs(
-      observedThreadId
+      observedThreadId && !isPracticeId(observedThreadId)
         ? { threadId: observedThreadId as Id<"spectraThreads"> }
         : "skip",
     ),
@@ -2407,9 +2408,11 @@ export function ConversationSurface({
                   card.summary?.trim() === message.content.trim();
                 if (repeatsAnswer && card.status === "completed" &&
                   card.variant === "status" && card.actions.length === 0) return [];
-                // A finished run whose works are already shown under the reply says nothing more:
-                // the work card nearest the message stays, this one goes. Questions and recovery stay.
-                if (touches.length && card.status === "completed" && card.variant !== "error" &&
+                // A finished run has nothing to add under its own reply: no "Done" closes a thread.
+                // Questions and recovery stay, and so do words the reply itself never got, and the
+                // way to something it made that nothing else under the reply shows.
+                const onlyLink = !touches.length && card.variant === "artifact" && card.actions.some((action) => action.key === "open");
+                if ((touches.length || message.content.trim() || !card.summary?.trim()) && card.status === "completed" && card.variant !== "error" && !onlyLink &&
                   !card.actions.some((action) => DECISION_ACTIONS.has(action.key))) return [];
                 // Keep work links, recovery and approval controls without
                 // repeating prose already owned by the assistant message.
@@ -2460,7 +2463,7 @@ export function ConversationSurface({
                   ) : message.role === "user" ? (
                     <>
                       <div className="ml-auto w-fit max-w-[82%]">
-                        <div className={USER_BUBBLE}>
+                        <div className={SAID_BUBBLE}>
                           <UserPromptText text={message.content} />
                           <MessageFiles files={filesOfMessage(message.metadata)} runId={message.runId} />
                         </div>
@@ -2551,6 +2554,7 @@ export function ConversationSurface({
                           active={replyWork.active}
                           hasOutput
                           persistKey={message.runId!}
+                          finishedWith={messageFinishedWith(message.metadata)}
                           startedAt={replyWork.startedAt}
                           endedAt={replyWork.endedAt}
                           workedMs={messageWorkedMs(message.metadata)}
@@ -2812,7 +2816,7 @@ export function ConversationSurface({
               !persistedUserRunIds.has(liveExchange.runId) ? (
                 <article className={cn("relative", compact ? "mb-7" : "mb-10")}>
                   <div className="ml-auto w-fit max-w-[82%]">
-                    <div className={USER_BUBBLE}>
+                    <div className={SAID_BUBBLE}>
                       {liveExchange.prompt}
                       <MessageFiles files={liveExchange.files ?? []} />
                     </div>
@@ -2962,13 +2966,13 @@ export function ConversationSurface({
           ) : null}
         </div>
       </div>
-      {!following ? (
+      {!following && renderedDetail ? (
         <button
           type="button"
           onClick={goToEnd}
           aria-label="Go to the latest message"
           ref={centreOverIsland}
-          className="absolute bottom-28 left-1/2 z-chrome grid size-8 -translate-x-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-card transition-colors hover:text-[var(--text-primary)]"
+          className="absolute bottom-28 left-1/2 z-chrome grid size-8 -translate-x-1/2 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-card transition-colors hover:text-[var(--text-primary)]"
         >
           <ArrowDown className="h-3.5 w-3.5" />
         </button>

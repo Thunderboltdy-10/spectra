@@ -72,7 +72,7 @@ export function DeviceWorkAway({ title, reason, noBackup }: { title: string; rea
       ) : null}
       <Link
         href="/connections/computers"
-        className="rounded-control border border-[var(--border-default)] px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)]"
+        className="rounded-control px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
       >
         Go to Computers
       </Link>

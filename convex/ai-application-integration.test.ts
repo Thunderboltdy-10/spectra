@@ -113,6 +113,17 @@ describe("AI application integration", () => {
     expect(items.find(item => item._id === taskItemId)?.revision).toBe(1);
   });
 
+  it("draws a proposal with every part it was given, several works included", async () => {
+    const f = await fixture();
+    const offered = await f.operation("propose", {
+      action: "offer", why: "Everything you are in the middle of.",
+      make: [{ key: "bio", kind: "workspace", name: "Biology" }],
+      works: [{ title: "Biology test", artifactIds: [f.ids.artifactId], dueDay: "2027-01-14", next: { text: "Finish the notes" } }, { title: "Oral", artifactIds: [] }],
+    });
+    await f.actor.mutation(execute, offered);
+    expect((await f.t.run((ctx) => ctx.db.query("proposals").collect())).map((row) => row.steps.map((step) => step.kind))).toEqual([["workspace", "work", "work"]]);
+  });
+
   it("does not leave a receipt after the real nested Calendar mutation rejects", async () => {
     const f = await fixture();
     const args = await f.operation("create_calendar_personal_event", { title: "Invalid interval", startAt: 100, endAt: 50, timezone: "Europe/Madrid" });

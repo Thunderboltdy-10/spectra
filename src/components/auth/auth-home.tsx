@@ -1,100 +1,34 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
-import { Icon } from "@/components/icons";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { HOME_NAME, HOME_PATH, HOME_READY } from "@/app/landing/home/messages";
 import { AppWindow } from "@/app/landing/kit/app-window";
 import { Scaled } from "@/app/landing/spectra/window";
-import { workTypeMeta, type PresentedWorkType } from "@/features/spectra/artifacts/presentation";
-import { ShowcaseTime } from "@/features/spectra/showcase/showcase-time";
-import { dayPart } from "@/features/spectra/today/day-sky";
 
 /*
- * A Home beside the form, drawn with Home's own styles and sky: whose it is
- * changes with the page. Signing in shows a student's morning, signing up a
- * teacher's afternoon, and an invitation the first day of someone who has
- * just joined, with their classes arriving. The moves are done one by one and
- * the clock runs, so the page is quietly alive; it is a picture, not the app,
- * and takes no input.
+ * Spectra's own Home beside the form: whose it is changes with the page.
+ * Signing in shows a student's morning, signing up a teacher's afternoon, and
+ * an invitation the first day of someone who has just joined, with their
+ * classes arriving. It is the app's component on a page of its own
+ * (src/app/landing/home), framed here so its stand-in world never answers for
+ * this page. It is a picture and takes no input.
  */
 
 export type AuthHomeKind = "student" | "teacher" | "joining";
 
-type Move = { title: string; why: string; type: PresentedWorkType; action: string; done: string };
-type Item = { title: string; meta: string; ink: string; time?: string };
-type Story = { /** Nobody in particular until a name is typed: never somebody made up. */ who: string | null; threads: string[]; start: number; moves: Move[]; week: Item[][] };
-
-const MINUTE = 60_000;
-const INK = { history: "#b4532a", biology: "#2f8a5b", spanish: "#7a4bc2", english: "#2d6cc0", maths: "#c2417a" };
-
-const STORIES: Record<AuthHomeKind, Story> = {
-  student: {
-    who: null,
-    threads: ["Respiration quiz review", "Wels speech, value", "Spanish oral practice"],
-    start: 7 * 60 + 20,
-    moves: [
-      { title: "Do the cell respiration quiz", why: "Your notes are thinnest on the electron transport chain.", type: "quiz", action: "Open", done: "Opened" },
-      { title: "Read the two sources", why: "The first step of the History source analysis.", type: "planner_task", action: "Open task", done: "Opened" },
-      { title: "Flashcards for the Spanish oral", why: "Vocabulary for el medio ambiente, from your notes.", type: "flashcard_deck", action: "Make it", done: "Started" },
-    ],
-    week: [
-      [{ title: "Biology test", meta: "Biology HL", ink: INK.biology, time: "10:35" }],
-      [{ title: "Source analysis", meta: "History HL", ink: INK.history }],
-      [],
-      [{ title: "Spanish oral", meta: "Spanish B", ink: INK.spanish }],
-      [{ title: "Essay plan", meta: "English A", ink: INK.english }],
-    ],
-  },
-  teacher: {
-    who: null,
-    threads: ["IA criteria, source evaluation", "Tuesday lesson plan", "History HL feedback"],
-    start: 14 * 60 + 40,
-    moves: [
-      { title: "Read the IA drafts", why: "Spectra marked the four that cite no sources yet.", type: "document", action: "Open", done: "Opened" },
-      { title: "Release the source agent", why: "It knows your criteria and the class's two sources.", type: "planner_task", action: "Open task", done: "Opened" },
-      { title: "Slides for Tuesday's lesson", why: "The Enabling Act, from your scheme of work.", type: "presentation", action: "Make it", done: "Started" },
-    ],
-    week: [
-      [{ title: "History HL", meta: "Room 14", ink: INK.history, time: "15:10" }],
-      [{ title: "IA drafts due", meta: "History HL", ink: INK.history }],
-      [{ title: "History SL", meta: "Room 14", ink: INK.history }],
-      [],
-      [{ title: "Staff meeting", meta: "Library", ink: INK.english }],
-    ],
-  },
-  joining: {
-    who: "You",
-    threads: [],
-    start: 8 * 60 + 5,
-    moves: [
-      { title: "Meet your classes", why: "Each one has its own place for notes, files and tasks.", type: "planner_task", action: "Open", done: "Opened" },
-      { title: "Put Spectra for desktop on your laptop", why: "The folders you choose stay synced with Spectra.", type: "document", action: "Open", done: "Opened" },
-      { title: "Ask Spectra anything", why: "About a class, a task, or something you are stuck on.", type: "thread_reference", action: "Ask", done: "Asked" },
-    ],
-    week: [
-      [{ title: "Biology HL", meta: "From ManageBac", ink: INK.biology, time: "09:00" }],
-      [{ title: "Maths AA", meta: "From ManageBac", ink: INK.maths }],
-      [{ title: "History HL", meta: "From ManageBac", ink: INK.history }],
-      [{ title: "English A", meta: "From ManageBac", ink: INK.english }],
-      [{ title: "Spanish B", meta: "From ManageBac", ink: INK.spanish }],
-    ],
-  },
-};
-
-/** Today at `minute`, by the reader's clock. */
-const todayAt = (minute: number) => {
-  const day = new Date();
-  day.setHours(0, 0, 0, 0);
-  return day.getTime() + minute * MINUTE;
-};
+const WIDTH = 1160;
 
 const titleCase = (word: string) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+
+/** A teacher's address often starts with one; it is not a name to greet anyone by. */
+const TITLES = new Set(["mr", "mrs", "ms", "miss", "mx", "dr", "prof", "sr", "sra"]);
 
 /** A first name from what is typed: the name fields, or the start of an email's local part. */
 function nameFrom(fields: { first: string; last: string; identifier: string }) {
   const first = fields.first.trim();
   if (first) return { short: titleCase(first.split(/\s+/)[0]!), full: [first, fields.last.trim()].filter(Boolean).join(" ") };
   const local = fields.identifier.trim().split("@")[0] ?? "";
-  const word = local.split(/[._\-+\d]+/).find(Boolean);
+  const word = local.split(/[._\-+\d]+/).find((part) => part && !TITLES.has(part.toLowerCase()));
   return word && word.length > 1 ? { short: titleCase(word), full: titleCase(word) } : null;
 }
 
@@ -121,120 +55,80 @@ function useTypedName() {
   return typed;
 }
 
+/** The window is drawn with the page; its Home comes once the form has had its turn to load. A narrow screen has neither. */
+function usePicture() {
+  const [picture, setPicture] = useState<"none" | "window" | "home">("window");
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const look = () => setPicture((was) => (wide.matches ? "home" : was === "home" ? was : "none"));
+    if (!wide.matches) setPicture("none");
+    // Safari has no idle callback.
+    const idle = typeof requestIdleCallback === "function" ? requestIdleCallback(look, { timeout: 900 }) : null;
+    const timer = idle === null ? window.setTimeout(look, 300) : undefined;
+    wide.addEventListener("change", look);
+    return () => {
+      if (idle !== null) cancelIdleCallback(idle);
+      window.clearTimeout(timer);
+      wide.removeEventListener("change", look);
+    };
+  }, []);
+  return picture;
+}
+
+/** As tall as the column has room for, between a laptop's shape and a taller screen's. */
+function useHeight(ref: RefObject<HTMLDivElement | null>, drawn: boolean) {
+  const [height, setHeight] = useState(WIDTH * 0.7);
+  useEffect(() => {
+    const home = ref.current;
+    if (!home) return;
+    const read = () => {
+      const width = ref.current?.clientWidth;
+      if (width) setHeight(WIDTH * Math.min(0.78, Math.max(0.56, (window.innerHeight - 112) / width)));
+    };
+    read();
+    const sized = new ResizeObserver(read);
+    sized.observe(home);
+    window.addEventListener("resize", read);
+    return () => {
+      sized.disconnect();
+      window.removeEventListener("resize", read);
+    };
+  }, [ref, drawn]);
+  return height;
+}
+
 export function AuthHome({ kind }: { kind: AuthHomeKind }) {
   const typed = useTypedName();
-  const base = STORIES[kind];
-  const story = typed ? { ...base, who: typed.full } : base;
-  const [step, setStep] = useState(0);
-  const [minute, setMinute] = useState(story.start);
+  const picture = usePicture();
+  const homeRef = useRef<HTMLDivElement>(null);
+  const height = useHeight(homeRef, picture !== "none");
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const [ready, setReady] = useState(false);
 
-  // One beat every few seconds: a move is done, or (joining) a class arrives;
-  // the clock moves on a quarter of an hour. After the last, it starts again.
   useEffect(() => {
-    const steps = kind === "joining" ? 8 : 3;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setStep(steps);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setStep((current) => (current >= steps + 1 ? 0 : current + 1));
-      setMinute((current) => current + 15);
-    }, 2600);
-    return () => window.clearInterval(timer);
-  }, [kind]);
+    const hear = (event: MessageEvent) => {
+      if (event.origin === location.origin && event.source === frameRef.current?.contentWindow && event.data?.type === HOME_READY) setReady(true);
+    };
+    window.addEventListener("message", hear);
+    return () => window.removeEventListener("message", hear);
+  }, []);
+
+  const name = typed?.short ?? "";
   useEffect(() => {
-    if (step === 0) setMinute(story.start);
-  }, [step, story.start]);
+    if (ready) frameRef.current?.contentWindow?.postMessage({ type: HOME_NAME, name }, location.origin);
+  }, [name, ready]);
 
-  const done = Math.max(0, Math.min(story.moves.length, kind === "joining" ? step - 5 : step));
-  const arrived = kind === "joining" ? Math.min(5, step + 1) : 5;
-  const hour = Math.floor(minute / 60);
-  const greeting = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}${typed ? `, ${typed.short}` : ""}.`;
-
+  if (picture === "none") return null;
   return (
-    <div className="auth-home" inert aria-hidden>
-      <ShowcaseTime.Provider value={todayAt(minute)}>
-        <Scaled width={1160} height={720} className="auth-home-window">
-          <AppWindow at="home" rail="full" who={story.who} threads={story.threads} label={typed ? `${typed.full}'s Home` : "Spectra's Home"}>
-          <div className="auth-home-page">
-            <h2 className="page-greeting">{greeting}</h2>
-            <section className="morning">
-              <div className="morning-dawn">
-                <p className="morning-title">Your {dayPart(hour)}</p>
-              </div>
-              <div className="morning-body">
-                <div>
-                  <ul className="morning-moves">
-                    {story.moves.map((move, index) => {
-                      const meta = workTypeMeta[move.type];
-                      const isDone = index < done;
-                      return (
-                        <li
-                          key={move.title}
-                          className="suggestion-row"
-                          data-done={isDone || undefined}
-                          style={{ "--move-ink": meta.color, "--move-tint": meta.soft } as CSSProperties}
-                        >
-                          <span className="suggestion-row-tile">
-                            <Icon name={isDone ? "check" : meta.glyph} size={15} />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="suggestion-row-title">{move.title}</p>
-                            <p className="suggestion-row-why">{move.why}</p>
-                          </div>
-                          <span className="suggestion-row-action">{isDone ? move.done : move.action}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              </div>
-            </section>
-            <section className="auth-home-week today-week-section" data-beside>
-              <div className="today-section-head">
-                <h3>This week</h3>
-              </div>
-              <ol className="today-week" style={{ "--lead": 0.82 } as CSSProperties}>
-                {Array.from({ length: 7 }, (_, index) => story.week[index] ?? []).map((items, index) => {
-                  const date = new Date(todayAt(0) + index * 24 * 60 * MINUTE);
-                  const name = new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(date);
-                  const shown = index < arrived ? items : [];
-                  const waiting = kind === "joining" && index < 5 && !shown.length;
-                  return (
-                    <li key={index} className="today-day" data-lead={index === 0 || undefined}>
-                      <p className="today-day-head">
-                        <span className="today-day-date">{date.getDate()}</span>
-                        <span className="today-day-name">
-                          {index === 0 ? "Today" : new Intl.DateTimeFormat("en-GB", { weekday: "short" }).format(date)}
-                          {index === 0 ? <span className="block font-normal text-[var(--text-tertiary)]">{name}</span> : null}
-                        </span>
-                      </p>
-                      {shown.length ? (
-                        <ul className="today-day-items">
-                          {shown.map((item) => (
-                            <li key={item.title}>
-                              <span className="today-day-item" style={{ "--class-ink": item.ink } as CSSProperties}>
-                                <span className="today-day-item-title">{item.title}</span>
-                                <span className="today-day-item-meta">
-                                  <span className="truncate">{item.meta}</span>
-                                  {index === 0 && item.time ? <span className="ml-auto shrink-0 tabular-nums">{item.time}</span> : null}
-                                </span>
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="today-day-free">{waiting ? "Arriving" : "Free"}</p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
+    <div ref={homeRef} className="auth-home" inert aria-hidden>
+      <Scaled width={WIDTH} height={height} className="auth-home-window">
+        <AppWindow at="home" rail="slim" who={typed?.full ?? null} label="Home in Spectra">
+          <div className="auth-home-wait" data-over={ready || undefined}>
+            <i /><i /><i /><i /><i />
           </div>
-          </AppWindow>
-        </Scaled>
-      </ShowcaseTime.Provider>
+          {picture === "home" ? <iframe ref={frameRef} className="auth-home-frame" data-ready={ready || undefined} src={`${HOME_PATH}?as=${kind}`} title="Home in Spectra" tabIndex={-1} /> : null}
+        </AppWindow>
+      </Scaled>
     </div>
   );
 }

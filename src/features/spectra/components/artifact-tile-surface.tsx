@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import type { SpectraArtifact } from "../data/api";
 import type { ApplicationCommandDispatcher } from "../commands/application-dispatcher";
@@ -547,7 +548,7 @@ export function ArtifactTileSurface({
                 <GripVertical className="h-3.5 w-3.5 rotate-90 text-[var(--text-tertiary)]" />
                 <span className="truncate">{visibleArtifacts.find((artifact) => artifact._id === draggingId)?.title ?? "Work"}</span>
               </div>,
-              document.body,
+              layerRoot(),
             )
           : null}
       </div>

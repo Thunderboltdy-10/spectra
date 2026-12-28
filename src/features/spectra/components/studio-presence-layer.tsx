@@ -40,8 +40,10 @@ export function StudioLegacyCursorLayer({
 
 export function StudioInteractionLayer({
   transport,
+  currentAccountId,
 }: {
   transport: ArtifactCollaborationTransport | null | undefined;
+  currentAccountId?: string;
 }) {
   const presence = usePresence(transport);
   const localClientId = transport?.clientId;
@@ -57,6 +59,7 @@ export function StudioInteractionLayer({
     <InteractionLayer
       states={remoteInteractionStates}
       localClientId={localClientId}
+      ownAccountId={currentAccountId}
     />
   );
 }

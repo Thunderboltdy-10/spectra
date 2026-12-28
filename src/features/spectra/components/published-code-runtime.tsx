@@ -374,7 +374,7 @@ function RuntimeState({
           <button
             type="button"
             onClick={action.onClick}
-            className="mt-3 h-7 rounded-chip border border-[var(--border-default)] px-2.5 text-micro font-semibold text-[var(--text-primary)]"
+            className="mt-3 h-7 rounded-chip px-2.5 hover:bg-[var(--bg-hover)] text-micro font-semibold text-[var(--text-primary)]"
           >
             {action.label}
           </button>

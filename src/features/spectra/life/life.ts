@@ -175,6 +175,11 @@ class Life {
     this.post({ type: "pulse", x, y, strength, colour });
   }
 
+  /** Light leaves a point as a ring and crosses the whole page. Only where nothing else is going on: Setup's first screens. */
+  shine(x: number, y: number, strength = 1) {
+    this.post({ type: "shine", x, y, strength });
+  }
+
   /** Something moving through the field: drags, scrolling panels. Velocity in px/s. */
   wake(x: number, y: number, vx: number, vy: number, colour?: Rgb) {
     this.post({ type: "wake", x, y, vx, vy, colour });

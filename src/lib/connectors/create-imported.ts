@@ -11,7 +11,12 @@ type CreateArgs = {
   source?: string;
   contextSummary?: string;
   parentNodeId?: string;
+  /** When it was last edited where it comes from, so it takes its own place by date. 0 when that isn't known. */
+  modifiedAt?: number;
 };
+
+/** A provider's date as a moment; 0 when it gave none. */
+export const dateOf = (at: string | undefined) => (at ? Date.parse(at) || 0 : 0);
 
 /** Words a search finds the work by, the way Convex indexes a work it holds inline. */
 function textIndexOf(title: string, tags: string[] | undefined, content: unknown) {

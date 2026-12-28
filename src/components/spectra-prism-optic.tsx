@@ -30,6 +30,7 @@ const MODE: Record<PrismOptics, PrismMode> = {
   failed: "problem",
 };
 
+const FRAME_MS = 1000 / 60 - 2;
 /** Room around the body for its turn and its status dot. */
 const ROOM = 1.6;
 
@@ -94,6 +95,11 @@ export function PrismLoader({
       }
     };
     const tick = (now: number) => {
+      // Sixty a second is smooth; a faster screen would only draw the same turn more often.
+      if (last && now - last < FRAME_MS) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
       last = now;
       body.step(dt);

@@ -78,6 +78,7 @@ export async function executeRegisteredCalendarMutation(input: {
     key: "calendar_changed",
     payload: {
       targetId: item.id,
+      ...(item.startAt === undefined ? {} : { at: item.startAt }),
       note: calendarChangedNote(toolId),
       undo,
     },

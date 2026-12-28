@@ -476,7 +476,7 @@ function RuntimeNotice({
           <button
             type="button"
             onClick={action.onClick}
-            className="mt-3 h-7 rounded-chip border border-[var(--border-default)] bg-[var(--bg-primary)] px-3 text-micro font-semibold text-[var(--text-primary)]"
+            className="mt-3 h-7 rounded-chip px-3 hover:bg-[var(--bg-hover)] text-micro font-semibold text-[var(--text-primary)]"
           >
             {action.label}
           </button>

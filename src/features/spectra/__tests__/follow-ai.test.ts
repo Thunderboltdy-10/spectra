@@ -14,10 +14,13 @@ import {
   noteAiLocation,
   noteAiSurface,
   setFollowingAi,
+  setHandIsBusy,
 } from "../collaboration/follow-ai";
 import { spectraBus } from "../events";
 import { clearLandings, pendingLanding } from "../anchors/open-anchor";
 import * as performanceStage from "../collaboration/performance-stage";
+import * as committed from "../collaboration/committed-performances";
+import type { AiPerformance } from "../collaboration/performance";
 
 describe("follow AI", () => {
   beforeEach(() => {
@@ -37,6 +40,40 @@ describe("follow AI", () => {
       playing.mockReturnValue(false);
       vi.advanceTimersByTime(250);
       expect(isFollowingAi()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("keeps watching while the cursor is still pressing its way through a page", () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(performanceStage, "isRunPerforming").mockReturnValue(false);
+      let busy = true;
+      setHandIsBusy(() => busy);
+      followAiActor("run");
+      endFollowedRun("run");
+      vi.advanceTimersByTime(3_000);
+      expect(isFollowingAi()).toBe(true);
+      busy = false;
+      vi.advanceTimersByTime(300);
+      expect(isFollowingAi()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("goes to a work it wrote out of sight even when it has come back to the one on screen", () => {
+    vi.useFakeTimers();
+    try {
+      const opened = openEvents();
+      const playing = vi.spyOn(performanceStage, "isRunPerforming").mockReturnValue(false);
+      const waiting = vi.spyOn(committed, "committedPerformancesFor").mockImplementation((id) => (id === "sheet" ? [{} as AiPerformance] : []));
+      followAiActor("run");
+      noteAiLocation({ actorId: "run", artifactId: "deck" });
+      playing.mockReturnValue(true);
+      noteAiLocation({ actorId: "run", artifactId: "sheet" });
+      noteAiLocation({ actorId: "run", artifactId: "deck", path: "/slides/2" });
+      playing.mockReturnValue(false);
+      vi.advanceTimersByTime(200);
+      expect(opened).toEqual(["deck", "sheet"]);
+      waiting.mockReturnValue([]);
     } finally { vi.useRealTimers(); }
   });
 

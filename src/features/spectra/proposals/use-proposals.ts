@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAction, useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { ProposalRead } from "../../../../convex/proposals";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useQuery } from "../data/use-kept-query";
+import { useLastAnswer } from "../data/use-last-answer";
 import { continueWork } from "../work-units/open-work";
 
 const LOOKED_KEY = "spectra.proposals.looked";
@@ -38,13 +39,7 @@ export function useProposals(on = true): readonly ProposalRead[] {
     }
     void look({ since }).catch(() => undefined);
   }, [few, look]);
-  return waiting ?? NONE;
-}
-
-/** Those about one place in the Library; without a place, its top, with what is about no place at all. */
-export function useProposalsAt(nodeId: string | null) {
-  const all = useProposals();
-  return useMemo(() => all.filter(({ at, setUp }) => !setUp && (at.some((place) => (place ?? null) === nodeId) || (nodeId === null && !at.length))), [all, nodeId]);
+  return useLastAnswer(on ? "proposals" : null, waiting) ?? NONE;
 }
 
 export function useProposalAnswers() {
@@ -66,7 +61,9 @@ export function useOpenDone() {
   const router = useRouter();
   return useCallback(
     (done: NonNullable<ProposalRead["done"]>) => {
-      if (done.nodeId) router.push(placeAddress(done.nodeId));
+      // Several works at once stand on Home, ready to carry on with.
+      if (done.works) router.push("/home");
+      else if (done.nodeId) router.push(placeAddress(done.nodeId));
       else if (done.workUnitId) continueWork(done.workUnitId, "overview");
       // A first setup spreads over Spectra: opens on what there is most to see of.
       else router.push(!done.added || done.added.subjects ? "/library" : done.added.works ? "/" : done.added.dates ? "/calendar" : "/profile");

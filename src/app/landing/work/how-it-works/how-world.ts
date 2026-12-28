@@ -50,6 +50,13 @@ export class HowWorld extends StoryWorld {
     for (const work of [LAB_METHOD, LAB_REPORT, LAB_CRITERIA]) this.works.set(work._id, work);
   }
 
+  /** The assistants Spectra is connected to here, and those that told it what they know. */
+  linked: { joined: string[]; brought: string[] } = { joined: [], brought: [] };
+  link(next: { joined: string[]; brought: string[] }) {
+    this.linked = next;
+    this.emit({ type: "settings" });
+  }
+
   /** What Home suggests, first to last. */
   brief: BriefSuggestion[] = [];
   suggest(next: (was: BriefSuggestion[]) => BriefSuggestion[]) {

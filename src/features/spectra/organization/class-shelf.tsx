@@ -7,6 +7,7 @@ import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { api } from "../../../../convex/_generated/api";
 import { classIdentity, type ClassIdentity } from "../../../../shared/class-identity";
 import { workspaceInk } from "./node-identity";
+import { BY_DATE, placesInOrder, shelfSort, type ShelfOrder } from "./shelf-model";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { startOfDay, type SchoolTask } from "../school/school-model";
 import { inkStyle, type ClassBook } from "../school/use-class-book";
@@ -14,12 +15,13 @@ import { DueTask, TaskLink, type TaskOpen } from "./due-task";
 import { schoolTaskHref, useOpenSchoolTask } from "../school/open-school-task";
 import type { WorkPicking } from "./library-note";
 import { ShelfNotes } from "./shelf-notes";
+import { useSayShelfCount } from "./shelf-count";
 import { useShelfGather } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
 import { isPlaceNode, useShelfFolders, useTreeChildren, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 import { ShelfSection, useShelfFold } from "./shelf-fold";
-import { PlaceProposals } from "../proposals/proposal-list";
+import { useSuggestionsAt } from "../proposals/suggestions";
 import { PlaceWorks } from "../work-units/works-sections";
 import { PlaceSharing } from "../sharing/place-sharing";
 
@@ -85,6 +87,7 @@ export function ClassShelf({
   folderId,
   workspaceId,
   name,
+  order = BY_DATE,
   identity,
   providerClassId,
   now,
@@ -97,6 +100,7 @@ export function ClassShelf({
   /** The class's workspace, whose linked workspaces (a teacher's) show their shared works here. */
   workspaceId?: string;
   name: string;
+  order?: ShelfOrder;
   identity: ClassIdentity;
   providerClassId: string | null;
   now: number;
@@ -112,16 +116,18 @@ export function ClassShelf({
   const [allMonths, setAllMonths] = useState(false);
   const { loading, ahead, behind } = useClassTasks(providerClassId, now);
   // Read apart: a class's tasks outnumber its works, and would fill the page before any of them.
-  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 60, withoutThreads: true, withoutType: [TASK_TYPE, "folder"] });
+  const children = useTreeChildren(folderId, { ...shelfSort(order), pageSize: 60, withoutThreads: true, withoutType: [TASK_TYPE, "folder"] });
   // Folders in the class's own order, apart from the work, so a sync adding folders moves nothing already here.
   const shelfFolders = useShelfFolders(folderId);
   const taskNodes = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 100, typeFilter: TASK_TYPE, enabled: !tasksHidden });
   const loadRest = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
   const gather = useShelfGather();
+  const suggested = useSuggestionsAt(folderId, "folder", "tidy");
 
-  const folders = [...shelfFolders.nodes, ...children.nodes.filter(isPlaceNode)];
+  const folders = placesInOrder([...shelfFolders.nodes, ...children.nodes.filter(isPlaceNode)], order);
   const work = children.nodes.filter((node) => !isPlaceNode(node));
+  useSayShelfCount(folderId, children.isLoading || shelfFolders.isLoading ? undefined : folders.length + work.length + shared.reduce((sum, group) => sum + group.works.length, 0), children.status !== "Exhausted");
   const allTasks = useMemo(() => ahead.concat(behind), [ahead, behind]);
   const planners = taskNodes.nodes;
   const facts = usePlannerFacts(planners);
@@ -216,14 +222,13 @@ export function ClassShelf({
               ) : null}
             </ShelfSection>
           ) : null}
-          <PlaceProposals nodeId={folderId} />
           <PlaceWorks level={3} artifactIds={new Set(work.flatMap((node) => node.sourceId ?? []))} />
           <ShelfSection foldKey="class:work" id="class-work" level={3} title="Your artifacts" count={work.length}>
-            {work.length || folders.length ? (
+            {work.length || folders.length || suggested.length ? (
               <>
-                {folders.length ? (
+                {folders.length || suggested.length ? (
                   <div className="mb-6">
-                    <FolderCards folders={folders} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={gather} />
+                    <FolderCards folders={folders} suggested={suggested} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={gather} />
                   </div>
                 ) : null}
                 {/* Inside the class every card is the class's, so each keeps its kind's colour. */}

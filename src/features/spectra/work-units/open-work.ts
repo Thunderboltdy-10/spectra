@@ -33,7 +33,10 @@ type State = {
 export const useOpenWork = create<State>()(() => ({ front: null, asked: null, from: {}, overview: {}, aside: {}, naming: null, starting: null }));
 
 export const continueWork = (id: string, how: OpenHow = "continue") => useOpenWork.setState({ asked: { id, how } });
-/** Opens one of a work's artifacts beside the page. Full size, from there, it takes its place in the work. */
+/**
+ * Opens one of a work's artifacts in the same panel as any other artifact, and
+ * nothing about the work changes. Full size, from there, it gets its tab in the work.
+ */
 export function openFromWork(workId: string, artifactId: string) {
   useOpenWork.setState((state) => ({ from: { ...state.from, [artifactId]: workId } }));
   if (!openWorkInSide(artifactId)) continueWork(workId, { full: artifactId });

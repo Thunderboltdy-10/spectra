@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TreeNode } from "../organization/tree-client";
@@ -21,7 +22,7 @@ vi.mock("convex/react", () => ({
   useMutation: () => vi.fn(async () => ({})),
   useConvex: () => ({}),
 }));
-vi.mock("../bridge/folder-issues", () => ({ FolderIssueMark: () => null }));
+vi.mock("../bridge/folder-issues", () => ({ FolderIssueMark: () => null, FolderIssuesProvider: ({ children }: { children: ReactNode }) => children }));
 
 import { useSpectraPreferences } from "../settings/preference-store";
 import { LibrarySideElsewhere, LibrarySideFrame } from "../organization/library-side";
@@ -52,7 +53,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   window.localStorage.clear();
-  useLibrarySide.setState({ open: true, expanded: new Set() });
+  useLibrarySide.setState({ open: true, expanded: new Set(), drive: null });
   tree.folders = { top: [node("f1", "Coursework"), node("w1", "Physics", { kind: "workspace", workspace: { workspaceId: "ws1" } } as Partial<TreeNode>)] };
   tree.files = { f1: [essay] };
   tree.placement = { node: essay, ancestors: [tree.folders.top![0]!] };
@@ -60,14 +61,15 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the Library's side over a work or an artifact", () => {
-  it("unfolds the way to what is open, and stays folded once folded", () => {
-    const { rerender } = render(<Page />);
+  it("unfolds only what the person unfolds, and keeps it from one page to the next", () => {
+    const first = render(<Page />);
+    expect(screen.queryByTitle("Essay")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand Coursework" }));
     expect(screen.getByTitle("Essay")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Collapse Coursework" }));
-    expect(screen.queryByTitle("Essay")).toBeNull();
-    tree.placement = { node: { ...essay }, ancestors: [...tree.placement!.ancestors] };
-    rerender(<Page />);
-    expect(screen.queryByTitle("Essay")).toBeNull();
+    first.unmount();
+    render(<Page />);
+    expect(screen.getByTitle("Essay")).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem("spectra.library.side-open")!)).toEqual(["f1"]);
   });
 
   it("opens what is pressed, and says which workspace a place is in", () => {

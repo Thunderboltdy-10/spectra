@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 const CACHED = 3_000;
 const drawn = new Map<string, string>();
 
-const keyOf = (latex: string, displayMode: boolean) => `${displayMode ? "d" : "i"}${latex}`;
+const keyOf = (latex: string, displayMode: boolean, bare: boolean) => `${displayMode ? "d" : "i"}${bare ? "b" : ""}|${latex}`;
 
 /* KaTeX's faces come down when the first equation needs them, so the rest don't redraw as each arrives. */
 let facesAsked = false;
@@ -28,11 +28,16 @@ function askForFaces() {
     void document.fonts.load(face).catch(() => undefined);
 }
 
-function renderEquation(latex: string, displayMode: boolean) {
-  const key = keyOf(latex, displayMode);
+function renderEquation(latex: string, displayMode: boolean, bare: boolean) {
+  const key = keyOf(latex, displayMode, bare);
   const known = drawn.get(key);
   if (known !== undefined) return known;
-  const html = katex.renderToString(wordsAsText(latex) || (displayMode ? "\\text{New equation}" : "\\text{equation}"), { throwOnError: false, displayMode, strict: "ignore" });
+  const html = katex.renderToString(wordsAsText(latex) || (displayMode ? "\\text{New equation}" : "\\text{equation}"), {
+    throwOnError: false,
+    displayMode,
+    strict: "ignore",
+    output: bare ? "html" : "htmlAndMathml",
+  });
   if (drawn.size >= CACHED) drawn.delete(drawn.keys().next().value!);
   drawn.set(key, html);
   return html;
@@ -54,10 +59,10 @@ function roomInFrame() {
   return frameSpent < FRAME_SHARE_MS;
 }
 
-function drawNow(latex: string, displayMode: boolean) {
+function drawNow(latex: string, displayMode: boolean, bare: boolean) {
   const started = performance.now();
   askForFaces();
-  const html = renderEquation(latex, displayMode);
+  const html = renderEquation(latex, displayMode, bare);
   frameSpent += performance.now() - started;
   return html;
 }
@@ -133,13 +138,19 @@ export function EquationPreview({
   latex,
   displayMode,
   forceRender,
+  bare = false,
 }: {
   latex: string;
   displayMode: boolean;
   forceRender: boolean;
+  /**
+   * Without KaTeX's hidden second copy in MathML, a quarter of all the boxes in a document of equations. A page that is
+   * copied from by selecting keeps it (clean-copy.ts); an editor copies from its own document, and the label is read out.
+   */
+  bare?: boolean;
 }) {
   const elementRef = useRef<HTMLSpanElement>(null);
-  const [ready, setReady] = useState(() => forceRender || drawn.has(keyOf(latex, displayMode)) || roomInFrame());
+  const [ready, setReady] = useState(() => forceRender || drawn.has(keyOf(latex, displayMode, bare)) || roomInFrame());
   const shouldRender = ready || forceRender;
 
   useEffect(() => {
@@ -149,7 +160,7 @@ export function EquationPreview({
     return waitToDraw(element, () => setReady(true));
   }, [ready]);
 
-  const html = useMemo(() => (shouldRender ? drawNow(latex, displayMode) : null), [displayMode, latex, shouldRender]);
+  const html = useMemo(() => (shouldRender ? drawNow(latex, displayMode, bare) : null), [bare, displayMode, latex, shouldRender]);
 
   // A stand-in holds roughly the equation's place. Once drawn, the equation is as
   // tall and as wide as it is, so no gap follows it.

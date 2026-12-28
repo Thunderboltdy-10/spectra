@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ASIDE_LOOSE, ASIDE_MOST, ASIDE_NAMED, ASIDE_PICTURES, ASIDE_PICTURES_ANYWAY, MATERIAL_FOLDERS, asideOf, heldBack } from "./bulk-folders";
 import { KEPT_AS_IS_MEDIA_TYPES } from "../../../shared/native-formats";
 import {
   CODE_EXTENSIONS, PROJECT_MARKERS, RESOURCE_EXTENSIONS, TOOL_FOLDERS, WALK_MAX_DEPTH, WALK_MAX_FILES, leftOutNote, looksLikeCodeProject, skipsFolderByName, startWalk, treatFile, walkRound,
@@ -243,7 +244,47 @@ describe("the Bridge's copy of the folder rules", () => {
     expect(listOf("CODE_EXTENSIONS")).toEqual([...CODE_EXTENSIONS].sort());
   });
 
+  it("sets the same source material aside", () => {
+    const numberOf = (name: string) => Number(new RegExp(`pub const ${name}: usize = (\\d+);`).exec(rust)?.[1]);
+    expect(listOf("MATERIAL_FOLDERS")).toEqual([...MATERIAL_FOLDERS].sort());
+    expect({
+      ASIDE_PICTURES: numberOf("ASIDE_PICTURES"),
+      ASIDE_PICTURES_ANYWAY: numberOf("ASIDE_PICTURES_ANYWAY"),
+      ASIDE_NAMED: numberOf("ASIDE_NAMED"),
+      ASIDE_LOOSE: numberOf("ASIDE_LOOSE"),
+      ASIDE_MOST: numberOf("ASIDE_MOST"),
+    }).toEqual({ ASIDE_PICTURES, ASIDE_PICTURES_ANYWAY, ASIDE_NAMED, ASIDE_LOOSE, ASIDE_MOST });
+  });
+
   it("takes the same PDFs and pictures", () => {
     expect([...RESOURCE_EXTENSIONS].sort()).toEqual(Object.keys(KEPT_AS_IS_MEDIA_TYPES).sort());
+  });
+});
+
+describe("source material in a synced folder", () => {
+  const comesIn = (name: string) => (isOffice(name) ? "work" : /\.(png|jpe?g|pdf)$/i.test(name) ? "resource" : "skip") as "work" | "resource" | "skip";
+  const files = (...names: string[]) => names.map((name) => ({ name, folder: false }));
+  const pictures = (count: number, name = (n: number) => `photo ${n}.jpg`) => Array.from({ length: count }, (_, n) => name(n));
+
+  it("sets a folder of photos aside, and leaves a few beside the notes", () => {
+    expect(asideOf("Trip", files(...pictures(30)), 0, comesIn)).toEqual({ kind: "pictures", count: 30 });
+    expect(asideOf("Lab", files("Report.docx", ...pictures(4)), 0, comesIn)).toBeNull();
+  });
+
+  it("knows a saved page's pieces and machine-made names", () => {
+    expect(asideOf("Cells - Wikipedia_files", files("a.png", "b.css"), 0, comesIn)).toMatchObject({ kind: "parts" });
+    expect(asideOf("Export", files(...pictures(14, (n) => `${1_700_000_000_000 + n}.pdf`)), 0, comesIn)).toEqual({ kind: "numbered", count: 14 });
+    expect(asideOf("Lectures", files(...pictures(14, (n) => `Lecture ${n}.pdf`)), 0, comesIn)).toBeNull();
+  });
+
+  it("stops many small folders of pictures adding up", () => {
+    expect(asideOf("Set 9", files(...pictures(5)), ASIDE_LOOSE - 2, comesIn)).toEqual({ kind: "pictures", count: 5 });
+    expect(asideOf("Set 1", files(...pictures(5)), 0, comesIn)).toBeNull();
+  });
+
+  it("never holds an Office file back, unless it is a web page's piece", () => {
+    expect(heldBack("pictures", "Essay.docx", "work")).toBe(false);
+    expect(heldBack("pictures", "Reading.pdf", "resource")).toBe(false);
+    expect(heldBack("numbered", "170000.pdf", "resource")).toBe(true);
   });
 });

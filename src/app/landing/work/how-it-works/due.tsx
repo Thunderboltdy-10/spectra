@@ -11,21 +11,27 @@ import { InlineStudio } from "../../kit/inline-studio";
 import { useWorld } from "../../kit/world-context";
 import { PEOPLE, useHands } from "../../spectra/hands";
 import { flash } from "../../spectra/light/light";
-import { useLoop, type Beat } from "../../spectra/loop";
+import { pause, useLoop, type Beat } from "../../spectra/loop";
 import { Window } from "../../spectra/window";
+import { showOverview } from "@/features/spectra/work-units/open-work";
 import { DAYS } from "../../world/school";
 import { STORY, dayAt, dayName } from "../../world/story";
 import { WORKS } from "../../world/works";
 import { ManageBacMark } from "../outside/chrome";
-import { LAB_DUE, LAB_REPORT } from "./how-works";
+import { LAB_CRITERIA, LAB_DUE, LAB_REPORT } from "./how-works";
 import { YOU, type HowWorld } from "./how-world";
 import { useTheirs, usePresses } from "./theirs";
 import { Thought, tone } from "./thought";
+import { WorkRoom } from "./work-room";
 
 /*
- * Home: what to do next on the left, the days on the right. What ManageBac
- * and an email say turns into something to do, and one press does it.
+ * Home: what to do next on the left, the days on the right. What ManageBac or
+ * an email says turns into something to do, and one press on a suggestion
+ * opens the work it belongs to, where the draft is checked against what it is
+ * judged by.
  */
+
+const UNIT = "unit-lab";
 
 const dayKey = (days: number) => {
   const date = new Date(dayAt(days, 12));
@@ -77,6 +83,16 @@ const stay = (event: MouseEvent) => {
 };
 type State = "away" | "here" | "taken";
 
+/** The line in an open editor that says this, once it is drawn. */
+async function lineWith(room: HTMLElement, words: string, signal?: AbortSignal) {
+  for (let tries = 0; tries < 80 && !signal?.aborted; tries += 1) {
+    const line = [...room.querySelectorAll<HTMLElement>(".hw-work-file[data-open] .ProseMirror :is(p, li)")].filter((each) => each.textContent?.includes(words)).pop();
+    if (line) return line;
+    await pause(70);
+  }
+  return null;
+}
+
 export function Due() {
   const world = useWorld() as HowWorld;
   const sceneRef = useRef<HTMLElement>(null);
@@ -87,6 +103,9 @@ export function Due() {
   const [time, setTime] = useState(STORY.evening);
   const [states, setStates] = useState<Record<string, State>>({});
   const [beside, setBeside] = useState<SpectraArtifact | null>(null);
+  /** The work a suggestion opened: once it has been, it stays ready behind Home. */
+  const [unit, setUnit] = useState<"never" | "open" | "behind">("never");
+  const unitRef = useRef<HTMLDivElement>(null);
   const hurry = useRef<Record<string, () => void>>({});
   const refresh = () => setTime((at) => at + 1);
   const put = (id: string, state: State) => setStates((was) => ({ ...was, [id]: state }));
@@ -97,8 +116,40 @@ export function Due() {
     if (item) flash({ el: item, rx: 150, ry: 100, strength: 0.65, hues: [0.6, 1.4], hold: 700 });
   };
 
+  const openUnit = () => {
+    const row = rowOf(BASE[0]!.title)?.getBoundingClientRect();
+    const room = homeRef.current?.getBoundingClientRect();
+    // It opens out of the suggestion that was pressed.
+    if (row && room && unitRef.current) {
+      const across = (value: number) => `${Math.max(0, (value / room.width) * 100).toFixed(1)}%`;
+      const down = (value: number) => `${Math.max(0, (value / room.height) * 100).toFixed(1)}%`;
+      unitRef.current.style.setProperty("--from", `${down(row.top - room.top)} ${across(room.right - row.right)} ${down(room.bottom - row.bottom)} ${across(row.left - room.left)}`);
+    }
+    showOverview(UNIT, true);
+    setUnit("open");
+  };
+
+  /** Asked to check the draft: it stands beside what it is judged by, and Spectra points at what is missing. */
+  const check = async (lay: (left: string, right: string) => void) => {
+    lay(LAB_REPORT._id, LAB_CRITERIA._id);
+    const says = await lineWith(unitRef.current!, "uses your numbers");
+    const lacks = await lineWith(unitRef.current!, "Yeast respires faster");
+    if (!says || !lacks) return;
+    const spectra = hand(PEOPLE.spectra);
+    for (const [line, note] of [[says, "asks for your numbers"], [lacks, "they are not in it yet"]] as const) {
+      await spectra.move(line, { aim: [0.3, 0.6], ms: 460 });
+      spectra.say(note);
+      flash({ el: line, rx: 240, ry: 70, strength: 0.5, hues: [4.6, 5.6], hold: 900 });
+      await pause(1250);
+    }
+    await pause(700);
+    await spectra.hide();
+    spectra.remove();
+  };
+
   usePresses(homeRef, {
     onOpen: (id) => {
+      if (id === LAB_REPORT._id) return openUnit();
       const work = world.works.get(id);
       if (work) setBeside(work);
       else void lightTask();
@@ -118,7 +169,7 @@ export function Due() {
     const drift = stage?.querySelector<HTMLElement>(`[data-drift="${id}"] .sp-drift-card`);
     if (!home || !stage || !drift) return;
     put(id, "here");
-    await Promise.race([wait(1500), new Promise<void>((resolve) => (hurry.current[id] = resolve))]);
+    await Promise.race([wait(650), new Promise<void>((resolve) => (hurry.current[id] = resolve))]);
     delete hurry.current[id];
     if (signal.aborted) return;
     const spectra = hand(PEOPLE.spectra, signal);
@@ -136,9 +187,9 @@ export function Due() {
     if (target) {
       const box = target.getBoundingClientRect();
       const room = stage.getBoundingClientRect();
-      await spectra.move([box.left - room.left + 24, box.top - room.top + 18], { ms: 760, overshoot: false });
+      await spectra.move([box.left - room.left + 24, box.top - room.top + 18], { ms: 480, overshoot: false });
       flash({ el: target, rx: 260, ry: 90, strength: 0.5, hues: [hue - 0.4, hue + 0.4], hold: 420 });
-      await morph(copy, target, stage.querySelector(".sp-hands") as HTMLElement);
+      await morph(copy, target, stage.querySelector(".sp-hands") as HTMLElement, 280);
       target.dataset.filed = "";
     } else copy.remove();
     await spectra.drop();
@@ -149,47 +200,41 @@ export function Due() {
   };
 
   useLoop(sceneRef, {
-    threshold: 0.3,
-    open: async ({ wait, still }) => {
-      world.suggest(() => (still ? [...BASE, QUIZ, FORM] : BASE));
-      await wait(1300);
-    },
+    threshold: 0.2,
+    open: ({ still }) => world.suggest(() => (still ? [...BASE, QUIZ, FORM] : BASE)),
     round: async (beat) => {
-      const { wait, signal } = beat;
+      const { wait, signal, round } = beat;
       const over = () => signal.aborted || theirs.now();
-      for (const each of ARRIVALS) {
-        if (over()) break;
-        await file(each, beat);
-        await wait(700);
-      }
+      // Something new to do arrives, from ManageBac one time and an email the next.
+      await file(ARRIVALS[round % ARRIVALS.length]!, beat);
       const you = hand(YOU, signal);
-      const press = async (title: string) => {
-        const button = rowOf(title)?.querySelector<HTMLElement>(".suggestion-row-action");
-        if (!button || over()) return;
-        await you.move(button, { aim: [0.5, 0.6] });
-        if (over()) return;
+      const press = async (target: HTMLElement | null | undefined) => {
+        if (!target || over()) return false;
+        await you.move(target, { aim: [0.5, 0.6], ms: 480 });
+        if (over()) return false;
         await you.press();
-        button.click();
+        target.click();
+        return true;
       };
-      await press(QUIZ.title);
-      await wait(1100);
-      await press(FORM.title);
-      await wait(2600);
-      await press(QUIZ.title);
+      if (await press(rowOf(BASE[0]!.title)?.querySelector<HTMLElement>(".suggestion-row-action"))) {
+        await wait(1100);
+        await press([...(unitRef.current?.querySelectorAll<HTMLElement>(".suggestion-row") ?? [])].find((row) => row.textContent?.includes("Check the draft"))?.querySelector<HTMLElement>(".suggestion-row-action"));
+      }
       await you.hide();
       you.remove();
-      await wait(4600);
+      await wait(6200);
       await theirs.done(beat);
       const home = homeRef.current;
       if (!home || signal.aborted) return;
       setBeside(null);
+      setUnit((was) => (was === "open" ? "behind" : was));
       home.dataset.tidying = "";
-      await wait(500);
+      await wait(450);
       world.suggest(() => BASE);
       world.unplace(ADDED);
       setStates({});
       refresh();
-      await wait(500);
+      await wait(350);
       delete home.dataset.tidying;
     },
   });
@@ -197,16 +242,23 @@ export function Due() {
   return (
     <section ref={sceneRef} className="hw-scene" data-lay="middle" {...tone("#9176e8", "#ffab4a")} aria-labelledby="hw-due">
       <Thought id="hw-due" text="Home tells you what to do next.">
-        Spectra looks at ManageBac, your email and your own work, and suggests what is worth doing now. One press starts it.
+        Spectra looks at ManageBac, your email and your own work, and suggests what is worth doing now. One press opens the work, with everything it needs next to each other.
       </Thought>
       <div ref={stageRef} className="hw-stage hw-due">
         <div className="hw-window" onClickCapture={stay} {...theirs.on}>
-          <Window at="home" width={1120} height={560} shortest={620} label="Home in Spectra">
+          <Window at="home" width={1180} height={670} shortest={620} label="Home in Spectra">
             <ShowcaseTime.Provider value={time}>
               <div ref={homeRef} className="sp-home"><HomeDay mockup /></div>
             </ShowcaseTime.Provider>
             <div className="hw-beside" data-open={beside ? "" : undefined} inert={!beside}>
               {beside ? <InlineStudio key={beside._id} work={beside} instanceKey={`how-home-${beside._id}`} label="Home" className="sp-studio" onClose={shut(setBeside)} /> : null}
+            </div>
+            <div ref={unitRef} className="hw-due-unit" data-open={unit === "open" || undefined} inert={unit !== "open"}>
+              <button type="button" className="hw-back" onClick={() => setUnit("behind")}>
+                <Icon name="chevronLeft" size={15} />
+                Home
+              </button>
+              {unit === "never" ? null : <WorkRoom unitId={UNIT} at="home" onAsk={(_, lay) => void check(lay)} />}
             </div>
           </Window>
         </div>

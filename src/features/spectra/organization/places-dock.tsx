@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { Icon as UiIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { spectraBus } from "../events";
@@ -226,7 +227,7 @@ export function PlacesDock({
       )}
     </div>
     </>,
-    document.body,
+    layerRoot(),
   );
 }
 

@@ -33,7 +33,12 @@ export type Panes = {
   mainActive: string | null;
   side: PaneTab[];
   sideActive: string | null;
+  /** What each page has in front beside it (null: put down). `EVERYWHERE` is the thread that goes along with the person. */
+  fronts?: Record<string, string | null>;
 };
+
+/** Where the front that isn't one page's own is kept. */
+export const EVERYWHERE = "*";
 
 /** What a drag carries: anything that can become a tab. */
 export type TabSeed = Omit<PaneTab, "id">;
@@ -64,6 +69,24 @@ export const tabsBeside = (side: readonly PaneTab[], page?: string) =>
 /** The tab in front beside a page, if one of its own is. */
 export const frontBeside = (panes: Pick<Panes, "side" | "sideActive">, page?: string): PaneTab | null =>
   tabsBeside(panes.side, page).find((tab) => tab.id === panes.sideActive) ?? null;
+
+/** What a page has in front beside it, as it was left: a thread taken along, its own artifact, or nothing. */
+export function frontKept(panes: Pick<Panes, "side" | "fronts">, page?: string): string | null {
+  const own = panes.fronts?.[page ?? ""];
+  const id = own === undefined ? panes.fronts?.[EVERYWHERE] : own;
+  return id && tabsBeside(panes.side, page).some((tab) => tab.id === id) ? id : null;
+}
+
+/** The same panes with this front remembered. A thread brought forward comes along to every page. */
+export function rememberFront<P extends Panes>(panes: P, page?: string): P {
+  const front = panes.side.find((tab) => tab.id === panes.sideActive);
+  if (front?.kind === "thread") return { ...panes, fronts: { [EVERYWHERE]: front.id } };
+  const key = front?.page ?? (front ? "" : page ?? "");
+  const there = new Set(panes.side.map((tab) => tab.id));
+  // A tab that is gone is nobody's front any more: its page rests.
+  const fronts = Object.fromEntries(Object.entries(panes.fronts ?? {}).map(([at, id]) => [at, id && there.has(id) ? id : null]));
+  return { ...panes, fronts: { ...fronts, [key]: front?.id ?? null } };
+}
 
 /** The one that comes forward when a tab leaves: the one after it, else the one before. */
 export function nextBeside(tabs: readonly PaneTab[], id: string): PaneTab | null {
@@ -200,6 +223,10 @@ export function readPanes(raw: unknown): Panes {
   };
   const main = Array.isArray(value.main) ? value.main.filter(valid).slice(-MAIN_TAB_LIMIT) : [];
   const side = Array.isArray(value.side) ? value.side.filter(valid).filter((tab) => tab.kind !== "page" || tab.ref.startsWith("side:")).slice(-SIDE_TAB_TOTAL) : [];
-  const keep = (tabs: PaneTab[], id: unknown) => (typeof id === "string" && tabs.some((tab) => tab.id === id) ? id : (tabs.at(-1)?.id ?? null));
-  return { main, mainActive: keep(main, value.mainActive), side, sideActive: keep(side, value.sideActive) };
+  const held = (tabs: PaneTab[], id: unknown) => (typeof id === "string" && tabs.some((tab) => tab.id === id) ? id : null);
+  const fronts = value.fronts && typeof value.fronts === "object"
+    ? Object.fromEntries(Object.entries(value.fronts).slice(0, 40).map(([page, id]) => [page, held(side, id)]))
+    : undefined;
+  // Main always has one in front; beside, nothing in front means it was closed.
+  return { main, mainActive: held(main, value.mainActive) ?? main.at(-1)?.id ?? null, side, sideActive: held(side, value.sideActive), ...(fronts ? { fronts } : {}) };
 }

@@ -66,8 +66,12 @@ export function usePeek<Card extends HTMLElement>({ off = false, room, height }:
       top: Math.max(GAP, Math.min(box.top, window.innerHeight - height - 2 * GAP)),
     });
   };
+  // The page moved under a pointer that didn't: it rests on nothing until it moves.
+  const still = useRef(false);
   const rest = (event: PointerEvent) => {
     if (off || event.pointerType !== "mouse" || event.buttons) return;
+    still.current = event.type === "pointerenter" && event.movementX === 0 && event.movementY === 0;
+    if (still.current) return;
     stay();
     timer.current = window.setTimeout(show, REST_MS);
   };
@@ -86,6 +90,9 @@ export function usePeek<Card extends HTMLElement>({ off = false, room, height }:
     /** On what the pointer rests on. */
     restProps: {
       onPointerEnter: rest,
+      onPointerMove: (event: PointerEvent) => {
+        if (still.current && (event.movementX || event.movementY)) rest(event);
+      },
       onPointerLeave: leave,
       // Pressed before it opened: they are on their way, so it stays shut until they come back.
       onPointerDown: () => window.clearTimeout(timer.current),

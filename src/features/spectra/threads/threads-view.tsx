@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -297,6 +298,7 @@ function ThreadRow({
       ref={ref}
       type="button"
       data-thread-row
+      {...objectAttrs("thread", thread._id)}
       aria-current={selected ? "page" : undefined}
       title={thread.title}
       onClick={(event) => onChoose(thread, event.currentTarget)}

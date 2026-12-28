@@ -25,6 +25,7 @@ import {
   writeSharedWorkbenchSession,
 } from "../workbench";
 import { usePanes } from "../panes/pane-store";
+import { useSetupScene } from "../onboarding/setup-scene";
 import { artifactSeed, closePaneTab, leaveBeside, setSideHostReady, threadSeed } from "../panes/pane-drop";
 import { frontBeside, tabsBeside } from "../panes/pane-model";
 import { BesideRail } from "../panes/beside-rail";
@@ -80,13 +81,13 @@ function StreamingThreadPanel(props: Omit<ComponentProps<typeof LiveThreadPanel>
   return <LiveThreadPanel {...props} liveExchange={liveExchange} />;
 }
 
-/** Runs once the page is drawn and the browser has a moment, within a second and a half; returns how to call it off. */
+/** Runs once the page is drawn and the browser has a moment, soon in any case; returns how to call it off. */
 function whenPageIsUp(run: () => void) {
   if (typeof window.requestIdleCallback !== "function") {
     const timer = window.setTimeout(run, 200);
     return () => window.clearTimeout(timer);
   }
-  const handle = window.requestIdleCallback(run, { timeout: 1_500 });
+  const handle = window.requestIdleCallback(run, { timeout: 300 });
   return () => window.cancelIdleCallback(handle);
 }
 
@@ -100,7 +101,9 @@ export function RouteSidePanelHost() {
   const threadsOnly = !eligible && THREAD_SIDE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
   // A phone shows one thing at a time: what would open beside opens as its own page.
   const phone = usePhone();
-  const tucked = usePanes((state) => state.sideTucked) || phone;
+  // Setup stands beside the page itself: what was open beside it waits.
+  const { on: settingUp } = useSetupScene();
+  const tucked = usePanes((state) => state.sideTucked) || phone || settingUp;
   const [work, setWork] = useState<SpectraArtifact | null>(null);
   /* Side's tabs (01, "Panes and tabs") are kept with Main's, per device: the
      one in front shows, and threads stay mounted so each keeps its scroll and its
@@ -218,16 +221,15 @@ export function RouteSidePanelHost() {
     setSideHostReady(true);
     const carried = carriedSplitWorkId();
     const panes = usePanes.getState();
-    // The one in front beside another page may not be one of this page's: the last of its own is, then.
-    const kept = frontBeside(panes) ?? tabsBeside(panes.side).at(-1);
+    // Only what was in front here as it was left: something closed stays closed.
+    const kept = frontBeside(panes);
     if (carried) void loadWork(carried, undefined, true);
     // One kept from before waits for the page itself: opening a long artifact first would hold up the whole app.
     else if (kept?.kind === "artifact")
       stopRestore.current = whenPageIsUp(() => {
         const now = usePanes.getState();
-        if ((frontBeside(now) ?? tabsBeside(now.side).at(-1))?.id === kept.id) void loadWork(kept.ref, undefined, true);
+        if (frontBeside(now)?.id === kept.id) void loadWork(kept.ref, undefined, true);
       });
-    else if (kept) panes.activate("side", kept.id);
     return () => {
       stopRestore.current?.();
       setSideHostReady(false);

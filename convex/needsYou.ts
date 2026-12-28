@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { getAuthenticatedAccount } from "./identityShared";
 
@@ -75,7 +75,7 @@ export async function needsYouForConflict(
   await raiseNeedsYou(ctx, doc.accountId, causeKey, {
     kind: "clash",
     title: `"${await workTitle(ctx, doc.workId)}" was edited in both places`,
-    detail: "Pick which version to keep, or keep both.",
+    detail: "Choose which version to keep.",
     workId: doc.workId,
     actions: [{ label: "Review", to: "work" }],
   });
@@ -203,6 +203,23 @@ export async function needsYouForFolderOp(
   });
 }
 
+/** The table each cause's id is in; the other causes have no single row behind them. */
+const CAUSE_TABLES = { aside: ["sourceMounts", "bridgeMounts"], conflict: ["syncConflicts"], cloud: ["cloudBindings"], native: ["nativeOutbox"], folder: ["bridgeFolderOps"] } as const;
+
+/** Whether what a row asks about is still there: one whose cause is gone asks nothing, however it went. */
+async function causeStands(ctx: Pick<QueryCtx, "db">, row: Doc<"needsYou">) {
+  const [kind, raw] = [row.causeKey.slice(0, row.causeKey.indexOf(":")), row.causeKey.slice(row.causeKey.indexOf(":") + 1)];
+  const tables = CAUSE_TABLES[kind as keyof typeof CAUSE_TABLES];
+  if (!tables) return true;
+  for (const table of tables) {
+    const id = ctx.db.normalizeId(table, raw);
+    const cause = id ? await ctx.db.get(id) : null;
+    // A folder that stopped syncing has nothing left to bring in.
+    if (cause) return kind !== "aside" || cause.state === "active";
+  }
+  return false;
+}
+
 /**
  * The open decisions, newest first. `limit` is how many entries the place
  * shows (three on Connections › Overview); `count` is the bell's number, read
@@ -229,8 +246,10 @@ export const list = query({
       seen.add(said);
       return true;
     });
+    const stands = await Promise.all(distinct.map((row) => causeStands(ctx, row)));
+    const open = distinct.filter((_, index) => stands[index]);
     return {
-      entries: distinct.slice(0, limit).map((row) => ({
+      entries: open.slice(0, limit).map((row) => ({
         id: row._id,
         kind: row.kind,
         title: row.title,
@@ -240,7 +259,7 @@ export const list = query({
         actions: row.actions,
         updatedAt: row.updatedAt,
       })),
-      count: Math.min(distinct.length, NEEDS_YOU_READ_CAP),
+      count: Math.min(open.length, NEEDS_YOU_READ_CAP),
       more: rows.length > NEEDS_YOU_READ_CAP,
     };
   },

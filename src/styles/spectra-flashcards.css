@@ -229,20 +229,18 @@
   align-self: center;
   justify-self: center;
   place-items: center;
-  border: 1px solid var(--card-border);
+  border: 0;
   border-radius: var(--radius-pill);
   background: var(--card-paper);
   color: var(--text-secondary);
   box-shadow: 0 6px 14px -10px color-mix(in oklab, var(--text-primary) 60%, transparent);
   transition:
-    color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard);
+    color var(--motion-fast) var(--ease-standard);
 }
 .index-card-swap svg {
   transition: transform var(--motion-base) var(--ease-standard);
 }
 .index-card-swap:hover {
-  border-color: color-mix(in oklab, var(--sheet-ink) 45%, var(--card-border));
   color: color-mix(in oklab, var(--sheet-ink) 80%, var(--text-primary));
 }
 .index-card-swap:hover svg {

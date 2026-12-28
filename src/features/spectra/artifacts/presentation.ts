@@ -1,7 +1,8 @@
-import { Layers, ExcelApp, OneNoteApp, PowerPointApp, WordApp, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, CalendarDays, FileText, MessageSquare, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
+import { BarChart3, Layers, ExcelApp, OneNoteApp, PowerPointApp, WordApp, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, CalendarDays, FileText, MessageSquare, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
 import type { IconName } from "@/components/icons";
 import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "./types";
 import { artifactTypeName } from "./identity";
+import { VISUAL, shownFormat } from "../../../../shared/saved-visual";
 import { extensionPattern, nativeFormatFor, type NativeOwnerApp } from "../../../../shared/native-formats";
 
 export type PresentedWorkType = ArtifactTypeKey | "thread_reference" | "resource";
@@ -57,6 +58,9 @@ const FILE_KINDS: ReadonlyArray<{ pattern: RegExp; presentation: TypePresentatio
   { pattern: /\.(png|jpe?g|gif|webp|heic|svg)$/i, presentation: { glyph: "image", icon: Image, ...hue("file"), label: "Image" } },
 ];
 
+/** Something interactive saved from a chat: kept as code, and met as the picture it draws. */
+const VISUAL_LOOK: TypePresentation = { glyph: "analytics", icon: BarChart3, ...hue("whiteboard"), label: "Visual" };
+
 /** The Office app a work came from stands in for its type's glyph; its name and hue stay its type's. */
 const OFFICE_APPS: Record<NativeOwnerApp, { glyph: IconName; icon: GlyphIcon }> = {
   Word: { glyph: "word", icon: WordApp },
@@ -98,6 +102,7 @@ export function presentWork(key: PresentedWorkType, name?: string, nativeFormat?
     const extension = /\.([A-Za-z0-9-]+)$/.exec(title)?.[1];
     return withApp(kind?.presentation ?? workTypeMeta.resource, officeAppOf(nativeFormat) ?? officeAppOf(extension));
   }
+  if (key === "code" && nativeFormat === VISUAL) return VISUAL_LOOK;
   const look = workTypeMeta[key];
   return look ? withApp(look, officeAppOf(nativeFormat)) : look;
 }
@@ -114,10 +119,11 @@ export function presentNode(typeKey: string | undefined, name?: string, nativeFo
  */
 const seenFormats = new Map<string, string>();
 
-export function presentArtifact(artifact: { _id?: string; blueprintKey: string; title?: string; nativeFormat?: string | null }): TypePresentation {
-  if (artifact._id && artifact.nativeFormat) seenFormats.set(artifact._id, artifact.nativeFormat);
+export function presentArtifact(artifact: { _id?: string; blueprintKey: string; title?: string; nativeFormat?: string | null; createdFrom?: { contextSummary?: string } }): TypePresentation {
+  const format = shownFormat(artifact);
+  if (artifact._id && format) seenFormats.set(artifact._id, format);
   // A type this build doesn't know yet still has a look: a document's.
-  return presentWork(artifact.blueprintKey as PresentedWorkType, artifact.title, artifact.nativeFormat) ?? workTypeMeta.document;
+  return presentWork(artifact.blueprintKey as PresentedWorkType, artifact.title, format) ?? workTypeMeta.document;
 }
 
 export function presentById(id: string, key: PresentedWorkType, name?: string): TypePresentation {

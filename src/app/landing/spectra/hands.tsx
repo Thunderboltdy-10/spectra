@@ -45,6 +45,12 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     });
   });
 
+/** What a still copy needs of a style: not what is said twice (margin-inline beside margin-left), nor what moves, scrolls or breaks pages. */
+const UNNEEDED = /(^|-)(inline|block)(-|$)|^(animation|transition|scroll|overscroll|page|break|container|view|offset|timeline|position-|anchor|orphans|widows|speak|will-change|-webkit-(?!line-clamp|box|text|mask|font))/;
+/** Inside an icon, only what draws it. */
+const DRAWN = ["display", "opacity", "color", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "transform", "transform-origin", "transform-box"];
+let needed: string[] | null = null;
+
 /**
  * A copy that looks like the original wherever it is put: every node keeps its
  * computed style, since a card's look often comes from the page it sits in.
@@ -58,12 +64,12 @@ export function likeness(element: HTMLElement) {
     const target = to[index];
     if (!target?.style) return;
     const style = getComputedStyle(node);
-    for (let i = 0; i < style.length; i += 1) {
-      const name = style[i]!;
-      target.style.setProperty(name, style.getPropertyValue(name));
-    }
-    target.style.setProperty("animation", "none");
-    target.style.setProperty("transition", "none");
+    needed ??= Array.from(style).filter((name) => !name.startsWith("--") && !UNNEEDED.test(name));
+    const names = node instanceof SVGElement && !(node instanceof SVGSVGElement) ? DRAWN : needed;
+    const own = Array.from(target.style).filter((name) => name.startsWith("--"));
+    const kept = own.map((name) => `${name}:${target.style.getPropertyValue(name)};`).join("");
+    // Written as one text: a property at a time is several times slower, and this happens as something is picked up.
+    target.style.cssText = `${kept}${names.map((name) => `${name}:${style.getPropertyValue(name)}`).join(";")};animation:none;transition:none`;
     target.removeAttribute("data-brought");
   });
   copy.style.setProperty("position", "absolute");
@@ -137,6 +143,13 @@ export class Hand {
     this.node.style.transform = `translate3d(${x}px, ${y}px, 0) rotate(${tilt}deg)`;
     if (this.carried)
       this.carried.style.transform = `translate3d(${x - 24}px, ${y - 18}px, 0) rotate(${-2 + tilt * 0.4}deg) scale(${this.carriedScale})`;
+  }
+
+  /** Puts it at a point of the stage at once, for a scene that brings it in with the page. */
+  stand(point: Point, tilt = 0) {
+    this.node.dataset.shown = "true";
+    this.shown = true;
+    this.place(point, tilt);
   }
 
   say(note: string | null) {

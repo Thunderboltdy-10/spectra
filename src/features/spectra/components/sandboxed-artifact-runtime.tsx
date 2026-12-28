@@ -390,7 +390,7 @@ export function SandboxedArtifactRuntime({
             <button
               type="button"
               onClick={() => setGeneration((value) => value + 1)}
-              className="h-7 rounded-chip border border-[var(--border-default)] px-2 text-micro font-semibold text-[var(--text-primary)]"
+              className="h-7 rounded-chip px-2 hover:bg-[var(--bg-hover)] text-micro font-semibold text-[var(--text-primary)]"
             >
               Restart
             </button>
@@ -423,7 +423,7 @@ function RuntimeFailure({
         <button
           type="button"
           onClick={onRetry}
-          className="h-7 rounded-chip border border-[var(--border-default)] px-2 text-micro font-semibold text-[var(--text-primary)]"
+          className="h-7 rounded-chip px-2 hover:bg-[var(--bg-hover)] text-micro font-semibold text-[var(--text-primary)]"
         >
           Retry
         </button>

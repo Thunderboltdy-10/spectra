@@ -9,6 +9,7 @@ import { useSpectraPreferences } from "../settings/preference-store";
 import { useTreeChildren, useTreeContainers, type QuickViewKey, type TreeNode } from "./tree-client";
 import { nodeIdentity } from "./node-identity";
 import { FolderIssueMark } from "../bridge/folder-issues";
+import { shownPlace } from "./library-side-store";
 import { clickIntent, type ClickIntent } from "./tree-model";
 
 /**
@@ -129,6 +130,7 @@ const sameView = (a: OrganizerLocation, b: OrganizerLocation) =>
 
 export function OrganizerRail({
   location,
+  trail,
   expanded,
   dropNodeId,
   handlers,
@@ -137,6 +139,8 @@ export function OrganizerRail({
   className,
 }: {
   location: OrganizerLocation;
+  /** The way down to where the person is, top first. */
+  trail: readonly string[];
   expanded: ReadonlySet<string>;
   /** The rail branch a drag is currently hovering, or "root". */
   dropNodeId: string | null | undefined;
@@ -148,6 +152,9 @@ export function OrganizerRail({
   className?: string;
 }) {
   const navRef = useRef<HTMLElement>(null);
+  const mark = location.kind === "folder" ? shownPlace(trail, expanded) : null;
+  // An artifact open in a folder that is unfolded has its own row to mark.
+  const here = openArtifactId && location.kind === "folder" && location.nodeId === "" && mark && expanded.has(mark) ? null : mark;
   const treeScroll = useScrollCue<HTMLDivElement>();
   const known = useRef(new Map<string, TreeNode>());
   const seen = handlers.onNodesSeen;
@@ -234,7 +241,7 @@ export function OrganizerRail({
           parentId={null}
           depth={0}
           trail={[]}
-          location={location}
+          here={here}
           expanded={expanded}
           dropNodeId={dropNodeId}
           handlers={railHandlers}
@@ -261,7 +268,7 @@ function RailBranch({
   parentId,
   depth,
   trail,
-  location,
+  here,
   expanded,
   dropNodeId,
   handlers,
@@ -271,7 +278,8 @@ function RailBranch({
   parentId: string | null;
   depth: number;
   trail: readonly TreeNode[];
-  location: OrganizerLocation;
+  /** The row marked as where the person is. */
+  here: string | null;
   expanded: ReadonlySet<string>;
   dropNodeId: string | null | undefined;
   handlers: RailHandlers;
@@ -288,7 +296,8 @@ function RailBranch({
     seen?.([...nodes, ...inside.nodes]);
   }, [nodes, inside.nodes, seen]);
 
-  if (status === "LoadingFirstPage") return <RailSkeleton />;
+  // A branch opened for the first time comes in whole: no grey bars that push the rows under it twice.
+  if (status === "LoadingFirstPage") return depth === 0 ? <RailSkeleton /> : null;
   if (nodes.length === 0 && status === "Exhausted" && files.length === 0 && inside.status === "Exhausted")
     return depth === 0 ? null : (
       <p
@@ -303,8 +312,7 @@ function RailBranch({
     <div role="tree" aria-label={depth === 0 ? "Top level" : undefined}>
       {nodes.map((node) => {
         const open = expanded.has(node.nodeId);
-        const selected =
-          location.kind === "folder" && location.nodeId === node.nodeId;
+        const selected = here === node.nodeId;
         const identity = nodeIdentity(node, open);
         const Icon = identity.icon;
         const hasChildren = (node.childCount ?? 0) > 0;
@@ -400,7 +408,7 @@ function RailBranch({
                 parentId={node.nodeId}
                 depth={depth + 1}
                 trail={[...trail, node]}
-                location={location}
+                here={here}
                 expanded={expanded}
                 dropNodeId={dropNodeId}
                 handlers={handlers}

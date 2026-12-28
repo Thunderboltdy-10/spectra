@@ -159,8 +159,8 @@ html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:fir
 html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(8)) { --table-columns: 8; }
 html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(9)) { --table-columns: 9; }
 html[data-spectra-phone] .ProseMirror .tableWrapper > table:has(> tbody > tr:first-child > :nth-child(10)) { --table-columns: 10; }
-/* A heading over its content keeps to one line, and what explains it takes the rest. */
-html[data-spectra-phone] .sheet-more-toggle > span:first-of-type,
+/* A heading over its content keeps to one line,  and what explains it takes the rest. */
+:is(html[data-spectra-phone] .sheet-more-toggle > span):first-of-type,
 html[data-spectra-phone] .sheet-section-head > h3 {
   flex: none;
   white-space: nowrap;

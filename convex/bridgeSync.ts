@@ -26,6 +26,7 @@ import { assertPayloadWriteAllowed, computeEffectivePolicy, copyOverride } from 
 import { decideMissingResourceAction, policyIncludesPath, withFolderSync } from "../shared/sync-policy";
 import type { SyncPolicyValues } from "../shared/sync-policy";
 import { formatByteCount } from "../shared/human-format";
+import { sourceDate } from "../shared/work-edit";
 import { agentHubTicket as signTicketFor } from "../shared/agent-hub-ticket.mjs";
 import {
   classWorkspaceNodes,
@@ -1160,6 +1161,8 @@ const discoveredResourceSchema = z.object({
   size: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   contentHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   nativeFormat: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,31}$/),
+  /** When the file was last edited on the computer. A Bridge from before this doesn't say. */
+  modifiedAt: z.number().optional(),
 });
 
 async function activeWriteForReplica(ctx: MutationCtx, replica: Doc<"workReplicas">) {
@@ -1587,9 +1590,10 @@ async function discoverResourceForMount(
     // A file picked on its own lands at the top of the Library (the Add sheet moves it where it was sent).
     const parentId = mount.selectedFile ? null : await ensureMountFolder(ctx, actor, mount, parts, await lookups.sharing());
     const now = Date.now();
-    const workId = await ctx.db.insert("spectraArtifacts", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, blueprintKey: "resource", resourceClass: "resource", nativeFormat: input.nativeFormat, compatibilityProfile: "strict-native", title, summary: isOneNoteFormat(input.nativeFormat) ? "OneNote page" : formatByteCount(input.size), content: null, schemaVersion: 1, contentHash: input.contentHash, tags: [], status: "active", createdFrom: { source: "manual" }, createdAt: now, updatedAt: now });
+    const editedAt = sourceDate(input.modifiedAt, now);
+    const workId = await ctx.db.insert("spectraArtifacts", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, blueprintKey: "resource", resourceClass: "resource", nativeFormat: input.nativeFormat, compatibilityProfile: "strict-native", title, summary: isOneNoteFormat(input.nativeFormat) ? "OneNote page" : formatByteCount(input.size), content: null, schemaVersion: 1, contentHash: input.contentHash, tags: [], status: "active", createdFrom: { source: "manual" }, createdAt: now, updatedAt: editedAt });
     const replicaId = await ctx.db.insert("workReplicas", { accountId: actor.accountId, workId, kind: "local", deviceId: device._id, mountId: mount._id, localResourceId: input.localResourceId, relativePath: input.relativePath, nativeFormat: input.nativeFormat, revision: input.contentHash ?? `discovered:${input.localResourceId}`, contentHash: input.contentHash, state: input.contentHash && mountPolicy.cloudContent !== "full" ? "current" : "ahead", lastVerifiedAt: input.contentHash ? now : undefined, updatedAt: now });
-    await placeSourceNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, kind: "work", sourceId: String(workId), name: title, target: { parentId }, typeKey: "resource", placedByAccountId: actor.accountId });
+    await placeSourceNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, kind: "work", sourceId: String(workId), name: title, target: { parentId }, typeKey: "resource", placedByAccountId: actor.accountId, activityAt: editedAt, size: input.size });
     if (discoveryRequest) await ctx.db.delete(discoveryRequest._id);
     return {
       workId,

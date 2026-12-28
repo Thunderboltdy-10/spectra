@@ -11,6 +11,7 @@ import { Icon } from "@/components/icons";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { reach } from "../onboarding/first-run";
+import { somethingNew } from "../proposals/look-ahead";
 
 /*
  * Passport, finished (08). Before Memory writes what a passport brought, the
@@ -70,6 +71,7 @@ export function PassportDraft() {
       setStamping(true);
       window.setTimeout(() => setStamping(false), 900);
       reach("passport_stamped");
+      if (saved) somethingNew("memory");
       const words = `Saved ${saved} ${saved === 1 ? "note" : "notes"}${failed ? `, ${failed} couldn't be saved` : ""}`;
       toast.success(words, {
         duration: 10_000,

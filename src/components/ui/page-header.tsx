@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useLifeLanding } from "@/features/spectra/life/use-life";
-import { HelpButton, PageIntro } from "@/features/spectra/onboarding/page-guide";
+import { HelpButton } from "@/features/spectra/onboarding/page-guide";
 import { NewForYou } from "@/features/spectra/onboarding/first-run-cards";
 import { cn } from "@/lib/utils";
 import { AdaptiveBar, type BarCommand, type CollapseStep } from "./adaptive-bar";
@@ -80,12 +80,7 @@ export function PageHeader({
       {description ? (
         <p className={level !== "nested" ? "page-greeting-line mt-2" : "mt-1.5 max-w-2xl text-caption leading-5 text-[var(--text-secondary)]"}>{description}</p>
       ) : null}
-      {level === "top" ? (
-        <>
-          <PageIntro />
-          <NewForYou compact />
-        </>
-      ) : null}
+      {level === "top" ? <NewForYou compact /> : null}
     </header>
   );
 }

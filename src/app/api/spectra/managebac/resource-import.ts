@@ -184,7 +184,7 @@ export async function importManageBacResource(
         ? await importOfficeProjection(downloaded.bytes, nativeFormat)
         : null;
       if (office) {
-        const created = await convexMutation<{ blueprintKey: string; title: string; summary: string; content: unknown; tags: string[]; source: "manual"; contextSummary: string }, { artifactId: string }>("spectraArtifacts:create", {
+        const created = await convexMutation<{ blueprintKey: string; title: string; summary: string; content: unknown; tags: string[]; source: "manual"; contextSummary: string; modifiedAt: number }, { artifactId: string }>("spectraArtifacts:create", {
           blueprintKey: office.blueprintKey,
           title,
           summary: `Imported from ManageBac · ${nativeFormat}`,
@@ -192,16 +192,18 @@ export async function importManageBacResource(
           tags: ["imported", "managebac"],
           source: "manual",
           contextSummary: "Imported from a permissioned ManageBac class resource.",
+          modifiedAt: 0,
         });
         artifactId = created.artifactId;
       } else {
-        const created = await convexMutation<{ title: string; nativeFormat: string; bytes: number; contentHash: string; mimeType: string; tags: string[] }, { artifactId: string }>("spectraArtifacts:createImportedResource", {
+        const created = await convexMutation<{ title: string; nativeFormat: string; bytes: number; contentHash: string; mimeType: string; tags: string[]; modifiedAt: number }, { artifactId: string }>("spectraArtifacts:createImportedResource", {
           title,
           nativeFormat,
           bytes: downloaded.bytes.byteLength,
           contentHash: createHash("sha256").update(downloaded.bytes).digest("hex"),
           mimeType: downloaded.mimeType,
           tags: ["imported", "managebac"],
+          modifiedAt: 0,
         });
         artifactId = created.artifactId;
       }

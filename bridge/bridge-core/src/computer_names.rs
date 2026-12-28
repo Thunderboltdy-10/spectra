@@ -137,12 +137,12 @@ fn drives() -> Vec<(String, PathBuf)> {
     Vec::new()
 }
 
-fn is_drive(place: &str) -> bool {
+pub(crate) fn is_drive(place: &str) -> bool {
     place.starts_with("Drive ")
 }
 
 /// Whether a name stays out of sight at this depth below its place.
-fn out_of_sight(place: &str, depth: usize, name: &str, metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn out_of_sight(place: &str, depth: usize, name: &str, metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
         || quiet_name(name)
         || hidden_by_system(metadata)
@@ -240,7 +240,7 @@ fn list_in(places: &[(String, PathBuf)], relative: &str) -> anyhow::Result<Value
     Ok(json!({ "path": parts.join("/"), "entries": entries, "truncated": truncated }))
 }
 
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .map(|letter| match letter {
@@ -314,7 +314,7 @@ fn find_in(places: &[(String, PathBuf)], query: &str, until: Instant) -> anyhow:
     Ok(json!({ "query": query, "entries": found, "truncated": truncated }))
 }
 
-fn here() -> anyhow::Result<Vec<(String, PathBuf)>> {
+pub(crate) fn here() -> anyhow::Result<Vec<(String, PathBuf)>> {
     let mut here = places(&home()?);
     here.extend(drives());
     Ok(here)

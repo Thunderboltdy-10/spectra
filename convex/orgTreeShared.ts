@@ -9,6 +9,8 @@ import {
   nextOrderKey,
   normalizeOrderKey,
 } from "../src/features/spectra/organization/order-key";
+import { UNDATED } from "../shared/work-edit";
+import { contentSize, fileSize, roundedSize } from "./nodeSize";
 
 /**
  * The organizational tree (ARCHITECTURE-STORAGE §3).
@@ -1039,6 +1041,10 @@ export type PlaceSourceParams = {
   /** The person filing it may share the work, so it follows the workspace's default for new work. */
   mayShare?: boolean;
   pinned?: boolean;
+  /** When the thing itself was last edited; now when omitted. Something brought in keeps its own date. */
+  activityAt?: number;
+  /** A file's size in bytes. Omitted, it is what the work holds. */
+  size?: number;
   /** Leave an existing placement where it is; only create when absent. */
   keepExistingPlacement?: boolean;
   /**
@@ -1182,7 +1188,8 @@ export async function placeSourceNode(
     name,
     sourceId: params.sourceId,
     typeKey,
-    activityAt: now,
+    activityAt: params.activityAt ?? now,
+    size: params.size !== undefined ? roundedSize(params.size) : await sizeOfSource(ctx, params.kind, params.sourceId),
     orderKey: await appendOrderKey(ctx, params.accountId, parent?._id ?? null),
     workspaceContextId: context,
     placedByAccountId: params.placedByAccountId ?? params.accountId,
@@ -1192,8 +1199,27 @@ export async function placeSourceNode(
     updatedAt: now,
   });
   await adjustChildCount(ctx, parent?._id ?? null, 1);
+  await raiseActivity(ctx, parent?._id ?? null, params.activityAt ?? now);
   await syncWorkSummaryForSource(ctx, params.kind, params.sourceId);
   return (await ctx.db.get(nodeId))!;
+}
+
+async function sizeOfSource(ctx: OrgCtx, kind: OrgNodeKind, sourceId: string) {
+  const artifactId = kind === "work" ? ctx.db.normalizeId("spectraArtifacts", sourceId) : null;
+  const artifact = artifactId ? await ctx.db.get(artifactId) : null;
+  return artifact ? contentSize(artifact) ?? (artifact.nativeFormat ? await fileSize(ctx.db, artifact._id) : undefined) : undefined;
+}
+
+/** Places say when something in them was last edited, to the hour, so a morning of typing doesn't rewrite them all. */
+const PLACE_ACTIVITY_STEP = 60 * 60_000;
+
+async function raiseActivity(ctx: OrgWriteCtx, parentId: Id<"orgNodes"> | null, at: number) {
+  for (let depth = 0; parentId && depth < MAX_TREE_DEPTH; depth += 1) {
+    const place: Doc<"orgNodes"> | null = await ctx.db.get(parentId);
+    if (!place || (place.activityAt ?? place.updatedAt) >= at - PLACE_ACTIVITY_STEP) return;
+    await ctx.db.patch(place._id, { activityAt: at });
+    parentId = place.parentId;
+  }
 }
 
 /** Keep a node's cached name in step with its source (W5 relies on this). */
@@ -1228,6 +1254,7 @@ export async function syncSourceNodes(
     if (patch.name !== undefined) patch.updatedAt = now;
     if (!Object.keys(patch).length) continue;
     await ctx.db.patch(node._id, patch);
+    if (edited && node.deletedAt === undefined) await raiseActivity(ctx, node.parentId, now);
     /* References show the target's name and its activity, so they follow both. */
     for (const link of await findNodesForSource(ctx, "link", node._id))
       await ctx.db.patch(link._id, {
@@ -1275,7 +1302,8 @@ export async function createFolderNode(
     kind: "folder",
     name,
     typeKey: typeKeyFor("folder"),
-    activityAt: now,
+    // One that came with a sync takes the date of what lands in it.
+    activityAt: params.fromSource ? UNDATED : now,
     orderKey: await appendOrderKey(ctx, params.accountId, parent?._id ?? null),
     workspaceContextId: workspaceContextForParent(parent),
     placedByAccountId: params.accountId,

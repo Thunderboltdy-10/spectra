@@ -10,31 +10,29 @@ import { useSpectraPreferences } from "../settings/preference-store";
 import { SYNC_STATES } from "../sync/states";
 import type { Ability } from "../connectors/cloud-links";
 import { openConnectSheet } from "./connect-sheet-store";
-import { polygonCorner, prismOptics, type Corner, type LineState, type MapNode } from "./model";
+import { curveTo, freePlace, mapSides, pathOf, pointOn, prismOptics, settlePlaces, tuckOf, type Curve, type Face, type LineState, type MapNode, type Place, type Spot } from "./model";
 import { AbilityChip, GlyphTile } from "./parts";
 
 /*
- * The map (03, "The map"): the prism in the middle, computers on the left,
- * accounts on the right and the School below, each joined to the prism by a
- * line whose look is its state. Lines are measured from the laid-out nodes,
- * so they follow the page at any width; they draw in once, from the prism
- * out, and a hovered node lifts its own line while the rest dim.
+ * The map (03, "The map"): the prism in the middle and a column on either
+ * side of it, computers on the left and accounts on the right, each joined to
+ * the prism by a line whose look is its state. The page lays the columns out,
+ * so nodes never sit on each other; lines are drawn from where they landed.
  *
  * Any node can be picked up and put somewhere else on the map; its line
- * follows it live, from whichever side faces the prism. Where it was put is
- * kept with the account, so the map looks the same on every computer.
+ * follows it live. Where it was put is kept with the account, so the map looks
+ * the same on every computer. One that would now cover another goes home.
+ *
+ * At rest nothing here is drawn again: the dot of a syncing line moves by
+ * transform alone, and a drag writes to the one node and its one line.
  */
 
-type Place = { x: number; y: number };
 const ORIGIN: Place = { x: 0, y: 0 };
 /** How far the pointer goes before a press becomes a drag, so a click still opens the node. */
 const PICK_UP = 5;
 
-type Slot = { key: string; node?: MapNode; empty?: "computer" | "account" };
-const cornerStyle = (corner: Corner, order: number) =>
-  ({ "--cx-cos": corner.cos, "--cx-sin": corner.sin, animationDelay: `${Math.min(order, 6) * 60}ms` }) as CSSProperties;
-
-type Line = { id: string; d: string; mid: { x: number; y: number }; line: LineState; tint: string };
+type Slot = { key: string; node?: MapNode; empty?: Face };
+type Laid = { w: number; h: number; centre: { x: number; y: number; reach: number }; spots: Record<string, Spot> };
 
 const STROKE: Record<LineState, { dash?: string; width: number; opacity: number }> = {
   synced: { width: 2, opacity: 0.75 },
@@ -47,11 +45,27 @@ const STROKE: Record<LineState, { dash?: string; width: number; opacity: number 
   unused: { dash: "6 6", width: 1.5, opacity: 0.4 },
 };
 
-type Point = readonly [number, number];
+/** Where an element sits in the map as laid out, whatever is moving it for show. */
+function boxIn(root: HTMLElement, element: HTMLElement) {
+  let left = 0;
+  let top = 0;
+  for (let at: HTMLElement | null = element; at && at !== root; at = at.offsetParent as HTMLElement | null) {
+    left += at.offsetLeft;
+    top += at.offsetTop;
+  }
+  return { left, top, width: element.offsetWidth, height: element.offsetHeight };
+}
 
-/** The curve's point at t = ½, where a waiting clock or a broken line's gap sits. */
-function halfway(a: Point, b: Point, c: Point, d: Point) {
-  return { x: (a[0] + 3 * b[0] + 3 * c[0] + d[0]) / 8, y: (a[1] + 3 * b[1] + 3 * c[1] + d[1]) / 8 };
+function readLayout(root: HTMLElement, prism: HTMLElement): Laid {
+  const middle = boxIn(root, prism);
+  const spots: Laid["spots"] = {};
+  for (const element of root.querySelectorAll<HTMLElement>(".cx-node")) {
+    const mark = element.querySelector<HTMLElement>(".cx-node-anchor");
+    if (!mark) continue;
+    const at = boxIn(root, mark);
+    spots[element.dataset.cxNode ?? `empty:${element.dataset.cxEmpty}`] = { ...boxIn(root, element), markX: at.left + at.width / 2, markY: at.top + at.height / 2, reach: at.width / 2 };
+  }
+  return { w: root.clientWidth, h: root.clientHeight, centre: { x: middle.left + middle.width / 2, y: middle.top + middle.height / 2, reach: middle.width / 2 - 8 }, spots };
 }
 
 export function ConnectionsMap({
@@ -63,216 +77,141 @@ export function ConnectionsMap({
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const prism = useRef<HTMLDivElement>(null);
-  const [lines, setLines] = useState<Line[]>([]);
-  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [laid, setLaid] = useState<Laid | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
+  const [holding, setHolding] = useState<string | null>(null);
   const { preferences, update } = useSpectraPreferences();
-  // Only places kept since the map became a polygon: an offset from a column means nothing now.
+  // Only places kept since the map became two columns: an offset from an older layout means nothing now.
   const kept = useMemo(
-    () => Object.fromEntries(Object.entries(preferences.integrations.mapPlaces).filter(([, place]) => place.around)),
+    () => Object.fromEntries(Object.entries(preferences.integrations.mapPlaces).filter(([, place]) => place.beside)),
     [preferences.integrations.mapPlaces],
   );
-  // The node in hand moves locally every frame; it is kept with the account when it is put down.
-  const [held, setHeld] = useState<{ id: string; place: Place } | null>(null);
-  // How far an unmoved node steps down so it never sits under one that was put somewhere (a new account, "Add a connection").
-  const [avoid, setAvoid] = useState<Record<string, number>>({});
-  const avoidRef = useRef(avoid);
-  avoidRef.current = avoid;
-  const placeOf = (id: string): Place => (held?.id === id ? held.place : kept[id] ?? ORIGIN);
-  const moved = nodes.some((node) => {
-    const place = kept[node.id];
-    return place && (place.x || place.y);
-  });
-  const putDown = (id: string, place: Place) => {
-    setHeld(null);
-    update("integrations", { mapPlaces: { ...kept, [id]: { x: Math.round(place.x), y: Math.round(place.y), around: true } } });
-  };
-  const left = nodes.filter((node) => node.side === "left");
-  const right = nodes.filter((node) => node.side === "right");
-  const bottom = nodes.filter((node) => node.side === "bottom");
-  // Around the prism like the corners of a polygon: the same angle between neighbours,
-  // starting at the left (computers) and going over the top to the accounts, then the school.
-  const slots: Slot[] = [
-    ...left.map((node) => ({ key: node.id, node })),
-    ...(!left.length ? [{ key: "empty:left", empty: "computer" as const }] : []),
-    ...right.map((node) => ({ key: node.id, node })),
-    ...(!right.length ? [{ key: "empty:right", empty: "account" as const }] : []),
-    ...bottom.map((node) => ({ key: node.id, node })),
-  ];
-  const corner = (index: number) => polygonCorner(index, slots.length);
-  const places = nodes.map((node) => `${node.id}:${placeOf(node.id).x},${placeOf(node.id).y}`).join("|");
-  const shape = `${nodes.map((node) => `${node.id}:${node.line}:${node.tint}`).join("|")}#${places}#${Object.entries(avoid).join("|")}`;
+  const places = useMemo(() => (laid ? settlePlaces(laid.spots, kept, { w: laid.w, h: laid.h }) : {}), [laid, kept]);
+  const moved = nodes.some((node) => places[node.id]);
+
+  const sides = useMemo(() => {
+    const { left, right } = mapSides(nodes);
+    const column = (face: Face, list: MapNode[]): Slot[] => (list.length ? list.map((node) => ({ key: node.id, node })) : [{ key: `empty:${face}`, empty: face }]);
+    return { left: column("left", left), right: column("right", right) };
+  }, [nodes]);
+  const standing = [...sides.left, ...sides.right].map((slot) => slot.key).join("|");
 
   useLayoutEffect(() => {
     const root = stage.current;
     const centre = prism.current;
     if (!root || !centre) return;
+    let last = "";
     const measure = () => {
-      const box = root.getBoundingClientRect();
-      const p = centre.getBoundingClientRect();
-      const cx = p.left + p.width / 2 - box.left;
-      const cy = p.top + p.height / 2 - box.top;
-      const reach = p.width / 2 - 4;
-      const next: Line[] = [];
-      for (const node of nodes) {
-        const element = root.querySelector<HTMLElement>(`[data-cx-node="${CSS.escape(node.id)}"] .cx-node-anchor`);
-        if (!element) continue;
-        const r = element.getBoundingClientRect();
-        let d: string;
-        let mid: Line["mid"];
-        // The line leaves from whichever side of the node faces the prism, wherever it was put.
-        const nx = r.left + r.width / 2 - box.left;
-        const ny = r.top + r.height / 2 - box.top;
-        const below = ny - cy > p.height / 2 && Math.abs(ny - cy) > Math.abs(nx - cx) * 0.7;
-        const above = cy - ny > p.height / 2 && Math.abs(ny - cy) > Math.abs(nx - cx) * 0.7;
-        if (below || above) {
-          const x = nx;
-          const y = below ? r.top - box.top : r.bottom - box.top;
-          const edge = below ? cy + reach : cy - reach;
-          const m = (y + edge) / 2;
-          d = `M ${x} ${y} C ${x} ${m}, ${cx} ${m}, ${cx} ${edge}`;
-          mid = halfway([x, y], [x, m], [cx, m], [cx, edge]);
-        } else {
-          const fromLeft = nx < cx;
-          const x = fromLeft ? r.right - box.left : r.left - box.left;
-          const y = r.top + r.height / 2 - box.top;
-          const end = fromLeft ? cx - reach : cx + reach;
-          const bend = (end - x) * 0.55;
-          d = `M ${x} ${y} C ${x + bend} ${y}, ${end - bend * 0.6} ${cy}, ${end} ${cy}`;
-          mid = halfway([x, y], [x + bend, y], [end - bend * 0.6, cy], [end, cy]);
-        }
-        next.push({ id: node.id, d, mid, line: node.line, tint: node.tint });
-      }
-      setSize({ w: box.width, h: box.height });
-      setLines(next);
-      if (!held) clearOverlaps(root);
-    };
-    // Unmoved nodes, in reading order, step down below any moved node they would sit under.
-    const clearOverlaps = (root: HTMLElement) => {
-      const all = [...root.querySelectorAll<HTMLElement>(".cx-node")].map((element) => {
-        const key = element.dataset.cxNode ?? `empty:${element.dataset.cxEmpty}`;
-        const r = element.getBoundingClientRect();
-        // Where the node sits untranslated, then where its translate is headed: a node mid-glide
-        // must not be read at its in-between place, or the step-down chases itself forever.
-        const [nowX = 0, nowY = nowX] = getComputedStyle(element).translate.split(" ").map((part) => parseFloat(part) || 0);
-        const toX = parseFloat(element.style.getPropertyValue("--cx-dx")) || 0;
-        const moved = element.dataset.moved !== undefined;
-        const toY = moved ? parseFloat(element.style.getPropertyValue("--cx-dy")) || 0 : 0;
-        const dx = toX - nowX;
-        const dy = toY - nowY;
-        return { key, moved, left: r.left + dx, right: r.right + dx, top: r.top + dy, bottom: r.bottom + dy };
-      });
-      const placed = all.filter((entry) => entry.moved).map((entry) => ({ ...entry }));
-      const nextAvoid: Record<string, number> = {};
-      for (const entry of all.filter((item) => !item.moved)) {
-        let shift = 0;
-        for (let round = 0; round < 6; round += 1) {
-          const hit = placed.find((other) => other.left < entry.right && entry.left < other.right && other.top < entry.bottom + shift && entry.top + shift < other.bottom);
-          if (!hit) break;
-          shift = hit.bottom + 12 - entry.top;
-        }
-        if (shift > 0) nextAvoid[entry.key] = Math.round(shift);
-        placed.push({ ...entry, top: entry.top + shift, bottom: entry.bottom + shift });
-      }
-      const same = Object.keys(nextAvoid).length === Object.keys(avoidRef.current).length && Object.entries(nextAvoid).every(([key, value]) => avoidRef.current[key] === value);
-      if (!same) setAvoid(nextAvoid);
+      const next = readLayout(root, centre);
+      const now = JSON.stringify(next);
+      if (now === last) return;
+      last = now;
+      setLaid(next);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(root);
-    // A node gliding to a new place (put back, moved by keys) is measured again once it lands.
-    const landed = (event: TransitionEvent) => {
-      if (event.propertyName === "translate") measure();
-    };
-    root.addEventListener("transitionend", landed);
-    return () => {
-      observer.disconnect();
-      root.removeEventListener("transitionend", landed);
-    };
-    // `shape` stands for the nodes: measured again only when one is added, removed or changes state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shape]);
+    for (const element of root.querySelectorAll(".cx-node")) observer.observe(element);
+    return () => observer.disconnect();
+  }, [standing]);
+
+  const curves = useMemo(
+    () =>
+      laid
+        ? nodes.flatMap((node) => {
+            const spot = laid.spots[node.id];
+            return spot ? [{ id: node.id, line: node.line, tint: node.tint, curve: curveTo(spot, places[node.id] ?? ORIGIN, laid.centre) }] : [];
+          })
+        : [],
+    [laid, nodes, places],
+  );
+
+  /** Moves a node in the hand: the element and its line, nothing else. */
+  const hold = (id: string, place: Place) => {
+    const root = stage.current;
+    const spot = laid?.spots[id];
+    if (!root || !spot || !laid) return;
+    if (holding !== id) setHolding(id);
+    const element = root.querySelector<HTMLElement>(`[data-cx-node="${CSS.escape(id)}"]`);
+    element?.style.setProperty("--cx-dx", `${place.x}px`);
+    element?.style.setProperty("--cx-dy", `${place.y}px`);
+    const d = pathOf(curveTo(spot, place, laid.centre));
+    for (const path of root.querySelectorAll(`.cx-line[data-id="${CSS.escape(id)}"] path`)) path.setAttribute("d", d);
+  };
+  const putDown = (id: string, at: Place) => {
+    setHolding(null);
+    if (!laid) return;
+    const place = freePlace(id, at, laid.spots, places, { w: laid.w, h: laid.h }) ?? places[id] ?? ORIGIN;
+    hold(id, place);
+    setHolding(null);
+    // What went home stays home: only the places in use are kept.
+    update("integrations", { mapPlaces: Object.fromEntries(Object.entries({ ...places, [id]: place }).filter(([, each]) => each.x || each.y).map(([key, each]) => [key, { x: Math.round(each.x), y: Math.round(each.y), beside: true as const }])) });
+  };
+
+  const column = (face: Face) => (
+    <div className="cx-side" data-face={face}>
+      {sides[face].map((slot, index) => {
+        const tuck = tuckOf(index, sides[face].length);
+        return slot.node ? (
+          <Node
+            key={slot.key}
+            node={slot.node}
+            face={face}
+            order={index}
+            tuck={tuck}
+            held={holding === slot.node.id}
+            place={places[slot.node.id] ?? ORIGIN}
+            stage={stage}
+            onHold={(place) => hold(slot.node!.id, place)}
+            onPutDown={(place) => putDown(slot.node!.id, place)}
+            onFocus={setFocus}
+            onSwitchOn={onSwitchOn}
+          />
+        ) : slot.empty === "left" ? (
+          <EmptyNode key={slot.key} empty="left" order={index} label="Connect a computer" detail="Sync folders with Spectra for desktop" href="/connections/computers?connect=1" />
+        ) : (
+          <EmptyNode key={slot.key} empty="right" order={index} label="Add a connection" detail="Google, Microsoft or Notion" onClick={() => openConnectSheet({})} />
+        );
+      })}
+    </div>
+  );
 
   return (
-    <div ref={stage} className="cx-map" data-holding={held ? "" : undefined} data-focus={(held?.id ?? focus) ?? undefined} data-corners={slots.length} data-spectra-section="map">
-      <svg className="cx-lines" width={size.w} height={size.h} viewBox={`0 0 ${size.w || 1} ${size.h || 1}`} aria-hidden>
-        <defs>
-          {lines.map((line, index) => (
-            <mask key={line.id} id={`cx-reveal-${index}`} maskUnits="userSpaceOnUse" x="0" y="0" width={size.w} height={size.h}>
-              {/* Drawn from the prism out: the reveal runs along the path backwards. */}
-              <path d={line.d} className="cx-reveal" pathLength={100} style={{ "--cx-delay": `${index * 90}ms` } as CSSProperties} />
-            </mask>
-          ))}
-        </defs>
-        {lines.map((line, index) => {
-          const look = STROKE[line.line];
-          return (
-            <g key={line.id} className="cx-line" data-line={line.line} data-id={line.id} data-lit={focus === line.id || undefined} mask={`url(#cx-reveal-${index})`} style={{ "--cx-tint": line.tint } as CSSProperties}>
-              <path d={line.d} className="cx-line-glow" />
-              <path
-                d={line.d}
-                className="cx-line-path"
-                pathLength={100}
-                strokeDasharray={look.dash}
-                strokeWidth={look.width}
-                strokeOpacity={look.opacity}
-              />
-              {line.line === "syncing" ? (
-                <circle r="3.5" className="cx-line-dot">
-                  <animateMotion dur="2.2s" repeatCount="indefinite" path={line.d} keyPoints="1;0" keyTimes="0;1" calcMode="linear" />
-                </circle>
-              ) : null}
-            </g>
-          );
-        })}
-      </svg>
+    <div ref={stage} className="cx-map" data-holding={holding ? "" : undefined} data-focus={(holding ?? focus) ?? undefined} data-spectra-section="map">
+      {laid ? (
+        <svg className="cx-lines" width={laid.w} height={laid.h} viewBox={`0 0 ${laid.w || 1} ${laid.h || 1}`} aria-hidden>
+          {curves.map(({ id, line, tint, curve }, index) => {
+            const look = STROKE[line];
+            const d = pathOf(curve);
+            return (
+              <g key={id} className="cx-line" data-line={line} data-id={id} data-lit={focus === id || undefined} style={{ "--cx-tint": tint, "--cx-delay": `${index * 60}ms` } as CSSProperties}>
+                <path d={d} className="cx-line-glow" />
+                <path d={d} className="cx-line-path" data-dashed={look.dash ? "" : undefined} pathLength={100} strokeDasharray={look.dash} strokeWidth={look.width} strokeOpacity={look.opacity} />
+              </g>
+            );
+          })}
+        </svg>
+      ) : null}
 
-      {lines
-        .filter((line) => line.line === "waiting" || line.line === "no-access" || line.line === "paused")
-        .map((line) => (
-          <span
-            key={`mark:${line.id}`}
-            className="cx-line-mark"
-            data-line={line.line}
-            data-id={line.id}
-            data-lit={focus === line.id || undefined}
-            style={{ left: line.mid.x, top: line.mid.y, "--cx-tint": line.tint } as CSSProperties}
-            aria-hidden
-          >
-            <Icon name={SYNC_STATES[line.line as keyof typeof SYNC_STATES].glyph ?? "clock"} size={11} />
-          </span>
-        ))}
+      {holding
+        ? null
+        : curves.map(({ id, line, tint, curve }) =>
+            line === "syncing" ? (
+              <Rider key={`dot:${id}`} curve={curve} tint={tint} />
+            ) : line === "waiting" || line === "no-access" || line === "paused" ? (
+              <LineMark key={`mark:${id}`} id={id} line={line} tint={tint} at={pointOn(curve, 0.5)} lit={focus === id} />
+            ) : null,
+          )}
 
+      {column("left")}
       <div className="cx-centre">
         <div ref={prism} className="cx-prism" data-optics={prismOptics(nodes)} data-prism-host>
           <PrismLoader size={84} optics={prismOptics(nodes)} label="Spectra" interactive />
         </div>
       </div>
+      {column("right")}
 
-      {slots.map((slot, index) =>
-        slot.node ? (
-          <Node
-            key={slot.key}
-            node={slot.node}
-            corner={corner(index)}
-            order={index}
-            held={held?.id === slot.node.id}
-            place={placeOf(slot.node.id)}
-            avoid={avoid[slot.node.id] ?? 0}
-            stage={stage}
-            onHold={(place) => setHeld({ id: slot.node!.id, place })}
-            onPutDown={(place) => putDown(slot.node!.id, place)}
-            onFocus={setFocus}
-            onSwitchOn={onSwitchOn}
-          />
-        ) : slot.empty === "computer" ? (
-          <EmptyNode key={slot.key} empty="left" corner={corner(index)} order={index} label="Connect a computer" detail="Sync folders with Spectra for desktop" href="/connections/computers?connect=1" avoid={avoid[slot.key] ?? 0} />
-        ) : (
-          <EmptyNode key={slot.key} empty="right" corner={corner(index)} order={index} label="Add a connection" detail="Google, Microsoft or Notion" onClick={() => openConnectSheet({})} avoid={avoid[slot.key] ?? 0} />
-        ),
-      )}
-
-      {moved && !held ? (
+      {moved && !holding ? (
         <div className="cx-map-reset">
           <Button variant="ghost" size="sm" onClick={() => update("integrations", { mapPlaces: {} })}>
             <Icon name="undo" size={14} />
@@ -280,18 +219,45 @@ export function ConnectionsMap({
           </Button>
         </div>
       ) : null}
-
     </div>
   );
 }
 
+function LineMark({ id, line, tint, at, lit }: { id: string; line: "waiting" | "no-access" | "paused"; tint: string; at: Place; lit: boolean }) {
+  return (
+    <span className="cx-line-mark" data-line={line} data-id={id} data-lit={lit || undefined} style={{ left: at.x, top: at.y, "--cx-tint": tint } as CSSProperties} aria-hidden>
+      <Icon name={SYNC_STATES[line].glyph ?? "clock"} size={11} />
+    </span>
+  );
+}
+
+/** The dot on a line that is syncing. Its way is worked out once and then moved by the compositor, so it costs the page nothing. */
+function Rider({ curve, tint }: { curve: Curve; tint: string }) {
+  const dot = useRef<HTMLSpanElement>(null);
+  const way = pathOf(curve);
+  useEffect(() => {
+    const element = dot.current;
+    if (!element?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // From the node into the prism.
+    const steps = Array.from({ length: 25 }, (_, index) => {
+      const { x, y } = pointOn(curve, 1 - index / 24);
+      return { transform: `translate(${x}px, ${y}px)`, opacity: index === 0 || index === 24 ? 0 : 1 };
+    });
+    const ride = element.animate(steps, { duration: 2200, iterations: Infinity });
+    return () => ride.cancel();
+    // `way` stands for the curve.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [way]);
+  return <span ref={dot} className="cx-line-dot" style={{ "--cx-tint": tint } as CSSProperties} aria-hidden />;
+}
+
 function Node({
   node,
-  corner,
+  face,
   order,
+  tuck,
   held,
   place,
-  avoid,
   stage,
   onHold,
   onPutDown,
@@ -299,11 +265,11 @@ function Node({
   onSwitchOn,
 }: {
   node: MapNode;
-  corner: Corner;
+  face: Face;
   order: number;
+  tuck: number;
   held: boolean;
   place: Place;
-  avoid: number;
   stage: React.RefObject<HTMLDivElement | null>;
   onHold: (place: Place) => void;
   onPutDown: (place: Place) => void;
@@ -315,6 +281,7 @@ function Node({
   const swallowClick = useRef(false);
   // Nudges by key move at once and are kept once they stop, not on every press.
   const settle = useRef<number | undefined>(undefined);
+  const nudged = useRef<Place | null>(null);
   useEffect(() => () => window.clearTimeout(settle.current), []);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -365,10 +332,15 @@ function Node({
     const move = by[event.key];
     if (!move) return;
     event.preventDefault();
-    const next = { x: place.x + move.x, y: place.y + move.y };
+    const from = nudged.current ?? place;
+    const next = { x: from.x + move.x, y: from.y + move.y };
+    nudged.current = next;
     onHold(next);
     window.clearTimeout(settle.current);
-    settle.current = window.setTimeout(() => onPutDown(next), 600);
+    settle.current = window.setTimeout(() => {
+      nudged.current = null;
+      onPutDown(next);
+    }, 600);
   };
 
   return (
@@ -376,11 +348,11 @@ function Node({
       ref={self}
       className="cx-node"
       data-cx-node={node.id}
-      data-face={corner.face}
+      data-face={face}
       data-line={node.line}
       data-held={held || undefined}
       data-moved={place.x || place.y ? "" : undefined}
-      style={{ ...cornerStyle(corner, order), "--cx-tint": node.tint, "--cx-dx": `${place.x}px`, "--cx-dy": `${place.y + avoid}px` } as CSSProperties}
+      style={{ "--cx-tuck": `${tuck}px`, animationDelay: `${Math.min(order, 6) * 60}ms`, "--cx-tint": node.tint, "--cx-dx": `${place.x}px`, "--cx-dy": `${place.y}px` } as CSSProperties}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -441,18 +413,14 @@ function EmptyNode({
   href,
   onClick,
   empty,
-  corner,
   order,
-  avoid,
 }: {
   label: string;
   detail: string;
   href?: string;
   onClick?: () => void;
-  empty: "left" | "right";
-  corner: Corner;
+  empty: Face;
   order: number;
-  avoid: number;
 }) {
   const inner = (
     <>
@@ -468,7 +436,7 @@ function EmptyNode({
     </>
   );
   return (
-    <div className="cx-node cx-node--empty" data-cx-empty={empty} data-face={corner.face} style={{ ...cornerStyle(corner, order), ...(avoid ? { "--cx-dy": `${avoid}px` } : {}) } as CSSProperties}>
+    <div className="cx-node cx-node--empty" data-cx-empty={empty} data-face={empty} style={{ animationDelay: `${Math.min(order, 6) * 60}ms` }}>
       {href ? (
         <Link href={href} className="cx-node-card">
           {inner}

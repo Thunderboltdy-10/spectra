@@ -12,6 +12,7 @@ import {
   followAiActor,
   getAiLocation,
   getAiSurfaceLocation,
+  isFollowingAi,
   noteAiSurface,
   setFollowingAi,
 } from "../collaboration/follow-ai";
@@ -51,7 +52,7 @@ describe("AI UI events", () => {
     expect(navigated).toEqual(["settings"]);
   });
 
-  it("opens an artifact only after Follow AI is enabled", () => {
+  it("opens an artifact only for someone watching", () => {
     const opened: string[] = [];
     spectraBus.handle("work.open", ({ workId }) => {
       opened.push(workId);
@@ -105,7 +106,7 @@ describe("AI UI events", () => {
     remove();
   });
 
-  it("waits for a committed artifact id before Follow AI opens a new artifact", () => {
+  it("waits for a committed artifact id before a watched view opens a new artifact", () => {
     const opened: string[] = [];
     const remove = spectraBus.handle("work.open", ({ workId }) => {
       opened.push(workId);
@@ -227,61 +228,53 @@ describe("AI UI events", () => {
     stopReceipt();
   });
 
-  it("shows a Spectra-wide Follow AI cursor at the active application target and removes it when unfollowed", async () => {
-    const routes: string[] = [];
-    const stopNavigation = spectraBus.handle("navigation.show", ({ route }) => {
-      routes.push(route);
-    });
-    const host = document.createElement("div");
+  it("takes the page of someone watching to the work, and gives it back the moment they do something", async () => {
     const container = document.createElement("div");
-    const appSurface = document.createElement("main");
-    appSurface.dataset.spectraAppSurface = "true";
-    const appearance = document.createElement("section");
-    appearance.dataset.spectraSection = "appearance";
-    appearance.getBoundingClientRect = () => ({
-      x: 120, y: 160, left: 120, top: 160, right: 400, bottom: 220,
-      width: 280, height: 60, toJSON: () => ({}),
-    }) as DOMRect;
-    appSurface.append(appearance);
-    host.append(appSurface);
-    document.body.append(host, container);
-    const actEnvironment = globalThis as typeof globalThis & {
-      IS_REACT_ACT_ENVIRONMENT?: boolean;
-    };
+    const page = document.createElement("main");
+    const island = document.createElement("div");
+    island.setAttribute("data-island", "");
+    document.body.append(page, island, container);
+    const actEnvironment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
     actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
     const root = createRoot(container);
     try {
-      await act(async () => {
-        root.render(createElement(AppChoreographyMount));
-      });
+      await act(async () => root.render(createElement(AppChoreographyMount)));
+      // Not watched: the page stays where it is.
+      noteAiSurface({ actorId: "run-ui", route: "library", note: "Making a folder" });
+      expect(router.push).not.toHaveBeenCalled();
       await act(async () => {
         noteAiSurface({ actorId: "run-ui", route: "settings", target: "appearance", note: "Changing the theme" });
         followAiActor("run-ui");
         await new Promise((resolve) => setTimeout(resolve, 30));
       });
-      expect(routes).toEqual(["settings"]);
-      // The app-wide navigator moves the page with the client router.
       expect(router.push).toHaveBeenCalledWith("/settings/appearance");
-      expect(container.querySelector("[data-spectra-follow-ai-viewport='true']")?.textContent)
-        .toContain("Changing the theme");
-      const cursor = container.querySelector<SVGElement>("[data-spectra-follow-ai-cursor='true']");
-      expect(cursor).not.toBeNull();
-      expect(cursor?.style.left).toBe("132px");
-      expect(cursor?.style.top).toBe("172px");
 
+      // Reading the thread, or holding a key on the way to a shortcut, is still watching.
+      island.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      page.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true }));
+      expect(isFollowingAi()).toBe(true);
+      // Their own press ends it, and still does what it does.
+      const pressed = vi.fn();
+      page.addEventListener("pointerdown", pressed);
+      page.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+      expect(isFollowingAi()).toBe(false);
+      expect(pressed.mock.calls[0]![0].defaultPrevented).toBe(false);
+      router.push.mockClear();
+      noteAiSurface({ actorId: "run-ui", route: "calendar", note: "Adding an event" });
+      expect(router.push).not.toHaveBeenCalled();
+      // Back to Spectra picks up where it is now.
       await act(async () => {
-        followAiActor(null);
+        followAiActor("run-ui");
+        await new Promise((resolve) => setTimeout(resolve, 30));
       });
-      expect(container.querySelector("[data-spectra-follow-ai-viewport='true']")).toBeNull();
-      expect(container.querySelector("[data-spectra-follow-ai-cursor='true']")).toBeNull();
+      expect(router.push).toHaveBeenCalledWith("/calendar");
     } finally {
       await act(async () => root.unmount());
-      host.remove();
+      page.remove();
+      island.remove();
       container.remove();
-      stopNavigation();
-      if (previousActEnvironment === undefined)
-        delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+      if (previousActEnvironment === undefined) delete actEnvironment.IS_REACT_ACT_ENVIRONMENT;
       else actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
     }
   });

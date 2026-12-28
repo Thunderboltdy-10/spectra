@@ -63,7 +63,6 @@
   align-items: center;
   gap: 18px;
   padding: 0 16px 0 18px;
-  background: rgb(40 56 100 / 0.24);
   color: #fff;
   font-weight: 500;
   text-shadow: 0 0 3px rgb(20 30 60 / 0.35);
@@ -134,25 +133,32 @@
 .dk-window { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); }
 .dk-window > * { height: 100%; }
 
+/* Finder as macOS has had it since 26: buttons in glass over the files, no line under them. */
 .dk-folder {
   display: grid;
   overflow: hidden;
-  grid-template: 52px minmax(0, 1fr) / 158px minmax(0, 1fr);
-  border-radius: 11px;
+  grid-template: 60px minmax(0, 1fr) / minmax(0, 1fr);
+  border-radius: 24px;
   background: #fff;
   box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 40px 70px -30px rgb(20 20 50 / 0.6);
 }
 .dk-folder svg { flex: none; }
-.dk-folder-lights { display: grid; align-content: center; padding-left: 18px; background: #e9e8ee; }
-.dk-folder-side { display: flex; grid-row: 2; flex-direction: column; gap: 2px; padding: 4px 9px; background: #e9e8ee; color: #2b2b30; }
-.dk-folder-side small { padding: 0 9px 4px; color: rgb(0 0 0 / 0.45); font-size: 11px; font-weight: 600; }
-.dk-folder-side span { display: flex; height: 28px; align-items: center; gap: 8px; padding: 0 9px; border-radius: 6px; white-space: nowrap; }
-.dk-folder-side svg { color: #2f7cf6; }
-.dk-folder-side [data-on] { background: rgb(0 0 0 / 0.09); }
-.dk-folder-bar { display: flex; grid-column: 2; grid-row: 1; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #ececef; color: #55555c; }
-.dk-folder-bar i { opacity: 0.35; }
-.dk-folder-bar b { flex: 1; color: #1d1d1f; font-size: 15px; font-weight: 700; }
-.dk-folder-files { display: grid; margin: 0; padding: 22px 18px; align-content: start; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 20px 8px; list-style: none; }
+.dk-folder-bar { display: flex; align-items: center; gap: 9px; padding: 0 12px 0 20px; color: #2b2b30; }
+.dk-folder-bar span:not(.wx-lights) > i { opacity: 0.3; }
+.dk-folder-bar b { flex: 1; padding-left: 4px; color: #1d1d1f; font-size: 15px; font-weight: 700; }
+.dk-folder[data-os="mac"] .dk-folder-bar > .wx-lights { margin-right: 10px; }
+.dk-folder[data-os="mac"] .dk-folder-bar > span:not(.wx-lights) {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 11px;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.07), 0 3px 12px rgb(0 0 0 / 0.1);
+}
+.dk-folder-bar u { display: grid; height: 28px; margin-left: -7px; padding: 0 9px; border-radius: 14px; background: rgb(0 0 0 / 0.08); place-items: center; }
+.dk-folder-files { display: grid; margin: 0; padding: 28px 22px; align-content: start; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 34px 8px; list-style: none; }
 .dk-folder-files button { display: grid; width: 100%; justify-items: center; gap: 7px; padding: 6px 4px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; line-height: 1.3; cursor: pointer; }
 .dk-folder-files button > span { overflow-wrap: anywhere; padding: 1px 6px; border-radius: 4px; text-align: center; text-wrap: balance; }
 .dk-folder-files [data-on] svg { border-radius: 6px; background: rgb(0 0 0 / 0.1); box-shadow: 0 0 0 5px rgb(0 0 0 / 0.1); }
@@ -160,8 +166,7 @@
 .dk-folder-files button:focus-visible { outline: 2px solid #2f7cf6; }
 .dk-file-icon { filter: drop-shadow(0 3px 4px rgb(20 20 50 / 0.16)); }
 
-.dk-folder[data-os="windows"] { grid-template: 40px 42px 44px minmax(0, 1fr) 26px / 158px minmax(0, 1fr); border-radius: 8px; }
-.dk-folder[data-os="windows"] > * { grid-column: 1 / -1; grid-row: auto; }
+.dk-folder[data-os="windows"] { grid-template: 40px 42px 44px minmax(0, 1fr) 26px / minmax(0, 1fr); border-radius: 8px; }
 .dk-folder-tabs { display: flex; align-items: center; gap: 12px; padding-left: 8px; background: #dfe8f2; }
 .dk-folder-tabs > span:first-child { display: flex; width: 200px; height: 32px; align-items: center; align-self: end; gap: 8px; padding: 0 10px; border-radius: 8px 8px 0 0; background: #f7f9fc; }
 .dk-folder-tabs > span:first-child > :last-child { margin-left: auto; }
@@ -171,13 +176,9 @@
 .dk-folder-address > span { display: flex; height: 30px; flex: 1; align-items: center; gap: 7px; padding: 0 10px; border-radius: 5px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.06); white-space: nowrap; }
 .dk-folder-address > [data-find] { flex: 0 1 170px; justify-content: space-between; color: #6a6a6a; }
 .dk-folder-address u { overflow: hidden; text-decoration: none; text-overflow: ellipsis; }
-.dk-folder[data-os="windows"] .dk-folder-bar { gap: 17px; border-bottom: 1px solid #e8e8e8; color: #3a3a3a; }
+.dk-folder[data-os="windows"] .dk-folder-bar { gap: 17px; padding: 0 16px; border-bottom: 1px solid #e8e8e8; color: #3a3a3a; }
 .dk-folder[data-os="windows"] .dk-folder-bar span { display: flex; align-items: center; gap: 6px; }
 .dk-folder[data-os="windows"] .dk-folder-bar i { width: 1px; height: 20px; background: #dadada; opacity: 1; }
-.dk-folder[data-os="windows"] .dk-folder-side { grid-column: 1; background: #fff; }
-.dk-folder[data-os="windows"] .dk-folder-side svg { color: #0f6cbd; }
-.dk-folder[data-os="windows"] .dk-folder-side [data-on] { background: #ededed; }
-.dk-folder[data-os="windows"] .dk-folder-files { grid-column: 2; }
 .dk-folder[data-os="windows"] [data-on] button { background: #cce8ff; box-shadow: 0 0 0 1px #99d1ff; }
 .dk-folder[data-os="windows"] [data-on] svg { background: none; box-shadow: none; }
 .dk-folder[data-os="windows"] [data-on] button > span { background: none; color: inherit; }
@@ -201,7 +202,7 @@
 .dk-word[data-os="windows"] { border-radius: 12px; }
 .dk-word > * { flex: none; }
 /* Word leaves out what it has no room for. */
-.dk-word .wx-word-quick > :nth-child(n + 5), .dk-word .wx-word-styles, .dk-word .wx-word-act:nth-last-child(2) { display: none; }
+:is(.dk-word .wx-word-quick > :is(i, svg, span)):nth-child(n + 5), .dk-word .wx-word-styles, .dk-word .wx-word-act:nth-last-child(2) { display: none; }
 .dk-word .wx-word-tabs { gap: 19px; }
 .dk-word .wx-word-search { width: 180px; }
 .dk-word > .dk-word-desk { min-height: 0; flex: 1; overflow: hidden; padding: 26px 44px 0; }
@@ -217,7 +218,7 @@
 .dk-stage .ProseMirror p > img[data-wrap] ~ :is(img, br) { display: none; }
 .dk-stage mark { margin: 0; padding: 0.08em 0; border-radius: 0.18em; color: inherit; }
 .dk-stage .dk-paper { padding-bottom: calc(40px / var(--s)) !important; }
-.dk-stage :is([data-fit="1"], [data-fit="2"]) .dk-word :is(.wx-word-search, .wx-word-quick > :nth-child(n + 2)) { display: none; }
+.dk-stage :is([data-fit="1"], [data-fit="2"]) .dk-word :is(.wx-word-search, .wx-word-quick > :not(:first-child)) { display: none; }
 .dk-paper { background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 4px 14px rgb(0 0 0 / 0.1); }
 .dk-still { position: absolute; z-index: 5; top: 130px; right: 0; bottom: 26px; left: 1px; overflow: hidden; background: var(--bg-primary); }
 [data-fit="2"] .dk-still { top: 123px; bottom: 38px; left: 0; }
@@ -235,21 +236,21 @@
 .dk-frame[data-side="spectra"] { border-radius: 5px; outline: 2px solid var(--type-document); outline-offset: 2px; }
 .dk-frame[data-side="word"] { outline: 1px solid #7f7f7f; }
 .dk-frame i { position: absolute; width: 11px; height: 11px; margin: -5.5px; border: 1px solid #7f7f7f; border-radius: 50%; background: #fff; }
-.dk-frame i:nth-child(1) { top: 0; left: 0; }
-.dk-frame i:nth-child(2) { top: 0; left: 50%; }
-.dk-frame i:nth-child(3) { top: 0; left: 100%; }
-.dk-frame i:nth-child(4) { top: 50%; left: 0; }
-.dk-frame i:nth-child(5) { top: 50%; left: 100%; }
-.dk-frame i:nth-child(6) { top: 100%; left: 0; }
-.dk-frame i:nth-child(7) { top: 100%; left: 50%; }
-.dk-frame i:nth-child(8) { top: 100%; left: 100%; }
+:is(.dk-frame i):nth-child(1) { top: 0; left: 0; }
+:is(.dk-frame i):nth-child(2) { top: 0; left: 50%; }
+:is(.dk-frame i):nth-child(3) { top: 0; left: 100%; }
+:is(.dk-frame i):nth-child(4) { top: 50%; left: 0; }
+:is(.dk-frame i):nth-child(5) { top: 50%; left: 100%; }
+:is(.dk-frame i):nth-child(6) { top: 100%; left: 0; }
+:is(.dk-frame i):nth-child(7) { top: 100%; left: 50%; }
+:is(.dk-frame i):nth-child(8) { top: 100%; left: 100%; }
 .dk-pointer svg { position: absolute; top: 0; left: 0; opacity: 0; transition: opacity 0.15s ease; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.3)); }
 .dk-pointer svg[data-of="arrow"] { margin: -2px 0 0 -3px; }
 .dk-pointer svg[data-of="beam"] { margin: -11px 0 0 -8px; }
 .dk-pointer svg[data-of="pull"] { margin: -11px 0 0 -11px; }
 .dk-pointer[data-as="arrow"] svg[data-of="arrow"], .dk-pointer[data-as="beam"] svg[data-of="beam"], .dk-pointer[data-as="pull"] svg[data-of="pull"] { opacity: 1; }
 
-.dk-own { display: flex; overflow: hidden; flex-direction: column; border-radius: 11px; background: var(--bg-primary); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 50px 80px -34px rgb(20 20 50 / 0.7); }
+.dk-own { display: flex; overflow: hidden; flex-direction: column; border-radius: 16px; background: var(--bg-primary); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 50px 80px -34px rgb(20 20 50 / 0.7); }
 .dk-own[data-os="windows"] { border-radius: 8px; }
 .dk-own-title { position: relative; display: flex; height: 30px; flex: none; align-items: center; justify-content: center; border-bottom: 1px solid rgb(0 0 0 / 0.08); background: #f3f1ed; }
 .dk-own-title b { color: #3a3a3e; font-weight: 700; }
@@ -277,17 +278,36 @@
 [data-fit="2"] .dk-spectra { --s: 0.8; }
 [data-fit="2"] :is(.dk-dock, .dk-menubar > span:not(.dk-menubar-end), .dk-taskbar-find) { display: none; }
 [data-fit="2"] .dk-taskbar-middle { margin-right: 150px; gap: 13px; }
-/* ---- A folder that comes over ------------------------------------------- */
+/* ---- What is dragged in -------------------------------------------------- */
 
-.dk-come { display: grid; margin-top: 56px; align-items: start; grid-template-columns: minmax(0, 0.74fr) minmax(0, 1fr); gap: 56px; }
-.dk-come-folder { position: sticky; top: 110px; overflow: visible; }
+.dk-come { display: grid; margin-top: 48px; align-items: center; grid-template-columns: minmax(0, 0.62fr) minmax(0, 1fr); }
+.dk-come-folder { overflow: visible; }
 .dk-come-window { height: 100%; color: #1d1d1f; font: 400 13px/1.3 var(--dk-font); }
 .dk-come-window:has([data-os="windows"]) { font-family: var(--dk-segoe); }
 .dk-come-window > .dk-folder { height: 100%; }
-.dk-folder-files li[data-fresh] { animation: dk-fresh 0.5s cubic-bezier(0.2, 1.2, 0.4, 1) both; }
-@keyframes dk-fresh { from { opacity: 0; scale: 0.6; } }
-.dk-shelf { min-height: 480px; }
-.dk-opened { z-index: 40; overflow: hidden; border-radius: 16px; box-shadow: 0 0 0 1px var(--wk-hair), 0 50px 90px -40px rgb(52 40 28 / 0.6); }
+/* Spectra stands a little over the folder window, so there is only a hand's way between them. */
+.dk-come-library { z-index: 1; margin-left: -26px; }
+.dk-come-library .sp-window-app { box-shadow: 0 0 0 1px var(--wk-hair), 0 60px 100px -50px rgb(52 40 28 / 0.6); }
+.dk-come-library .hw-library::after { content: ""; position: absolute; inset: 8px; border-radius: 12px; box-shadow: 0 0 0 2px var(--brand-primary), inset 0 0 60px color-mix(in oklab, var(--brand-primary) 16%, transparent); opacity: 0; pointer-events: none; transition: opacity 0.2s ease; }
+.dk-come-library .hw-library[data-over]::after { opacity: 1; }
+.dk-shelf { transition: opacity 0.28s ease; }
+.dk-shelf[data-away] { opacity: 0; }
+.dk-shelf .library-notes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dk-shelf .library-folders { margin-bottom: 22px; }
+.dk-shelf[data-turning] :is([data-shelf-item], .folder-card):not([data-known]) { opacity: 0; }
+
+.dk-lasso { position: absolute; border: 1px solid #0f6cbd; background: rgb(15 108 189 / 0.16); }
+.dk-lasso[data-os="mac"] { border-color: rgb(120 120 128 / 0.7); background: rgb(120 120 128 / 0.18); }
+/* What the hand holds: the icons, one on another, and how many. */
+.dk-held.dk-held { position: absolute; top: 0; left: 0; z-index: 39; background: none; box-shadow: none; pointer-events: none; }
+.dk-held svg { position: absolute; top: calc(var(--n) * 7px); left: calc(16px + var(--n) * 13px); width: 64px; height: 64px; rotate: calc(var(--n) * 5deg - 4deg); filter: drop-shadow(0 12px 12px rgb(30 34 50 / 0.28)); }
+.dk-held b { position: absolute; top: -8px; left: 86px; display: grid; min-width: 24px; height: 24px; padding: 0 7px; border: 2px solid #fff; border-radius: 12px; background: #0f6cbd; color: #fff; font: 600 13px/1 var(--dk-segoe); place-items: center; }
+.dk-held[data-os="mac"] b { background: #ff3b30; font-family: var(--dk-font); }
+/* A file as it was, over the place it has in Spectra, until the light has gone across it. */
+.dk-turning { position: absolute; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px #c9d6e4, 0 22px 34px -22px rgb(30 34 50 / 0.5); color: #1d1d1f; font: 400 13px/1.3 var(--dk-segoe); }
+.dk-turning[data-os="mac"] { font-family: var(--dk-font); }
+.dk-turning-line { position: absolute; }
+.dk-turning-line::before { content: ""; position: absolute; inset: -14px auto -14px -2px; width: 4px; border-radius: 4px; background: linear-gradient(#ff8a5c, #e7c52f, #48c997, #4f9fe6, #9176e8); box-shadow: 0 0 16px 2px rgb(145 118 232 / 0.55), 0 0 44px 8px rgb(79 159 230 / 0.35); }
 
 /* ---- Spectra over whatever is open -------------------------------------- */
 
@@ -373,10 +393,10 @@
 .dk-over[data-fresh="window"] .dk-at-came .dk-spectra { mask: linear-gradient(#000 calc(var(--dk-p) - 26%), transparent var(--dk-p)); animation: dk-fill 1.05s 0.12s cubic-bezier(0.3, 0.5, 0.5, 1) both; }
 .dk-over[data-fresh="window"] .dk-at-came .ProseMirror > * { clip-path: inset(-4px 100% -4px 0); animation: dk-line 0.5s calc(0.5s + var(--n, 0) * 0.09s) cubic-bezier(0.3, 0.7, 0.3, 1) forwards; }
 @keyframes dk-line { to { clip-path: inset(-4px 0 -4px 0); } }
-.dk-over .ProseMirror > :nth-child(2) { --n: 1; }
-.dk-over .ProseMirror > :nth-child(3) { --n: 2; }
-.dk-over .ProseMirror > :nth-child(4) { --n: 3; }
-.dk-over .ProseMirror > :nth-child(n + 5) { --n: 4; }
+:is(.dk-over .ProseMirror > :is(p, h1, h2, h3, ul, ol)):nth-child(2) { --n: 1; }
+:is(.dk-over .ProseMirror > :is(p, h1, h2, h3, ul, ol)):nth-child(3) { --n: 2; }
+:is(.dk-over .ProseMirror > :is(p, h1, h2, h3, ul, ol)):nth-child(4) { --n: 3; }
+:is(.dk-over .ProseMirror > :is(p, h1, h2, h3, ul, ol)):nth-child(n + 5) { --n: 4; }
 .dk-over .dk-spectra { --s: 0.9; }
 .dk-computer .overlay-stage { position: absolute; z-index: 50; padding-top: 104px; text-align: left; }
 .dk-computer .overlay-island { width: 660px; max-width: calc(100% - 28px); color: var(--text-primary); font-family: var(--font-sans); }
@@ -396,6 +416,9 @@
 .dk-pages-two { position: relative; z-index: 2; margin: 70px 0 0 -40px; }
 .dk-pages-two .sp-scaled-inner { overflow: hidden; border-radius: 16px; background: var(--bg-primary); box-shadow: 0 0 0 1px var(--wk-hair), 0 50px 90px -46px rgb(52 40 28 / 0.6); }
 .dk-pages-two .sp-studio { height: 100%; }
+/* A line drawn in Spectra draws itself on the page. */
+.dk-ink-came { stroke-dasharray: 1; animation: dk-ink-came 0.34s ease-out both; }
+@keyframes dk-ink-came { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 /* One page: its list would only take the room. */
 .dk-pages-two .spectra-item-rail, .dk-pages-two [aria-label="Hide pages"] { display: none; }
 .dk-pages-two .sp-scaled { overflow: visible; }
@@ -456,14 +479,15 @@
 .dk-leaf { position: absolute; top: 50%; left: 50%; display: grid; width: min(620px, 86%); height: 340px; margin: -170px 0 0 calc(min(620px, 86%) / -2); padding: 56px 60px; align-content: start; gap: 22px; border-radius: 20px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 40px 60px -40px rgb(52 40 28 / 0.6); opacity: 0; pointer-events: none; }
 .dk-leaf i { height: 14px; border-radius: 7px; background: color-mix(in oklab, var(--kind) 34%, #fff); }
 .dk-leaf i:first-child { width: 46%; height: 24px; border-radius: 9px; background: color-mix(in oklab, var(--kind) 62%, #fff); }
-.dk-leaf i:nth-child(5) { width: 70%; }
+:is(.dk-leaf i):nth-child(5) { width: 70%; }
 
 /* ---- Smaller rooms ------------------------------------------------------ */
 
 @media (max-width: 1100px) {
   .dk-come, .dk-pages { grid-template-columns: minmax(0, 1fr); gap: 36px; }
-  .dk-come-folder { position: relative; top: 0; max-width: 560px; }
-  .dk-shelf { min-height: 440px; }
+  .dk-come-folder { max-width: 560px; }
+  .dk-come-library { margin: -20px 0 0; }
+  .dk-shelf .library-notes, .dk-shelf .library-folders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dk-pages-two { margin: 0; }
   .hw-scene[data-lay="middle"] .dk-becoming { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .dk-turns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -476,11 +500,7 @@
   .dk-turns b { font-size: 13px; line-height: 1.25; }
   .dk-turns small { font-size: 13px; }
   .dk-leaf { height: 190px; margin-top: -95px; padding: 28px; gap: 14px; }
-  [data-fit="2"] .dk-word .wx-word-search, [data-fit="2"] .dk-word .wx-word-quick > :nth-child(n + 2) { display: none; }
-  .dk-folder[data-os] .dk-folder-side { display: none; }
-  .dk-folder[data-os] { grid-template-columns: 78px minmax(0, 1fr); }
-  .dk-folder[data-os] .dk-folder-files { grid-column: 1 / -1; }
-  .dk-folder-lights { background: none; }
+  [data-fit="2"] .dk-word .wx-word-search, :is([data-fit="2"] .dk-word .wx-word-quick > :is(i, svg, span)):nth-child(n + 2) { display: none; }
   .dk-get { flex-direction: column; align-items: stretch; }
   .dk-get .wk-choice > div { width: 100%; }
   .dk-get .wk-choice button { justify-content: center; }

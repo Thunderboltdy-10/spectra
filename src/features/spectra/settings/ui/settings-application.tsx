@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { useTheme } from "@/components/theme-provider";
 import { knownCapabilityIds } from "../../capabilities/catalog";
 import { learnCommandIds } from "../known-commands";
+import { highlight } from "../../highlight/highlight";
 import { useSpectraPreferences } from "../preference-store";
 import { preferenceSaveStatus } from "../preference-save-status";
 import type { PreferenceSection, SpectraPreferences } from "../schema";
@@ -509,21 +510,11 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
     return () => window.removeEventListener("popstate", follow);
   }, []);
   // Opened from Ctrl+K at one setting (`?setting=Theme`): that row comes into
-  // view and glows once, so the eye lands on it.
+  // view and a light runs round it, so the eye lands on it.
   // Null outside the app router (tests, an embedded Settings).
   const landing = useSearchParams()?.get("setting") ?? null;
   useEffect(() => {
-    if (!landing || searching) return;
-    const frame = window.requestAnimationFrame(() => {
-      const row = [...document.querySelectorAll<HTMLElement>("[data-setting-row]")].find(
-        (element) => element.querySelector(".text-ui")?.textContent?.trim() === landing,
-      );
-      if (!row) return;
-      row.scrollIntoView({ block: "center", behavior: "smooth" });
-      row.dataset.arrived = "";
-      window.setTimeout(() => delete row.dataset.arrived, 1800);
-    });
-    return () => window.cancelAnimationFrame(frame);
+    if (landing && !searching) void highlight(landing);
   }, [landing, active, hydrated, searching]);
   // Searching shows every section at once and hides what doesn't match: a
   // row by its own words, a group by its title (then all its rows show), a

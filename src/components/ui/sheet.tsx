@@ -1,6 +1,7 @@
 "use client";
 
 import { IslandMark } from "./island-marks";
+import { layerContainer } from "./layer-root";
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Icon } from "@/components/icons";
@@ -36,7 +37,7 @@ const SheetContent = React.forwardRef<
   ) => {
     const focusReturn = useFocusReturn(onOpenAutoFocus, onCloseAutoFocus);
     return (
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={layerContainer()}>
         <DialogPrimitive.Overlay
           className={cn(
             "spectra-veil fixed inset-0 bg-[var(--bg-overlay)] xl:hidden",

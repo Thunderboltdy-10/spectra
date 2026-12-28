@@ -28,6 +28,8 @@ async function me(ctx: QueryCtx) {
   return account ? { accountId: account._id } : null;
 }
 
+/** The tenant every personal Microsoft account signs in to. */
+const PERSONAL_MICROSOFT = "9188040d-6c67-4c5b-b112-36a304b66dad";
 type SourceKind = "computer" | "notion" | "google" | "microsoft";
 type State = "synced" | "syncing" | "waiting" | "needs-you" | "paused" | "no-access";
 type Cue = { state: State; why?: string };
@@ -159,6 +161,8 @@ export const list = query({
           glyph: accountGlyph(connection.provider),
           name: connection.nickname ?? defaultNickname(connection.provider, connection.email, connection.label),
           ...(connection.colour ? { colour: connection.colour } : {}),
+          // Whose OneDrive it is: on a computer, the same drive's folder is left to this account.
+          ...(connection.provider === "microsoft" ? { personal: connection.externalId.startsWith(`${PERSONAL_MICROSOFT}!`) } : {}),
           ...accountCue(connection),
           folders: synced.filter((folder) => folder.sourceKey === `cloud:${connection._id}`).length,
           files: synced.filter((folder) => folder.sourceKey === `cloud:${connection._id}`).reduce((sum, folder) => sum + folder.files, 0),

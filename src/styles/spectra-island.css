@@ -94,12 +94,36 @@
   }
 }
 
+/* Its first entrance, in Setup (onboarding/island-entrance.ts): there but
+   unseen while light draws its edge; its paper opens inside the line; the
+   prism that drew it becomes its own, and its light comes up. */
+html[data-island-entrance] [data-island-dock] { animation: none; }
+html[data-island-entrance="wait"] [data-island-dock] :is([data-island-bar], .island-rail, .island-morph),
+html[data-island-entrance="wait"] .island-light { opacity: 0; }
+html[data-island-entrance="fill"] [data-island-bar] { animation: island-paper-opens 620ms cubic-bezier(0.3, 0.7, 0.2, 1) both; }
+html[data-island-entrance="fill"] .island-light { opacity: 0; }
+html:is([data-island-entrance="wait"], [data-island-entrance="fill"]) [data-agent-switch] { opacity: 0; }
+@keyframes island-paper-opens {
+  from { clip-path: inset(0 50% round 24px); opacity: 0.4; }
+  to { clip-path: inset(0 0% round 24px); opacity: 1; }
+}
+.island-drawing { position: fixed; inset: 0; z-index: calc(var(--z-composer-dock) + 1); overflow: visible; pointer-events: none; }
+.island-drawing > path { fill: none; stroke: url("#island-drawing-ink"); stroke-linecap: round; }
+.island-drawing-line { stroke-width: 2; }
+.island-drawing-glow { stroke-width: 9; opacity: 0.4; filter: blur(7px); }
+.island-drawing-head { fill: #fff; filter: drop-shadow(0 0 7px var(--brand-primary)) drop-shadow(0 0 18px var(--hue-blue)); }
+.island-drawing[data-met] { opacity: 0; transition: opacity 1.1s var(--ease-standard) 180ms; }
+.island-drawing[data-met] > .island-drawing-head { opacity: 0; }
+/* On Setup's stage a conversation's card leaves room for the words over it. */
+html[data-spectra-setup="stage"] [data-island-thread] { max-height: calc(100dvh - 340px); }
+html[data-spectra-setup="stage"]:has(.stage-try, .stage-choice) [data-island-thread] { max-height: max(240px, calc(100dvh - 530px)); }
+
 /* Home with just the greeting (Edit view, every section off): the island
    flies up from its place at the bottom to the middle of the screen, the
    greeting just over it, and its light comes with it, wider, all round it.
    Sending a message opens the thread, Home leaves, and the island goes back
    down; so does opening a thread from its tabs. */
-html:has(.today-frame--minimal):not(:has([data-island-thread])) [data-island-dock] {
+html[data-home-minimal]:not([data-island-open]) [data-island-dock] {
   bottom: calc(-1 * var(--island-meet-lift));
   animation:
     island-rise-in 900ms cubic-bezier(0.22, 1, 0.36, 1) 120ms backwards,
@@ -117,12 +141,15 @@ html:has(.today-frame--minimal):not(:has([data-island-thread])) [data-island-doc
   --island-meet-lift: calc(-50dvh + 45px);
 }
 
-html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light {
+html[data-home-minimal]:not([data-island-open]) .island-light {
   height: calc(100dvh + 360px);
   transform: translateY(calc(var(--island-meet-lift) + 240px));
   /* It glows all round the island and fades out before the screen's edges. */
   -webkit-mask-image: linear-gradient(to top, transparent 0, #000 220px, #000 58%, transparent);
   mask-image: linear-gradient(to top, transparent 0, #000 220px, #000 58%, transparent);
+}
+
+html[data-home-minimal]:not([data-island-open]) .island-light {
   animation: island-light-fly 1500ms cubic-bezier(0.45, 0.05, 0.2, 1) 150ms both;
 }
 
@@ -130,7 +157,7 @@ html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light {
   from { transform: translateY(0); }
 }
 
-html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light {
+html[data-home-minimal]:not([data-island-open]) .island-light {
   --light-core: color-mix(in oklab, var(--brand-primary) 34%, transparent);
   --light-core-far: color-mix(in oklab, var(--brand-primary) 16%, transparent);
   --light-west: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 78%, #3f6df0) 22%, transparent);
@@ -139,28 +166,28 @@ html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light {
 }
 
 /* The field there is the page: being in it does not dim the light. */
-html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-rise {
+html[data-home-minimal]:not([data-island-open]) .island-light-rise {
   opacity: 1;
   scale: 1.55 1.5;
   transform-origin: var(--light-x, 50%) calc(100% - 286px);
 }
 
-html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-glow {
+html[data-home-minimal]:not([data-island-open]) .island-light-glow {
   --glow-y: calc(100% - 352px);
 }
 
-html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-current {
+html[data-home-minimal]:not([data-island-open]) .island-light-current {
   top: calc(100% - 352px - var(--current-h) / 2 + 46px);
 }
 
-html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-swell {
+html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   bottom: 120px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   [data-island-dock],
-  html:has(.today-frame--minimal) [data-island-dock],
-  html:has(.today-frame--minimal) .island-light {
+  html[data-home-minimal] [data-island-dock],
+  html[data-home-minimal] .island-light {
     animation: none !important;
   }
 }
@@ -229,6 +256,12 @@ html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-sw
   transition:
     opacity 120ms var(--ease-standard),
     translate 240ms var(--rail-ease);
+}
+
+/* The list an @ opens takes the room the threads stand in. */
+.island-band:has([data-island-picker]) > .island-rail {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .island-band[data-sealed][data-lowered] > .island-rail {
@@ -795,7 +828,7 @@ html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-sw
   flex: 0 1 auto;
   align-items: center;
   gap: 6px;
-  border: 1px solid color-mix(in oklab, var(--work-hue) 26%, var(--card-border));
+  border: 0;
   border-radius: var(--radius-control, 8px);
   background: var(--work-tint, var(--bg-secondary));
   padding: 0 9px 0 7px;
@@ -804,7 +837,7 @@ html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-sw
   font-weight: 500;
   line-height: 1;
   outline: none;
-  transition: border-color 150ms var(--ease-standard), background-color 150ms var(--ease-standard);
+  transition: background-color 150ms var(--ease-standard);
 }
 
 .peek-work > svg {
@@ -814,7 +847,6 @@ html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-sw
 
 .peek-work:hover,
 .peek-work:focus-visible {
-  border-color: color-mix(in oklab, var(--work-hue) 60%, var(--card-border));
 }
 
 @media (prefers-reduced-motion: reduce) {

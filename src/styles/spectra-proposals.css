@@ -14,15 +14,6 @@
 }
 .proposals > * { max-width: 100%; }
 .reply-proposals { margin-top: 20px; }
-.proposal-section { margin-bottom: 36px; }
-.proposal-section > h2 {
-  margin-bottom: 12px;
-  font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 500;
-}
-.today-continue + .proposal-section { margin: 36px 0 0; }
-
 .proposal {
   display: flex;
   width: min(100%, 680px);
@@ -136,9 +127,8 @@ textarea.proposal-name {
 .proposal :is(.workspace-cover, .workspace-cover:hover) { translate: none; }
 .proposal .workspace-cover:hover .workspace-cover-motif { scale: none; }
 .proposal .folder-card:hover :is(.folder-card-front, .folder-card-sheets > span) { translate: none; }
-.proposal .unit-card,
-.proposal .unit-card .unit-card-paper { cursor: default; }
-.proposal .unit-card:hover .unit-card-paper { translate: none; }
+.proposal .unit-card { cursor: default; }
+.proposal .unit-card:hover .unit-card-paper:not(:hover, :focus-visible) { translate: none; }
 
 /* Not there yet. */
 .workspace-cover[data-proposed] {
@@ -182,6 +172,102 @@ textarea.proposal-name {
   background: var(--bg-primary);
   -webkit-mask-image: none;
   mask-image: none;
+}
+
+/* Among the others (suggestion-card.tsx): their size, their place in the grid, and pressed as they are. */
+.proposal-desk { width: 100%; }
+.unit-card.suggestion { min-height: 252px; padding-bottom: 0; }
+/* Whose idea it is, on the edge of its front, the same on a work, a folder and a workspace. */
+.suggested-mark {
+  position: absolute;
+  top: -12px;
+  left: 14px;
+  z-index: 3;
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px 0 7px;
+  border: 1px solid color-mix(in oklab, var(--brand-primary) 34%, transparent);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--brand-primary) 10%, var(--bg-elevated));
+  color: color-mix(in oklab, var(--brand-primary) 84%, var(--text-primary));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.unit-card.suggestion .unit-card-words { padding-top: 18px; }
+.suggested-cover { position: relative; min-width: 0; }
+.suggested-cover > .workspace-cover { width: 100%; }
+.suggested-cover > .suggested-mark { right: 12px; left: auto; }
+.folder-card.suggestion .suggested-mark { right: 12px; left: auto; }
+.suggestion-line > .suggested-mark { position: static; align-self: flex-start; }
+/* Nothing to read on what would go in: only the tops of it. */
+.unit-card-papers[data-low] { height: 50px; }
+.unit-card:has(> .unit-card-papers[data-low]) :is(.unit-card-sleeve, .suggestion-engraving) { top: 36px; }
+.unit-card:has(> .unit-card-papers[data-low])::before,
+.unit-card:has(> .unit-card-papers[data-low]) > .unit-card-open { top: 14px; }
+.unit-card.suggestion[data-of="folder"] .unit-card-sleeve::before,
+.unit-card.suggestion[data-of="workspace"] .unit-card-sleeve::before { background: color-mix(in oklab, var(--sleeve-a) 7%, var(--bg-primary)); }
+.unit-card.suggestion[data-of="workspace"] .unit-card-title { color: color-mix(in oklab, var(--class-ink) 78%, var(--text-primary)); }
+/* The new workspace's engraving, on the front its cover would have. */
+.suggestion-engraving {
+  position: absolute;
+  inset: 98px 0 0;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: 14px 14px 16px 16px;
+  color: var(--class-ink);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.suggestion-engraving .workspace-cover-motif { z-index: 0; width: 210px; }
+
+.suggestion-open {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  cursor: pointer;
+  outline: none;
+}
+.suggestion-open:focus-visible { box-shadow: inset 0 0 0 2px var(--focus-ring-color); }
+.workspace-cover.suggestion > :is(.workspace-cover-name, .workspace-cover-foot),
+.folder-card.suggestion :is(.folder-card-name, .folder-card-meta) { position: relative; pointer-events: none; }
+.suggestion-press {
+  margin: -5px 0 -5px -8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  color: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  outline: none;
+  pointer-events: auto;
+}
+.suggestion-press + .suggestion-press { margin-left: -6px; }
+.suggestion-press.proposal-accept { color: var(--text-primary); font-weight: 600; }
+.suggestion-press:hover { background: color-mix(in oklab, currentColor 10%, transparent); }
+.suggestion-press:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.suggestion-press:disabled { opacity: 0.5; }
+.suggestion-count { margin-left: auto; }
+/* In an artifact's About: a line of what would change, with its answer under it. */
+.suggestion-line { display: flex; flex-direction: column; gap: 4px; border: 1px dashed var(--border-strong, var(--border-default)); border-radius: var(--radius-card, 12px); padding: 12px 14px 8px; }
+.suggestion-line p { display: grid; gap: 2px; font-size: var(--text-ui); line-height: 1.45; }
+.suggestion-line strong { font-weight: 550; }
+.suggestion-line p > span { color: var(--text-secondary); font-size: var(--text-caption); }
+.suggestion-line > div { display: flex; gap: 4px; margin-left: -8px; }
+.suggestion-line .suggestion-press { margin: 0; }
+
+.suggestion:has(.proposal-accept:is(:hover, :focus-visible):not(:disabled)) {
+  &.unit-card::before,
+  & .unit-card-sleeve::before,
+  &.folder-card::before,
+  & .folder-card-front { border-style: solid; }
+  &.unit-card .unit-card-sleeve::before { background: var(--card-paper); }
+  & .folder-card-front { background: var(--folder-front); }
+  &.workspace-cover { background: color-mix(in oklab, var(--class-ink) 18%, transparent); }
+  &.workspace-cover::after { border-style: solid; }
 }
 
 /* What Accept would leave. */
@@ -239,6 +325,21 @@ textarea.proposal-name {
   text-align: left;
   outline: none;
 }
+/* A press leaves it out or puts it back; the arrow at its end opens it, to see what it is. */
+.proposal-chip { position: relative; display: flex; }
+.proposal-chip[data-look] > .proposal-item { padding-right: 32px; }
+.proposal-look {
+  position: absolute;
+  inset: 3px 3px 3px auto;
+  display: grid;
+  width: 26px;
+  place-items: center;
+  border-radius: calc(var(--radius-control) - 2px);
+  color: var(--text-tertiary);
+  outline: none;
+}
+.proposal-look:hover { background: var(--bg-hover); color: var(--text-primary); }
+.proposal-look:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
 .proposal-item:hover,
 .proposal-rename:hover { background: var(--bg-hover); }
 .proposal-item:focus-visible,
@@ -289,6 +390,26 @@ textarea.proposal-name {
   align-items: start;
   gap: 14px 20px;
 }
+/* Several on one card: what they are in the middle of, side by side. */
+.proposal-works {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 22px 20px;
+}
+.proposal-works .proposal-work { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.proposal-works .proposal-work > .proposal-items { padding-top: 0; }
+.proposal-works .proposal-drop { justify-self: start; margin-top: 0; }
+.proposal-work[data-out] > .unit-card,
+.proposal-work[data-out] > .proposal-next { opacity: 0.4; }
+.proposal-next {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.proposal-next > svg { flex: none; translate: 0 2px; }
 .proposal-work > .proposal-items { padding-top: 26px; }
 @container (max-width: 560px) {
   .proposal-work { grid-template-columns: minmax(0, 340px); }

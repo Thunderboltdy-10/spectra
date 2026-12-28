@@ -67,9 +67,6 @@ export const BOARD_CONTENT = {
   settings: { gridSize: 24, snapToGrid: false, showGrid: true },
 };
 
-/** Where the supercharge note is in `nodes`, which is how the board addresses it. */
-export const SUPERCHARGE_INDEX = BOARD_CONTENT.nodes.findIndex((entry) => entry.id === SUPERCHARGE);
-
 export const PAGE_BOARD: SpectraArtifact = {
   _id: "work-landing-board",
   blueprintKey: "whiteboard",

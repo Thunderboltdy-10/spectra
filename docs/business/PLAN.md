@@ -73,8 +73,8 @@ Three things stand in the way:
 - **Nothing calls a student back.** The brief waits inside Spectra. I found no notification that reaches a phone or a
   computer when Spectra is closed. Add one a day, opt-in, with the first line of the brief. This matters more than any
   new feature.
-- **Setup is eight screens.** For a student the first two minutes should end at "here is what's due this week". The
-  rest can wait on the Finish setup card, which already exists.
+- **Setup takes about three minutes.** It is one conversation that ends with the student's own work in order and what is
+  due next. Watch how many finish it.
 - **The ChatGPT and Claude connection serves two different groups.** Claude is for teachers, because accounts are 18+.
   ChatGPT is for students. OpenAI requires every plugin to suit ages 13–17, but doesn't say whether teen accounts can
   add one. Try it with a real teen account before promising it.

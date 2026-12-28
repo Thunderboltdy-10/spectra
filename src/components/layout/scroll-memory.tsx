@@ -23,6 +23,8 @@ const STORE = "spectra:scroll-memory:v1";
 const MAX_PLACES = 80;
 /** How long a returning place may take to draw before its scroll is put back as far as it goes. */
 const RESTORE_FOR_MS = 2_500;
+/** A scroll has come to rest after this long without another. */
+const REST_MS = 140;
 const LOCATION_EVENT = "spectra:location";
 type LocationDetail = { pushed: boolean };
 const SHOWN_EVENT = "spectra:page-shown";
@@ -166,6 +168,21 @@ export function ScrollMemory() {
     let current = placeKey();
     let restoring: { stop: () => void } | null = null;
 
+    /* The row at a pane's top is looked for once the scroll rests: asking the browser what is under a point on every
+       frame held a long page still. Leaving before that asks at once, while the page is still there. */
+    const unmarked = new Map<HTMLElement, { key: string; description: string }>();
+    let rest = 0;
+    const markRested = () => {
+      window.clearTimeout(rest);
+      for (const [pane, { key, description }] of unmarked) {
+        const place = memory().get(key);
+        const mark = place && pane.isConnected && pane.scrollTop ? markIn(pane) : null;
+        if (mark) place!.marks = { ...place!.marks, [description]: mark };
+      }
+      if (unmarked.size) persist();
+      unmarked.clear();
+    };
+
     const remember = (event: Event) => {
       const root = surface();
       const target = event.target;
@@ -176,10 +193,16 @@ export function ScrollMemory() {
       const key = keyFor(target, current);
       const place = memory().get(key) ?? { panes: {}, at: Date.now() };
       place.panes[description] = target.scrollTop;
-      const mark = target.scrollTop ? markIn(target) : null;
-      place.marks = { ...place.marks };
-      if (mark) place.marks[description] = mark;
-      else delete place.marks[description];
+      if (place.marks?.[description]) {
+        place.marks = { ...place.marks };
+        delete place.marks[description];
+      }
+      // An open work has no rows of the Library in it.
+      if (!target.closest(".spectra-artifact-studio")) {
+        unmarked.set(target, { key, description });
+        window.clearTimeout(rest);
+        rest = window.setTimeout(markRested, REST_MS);
+      }
       place.at = Date.now();
       memory().set(key, place);
       persist();
@@ -298,6 +321,7 @@ export function ScrollMemory() {
     const moved = (event: Event) => {
       const next = placeKey();
       if (next === current) return;
+      markRested();
       current = next;
       restoring?.stop();
       if ((event as CustomEvent<LocationDetail>).detail?.pushed) {
@@ -310,12 +334,14 @@ export function ScrollMemory() {
       }
     };
     const traversed = () => {
+      markRested();
       current = placeKey();
       restore(current);
     };
 
     const shown = () => restore(current);
     window.addEventListener(SHOWN_EVENT, shown);
+    window.addEventListener("pagehide", markRested);
     document.addEventListener("click", rememberOpened, true);
     window.addEventListener("scroll", remember, { capture: true, passive: true });
     document.addEventListener("focusin", rememberFocus);
@@ -325,6 +351,8 @@ export function ScrollMemory() {
     restore(current, false);
     return () => {
       restoring?.stop();
+      window.clearTimeout(rest);
+      window.removeEventListener("pagehide", markRested);
       window.removeEventListener("scroll", remember, true);
       document.removeEventListener("focusin", rememberFocus);
       document.removeEventListener("click", rememberOpened, true);

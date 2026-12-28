@@ -87,6 +87,23 @@ it("waits for explicit class confirmation, then completes its own sync before al
   expect(await student.mutation(api.managebac.claimLoginSync, {})).toMatchObject({ claimed: false, reason: "completed" });
 });
 
+it("is done when the school's key was never given a kind, and only for what the sync itself found refused", async () => {
+  const { t, ids, student, run } = await fixture();
+  const first = await student.mutation(api.managebac.claimLoginSync, {});
+  await student.mutation(api.managebac.finishLoginSync, { attemptAt: first.attemptAt!, runIds: [await run()] });
+  await student.mutation(api.managebac.confirmSchoolSetup, { expectedRevision: 0 });
+  const selected = await student.mutation(api.managebac.claimLoginSync, {});
+  const attemptAt = selected.attemptAt!;
+  const runIds = [await run(), await run("past_tasks")];
+  // Said by the caller, with nothing kept of it.
+  expect(await student.mutation(api.managebac.finishLoginSync, { attemptAt, runIds, refused: ["dropbox_files"] })).toEqual({ completed: false });
+  const stateId = await t.run((ctx) => ctx.db.insert("schoolSyncStates", { ...ids, kind: "dropbox_files", state: "blocked", errorCode: "INTEGRATION_SYNC_FAILED", updatedAt: Date.now() }));
+  expect(await student.mutation(api.managebac.finishLoginSync, { attemptAt, runIds, refused: ["dropbox_files"] })).toEqual({ completed: false });
+  await t.run((ctx) => ctx.db.patch(stateId, { errorCode: "INTEGRATION_PERMISSION_DENIED" }));
+  expect(await student.mutation(api.managebac.finishLoginSync, { attemptAt, runIds, refused: ["dropbox_files"] })).toMatchObject({ completed: true });
+  expect(await student.query(api.managebac.onboardingStatus, {})).toMatchObject({ phase: "ready" });
+});
+
 it("lists classes for choosing when only older changes wait for review", async () => {
   const { t, student, run } = await fixture();
   const claim = await student.mutation(api.managebac.claimLoginSync, {});

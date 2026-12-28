@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "crypto";
 import { convexMutation } from "@/lib/convex-server";
-import { createImportedArtifact } from "../create-imported";
+import { createImportedArtifact, dateOf } from "../create-imported";
 import type { WalkPort } from "../folder-walk";
 import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "../link-guard";
 import { bringResource, sameFile, walkFolder } from "../same-file";
@@ -80,6 +80,7 @@ export async function bringInGoogle(
     source: "manual",
     contextSummary: copy ? `Copied from a ${LABEL[kind]}.` : `Imported from a ${LABEL[kind]} the student linked.`,
     ...(parentNodeId ? { parentNodeId } : {}),
+    modifiedAt: dateOf(file.modifiedTime),
   });
   if (copy) return { workId: created.artifactId };
   let bindingId: string;
@@ -133,7 +134,7 @@ export function drivePort(
         return;
       }
       await bringResource({
-        provider: "google", file, mark: driveMark(file), parentNodeId, sourceMountId, known: marks[file.id] !== undefined,
+        provider: "google", file, mark: driveMark(file), modifiedAt: dateOf(file.modifiedTime), parentNodeId, sourceMountId, known: marks[file.id] !== undefined,
         download: () => owner.client.download(file.id),
       });
     },

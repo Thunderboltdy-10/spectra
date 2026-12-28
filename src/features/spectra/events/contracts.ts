@@ -164,10 +164,6 @@ export type SpectraEvents = {
   /** A passport began to be read, or Spectra filed something typed into the notes: Profile reads them again. */
   "memory.changed": Record<string, never>;
   "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean; thread?: { threadId: string; title: string }; /** Start with this agent picked (Use in chat). */ agentId?: string };
-  /** Setup's first message: the island takes only these words (null lets go). */
-  "island.guide": { text: string | null };
-  /** How Setup's first message is going: sent (its tab stands), answered, opened. */
-  "island.guided": { phase: "refused" | "sent" | "answered" | "opened"; runId?: string };
   /** A thread opened from elsewhere arrives in the island: `from` is what it leaves (ISLAND.md, "Arriving threads"). */
   "island.arrive": { threadId: string; from?: Figure };
   /** Open the feedback form, as the rail's feedback button does. */
@@ -208,6 +204,8 @@ export type SpectraEvents = {
     state: string;
   };
   "settings.changed": { preferences: SpectraPreferences };
+  /** Changed on the account by something else than this page (Spectra): read them again. */
+  "settings.changedElsewhere": Record<string, never>;
   "navigation.readiness": import("../viewport-readiness").ViewportReadinessAcknowledgement;
   "navigation.manualInteraction": {
     surface: string;

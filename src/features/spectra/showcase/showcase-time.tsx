@@ -10,6 +10,9 @@ import { createContext, useContext } from "react";
  */
 export const ShowcaseTime = createContext<number | null>(null);
 
+/** Whose Home a showcase shows, where that can change while it is looked at: the name being typed to sign in. Null everywhere in the app. */
+export const ShowcaseName = createContext<string | null>(null);
+
 export function useShowcaseTime() {
   return useContext(ShowcaseTime);
 }

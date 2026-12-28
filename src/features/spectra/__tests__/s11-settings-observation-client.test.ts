@@ -249,7 +249,8 @@ describe("S11 settings observer through the existing event feed", () => {
     expect(outcomes).toContain("released");
     expect(outcomes).not.toContain("invisible");
     expect(outcomes).not.toContain("target_ready");
-    expect(isFollowingAi()).toBe(false);
+    // One control that can't be shown is no reason to stop watching.
+    expect(isFollowingAi()).toBe(true);
   });
 
   it("serializes two actors on the same control and keeps their receipts separate", async () => {

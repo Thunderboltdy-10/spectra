@@ -77,11 +77,17 @@ function earlierBrief(row: Doc<"dailyBriefs">, day: string) {
 /** The review the row holds for `day`: Sunday's, until Monday ends. */
 const reviewOf = (row: Doc<"dailyBriefs">, day: string) => (row.review && row.review.week === reviewedWeek(day) ? row.review : undefined);
 
+/** Whoever joined at the week's end, or after it, has no week to look back on. */
+function joinedTooLate(establishedAt: number | null, day: string) {
+  const week = reviewedWeek(day);
+  return Boolean(week && establishedAt !== null && establishedAt > Date.parse(`${week}T00:00:00Z`) + 7 * DAY_MS);
+}
+
 /**
  * Today's brief: its state, or "absent" when there is none for `day` yet.
  * Until it is ready, `previous` is the last day's, which Home keeps showing.
- * `review` is the week's, until it is put away; `reviewed` says one was
- * written. Null only for a reader with no brief at all.
+ * `review` is the week's, until it is put away; `reviewed` says there is none
+ * left to write: it is written, or they weren't here for the week. Null only for a reader with no brief at all.
  */
 export const today = query({
   args: { day: v.string() },
@@ -96,7 +102,7 @@ export const today = query({
     const previous = row.day === day && row.state === "ready" ? undefined : earlierBrief(row, day);
     const kept = reviewOf(row, day);
     const { closedAt, ...open } = kept ?? { closedAt: undefined };
-    const review = { ...(kept ? { reviewed: true } : {}), ...(kept && !closedAt ? { review: open as Omit<NonNullable<typeof kept>, "closedAt"> } : {}) };
+    const review = { ...(kept || joinedTooLate(setup.establishedAt, day) ? { reviewed: true } : {}), ...(kept && !closedAt ? { review: open as Omit<NonNullable<typeof kept>, "closedAt"> } : {}) };
     if (row.day !== day) return { state: "absent" as const, claimedAt: 0, recap: undefined, ahead: undefined, suggestions: [], ...review, ...(previous ? { previous } : {}) };
     return {
       state: row.state,

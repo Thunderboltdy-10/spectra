@@ -2,7 +2,6 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod desktop;
-mod first_run;
 #[cfg(target_os = "macos")]
 mod mac;
 mod onenote_sync;
@@ -297,9 +296,47 @@ struct SpectraLocalControl {
     selection_gate: Arc<tokio::sync::Mutex<()>>,
     /// The recent Office files last listed, by the handle the page was given.
     office_handles: Arc<Mutex<HashMap<String, OfficeTarget>>>,
+    /// What searches of this computer found, by the handle the page was given.
+    found: Arc<Mutex<HashMap<String, std::path::PathBuf>>>,
 }
 
+/// The connection that may search this computer: said yes to once, here.
+const FIND_ALLOWED: &str = "find_allowed";
+const FOUND_AT_MOST: usize = 40;
+/// Handles stay good for a whole Add, not for ever.
+const FOUND_KEPT: usize = 20_000;
+const FOLDER_FILES_AT_MOST: usize = 2_000;
+const COPY_AT_MOST: u64 = 100 * 1024 * 1024;
+
 impl SpectraLocalControl {
+    fn may_find(&self) -> bool {
+        let device = self.journal.config("device_id").ok().flatten().filter(|id| !id.is_empty());
+        device.is_some() && self.journal.config(FIND_ALLOWED).ok().flatten() == device
+    }
+
+    fn found_path(&self, handle: &str) -> Result<std::path::PathBuf, String> {
+        if !self.may_find() {
+            return Err("Allow Spectra to search this computer first.".into());
+        }
+        let path = self.found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(handle).cloned();
+        path.filter(|path| path.exists()).ok_or_else(|| "That isn't on this computer any more. Search for it again.".into())
+    }
+
+    fn hand_out(&self, paths: impl IntoIterator<Item = std::path::PathBuf>) -> Vec<String> {
+        let mut found = self.found.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if found.len() > FOUND_KEPT {
+            found.clear();
+        }
+        paths
+            .into_iter()
+            .map(|path| {
+                let handle = spectra_bridge_core::office_recent::handle_for(&path.to_string_lossy());
+                found.insert(handle.clone(), path);
+                handle
+            })
+            .collect()
+    }
+
     /// Syncing that starts again starts now; stopping it only needs a look.
     fn resumed_or_paused(&self, paused: bool) {
         if paused {
@@ -406,6 +443,37 @@ impl LocalBridgeControl for SpectraLocalControl {
         result
     }
 
+    async fn pick_code_folder(&self) -> Result<Option<std::path::PathBuf>, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let owner = PickerOwner::new(&self.app);
+        owner.file(&self.app).pick_folder(move |selection| {
+            let _ = tx.send(selection);
+        });
+        let picked = rx.await.map_err(|_| "Folder picker closed before returning a selection".to_string())?;
+        drop(owner);
+        let Some(picked) = picked else { return Ok(None) };
+        let path = spectra_bridge_core::code::folder::check(&picked.into_path().map_err(|error| error.to_string())?)?;
+        let words = format!(
+            "{}\n\nCodex and Claude will be able to read this folder, and change it when you let them. Settings and hooks in the folder itself also run. Only add a project you trust.",
+            path.display()
+        );
+        Ok(agreed(&self.app, words, "Use this folder in Code?", "Use folder").await.then_some(path))
+    }
+    async fn allow_code_terminal(&self, folder: &std::path::Path) -> Result<bool, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let words = format!(
+            "{}\n\nCode will open your own command line here. What you type in it runs on this computer as you, without asking again. Codex and Claude can't use it.",
+            folder.display()
+        );
+        Ok(agreed(&self.app, words, "Open a terminal in this project?", "Open terminal").await)
+    }
     async fn sync_named(&self, path: &str) -> Result<Option<SyncedFile>, String> {
         let _selection = self
             .selection_gate
@@ -466,6 +534,106 @@ impl LocalBridgeControl for SpectraLocalControl {
         });
         refresh_tray(&self.app);
         result
+    }
+
+    async fn find(&self, query: &str, covered: &[String]) -> Result<serde_json::Value, String> {
+        use spectra_bridge_core::office_recent::{inside, same_path};
+        if !self.may_find() {
+            return Ok(serde_json::json!({ "allowed": false, "searching": false, "hits": [] }));
+        }
+        let (query, covered) = (query.to_owned(), covered.to_vec());
+        let (hits, searching) = tokio::task::spawn_blocking(move || spectra_bridge_core::computer_index::search(&query, &covered, FOUND_AT_MOST))
+            .await
+            .map_err(|error| error.to_string())?;
+        let grants = self.grants.device_grants();
+        let handles = self.hand_out(hits.iter().map(|hit| hit.path.clone()));
+        let hits: Vec<_> = hits
+            .iter()
+            .zip(handles)
+            .map(|(hit, handle)| {
+                let synced = grants.iter().find_map(|grant| match grant.selected_file() {
+                    Some(file) => same_path(&grant.device_root().join(file), &hit.path).then(|| (grant.id.clone(), String::new())),
+                    None if same_path(grant.device_root(), &hit.path) => Some((grant.id.clone(), String::new())),
+                    None => inside(grant.device_root(), &hit.path).map(|relative| (grant.id.clone(), relative)),
+                });
+                serde_json::json!({
+                    "handle": handle,
+                    "name": hit.name,
+                    "within": hit.within,
+                    "folder": hit.folder,
+                    "changedAt": hit.changed_at,
+                    "size": hit.size,
+                    "syncs": hit.folder || carries_native_payload(&native_format(&hit.path)),
+                    "grantId": synced.as_ref().map(|(grant_id, _)| grant_id),
+                    "relativePath": synced.as_ref().map(|(_, relative)| relative),
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({ "allowed": true, "searching": searching, "hits": hits }))
+    }
+
+    async fn find_allow(&self, on: bool) -> Result<bool, String> {
+        if !on {
+            self.journal.delete_config(FIND_ALLOWED).map_err(|error| error.to_string())?;
+            self.found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
+            spectra_bridge_core::computer_index::forget();
+            return Ok(false);
+        }
+        if self.may_find() {
+            return Ok(true);
+        }
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let words = "When you add something, Spectra can look for it by name in your own folders on this computer.
+
+The list of names stays on this computer. A file only goes to Spectra when you add it. You can switch this off in Connections.";
+        if !agreed(&self.app, words.into(), "Search this computer?", "Allow").await {
+            return Ok(false);
+        }
+        let device = self
+            .journal
+            .config("device_id")
+            .ok()
+            .flatten()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| "Connect this computer first.".to_string())?;
+        self.journal.set_config(FIND_ALLOWED, &device).map_err(|error| error.to_string())?;
+        spectra_bridge_core::computer_index::warm();
+        Ok(true)
+    }
+
+    async fn find_add(&self, handle: &str) -> Result<SyncedFile, String> {
+        let path = self.found_path(handle)?;
+        let _selection = self.selection_gate.lock().await;
+        let result = if path.is_dir() {
+            add_folder_at(&path, &self.grants, &self.journal, &self.wake, &self.active_mount_syncs)
+        } else {
+            add_files_at(&[path], &self.grants, &self.journal, &self.wake, &self.active_mount_syncs)
+                .and_then(|files| files.added.into_iter().chain(files.existing).next().ok_or_else(|| "That file couldn't be added.".to_string()))
+        };
+        refresh_tray(&self.app);
+        result
+    }
+
+    async fn find_files(&self, handle: &str) -> Result<serde_json::Value, String> {
+        let folder = self.found_path(handle)?;
+        let (files, more) = tokio::task::spawn_blocking(move || spectra_bridge_core::computer_index::files_in(&folder, FOLDER_FILES_AT_MOST))
+            .await
+            .map_err(|error| error.to_string())?;
+        let handles = self.hand_out(files.iter().map(|file| file.1.clone()));
+        let files: Vec<_> = files.iter().zip(handles).map(|((path, _, size), handle)| serde_json::json!({ "handle": handle, "path": path, "size": size })).collect();
+        Ok(serde_json::json!({ "files": files, "more": more }))
+    }
+
+    async fn find_read(&self, handle: &str) -> Result<Vec<u8>, String> {
+        let path = self.found_path(handle)?;
+        let size = tokio::fs::metadata(&path).await.map_err(|error| error.to_string())?.len();
+        if size > COPY_AT_MOST {
+            return Err("It is larger than 100 MB.".into());
+        }
+        tokio::fs::read(&path).await.map_err(|error| error.to_string())
     }
 
     async fn office_open(&self, handle: &str) -> Result<(), String> {
@@ -1039,6 +1207,8 @@ fn forget_mount_config(journal: &Journal, grant_id: &str) -> Result<(), String> 
         "mount_paused:",
         "mount_synced_at:",
         "mount_left_out:",
+        "aside_chosen:",
+        "aside_told:",
         "mount_waiting:",
         "mount_repair_retry:",
         "mount_quick_recheck:",
@@ -2250,6 +2420,55 @@ fn travels_to_spectra(format: &str) -> bool {
     spectra_bridge_core::native_formats::travels_to_spectra(format)
 }
 
+/// The rules new PDFs and pictures of a folder pass, with what Spectra has of
+/// it and the set-aside folders the person asked for.
+fn kept_as_is_gate(grant: &Grant, journal: &Journal, records: &[ResourceRecord]) -> KeptAsIsGate {
+    let inside = records
+        .iter()
+        .filter(|record| record.available && spectra_bridge_core::native_formats::is_kept_as_is(&native_format(std::path::Path::new(&record.path_key))))
+        .map(|record| grant.device_root().join(&record.path_key));
+    KeptAsIsGate::new(grant.device_root(), kept_as_is_count(records)).knowing(chosen_aside(journal, &grant.id), inside)
+}
+
+/// Set-aside folders the person asked for, as Spectra last said.
+fn chosen_aside(journal: &Journal, grant_id: &str) -> Vec<String> {
+    journal
+        .config(&format!("aside_chosen:{grant_id}"))
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
+}
+
+/// Tells Spectra which folders stayed out, when that changed since last time
+/// or some still wait for an answer. True when the person asked for one this
+/// computer didn't know about: the folder is read again.
+async fn report_aside_folders(
+    journal: &Journal,
+    grant: &Grant,
+    deployment: &str,
+    credential: &str,
+    mount_id: &str,
+    folders: &[spectra_bridge_core::folder_rules::AsideFolder],
+    complete: bool,
+) -> bool {
+    let known = chosen_aside(journal, &grant.id);
+    let told_key = format!("aside_told:{}", grant.id);
+    let told = journal.config(&told_key).ok().flatten().is_some_and(|value| value == "true");
+    if folders.is_empty() && !told {
+        return false;
+    }
+    let Ok(chosen) = spectra_bridge_core::sync::report_aside(deployment, credential, mount_id, folders, complete).await else {
+        return false;
+    };
+    let _ = journal.set_config(&told_key, if folders.is_empty() { "false" } else { "true" });
+    if chosen == known {
+        return false;
+    }
+    let _ = journal.set_config(&format!("aside_chosen:{}", grant.id), &serde_json::json!(chosen).to_string());
+    chosen.iter().any(|path| !known.contains(path))
+}
+
 /// How many PDFs and pictures from this folder Spectra already has.
 fn kept_as_is_count<'a>(records: impl IntoIterator<Item = &'a ResourceRecord>) -> usize {
     records
@@ -2997,6 +3216,8 @@ struct LocalScan {
     conflict_copies: Vec<String>,
     /// Every folder the walk found, with its file system id.
     folders: Vec<ReportedFolder>,
+    /// Folders of source material set aside (folder_rules.rs).
+    aside: Vec<spectra_bridge_core::folder_rules::AsideFolder>,
 }
 
 /// The recorded hash of a file that has not moved since it was hashed: same
@@ -3107,7 +3328,7 @@ fn scan_local_files(
         .map_err(|error| error.to_string())?;
     // New PDFs and pictures pass the folder rules; what Spectra already has keeps syncing.
     let mut kept_as_is = (grant.selected_file().is_none())
-        .then(|| KeptAsIsGate::new(grant.device_root(), kept_as_is_count(&records)));
+        .then(|| kept_as_is_gate(grant, journal, &records));
     let by_path = records
         .into_iter()
         .filter(|record| record.available)
@@ -3218,9 +3439,13 @@ fn scan_local_files(
             size,
             content_hash: Some(content_hash),
             native_format,
+            modified_at: entry.modified_ns.map(|ns| ns / 1_000_000),
         });
     }
     journal.mark_resources_seen(&seen, generation).map_err(|error| error.to_string())?;
+    if let Some(gate) = kept_as_is {
+        local.aside = gate.aside();
+    }
     Ok(local)
 }
 
@@ -3638,33 +3863,11 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         office_lock_paths(grant.device_root(), 500)
     };
     let scan_id = uuid::Uuid::new_v4().to_string();
-    let LocalScan {
-        files,
-        held,
-        failed,
-        complete,
-        double_sync_risk,
-        online_only,
-        reported,
-        saw_entries,
-        conflict_copies,
-        folders,
-        ..
-    } = heavy(|| scan_local_files(grant, journal, generation))?;
-    let mut pass = MountPass {
-        conflict_copies,
-        scanned: files.len(),
-        unscanned: held.len() + failed.len(),
-        held,
-        failed,
-        online_only,
-        complete,
-        ..MountPass::default()
-    };
+    let mut scan = heavy(|| scan_local_files(grant, journal, generation))?;
     journal
         .set_config(
             &format!("mount_double_sync:{}", grant.id),
-            if double_sync_risk { "true" } else { "false" },
+            if scan.double_sync_risk { "true" } else { "false" },
         )
         .map_err(|error| error.to_string())?;
     let mount_id = register_mount(
@@ -3674,8 +3877,8 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         &grant.id,
         &mount_root_key(grant),
         &scan_id,
-        files.len(),
-        double_sync_risk,
+        scan.files.len(),
+        scan.double_sync_risk,
         &owner_lock_paths,
         grant.selected_file().and_then(|name| name.to_str()),
         spectra_bridge_core::cloud_drive::cloud_place(&grant.selection_path()).as_ref(),
@@ -3691,6 +3894,34 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
     journal
         .set_config(&format!("cloud_mount:{}", grant.id), &mount_id)
         .map_err(|error| error.to_string())?;
+    // Folders of source material that stayed out; one the person asked for since comes in with this pass.
+    if grant.selected_file().is_none()
+        && report_aside_folders(journal, grant, &deployment, &credential, &mount_id, &scan.aside, scan.complete).await
+    {
+        scan = heavy(|| scan_local_files(grant, journal, generation))?;
+    }
+    let LocalScan {
+        files,
+        held,
+        failed,
+        complete,
+        online_only,
+        reported,
+        saw_entries,
+        conflict_copies,
+        folders,
+        ..
+    } = scan;
+    let mut pass = MountPass {
+        conflict_copies,
+        scanned: files.len(),
+        unscanned: held.len() + failed.len(),
+        held,
+        failed,
+        online_only,
+        complete,
+        ..MountPass::default()
+    };
     if grant.selected_file().is_none() {
         report_folders_if_changed(journal, grant, &deployment, &credential, &mount_id, &folders, complete).await;
     }
@@ -5214,8 +5445,7 @@ fn spawn_grant_watcher(
                         .is_ok_and(|record| record.is_none_or(|record| !record.available))
                 {
                     let gate = kept_as_is.get_or_insert_with(|| {
-                        let already = journal.resources_for_grant(&grant.id).map(|records| kept_as_is_count(&records)).unwrap_or(0);
-                        KeptAsIsGate::new(grant.device_root(), already)
+                        kept_as_is_gate(&grant, &journal, &journal.resources_for_grant(&grant.id).unwrap_or_default())
                     });
                     let size = std::fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
                     if path.is_file() && gate.check(&path, size).is_err() {
@@ -8026,9 +8256,6 @@ fn main() {
             page_bridge::bridge_socket_open,
             page_bridge::bridge_socket_send,
             page_bridge::bridge_socket_close,
-            first_run::desktop_first_run,
-            first_run::desktop_first_run_setup,
-            first_run::desktop_first_run_done,
             overlay::overlay_open,
             overlay::overlay_hide,
             overlay::overlay_shortcut,
@@ -8105,7 +8332,6 @@ fn main() {
                     state.set_device_id(device_id);
                 }
             page_bridge::allow(app.handle(), &state.origins());
-            first_run::allow(app.handle());
             overlay::allow(app.handle(), &state.origins());
             app.manage(state.clone());
             let grants = Arc::new(GrantRegistry::default());
@@ -8147,6 +8373,7 @@ fn main() {
                 active_mount_syncs: active_mount_syncs.clone(),
                 selection_gate: Arc::new(tokio::sync::Mutex::new(())),
                 office_handles: Arc::new(Mutex::new(HashMap::new())),
+                found: Arc::new(Mutex::new(HashMap::new())),
             });
             state.install_local_control(local_control.clone());
             for grant in restored_grants {
@@ -9833,6 +10060,7 @@ mod steady_tests {
                 size: 1,
                 content_hash: Some(hash(b"x")),
                 native_format: "docx".into(),
+                modified_at: None,
             })
             .collect()
     }

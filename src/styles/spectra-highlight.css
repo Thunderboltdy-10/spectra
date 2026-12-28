@@ -1,0 +1,82 @@
+/* The highlight (features/spectra/highlight/highlight.ts): one quiet line in
+   Spectra's own colour goes once round the part of the page being shown,
+   holds while it is read, and fades. Laid over the page, so nothing under it
+   moves. */
+@property --highlight-turn {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
+.spectra-highlight {
+  --highlight-turn: 360deg;
+  position: fixed;
+  top: 0;
+  left: 0;
+  /* Over the page and its panels, under Setup's thread: on a phone that covers the page's lower part. */
+  z-index: calc(var(--z-panel) + 9);
+  pointer-events: none;
+  animation:
+    spectra-highlight-life 3s linear both,
+    spectra-highlight-turn 1.1s cubic-bezier(0.45, 0, 0.2, 1) both;
+}
+.spectra-highlight[data-under] { z-index: calc(var(--z-panel) - 1); }
+.spectra-highlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--brand-primary) 62%, transparent);
+  mask:
+    conic-gradient(from -90deg, #000 0deg var(--highlight-turn), transparent var(--highlight-turn) 360deg),
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: intersect, exclude;
+}
+.spectra-highlight > i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--brand-primary) 4%, transparent);
+  box-shadow: 0 0 18px 0 color-mix(in oklab, var(--brand-primary) 14%, transparent);
+  animation: spectra-highlight-glow 1.1s var(--ease-standard) both;
+}
+@keyframes spectra-highlight-life {
+  0% {
+    opacity: 0;
+  }
+  8%,
+  62% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes spectra-highlight-turn {
+  from {
+    --highlight-turn: 0deg;
+  }
+}
+@keyframes spectra-highlight-glow {
+  from {
+    opacity: 0;
+  }
+}
+html[data-spectra-motion="reduced"] .spectra-highlight,
+html[data-spectra-motion="none"] .spectra-highlight {
+  animation: spectra-highlight-life 3s linear both;
+}
+html[data-spectra-motion="reduced"] .spectra-highlight > i,
+html[data-spectra-motion="none"] .spectra-highlight > i {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .spectra-highlight {
+    animation: spectra-highlight-life 3s linear both;
+  }
+  .spectra-highlight > i {
+    animation: none;
+  }
+}

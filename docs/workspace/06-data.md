@@ -186,6 +186,7 @@ What goes to R2, each under a key that names its owner, so a receipt is only goo
 | Large collaboration snapshots and projections | `collaborationDurablePayloads.blobKey` | `c/<artifact>/…` |
 | Chat attachments | `spectraRunAttachments.blobKey` (a follow-up run's copy shares it) | `r/<attachment>/…` |
 | Desktop backups | `deviceBackups.blobKey` | `d/<account>/…` |
+| Backups of code projects | `codeBackups.blobKey` | `d/<account>/…` |
 
 How it works (`convex/blobStore.ts`): a row holds an R2 key, a Convex storage id from before, or both while the
 first move is checked, and every read, check and release goes through one module that knows which. Reads take the R2

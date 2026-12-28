@@ -106,6 +106,8 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=()" },
         ],
       },
+      // The Home beside the sign-in form is a page of its own, shown in it (src/components/auth/auth-home.tsx).
+      { source: "/landing/home", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
     ];
   },
 };

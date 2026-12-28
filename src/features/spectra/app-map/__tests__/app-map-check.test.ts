@@ -99,7 +99,6 @@ describe("check:app-map", () => {
       ...(page.sections ?? []).flatMap((section) => [section.title, section.purpose]),
       ...(page.intro?.lines ?? []),
       ...(page.help ?? []).flatMap((entry) => [entry.question, entry.answer]),
-      ...(page.hints ?? []).map((hint) => hint.text),
     ]);
     const banned = texts.filter(offScript);
     expect(banned).toEqual([]);
@@ -111,20 +110,18 @@ describe("check:app-map", () => {
   });
 
   it("explains each page with what it actually places (08)", () => {
-    // Hints are rare: at most eight in the whole app, each on a button its page places.
-    const hints = APP_PAGES.flatMap((page) => page.hints ?? []);
-    expect(hints.length).toBeLessThanOrEqual(8);
     const placedHere = (page: (typeof APP_PAGES)[number], command: string) => (page.actions ?? []).some((action) => action.command === command);
     const unplaced = APP_PAGES.flatMap((page) =>
-      [...(page.hints ?? []).map((hint) => hint.command), ...(page.intro?.show ?? []), ...(page.help ?? []).flatMap((entry) => entry.show ?? [])]
+      (page.help ?? [])
+        .flatMap((entry) => entry.show ?? [])
         .filter((command) => !placedHere(page, command))
         .map((command) => `${page.id}: ${command}`),
     );
-    expect(unplaced, "Show me and hints name actions their page places").toEqual([]);
-    // Every rail page introduces itself the first time it opens.
+    expect(unplaced, "Show me names actions their page places").toEqual([]);
+    // Every rail page has a line on what it is, for its help.
     const silent = APP_PAGES.filter((page) => page.rail && !page.intro).map((page) => page.id);
     expect(silent).toEqual([]);
     const long = APP_PAGES.flatMap((page) => page.intro?.lines ?? []).filter((line) => line.length > 110);
-    expect(long, "intro lines fit on one line of the intro").toEqual([]);
+    expect(long, "intro lines fit on one line").toEqual([]);
   });
 });

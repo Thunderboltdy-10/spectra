@@ -56,7 +56,7 @@
 .spectra-artifact-studio[data-studio-mode] .spectra-artifact-title[data-cut]:not(:focus) {
   mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent 100%);
 }
-.spectra-artifact-header textarea:first-of-type {
+:is(.spectra-artifact-header textarea):first-of-type {
   letter-spacing: -0.012em;
 }
 .spectra-artifact-identity .work-origin,
@@ -69,19 +69,6 @@
 .spectra-artifact-identity > .flex,
 .spectra-artifact-identity > .work-origin {
   max-width: 100%;
-}
-
-.work-description {
-  width: 100%;
-  margin-top: 10px;
-  padding: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-ui);
-  line-height: 1.5;
-  outline: none;
-  resize: none;
-  field-sizing: content;
 }
 
 /* --- The work's ink ------------------------------------------------------
@@ -713,18 +700,18 @@ svg.rail-thumb {
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 10px;
-  border: 1px solid var(--card-border);
+  border: 0;
   border-radius: 7px;
-  background: transparent;
   color: var(--text-primary);
   font-size: var(--text-ui);
   font-weight: 500;
   text-align: left;
-  transition: border-color var(--motion-fast) var(--ease-standard);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 .spectra-workbar-item-trigger:hover,
 .spectra-workbar-item-trigger[data-open] {
-  border-color: color-mix(in oklab, var(--editor-ink, var(--brand-primary)) 45%, var(--card-border));
+  background: color-mix(in oklab, var(--text-primary) 9%, transparent);
 }
 .spectra-workbar-item-trigger:focus-visible {
   outline: 2px solid var(--focus-ring-color);

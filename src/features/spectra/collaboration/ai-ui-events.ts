@@ -1,6 +1,6 @@
 import { rememberCommittedPerformance } from "./committed-performances";
-import { isFollowingAi, noteAiLocation, noteAiSurface } from "./follow-ai";
-import { performOnPage } from "./app-performer";
+import { getFollowedAiActorId, isFollowingAi, noteAiLocation, noteAiSurface } from "./follow-ai";
+import { goInTurn, playLanded } from "../hand/play";
 import { isFollowRoute } from "./follow-navigation";
 import { workRegionFrom } from "../anchors/locate";
 import { spectraBus } from "../events";
@@ -79,32 +79,18 @@ async function showAiPublicLink(runId: string, operationId: string) {
   });
 }
 
-/** The App Map command each page event comes from: its placement says which control and section show it. */
-const EVENT_COMMANDS: Record<string, string> = {
-  organize_library: "library.organize",
-  sync_policy_changed: "library.organize",
-  settings_changed: "settings.change",
-  managebac_sync_requested: "managebac.sync_now",
-  managebac_classes_selected: "managebac.select_classes",
-  managebac_sync_preferences: "managebac.select_classes",
-  managebac_class_workspaces: "library.organize",
-  devices_changed: "devices.pair",
-  calendar_changed: "calendar.add_event",
-  mail_changed: "mail.write",
-};
-
 /**
- * Where Spectra is working on a page: following moves there, and otherwise
- * the performer shows it (app-performer.ts). A replayed event (after a
- * reload, in another tab) is performed once on this computer.
+ * Where Spectra's work landed on a page: someone watching is taken there, and
+ * its cursor goes to it if the person can see it (hand/play.ts). A replayed
+ * event (after a reload, in another tab) is shown once on this computer.
  */
 function noteSurface(event: SpectraAiUiEvent, update: Parameters<typeof noteAiSurface>[0]) {
-  noteAiSurface(update);
-  const command = EVENT_COMMANDS[event.key];
-  if (!command || isFollowingAi()) return;
-  if (!claimPublicLinkNotice(`perform:${event.runId ?? ""}:${event.key}:${update.route}:${update.target ?? ""}:${update.note ?? ""}`)) return;
-  // The list re-renders with the change a moment after the event; perform once it has.
-  window.setTimeout(() => performOnPage({ ...update, command, note: update.note ?? "Spectra changed this" }), 350);
+  if (event.runId) goInTurn(event.runId, update.route, update.at === undefined, () => noteAiSurface(update, true));
+  else noteAiSurface(update);
+  // A setting was pressed as the step began; its page is not an object to point at.
+  if (!event.runId || !update.target || update.route === "settings") return;
+  if (!claimPublicLinkNotice(`perform:${event.runId}:${event.key}:${update.route}:${update.target}:${update.note ?? ""}`)) return;
+  playLanded(event.runId, update.route, update.target);
 }
 
 /** Spectra gathering things for the person: into the same tray, or side by side at once. */
@@ -165,6 +151,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "settings_changed") {
+    spectraBus.emit("settings.changedElsewhere", {});
     const targetId = event.payload?.targetId;
     noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
@@ -199,7 +186,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     });
     return;
   }
-  // Sharing and memory change nothing the user is looking at: following stays where the work is.
+  // Sharing and memory change nothing the user is looking at: a watched view stays where the work is.
   if (event.key === "sharing_changed" || event.key === "memory_written") return;
   if (event.key === "managebac_sync_requested") {
     noteSurface(event, {
@@ -227,7 +214,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
           return;
         }
         // The user approved connecting this computer: show Devices, which
-        // starts pairing, whether or not they follow Spectra.
+        // starts pairing, whether or not they watch Spectra.
         devicePairing().want();
         if (window.location.pathname.startsWith(DEVICES_HREF)) return;
         // The app shell's navigator moves there with the client router.
@@ -246,7 +233,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "managebac_resource_imported") {
-    // The copy is a work in the Library: following Spectra opens it.
+    // The copy is a work in the Library: watching Spectra opens it.
     const artifactId = event.payload?.targetId;
     if (typeof artifactId !== "string" || !artifactId) return;
     noteAiLocation({
@@ -291,10 +278,11 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "calendar_changed") {
-    const targetId = event.payload?.targetId;
+    const { targetId, at } = event.payload ?? {};
     noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "calendar",
+      ...(typeof at === "number" ? { at } : {}),
       ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),
       note:
         typeof event.payload?.note === "string"
@@ -426,6 +414,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     ...(event.runId ? { actorId: event.runId } : {}),
     route: destination,
     ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),
+    ...(typeof event.payload?.highlight === "string" && event.payload.highlight ? { highlight: event.payload.highlight } : {}),
     note: `Opening ${destination}`,
   });
 }
@@ -436,19 +425,21 @@ function showRequestedPlace(event: SpectraAiUiEvent, destination: unknown, targe
   if (typeof requestedAt !== "number" || Date.now() - requestedAt > 120_000) return;
   if (!isFollowRoute(destination)) return;
   const target = typeof targetId === "string" && targetId ? targetId : undefined;
-  if (!claimPublicLinkNotice(`show:${event.runId ?? ""}:${destination}:${target ?? ""}`)) return;
+  const highlight = typeof event.payload?.highlight === "string" && event.payload.highlight ? event.payload.highlight : undefined;
+  if (!claimPublicLinkNotice(`show:${event.runId ?? ""}:${destination}:${target ?? ""}${highlight ? `:${highlight}` : ""}`)) return;
+  // Someone watching is already being taken there.
+  if (event.runId && isFollowingAi() && getFollowedAiActorId() === event.runId) return;
   if (destination === "artifact") {
     if (!target) return;
     const region = workRegionFrom(event.payload?.region);
     void spectraBus.command("work.open", { workId: target, surface: "panel", ...(region ? { region } : {}) });
     return;
   }
-  void spectraBus.command("navigation.show", { route: destination, intent: "explicit", ...(target ? { target } : {}) });
+  void spectraBus.command("navigation.show", { route: destination, intent: "explicit", ...(target ? { target } : {}), ...(highlight ? { highlight } : {}) });
 }
 
 /** Remember durable outcomes without replaying actions that already happened.
- * Non-followed actors update location without moving the user. Prepared local
- * performances use app-choreography-host before execution, never this feed. */
+ * Only a watched run moves the person's view. */
 export function handleSpectraAiUiEvent(event: SpectraAiUiEvent): void {
   if (handleSettingsObservationEvent(event)) return;
   if (event.key === "artifact_performance") {

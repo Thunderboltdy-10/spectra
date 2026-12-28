@@ -14,10 +14,4 @@ describe("Landing preview for signed-in users", () => {
     expect(landing).toContain("<WorkLanding />");
     expect(landing).not.toContain('redirect("/")');
   });
-
-  it("keeps the first landing page only among the labs, which production doesn't serve", () => {
-    const read = (path: string) => readFileSync(resolve(__dirname, "../../../app", path), "utf8");
-    expect(read("dev/landing/page.tsx")).toContain("<LandingClient />");
-    expect(read("dev/layout.tsx")).toContain('if (process.env.NODE_ENV === "production") notFound();');
-  });
 });

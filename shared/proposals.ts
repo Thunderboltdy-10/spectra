@@ -8,6 +8,8 @@ import { subjectOfCode } from "./class-identity";
 export const MAX_PLACES = 8;
 export const MAX_MOVES = 60;
 export const MAX_RENAMES = 12;
+/** Works on one card: a first look through someone's things finds several. */
+export const MAX_WORKS = 8;
 /** What one first setup from ChatGPT or Claude can hold. */
 export const SETUP_CAPS = { subjects: 12, works: 8, dates: 16, facts: 8 } as const;
 /** Waiting at once. One more takes the place of the oldest. */

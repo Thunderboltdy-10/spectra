@@ -10,24 +10,32 @@
   container-type: inline-size;
 }
 
-/* Too narrow for a polygon: the prism, then each node under it. */
+/* Too narrow for two columns: the prism, then each node under it. */
 @container (max-width: 680px) {
   .cx-map.cx-map {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 14px;
-    height: auto;
+    min-height: 0;
     padding-block: 8px;
   }
-  .cx-map .cx-centre,
-  .cx-map .cx-node {
-    position: static;
-    transform: none;
+  .cx-map .cx-centre {
+    order: -1;
   }
-  .cx-map .cx-node {
+  .cx-map.cx-map .cx-side {
     align-items: center;
+    gap: 14px;
+    width: 100%;
   }
+  .cx-map.cx-map .cx-node.cx-node {
+    align-items: center;
+    max-width: none;
+    margin-inline: 0;
+    translate: none;
+    touch-action: auto;
+  }
+  .cx-map .cx-line-dot,
   .cx-map .cx-line-mark,
   .cx-map .cx-lines {
     display: none;
@@ -98,7 +106,6 @@
   white-space: nowrap;
   color: var(--text-primary);
   background: var(--bg-secondary);
-  box-shadow: inset 0 0 0 1px var(--border-default);
   transition: background-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-spring);
 }
 .cx-fix:hover:not(:disabled) {
@@ -176,6 +183,7 @@
    pills as an account's own actions (.cx-act): Add filled, Add a connection ringed. */
 .cx-cta {
   display: inline-flex;
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
   align-items: center;
   gap: 8px;
   height: 38px;
@@ -185,7 +193,6 @@
   font-size: var(--text-ui);
   font-weight: 600;
   white-space: nowrap;
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 30%, var(--border-subtle));
   transition: background-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-spring);
 }
 .cx-cta svg {
@@ -196,7 +203,6 @@
 }
 .cx-cta[data-strong] {
   background: color-mix(in oklab, var(--accent) 15%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent);
 }
 .cx-cta[data-strong]:hover {
   background: color-mix(in oklab, var(--accent) 22%, transparent);
@@ -211,10 +217,10 @@
 @media (prefers-reduced-motion: reduce) {
   .cx-cta {
     transition: none;
-  }
+}
   .cx-cta:active {
     transform: none;
-  }
+}
 }
 
 .cx-sentence {
@@ -238,23 +244,30 @@
   gap: 28px;
 }
 
-/* The prism in the middle; every computer and account at a corner of a
-   polygon around it (connections-map.tsx, polygonCorner), on an ellipse as
-   wide as the page allows. --cx-cos/--cx-sin place each node's centre. */
+/* The prism in the middle and a column on either side (connections-map.tsx).
+   The columns stand close to it whatever the page's width, and each is centred
+   on it, so a map of two reads as well as one of ten. */
 .cx-map {
-  --cx-rx: min(50% - 150px, 460px);
-  --cx-ry: calc(50% - 64px);
   position: relative;
-  height: 440px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: clamp(56px, 11cqi, 148px);
+  align-items: center;
+  min-height: 320px;
+  padding-block: 20px;
   isolation: isolate;
 }
-.cx-map[data-corners="6"],
-.cx-map[data-corners="7"],
-.cx-map[data-corners="8"] {
-  height: 500px;
+.cx-side {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
 }
-.cx-map:is([data-corners="9"], [data-corners="10"], [data-corners="11"], [data-corners="12"]) {
-  height: 580px;
+.cx-side[data-face="left"] {
+  align-items: flex-end;
+}
+.cx-side[data-face="right"] {
+  align-items: flex-start;
 }
 
 .cx-map--ghost {
@@ -270,20 +283,25 @@
   pointer-events: none;
 }
 
-.cx-reveal {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 18;
-  stroke-linecap: round;
+/* Drawn in once, from the prism out; a dashed one fades in, since its dashes are its look. */
+.cx-line-path:not([data-dashed]) {
   stroke-dasharray: 100 100;
-  stroke-dashoffset: 0;
-  animation: cx-draw 900ms var(--ease-out-expo) both;
-  animation-delay: calc(240ms + var(--cx-delay, 0ms));
+  animation: cx-draw 700ms var(--ease-out-expo) both;
+  animation-delay: calc(160ms + var(--cx-delay, 0ms));
+}
+.cx-line-path[data-dashed] {
+  animation: cx-fade 420ms var(--ease-standard) both;
+  animation-delay: calc(160ms + var(--cx-delay, 0ms));
+}
+@keyframes cx-fade {
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes cx-draw {
   from {
-    stroke-dashoffset: -100;
+    stroke-dashoffset: 100;
   }
 }
 
@@ -297,30 +315,35 @@
   stroke-linecap: round;
   transition: stroke-width var(--motion-base) var(--ease-standard), stroke-opacity var(--motion-base) var(--ease-standard);
 }
+/* A wide, faint stroke rather than a blur, which would be worked out again for the whole map with every change. */
 .cx-line-glow {
   fill: none;
   stroke: currentColor;
-  stroke-width: 10;
+  stroke-width: 9;
   stroke-linecap: round;
   stroke-opacity: 0;
-  filter: blur(6px);
   transition: stroke-opacity var(--motion-base) var(--ease-standard);
 }
 .cx-line-dot {
-  fill: currentColor;
-  filter: drop-shadow(0 0 4px currentColor);
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cx-tint);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--cx-tint) 22%, transparent);
+  pointer-events: none;
+  opacity: 0;
 }
-
-/* Syncing flows: a soft glow breathes under the line while the dot rides it. */
 .cx-line[data-line="syncing"] .cx-line-glow {
-  stroke-opacity: 0.16;
-  animation: cx-breathe 2.2s var(--ease-standard) infinite;
+  stroke-opacity: 0.1;
 }
 .cx-line[data-line="needs-you"] {
   color: var(--warning);
 }
 .cx-line[data-line="needs-you"] .cx-line-glow {
-  stroke-opacity: 0.22;
+  stroke-opacity: 0.12;
 }
 .cx-line[data-line="no-access"] {
   color: var(--danger);
@@ -331,18 +354,12 @@
   color: var(--text-tertiary);
 }
 
-@keyframes cx-breathe {
-  50% {
-    stroke-opacity: 0.04;
-  }
-}
-
 /* Hovering a node lifts its own line; the others step back. */
 .cx-map[data-focus] .cx-line:not([data-lit]) {
   opacity: 0.25;
 }
 .cx-map[data-focus] .cx-line[data-lit] .cx-line-glow {
-  stroke-opacity: 0.28;
+  stroke-opacity: 0.16;
 }
 .cx-map[data-focus] .cx-line[data-lit] .cx-line-path {
   stroke-width: 2.8px;
@@ -378,12 +395,8 @@
 }
 
 .cx-centre {
-  position: absolute;
-  left: 50%;
-  top: 50%;
   display: grid;
   place-items: center;
-  transform: translate(-50%, -50%);
 }
 .cx-prism {
   position: relative;
@@ -408,25 +421,23 @@
 }
 
 .cx-node {
-  position: absolute;
-  left: calc(50% + var(--cx-cos, 0) * var(--cx-rx));
-  top: calc(50% + var(--cx-sin, 0) * var(--cx-ry));
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
   width: max-content;
-  max-width: 280px;
-  transform: translate(-50%, -50%);
-  /* Not cx-rise: its transform would undo the centring above. */
+  /* Room for four services on one line under it. */
+  max-width: min(308px, 100%);
   animation: cx-node-rise 420ms var(--ease-standard) both;
   transition: opacity var(--motion-base) var(--ease-standard);
 }
-/* Facing the prism: a node on the left reads towards it, one above or below is centred. */
+/* The ends of a column tuck in a little, so it follows the prism round; a node on the left reads towards it. */
 .cx-node[data-face="left"] {
   align-items: flex-end;
+  margin-right: calc(var(--cx-tuck, 0px) * -1);
 }
-.cx-node[data-face="middle"] {
-  align-items: center;
+.cx-node[data-face="right"] {
+  margin-left: calc(var(--cx-tuck, 0px) * -1);
 }
 
 .cx-node-card {
@@ -543,7 +554,7 @@
   align-items: center;
   gap: 4px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: var(--radius-pill);
   font-size: var(--text-micro);
   font-weight: 500;
@@ -631,6 +642,7 @@ button.cx-chip:hover {
   overflow: hidden;
 }
 .cx-needs-row {
+  padding: 12px 14px;
   animation: cx-rise 320ms var(--ease-standard) both;
 }
 .cx-needs-row + .cx-needs-row {
@@ -640,7 +652,6 @@ button.cx-chip:hover {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px 14px;
 }
 .cx-issue-title {
   font-size: var(--text-ui);
@@ -857,7 +868,6 @@ button.cx-used-card:hover {
   height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
   color: var(--text-secondary);
   font-size: var(--text-caption);
   white-space: nowrap;
@@ -883,6 +893,7 @@ button.cx-used-card:hover {
 /* The account's two main actions, washed in its colour. */
 .cx-act {
   display: inline-flex;
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
   align-items: center;
   gap: 7px;
   height: 34px;
@@ -891,7 +902,6 @@ button.cx-used-card:hover {
   color: var(--text-primary);
   font-size: var(--text-ui);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--cx-tint, var(--accent)) 35%, var(--border-subtle));
   transition: background-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-spring);
 }
 .cx-act svg {
@@ -2113,7 +2123,7 @@ a.cx-board-main:hover .cx-board-title {
 @keyframes cx-node-rise {
   from {
     opacity: 0;
-    margin-top: 6px;
+    transform: translateY(6px);
   }
 }
 @keyframes cx-pop {
@@ -2124,7 +2134,7 @@ a.cx-board-main:hover .cx-board-title {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cx-reveal,
+  .cx-line-path.cx-line-path,
   .cx-arrival-line path {
     animation: none;
     stroke-dashoffset: 0;
@@ -2134,7 +2144,6 @@ a.cx-board-main:hover .cx-board-title {
   .cx-prism,
   .cx-prism::before,
   .cx-line-mark,
-  .cx-line-glow,
   .cx-node-dot::after,
   .cx-swatch::after,
   .cx-needs-row,
@@ -2166,11 +2175,6 @@ a.cx-board-main:hover .cx-board-title {
 }
 .cx-map .cx-node:not(.cx-node--empty) .cx-node-card {
   cursor: grab;
-}
-/* "Add a connection" steps aside, smoothly, when a node was put where it sits. */
-.cx-map .cx-node--empty {
-  translate: 0 var(--cx-dy, 0px);
-  transition: translate 360ms var(--ease-spring);
 }
 .cx-map .cx-node[data-held] {
   z-index: 2;

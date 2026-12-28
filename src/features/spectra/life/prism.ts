@@ -758,6 +758,9 @@ const DETENT = 52;
 /** The fastest a spin that was asked for (not flung by hand) turns, in radians a second. */
 const SPIN_LIMIT = 14;
 
+/** Seconds a waiting prism nods and pulses before it only faces you. */
+const CALLS_FOR = 9;
+
 /**
  * The prism's body: where it points, how fast it turns, how big it is, and
  * the colour state of its edges. Hosts call the verbs on input and `step`
@@ -902,6 +905,11 @@ export class PrismBody {
     this.settled = false;
   }
 
+  /** How much it still calls for you while it waits: 1 at first, 0 once it only faces you, warm and still, and costs nothing. */
+  private calling() {
+    return this.mode === "needs" && !this.still ? 1 - smoothstep(CALLS_FOR - 2, CALLS_FOR, this.modeTime) : 0;
+  }
+
   /** False once the prism has come to rest and needs no frames. */
   isLively() {
     return !this.settled;
@@ -910,7 +918,7 @@ export class PrismBody {
   private target(): Quat {
     const [lx, ly] = this.lean;
     let q = REST_ORIENTATION;
-    if (this.mode === "needs") q = orientation(-0.14 + Math.sin(this.modeTime * 1.3) * 0.05, 0.1, 0);
+    if (this.mode === "needs") q = orientation(-0.14 + Math.sin(this.modeTime * 1.3) * 0.05 * this.calling(), 0.1, 0);
     else if (this.mode === "problem") q = orientation(-0.3, 0.32, -0.06);
     return qmul(qmul(axisAngle([1, 0, 0], ly * 0.32), axisAngle([0, 1, 0], lx * 0.42)), q);
   }
@@ -925,6 +933,7 @@ export class PrismBody {
   private substep(dt: number) {
     this.modeTime += dt;
     const mode = this.mode;
+    const calling = this.calling();
     const ease = (rate: number) => Math.min(1, rate * dt);
     this.lean[0] += (this.leanTarget[0] - this.lean[0]) * ease(7);
     this.lean[1] += (this.leanTarget[1] - this.lean[1]) * ease(7);
@@ -940,7 +949,7 @@ export class PrismBody {
     this.muted += (mutedGoal - this.muted) * ease(4);
     this.glint *= Math.exp(-2.4 * dt);
     // The status dot: colour eases, size springs (a pop), it slides out from the corner.
-    const statusGoal = this.status ? (this.status === "needs" ? 1 + Math.sin(this.modeTime * 3.4) * 0.12 : 1) : 0;
+    const statusGoal = this.status ? (this.status === "needs" ? 1 + Math.sin(this.modeTime * 3.4) * 0.12 * calling : 1) : 0;
     const goalRgb: Rgb = this.status
       ? this.status === "working"
         ? spectrumAt(this.hue * 2 + this.modeTime * 0.25)
@@ -957,7 +966,7 @@ export class PrismBody {
     }
     const statusSettled =
       (this.status === null || this.status !== "working") &&
-      this.status !== "needs" &&
+      calling === 0 &&
       Math.abs(this.statusSize - statusGoal) < 0.002 &&
       Math.abs(this.statusV) < 0.01 &&
       this.statusFrom < 0.002;
@@ -979,7 +988,7 @@ export class PrismBody {
     }
 
     // Size: a soft spring that overshoots a little on release.
-    const breath = mode === "needs" ? 1 + Math.sin(this.modeTime * 3.4) * 0.025 : 1;
+    const breath = mode === "needs" ? 1 + Math.sin(this.modeTime * 3.4) * 0.025 * calling : 1;
     const sizeGoal = this.sizeTarget * (this.hovering ? 1.06 : 1) * breath;
     this.sizeV += ((sizeGoal - this.size) * 340 - this.sizeV * 2 * 0.42 * Math.sqrt(340)) * dt;
     this.size += this.sizeV * dt;
@@ -1005,7 +1014,7 @@ export class PrismBody {
       const k = DETENT * (1 - free);
       const damping = 2 * 0.6 * Math.sqrt(DETENT) * (1 - free) + 1.1 * free;
       for (let i = 0; i < 3; i += 1) this.w[i] += (error[i] * k - this.w[i] * damping) * dt;
-      if (mode === "needs") {
+      if (calling > 0.5) {
         this.nextNod -= dt;
         if (this.nextNod <= 0) {
           // A small nod now and then, so it reads as waiting for you.
@@ -1014,7 +1023,7 @@ export class PrismBody {
         }
       }
       this.settled =
-        mode !== "needs" &&
+        calling === 0 &&
         colourSettled &&
         Math.hypot(error[0], error[1], error[2]) < 0.0015 &&
         speed < 0.01 &&

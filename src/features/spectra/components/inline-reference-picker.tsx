@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { motion } from "framer-motion";
 import { ChevronRight, FileQuestion, Loader2, Search } from "@/components/icons/glyph-icons";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -215,6 +216,6 @@ export function InlineReferencePicker({
       </>
       )}
     </motion.div>,
-    document.body,
+    layerRoot(),
   );
 }

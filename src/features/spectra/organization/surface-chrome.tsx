@@ -229,11 +229,18 @@ export function SurfaceHiddenTypes({ hidden, onClear }: { hidden: readonly strin
   );
 }
 
-const SORT_LABELS: Record<ListOrder, string> = {
-  sections: "Sections",
+const DIRECTION_LABELS: Partial<Record<ListOrder, Record<SortDirection, string>>> = {
+  name: { asc: "A to Z", desc: "Z to A" },
+  size: { asc: "Smallest first", desc: "Largest first" },
+  updated: { asc: "Oldest first", desc: "Newest first" },
+};
+
+export const SORT_LABELS: Record<ListOrder, string> = {
+  sections: "Last edited",
   manual: "Your arrangement",
   name: "Name",
-  updated: "Recent activity",
+  size: "Size",
+  updated: "Last edited",
   type: "Type",
 };
 
@@ -341,6 +348,7 @@ export function SurfaceMoreMenu<View extends string>({
   from,
   onPick,
   ordered = true,
+  arrangeable = true,
   hidden,
   onHiddenChange,
   sortKey,
@@ -363,8 +371,10 @@ export function SurfaceMoreMenu<View extends string>({
   from?: ReactNode;
   /** Starts picking several things. */
   onPick?: () => void;
-  /** Whether an order can be chosen: the list's columns, not the cards. */
+  /** Whether an order can be chosen: everywhere but the Trash. */
   ordered?: boolean;
+  /** Whether things can stand in an order of the person's own, dragged row by row: the list. */
+  arrangeable?: boolean;
   hidden: readonly string[];
   onHiddenChange: (next: readonly string[]) => void;
   sortKey: ListOrder;
@@ -467,12 +477,12 @@ export function SurfaceMoreMenu<View extends string>({
             <span className="ml-auto pr-1 text-micro text-[var(--text-tertiary)]">{SORT_LABELS[sortKey]}</span>
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-[210px]">
-            <DropdownMenuRadioGroup value={sortKey} onValueChange={(next) => onSortKeyChange(next as ListOrder)}>
-              <DropdownMenuRadioItem value="sections">In sections</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="manual">Your arrangement</DropdownMenuRadioItem>
+            <DropdownMenuRadioGroup value={sortKey === "updated" ? "sections" : sortKey} onValueChange={(next) => onSortKeyChange(next as ListOrder)}>
+              <DropdownMenuRadioItem value="sections">Last edited</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="name">Name</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="updated">Recent activity</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="size">Size</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="type">Type</DropdownMenuRadioItem>
+              {arrangeable ? <DropdownMenuRadioItem value="manual">Your arrangement</DropdownMenuRadioItem> : null}
             </DropdownMenuRadioGroup>
             {sortKey !== "manual" && sortKey !== "sections" ? (
               <>
@@ -484,7 +494,7 @@ export function SurfaceMoreMenu<View extends string>({
                   }}
                 >
                   {direction === "asc" ? <ArrowUp /> : <ArrowDown />}
-                  {direction === "asc" ? "Ascending" : "Descending"}
+                  {DIRECTION_LABELS[sortKey]?.[direction] ?? (direction === "asc" ? "Ascending" : "Descending")}
                 </DropdownMenuItem>
               </>
             ) : null}

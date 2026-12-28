@@ -133,16 +133,16 @@
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
-  border: 1px dashed var(--border-default);
+  border: 0;
   border-radius: var(--radius-control, 8px);
   font-size: var(--text-caption, 0.8125rem);
   color: var(--text-primary);
   text-align: left;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: background-color 120ms ease;
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .feedback-add-files:hover {
-  border-color: var(--accent-mint);
   background: var(--bg-hover);
 }
 

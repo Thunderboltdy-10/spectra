@@ -375,6 +375,7 @@ const ACCOUNT_TABLES: TableStep[] = [
   // What they are finishing, and the outside assistants they let in.
   drain((ctx, id, n) => ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("proposals").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("contextLooks").withIndex("by_owner", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("suggestedEdits").withIndex("by_owner", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("suggestedEditSets").withIndex("by_owner_waiting", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("assistantEdits").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
@@ -502,6 +503,14 @@ const ACCOUNT_TABLES: TableStep[] = [
   // Preferences, social rows, grants and invitations.
   drain((ctx, id, n) => ctx.db.query("deviceWorkMoves").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   // Desktop backups and their bytes (R2 or Convex storage).
+  drain(
+    (ctx, id, n) => ctx.db.query("codeBackups").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
+    undefined,
+    async (ctx, row) => {
+      await forgetBackup(ctx, row);
+      return 1;
+    },
+  ),
   drain(
     (ctx, id, n) => ctx.db.query("deviceBackups").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
     undefined,

@@ -71,7 +71,7 @@ export function useWritten(surface: string, onClose?: () => void, compact = fals
       const lay = (slides: Deck["slides"]) => mine === turn.current && setWork((was) => was && { ...was, content: { ...to, slides }, updatedAt: was.updatedAt + 1 });
       const [first, ...rest] = to.slides;
       const from = (on.content as Deck).slides[0]!.objects.length;
-      for (let tries = 0; !roomRef.current?.querySelector('button[aria-label="Next slide"]') && tries < 40; tries += 1) await wait(150);
+      for (let tries = 0; !roomRef.current?.querySelector("[data-spectra-target]") && tries < 40; tries += 1) await wait(150);
       try {
         for (let count = from + 1; count <= first!.objects.length; count += 1) {
           lay([{ ...first!, objects: first!.objects.slice(0, count) }]);

@@ -104,6 +104,32 @@ describe("a proposal", () => {
   });
 });
 
+describe("everything on one card", () => {
+  it("starts several works and files the rest in one press, but not what was left out, and Undo takes it all back", async () => {
+    const { ids, ana, parentOf, nameOf, shelf } = await setup();
+    const { proposalId } = await ana.mutation(api.proposals.offer, {
+      make: [{ key: "bio", kind: "workspace", name: "Biology" }],
+      move: [{ ids: [ids.cells.artifactId, ids.enzymes.artifactId], into: "bio" }],
+      works: [
+        { title: "Bio test", dueDay: "2027-01-14", artifactIds: [ids.cells.artifactId], next: { text: "Finish the notes on enzymes" } },
+        { title: "Waves report", artifactIds: [ids.waves.artifactId] },
+        { title: "Oral", artifactIds: [] },
+      ],
+      threadId: "thread",
+    });
+    const [waiting] = await ana.query(api.proposals.pending, {});
+    expect(waiting).toMatchObject({ title: "What you're working on", works: [{ title: "Bio test", dueDay: "2027-01-14", next: "Finish the notes on enzymes" }, { title: "Waves report" }, { title: "Oral", artifacts: [] }] });
+    expect(await ana.query(api.workUnits.list, {})).toHaveLength(0);
+    const { done } = await ana.mutation(api.proposals.answer, { proposalId: proposalId!, accept: true, leaveOut: [waiting!.works[1]!.key!] });
+    expect(done).toMatchObject({ works: 2, moved: 2 });
+    expect((await ana.query(api.workUnits.list, {})).map((unit) => unit.title).sort()).toEqual(["Bio test", "Oral"]);
+    expect(await nameOf(await parentOf(ids.cells.nodeId))).toBe("Biology");
+    await ana.mutation(api.proposals.undo, { proposalIds: [proposalId!] });
+    expect(await ana.query(api.workUnits.list, {})).toHaveLength(0);
+    expect(await shelf()).toEqual([]);
+  });
+});
+
 describe("several proposals", () => {
   const stacked = async () => {
     const world = await setup();

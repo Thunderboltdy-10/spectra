@@ -222,6 +222,7 @@ function approveAgentSkillsTool(session: HarnessSession): HarnessTool<ApproveSki
           id: current.id,
           type: current.type,
           content: approval.content as unknown as Record<string, unknown>,
+          read: current.content,
           toolCallId: ctx.toolCallId,
           approved: Boolean(ctx.approved),
         },

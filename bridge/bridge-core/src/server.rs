@@ -199,6 +199,38 @@ pub trait LocalBridgeControl: Send + Sync {
     async fn office_open(&self, _handle: &str) -> Result<(), String> {
         Err("Update Spectra for desktop to open a recent Office file.".into())
     }
+    /// Files and folders of this computer by name (computer_index.rs), as
+    /// `{ allowed, searching, hits }`. Nothing is looked for until the person
+    /// allowed it here, once, in a native prompt (`find_allow`).
+    async fn find(&self, _query: &str, _covered: &[String]) -> Result<serde_json::Value, String> {
+        Err("Update Spectra for desktop to search this computer.".into())
+    }
+    /// Asks the person, or takes the permission back. What holds afterwards.
+    async fn find_allow(&self, _on: bool) -> Result<bool, String> {
+        Err("Update Spectra for desktop to search this computer.".into())
+    }
+    /// Syncs a found file or folder.
+    async fn find_add(&self, _handle: &str) -> Result<crate::fs::SyncedFile, String> {
+        Err("Update Spectra for desktop to search this computer.".into())
+    }
+    /// The files of a found folder that Spectra can take, each with a handle.
+    async fn find_files(&self, _handle: &str) -> Result<serde_json::Value, String> {
+        Err("Update Spectra for desktop to search this computer.".into())
+    }
+    /// A found file's bytes, to bring in as a copy.
+    async fn find_read(&self, _handle: &str) -> Result<Vec<u8>, String> {
+        Err("Update Spectra for desktop to search this computer.".into())
+    }
+    /// Asks for a project's folder in the native picker, and whether agents may
+    /// work in it. None when the person chooses neither.
+    async fn pick_code_folder(&self) -> Result<Option<std::path::PathBuf>, String> {
+        Err("Update Spectra for desktop to use Code.".into())
+    }
+    /// Asks the person, in a native prompt, whether they want terminals in this
+    /// project. Asked once a project; a page can't answer it.
+    async fn allow_code_terminal(&self, _folder: &std::path::Path) -> Result<bool, String> {
+        Err("Update Spectra for desktop to use a terminal in Code.".into())
+    }
 }
 
 impl ServerState {
@@ -522,7 +554,7 @@ impl ServerState {
             .values()
             .any(|expected| session_matches(expected, &supplied))
     }
-    fn origin_session_matches(&self, origin: &str, supplied: &[u8]) -> bool {
+    pub(crate) fn origin_session_matches(&self, origin: &str, supplied: &[u8]) -> bool {
         self.is_paired()
             && self
                 .sessions
@@ -569,7 +601,7 @@ impl ServerState {
     fn take_pairing_failure(&self, challenge: &str) -> Option<String> {
         self.pairing_failure.writing().remove(challenge)
     }
-    fn control(&self) -> Option<Arc<dyn LocalBridgeControl>> {
+    pub(crate) fn control(&self) -> Option<Arc<dyn LocalBridgeControl>> {
         self.local_control.reading().clone()
     }
 }
@@ -594,6 +626,11 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/office/recent", post(office_recent))
         .route("/v1/office/add", post(office_add))
         .route("/v1/office/open", post(office_open))
+        .route("/v1/find", post(find))
+        .route("/v1/find/allow", post(find_allow))
+        .route("/v1/find/add", post(find_add))
+        .route("/v1/find/files", post(find_files))
+        .route("/v1/find/read", post(find_read))
         .route("/v1/onenote/notebooks", post(onenote_notebooks))
         .route("/v1/onenote/contents", post(onenote_contents))
         .route("/v1/onenote/select", post(select_onenote))
@@ -602,10 +639,13 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/onenote/open-page", post(open_onenote_page))
         .route("/v1/unpair", post(unpair))
         .route("/v1/agent/hub", post(set_agent_hub))
-        .route("/v1/works/call", post(works_call))
+        .route("/v1/works/call", post(works_call));
+    let protected = if crate::code::AVAILABLE { protected.route("/v1/code", crate::code::wire::route()) } else { protected };
+    let protected = protected
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
     let cors_state = state.clone();
-    Router::new()
+    let open = if crate::code::AVAILABLE { Router::new().route("/v1/code/live", get(crate::code::wire::live)).route("/v1/code/terminal", get(crate::code::wire::terminal)) } else { Router::new() };
+    open
         .route("/v1/health", get(health))
         .route("/v1/here", get(here))
         .route("/v1/agent/identity", get(local_relay_identity))
@@ -975,6 +1015,67 @@ async fn office_add(State(state): State<Arc<ServerState>>, Json(input): Json<Off
 
 async fn office_open(State(state): State<Arc<ServerState>>, Json(input): Json<OfficeHandle>) -> Response {
     act(&state, |control| async move { control.office_open(&input.handle).await }).await
+}
+
+fn answered<T: serde::Serialize>(answer: Result<T, String>) -> Response {
+    match answer {
+        Ok(answer) => Json(answer).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Find {
+    query: String,
+    /// The drives a connected account answers for.
+    #[serde(default)]
+    covered: Vec<String>,
+}
+
+async fn find(State(state): State<Arc<ServerState>>, Json(input): Json<Find>) -> Response {
+    if input.query.len() > 300 || input.covered.len() > 20 {
+        return (StatusCode::BAD_REQUEST, "Search for fewer words.").into_response();
+    }
+    match state.control() {
+        Some(control) => answered(control.find(&input.query, &input.covered).await),
+        None => controls_not_ready(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct FindAllow {
+    on: bool,
+}
+
+async fn find_allow(State(state): State<Arc<ServerState>>, Json(input): Json<FindAllow>) -> Response {
+    match state.control() {
+        Some(control) => answered(control.find_allow(input.on).await.map(|allowed| serde_json::json!({ "allowed": allowed }))),
+        None => controls_not_ready(),
+    }
+}
+
+async fn find_add(State(state): State<Arc<ServerState>>, Json(input): Json<OfficeHandle>) -> Response {
+    match state.control() {
+        Some(control) => answered(control.find_add(&input.handle).await.map(|chosen| chosen_json(Some(chosen)))),
+        None => controls_not_ready(),
+    }
+}
+
+async fn find_files(State(state): State<Arc<ServerState>>, Json(input): Json<OfficeHandle>) -> Response {
+    match state.control() {
+        Some(control) => answered(control.find_files(&input.handle).await),
+        None => controls_not_ready(),
+    }
+}
+
+async fn find_read(State(state): State<Arc<ServerState>>, Json(input): Json<OfficeHandle>) -> Response {
+    match state.control() {
+        Some(control) => match control.find_read(&input.handle).await {
+            Ok(bytes) => ([("content-type", "application/octet-stream")], bytes).into_response(),
+            Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        },
+        None => controls_not_ready(),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1802,6 +1903,11 @@ mod tests {
             "/v1/files/select",
             "/v1/office/recent",
             "/v1/office/add",
+            "/v1/find",
+            "/v1/find/allow",
+            "/v1/find/add",
+            "/v1/find/files",
+            "/v1/find/read",
             "/v1/sync/pause",
             "/v1/logs/open",
             "/v1/file/open",

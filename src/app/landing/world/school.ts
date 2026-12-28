@@ -231,5 +231,3 @@ export function morningBrief(): { recap: string; suggestions: BriefSuggestion[] 
     ],
   };
 }
-
-export const DAY_START = TODAY;

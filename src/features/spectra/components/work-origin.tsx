@@ -1,7 +1,7 @@
 "use client";
 
 import { useConvex } from "convex/react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Folder } from "@/components/icons/glyph-icons";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { api } from "../../../../convex/_generated/api";
@@ -24,6 +24,19 @@ const stepsOf = (ancestors: readonly { id: string; title: string }[]): WorkPlace
 
 const known = new Map<string, Promise<{ id: string; title: string }[] | null>>();
 const AFTER_MS = 5 * 60_000;
+let moves = 0;
+const watching = new Set<() => void>();
+const watchMoves = (listener: () => void) => {
+  watching.add(listener);
+  return () => void watching.delete(listener);
+};
+
+/** Something was moved from here: every place on screen is asked for again. */
+export function forgetWorkPlaces() {
+  known.clear();
+  moves += 1;
+  for (const listener of watching) listener();
+}
 
 function remember(nodeId: string, ask: () => Promise<{ id: string; title: string }[] | null>) {
   const held = known.get(nodeId);
@@ -40,6 +53,7 @@ function remember(nodeId: string, ask: () => Promise<{ id: string; title: string
 export function useWorkPlaces(work: SpectraArtifact): WorkPlace[] {
   const convex = useConvex();
   const placements = artifactPlacements(work);
+  const moved = useSyncExternalStore(watchMoves, () => moves, () => 0);
   const key = placements.map((placement) => placement.nodeId).join("|");
   const [paths, setPaths] = useState<Record<string, { id: string; title: string }[]>>({});
 
@@ -59,7 +73,7 @@ export function useWorkPlaces(work: SpectraArtifact): WorkPlace[] {
     };
     // `key` stands for the placements.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [convex, key]);
+  }, [convex, key, moved]);
 
   // Not filed in a workspace: where it sits in the Library tree, its own folders.
   const filedId = placements.length || work.ownership === "shared" ? null : String(work._id);
@@ -79,7 +93,7 @@ export function useWorkPlaces(work: SpectraArtifact): WorkPlace[] {
     return () => {
       current = false;
     };
-  }, [convex, filedId]);
+  }, [convex, filedId, moved]);
   if (filedId && filed?.workId === filedId && filed.ancestors.length) {
     const last = filed.ancestors.at(-1)!;
     return [{ key: `work:${filedId}`, segments: filed.ancestors.map((node) => node.title), href: spectraShellHref({ surface: "library", nodeId: last.id }), steps: stepsOf(filed.ancestors) }];
@@ -103,12 +117,12 @@ export function useWorkPlaces(work: SpectraArtifact): WorkPlace[] {
  * so the one under the pointer is underlined and opens itself, not only the
  * last.
  */
-export function WorkPlaceLink({ place, className }: { place: WorkPlace; className?: string }) {
+export function WorkPlaceLink({ place, className, bare = false }: { place: WorkPlace; className?: string; /** Without the folder: the line it is on has one. */ bare?: boolean }) {
   const router = useRouter();
   const steps = place.steps.length ? place.steps : [{ title: place.segments.join(" / "), href: place.href }];
   return (
     <nav className={className ?? "work-origin"} aria-label="Where this is kept">
-      <Folder className="size-3.5 shrink-0" />
+      {bare ? null : <Folder className="size-3.5 shrink-0" />}
       <span className="work-origin-path">
         {steps.map((step, index) => (
           <span key={`${index}:${step.href}`}>

@@ -1,6 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import {
   Beaker,
   BookOpen,
@@ -108,7 +109,7 @@ export function AgentLibraryEntry({
   const good = card.capabilities.filter((capability) => capability !== card.subject).slice(0, 3);
   const said = rating(card);
   return (
-    <li className="agent-entry" style={{ "--agent-entry-ink": INKS[mark % INKS.length] } as CSSProperties}>
+    <li {...objectAttrs("agent", card.id)} className="agent-entry" style={{ "--agent-entry-ink": INKS[mark % INKS.length] } as CSSProperties}>
       <button type="button" className="agent-entry-body" onClick={onOpen}>
         <Glyph className="agent-entry-glyph" strokeWidth={1.7} aria-hidden />
         <span className="agent-entry-title">{card.title || "Untitled agent"}</span>

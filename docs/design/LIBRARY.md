@@ -51,9 +51,17 @@ device (`spectra.library.view`).
   (`shared/workspace-motifs.ts`), then what the name means, compared once with what each engraving is for
   (`convex/workspaceMotifs.ts`), already picked when making or editing it, and any other can be picked instead. A name that says nothing gets
   a rosette of its own. Its foot counts what is inside by kind; the contents themselves never show.
-- **A proposal** is the same card with a dashed edge, above the rest ([PROPOSALS.md](../product/PROPOSALS.md)).
+- **A proposal** is the same card with a dashed edge and "Suggested" on it, among the rest ([PROPOSALS.md](../product/PROPOSALS.md)).
 
 One top takes the whole width; two share it.
+
+**Order.** Last edited first, or by name or size. Last edited means someone changed what it says: opening something,
+filling in its ids or bringing it in is not an edit (`shared/work-edit.ts`). What was brought in keeps its file's own
+date, and stands last when that isn't known. Size is kept on the row (`convex/nodeSize.ts`).
+
+**Where a folder comes from** is on its From mark, by the path. What syncs it, how far it got and what was left out open
+from there; nothing about it stands above the list or pushes it down. The bar with the counts is always at the foot of
+the page, however few things there are.
 
 **The list** is for scanning and arranging: rows of 42 px with Name, Location, From, Type and Changed. It can be sorted,
 filtered, dragged, renamed in place and picked from. Resting on a row lifts its card beside it (`row-peek.tsx`): 450 ms
@@ -65,7 +73,7 @@ A folder, a workspace and a work are different things. The **?** beside the path
 ## Folders
 
 Folders are the only way to group things (`folder-cards.tsx`, `new-folder.ts`), and they look and work as they always
-have: a kraft folder with its newest things peeking over its edge and its name on the front. A press goes into it.
+have: a kraft folder with the tops of its newest things over its edge, named, and its own name on the front. A press goes into it.
 Resting on it lays its contents beside it, a list the pointer can move onto to open any of them. There is no second
 look and nothing on a shelf is gathered into a folder on its own: works show as works wherever they are listed.
 
@@ -73,6 +81,8 @@ look and nothing on a shelf is gathered into a folder on its own: works show as 
   both move into it, its suggested name (`shared/folder-name.ts`: the words the names share) is ready to type over, and
   the toast has Undo (`orgTree.folderOf`, `undoFolderOf`). Dropping never makes a work, and letting go on nothing does
   nothing.
+- **From the computer:** files and whole folders dropped on the Library come in where they land. A folder keeps its own
+  folders and names, and hidden system files are left out (`file-drop.ts`).
 
 Folders replaced stacks, which only grouped how works showed. `orgTreeIntegrity:stacksToFolders` turned each one into a
 folder where its newest item lived; items from elsewhere stayed there and show in it as references.
@@ -106,9 +116,11 @@ One sidebar beside whatever the Library shows: a folder, a work, or an artifact 
 
 - On top: Library, Recent, Favorites, Shared, Works and Workspaces, dragged into any order (kept in the person's
   preferences). Then the places, each opening onto its folders and artifacts, and Trash at the foot.
-- Its button is always first in the row of tabs. Its folds, its width and how far it is scrolled are the same
-  everywhere, so going from one thing to another never loses the place.
-- Opening something unfolds the way to it, once. Folded again, it stays folded.
+- It is drawn once and stays. The page only tells it where the person is, so going from one place to another reads
+  nothing again. Its button is always first in the row of tabs, and its folds, its width and how far it is scrolled are
+  the same everywhere.
+- Only the person unfolds a place; opening something unfolds nothing. What is unfolded is kept on the device. A place
+  folded away is marked on the closest folder in sight that holds it.
 - An artifact pressed opens beside the page. With one already open in full, it takes that one's place, in full.
 - On a page too narrow for both, it is drawn over the page, only when asked for.
 - It needs 720px beside a page and 900px beside an open artifact. Beside a chat in ChatGPT or Claude it starts closed,

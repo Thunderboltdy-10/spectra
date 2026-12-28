@@ -94,13 +94,14 @@ function proposalChange(args: Row, runId: string, threadId?: string) {
     accept: args.action === "accept",
     ...(strings(args.leaveOut).length ? { leaveOut: strings(args.leaveOut) } : {}),
   } };
-  const { why, make, move, rename, work } = args;
+  const { why, make, move, rename, work, works } = args;
   return { name: "proposals:offer", args: {
     ...(typeof why === "string" ? { why } : {}),
     ...(Array.isArray(make) ? { make } : {}),
     ...(Array.isArray(move) ? { move } : {}),
     ...(Array.isArray(rename) ? { rename } : {}),
     ...(work ? { work } : {}),
+    ...(Array.isArray(works) ? { works } : {}),
     ...(threadId ? { threadId } : {}),
     runId,
   } };

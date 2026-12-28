@@ -108,6 +108,7 @@ animated layout properties.
 - **Threads view row → island tab:** particles stream into the tab.
 - **Artifact card in a thread → the opened artifact.**
 - **Closing a work → its card:** the work folds back into its card, if the card is on the page or appears on the page the user returns to. A work replaced by another in the same place (switching tabs) does not fold.
+- **A finished work → its sleeve:** its papers glide in, the flap folds and is sealed ([WORK.md](../product/WORK.md#finishing-a-work)).
 
 ### Spectra writing (AI light)
 
@@ -125,15 +126,35 @@ animated layout properties.
 - When the person types in the same block, the pacing stops and the rest is shown at once.
 - Reduced motion: no word-by-word reveal; the block appears with a 120 ms fade and a highlight that fades over 2 s.
 
-**Spectra's presence in an artifact.** Spectra's cursor is a small prism caret, with a short trail of light. Its name
-pill sits next to the caret, or next to the block being written when there is no caret. With neither, no pill is
-shown: it never sits at the artifact's top-left corner. When the writing is off screen, a small "Spectra is writing
-below ↓" chip at the bottom edge scrolls there.
+**Spectra's cursor.** One arrow, on pages and in artifacts, that becomes a caret where words are written
+(`hand/motion.ts` holds the numbers).
+
+- A reach takes 90 to 400 ms by distance and size, on a slight curve that slows into its target. A press dips the arrow and the
+  control for about 90 ms.
+- It leaves 0.9 s after its last act. It says its name only while it crosses the page, never over words.
+- It is never drawn where its place is not visible. The page moves with it only while someone watches, on a spring
+  that keeps the work in the middle band.
+- Another person's AI wears that person's colour.
+- Reduced motion: it is simply there, without the reach.
 
 **Afterwards.**
 
 - The light fades about 1.2 s after the last write.
 - A faint tint stays on changed regions until the user has seen them, then fades.
+
+### The highlight
+
+Points at the part of the screen that matters now, then goes (`highlight/highlight.ts`, `spectra-highlight.css`).
+
+- One thin line (1.5 px) in Spectra's own colour, not the spectrum, goes once round the thing (1.1 s) with barely a glow, holds while
+  it is read, and fades. It is gone after 3 s by itself. It says "here", and should never be the loudest thing on the page.
+- It is laid over the page and follows the thing as the page scrolls, so nothing moves. What is out of view is scrolled to
+  first. It passes under panels and dialogs unless it points into one.
+- One at a time: the newest wins.
+- Showing how something is done is Spectra's cursor using the real thing (`onboarding/demo-hand.ts`), only in Setup.
+- For pointing only: Spectra showing where something is, Setup, "Show me around", a setting opened by name. Never to
+  decorate, to ask for attention unasked, or on a loop.
+- Reduced motion: the whole line fades in and out, without running round.
 
 ### Streaming text in a thread
 

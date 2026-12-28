@@ -14,6 +14,7 @@ import {
 import type { MailboxWire } from "../../../../../convex/mail";
 import { goConnect } from "../connect-mail";
 import { boxInk } from "../ink";
+import { useGmailReadOffered } from "../use-gmail-read-offered";
 import type { MailFolder, WellKnown } from "../mail-types";
 import { ProviderMark, boxName } from "./provider-mark";
 
@@ -80,7 +81,9 @@ export function MailSide({
   // The account that needs a hand: the chosen one, or in All accounts any one Spectra can't read,
   // so a Gmail that only sends never hides behind an Outlook inbox that reads fine.
   const stuck = chosen ?? boxes.find((box) => box.state !== "active") ?? null;
-  const why = stuck?.state === "send_only" ? "Reconnect this Gmail to read it here" : stuck?.state === "needs_permission" ? "Reconnect to reach this mailbox" : "Connect Outlook or Gmail to read mail here";
+  // Signing in again only helps where Google lets Spectra ask to read.
+  const gmailRead = useGmailReadOffered(stuck?.state === "send_only");
+  const why = stuck?.state === "send_only" ? gmailRead ? "Reconnect this Gmail to read it here" : "Google hasn't approved reading Gmail here yet" : stuck?.state === "needs_permission" ? "Reconnect to reach this mailbox" : "Connect Outlook or Gmail to read mail here";
 
   const rows = STANDARD.map((entry) => {
     const off = readsNone && !SPECTRA_HELD.has(entry.id);
@@ -139,12 +142,16 @@ export function MailSide({
           <b>{stuck.state === "send_only" ? "Sending only" : "Can't reach this mailbox"}</b>
           <span>
             {stuck.state === "send_only"
-              ? `Spectra sends from ${chosen ? "this Gmail" : stuck.address} but can't read it yet. Reconnect it and allow reading mail to bring its inbox here.`
+              ? gmailRead
+                ? `Spectra sends from ${chosen ? "this Gmail" : stuck.address} but can't read it yet. Reconnect it and allow reading mail to bring its inbox here.`
+                : `Spectra sends from ${chosen ? "this Gmail" : stuck.address}. Google is still reviewing Spectra for reading Gmail; its inbox can come here once that's done.`
               : `Microsoft or Google stopped letting Spectra into ${chosen ? "this mailbox" : stuck.address}.`}
           </span>
-          <button type="button" onClick={() => goConnect(stuck.provider, stuck.connectionId)}>
-            Reconnect
-          </button>
+          {stuck.state !== "send_only" || gmailRead ? (
+            <button type="button" onClick={() => goConnect(stuck.provider, stuck.connectionId)}>
+              Reconnect
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -261,13 +268,14 @@ export function AccountMark({ box, boxes }: { box: MailboxWire | null; boxes: Ma
         <ProviderMark provider={box.provider} size={16} />
       </span>
     );
-  const shown = boxes.slice(0, 3);
+  // One mark a provider: two Outlook accounts are still Outlook.
+  const shown = [...new Set(boxes.map((entry) => entry.provider))];
   return (
     <span className="mail-account-mark is-all" aria-hidden>
       {shown.length ? (
-        shown.map((entry) => (
-          <i key={entry.id}>
-            <ProviderMark provider={entry.provider} size={12} />
+        shown.map((provider) => (
+          <i key={provider}>
+            <ProviderMark provider={provider} size={shown.length > 1 ? 13 : 16} />
           </i>
         ))
       ) : (

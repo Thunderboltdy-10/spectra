@@ -213,6 +213,17 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
       `The ${app} file changed again while you chose. Nothing was overwritten; look over the changes once more.`,
   },
   {
+    // The clash was asked about a save that has moved on: reading it again is what helps.
+    test: /EXTERNAL_(RECEIPT_MISSING|RECEIPT_MISMATCH|OPERATION_NOT_FOUND|REVISION_CHANGED)|CONFLICT_RECONCILIATION_REQUIRED/i,
+    message: (app) =>
+      `The ${app} file changed again since this was asked. Nothing was overwritten; look over the changes once more.`,
+  },
+  {
+    test: /EXTERNAL_(BASE_)?PAYLOAD_(UNVERIFIED|UNAVAILABLE)|CONFLICT_(LOCAL|SPECTRA)_PAYLOAD_UNVERIFIED/i,
+    message: (app) =>
+      `Spectra doesn't have this version of the ${app} file yet. It comes in once the computer that has it is online.`,
+  },
+  {
     test: /MATERIALIZATION_BASE_STALE/i,
     message: (app) =>
       `The ${app} file changed again while Spectra was saving. Nothing was overwritten.`,

@@ -6,12 +6,13 @@ import { Icon } from "@/components/icons";
 import type { ProposalRead } from "../../../../convex/proposals";
 import { presentNode, presentWork, type PresentedWorkType } from "../artifacts/presentation";
 import { useWorkPreviews } from "../artifacts/use-work-previews";
+import { openWorkInSide } from "../components/side-open";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import { coverInk, useEngravingFor } from "../organization/workspace-engraving";
 import { Engraving, WorkspaceMotif } from "../organization/workspace-motif";
 import { workspaceInk } from "../organization/node-identity";
 import { dueWords } from "../work/continue-card";
-import { failureWords } from "./proposal-words";
+import { failureWords, itemsWords } from "./proposal-words";
 import { useProposalAnswers, type Answered } from "./use-proposals";
 
 /*
@@ -34,15 +35,20 @@ function itemLook({ kind, typeKey, title }: { kind: Item["kind"]; typeKey?: stri
   if (kind === "thread") return { glyph: "conversations" as const, color: "var(--text-tertiary)" };
   return presentNode(typeKey ?? "document", title);
 }
-const itemsWords = (count: number) => `${count} ${count === 1 ? "item" : "items"}`;
 
-export function ProposalCard({ proposal, onAnswered }: { proposal: ProposalRead; onAnswered: (answered: Answered) => void }) {
+export function ProposalCard({ proposal, onAnswered, onLook }: { proposal: ProposalRead; onAnswered: (answered: Answered) => void; /** One of its artifacts was opened beside the page: what is over the page gets out of the way. */ onLook?: () => void }) {
+  const look = (artifactId: string) => {
+    openWorkInSide(artifactId);
+    onLook?.();
+  };
   const { answer } = useProposalAnswers();
   const [out, setOut] = useState<ReadonlySet<string>>(new Set());
   const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const { places, work, renames, needs } = proposal;
+  const { places, works, renames, needs } = proposal;
+  const [work] = works;
+  const several = works.length > 1;
   const roots = places.filter((place) => !place.into || !places.some((other) => other.id === place.into));
   const made = places.filter((place) => place.isNew);
   const lead = made.find((place) => !out.has(place.key!));
@@ -60,7 +66,7 @@ export function ProposalCard({ proposal, onAnswered }: { proposal: ProposalRead;
     return Boolean(parent && placeOut(parent));
   };
   const something =
-    Boolean(work) ||
+    works.some(({ key }) => !key || !out.has(key)) ||
     renames.some(({ id }) => !out.has(id)) ||
     places.some((place) => !placeOut(place) && (place.isNew || place.items.some(({ id }) => !out.has(id))));
 
@@ -76,11 +82,18 @@ export function ProposalCard({ proposal, onAnswered }: { proposal: ProposalRead;
     }
   };
 
-  const drawing = { out, toggle, naming: lead?.id ?? null, name, setName, canDrop: made.length > 1, places, placeOut };
+  const drawing = { out, toggle, look, naming: lead?.id ?? null, name, setName, canDrop: made.length > 1, places, placeOut };
   const shared = places.find((place) => place.shared && !placeOut(place));
   return (
     <article className="proposal" aria-label={`Suggested: ${proposal.title}`}>
-      <p className="proposal-why">{proposal.why ?? (work && !places.length ? "These look like one piece of work." : renames.length && !places.length ? "A clearer name would help." : "This could be tidier.")}</p>
+      <p className="proposal-why">{proposal.why ?? (several ? "What you seem to be in the middle of." : work && !places.length ? "These look like one piece of work." : renames.length && !places.length ? "A clearer name would help." : "This could be tidier.")}</p>
+      {several ? (
+        <div className="proposal-works">
+          {works.map((each) => (
+            <WorkDrawing key={each.key ?? each.title} work={each} out={out} toggle={toggle} look={look} gone={Boolean(each.key && out.has(each.key))} />
+          ))}
+        </div>
+      ) : null}
       {roots.length ? (
         <div className="proposal-places">
           {roots.map((place) => (
@@ -89,7 +102,7 @@ export function ProposalCard({ proposal, onAnswered }: { proposal: ProposalRead;
           ))}
         </div>
       ) : null}
-      {work ? <WorkDrawing work={work} out={out} toggle={toggle} {...(lead ? {} : { name, setName })} /> : null}
+      {work && !several ? <WorkDrawing work={work} out={out} toggle={toggle} look={look} {...(lead ? {} : { name, setName })} /> : null}
       {renames.length ? (
         <ul className="proposal-renames">
           {renames.map((each) => {
@@ -116,10 +129,10 @@ export function ProposalCard({ proposal, onAnswered }: { proposal: ProposalRead;
       ) : null}
       <div className="proposal-foot">
         <Button variant="primary" className="proposal-accept" disabled={busy || !something} onClick={() => void respond(true)}>
-          Accept
+          {several ? "Add it all" : "Accept"}
         </Button>
         <Button variant="ghost" disabled={busy} onClick={() => void respond(false)}>
-          Decline
+          {several ? "Not now" : "Decline"}
         </Button>
       </div>
     </article>
@@ -129,6 +142,8 @@ export function ProposalCard({ proposal, onAnswered }: { proposal: ProposalRead;
 type Drawing = {
   out: ReadonlySet<string>;
   toggle: (id: string) => void;
+  /** Opens one of the artifacts in it, to see what it is. */
+  look: (artifactId: string) => void;
   /** The place whose name can be typed: the first one it makes. */
   naming: string | null;
   name: string | null;
@@ -140,7 +155,7 @@ type Drawing = {
 
 /** One place as it would look: itself, what goes in it, and the new places inside it. */
 function PlaceDrawing({ place, label = false, ...drawing }: { place: Place; label?: boolean } & Drawing) {
-  const { out, toggle, naming, places, placeOut } = drawing;
+  const { out, toggle, look, naming, places, placeOut } = drawing;
   const [all, setAll] = useState(false);
   const inside = places.filter((other) => other.into === place.id);
   const kept = place.items.filter(({ id }) => !out.has(id));
@@ -181,7 +196,7 @@ function PlaceDrawing({ place, label = false, ...drawing }: { place: Place; labe
           {place.items.length ? (
             <ul className="proposal-items" aria-label={`Goes in ${place.name}`}>
               {shown.map((item) => (
-                <ItemChip key={item.id} item={item} kept={!out.has(item.id)} onToggle={() => toggle(item.id)} />
+                <ItemChip key={item.id} item={item} kept={!out.has(item.id)} onToggle={() => toggle(item.id)} onLook={item.artifactId ? () => look(item.artifactId!) : undefined} />
               ))}
               {place.items.length > ITEMS_SHOWN ? (
                 <li>
@@ -201,15 +216,20 @@ function PlaceDrawing({ place, label = false, ...drawing }: { place: Place; labe
   );
 }
 
-function ItemChip({ item, kept, onToggle }: { item: { id: string; title: string; kind: Item["kind"]; typeKey?: string; from?: string | null }; kept: boolean; onToggle: () => void }) {
+function ItemChip({ item, kept, onToggle, onLook }: { item: { id: string; title: string; kind: Item["kind"]; typeKey?: string; from?: string | null }; kept: boolean; onToggle: () => void; onLook?: () => void }) {
   const look = itemLook(item);
   return (
-    <li>
+    <li className="proposal-chip" data-look={onLook ? "" : undefined}>
       <button type="button" role="checkbox" aria-checked={kept} className="proposal-item" title={`${kept ? "Leave it out" : "Put it back"}${item.from ? `. It is in ${item.from} now.` : ""}`} onClick={onToggle}>
         <Icon name={look.glyph} size={15} style={{ color: look.color }} />
         <span className="truncate">{item.title}</span>
         {item.from ? <span className="proposal-from">from {item.from}</span> : null}
       </button>
+      {onLook ? (
+        <button type="button" className="proposal-look" aria-label={`Open ${item.title}`} title="Open it" onClick={onLook}>
+          <Icon name="openFull" size={13} />
+        </button>
+      ) : null}
     </li>
   );
 }
@@ -270,20 +290,20 @@ function FolderDrawing({ place, title, meta, items }: { place: Place; title: Rea
 }
 
 /** A work as its card would stand on the desk, its first two artifacts in it. */
-function WorkDrawing({ work, out, toggle, name, setName }: { work: NonNullable<ProposalRead["work"]>; out: ReadonlySet<string>; toggle: (id: string) => void; name?: string | null; setName?: (name: string) => void }) {
+function WorkDrawing({ work, gone = false, out, toggle, look, name, setName }: { work: ProposalRead["works"][number]; /** Left out of a card of several. */ gone?: boolean; out: ReadonlySet<string>; toggle: (id: string) => void; look: (artifactId: string) => void; name?: string | null; setName?: (name: string) => void }) {
   const kept = work.artifacts.filter(({ artifactId }) => !out.has(artifactId));
   const papers = kept.slice(0, PAPERS).map(({ artifactId, title, type, updatedAt }) => ({ _id: String(artifactId), blueprintKey: type as PresentedWorkType, title, updatedAt }));
   const previewOf = useWorkPreviews(papers);
   const hue = (at: number) => (papers[at] ? (presentWork(papers[at].blueprintKey, papers[at].title) ?? presentWork("resource")).color : "var(--text-tertiary)");
   const due = work.dueDay ? dueWords(work.dueDay) : null;
   return (
-    <div className="proposal-work">
+    <div className="proposal-work" data-out={gone || undefined}>
       <div className="unit-card" data-proposed style={{ "--sleeve-a": hue(0), "--sleeve-b": hue(papers[1] ? 1 : 0) } as CSSProperties}>
-        <div className="unit-card-papers" data-count={papers.length} aria-hidden>
+        <div className="unit-card-papers" data-count={papers.length}>
           {papers.map((paper) => (
-            <div key={paper._id} className="unit-card-paper" style={workCardStyle(paper.blueprintKey, null, paper.title)}>
+            <button key={paper._id} type="button" className="unit-card-paper" style={workCardStyle(paper.blueprintKey, null, paper.title)} aria-label={`Open ${paper.title}`} title={paper.title} onClick={() => look(paper._id)}>
               <WorkCardBody bare type={paper.blueprintKey} title={paper.title} preview={previewOf(paper)} />
-            </div>
+            </button>
           ))}
         </div>
         <span aria-hidden className="unit-card-sleeve" />
@@ -293,10 +313,22 @@ function WorkDrawing({ work, out, toggle, name, setName }: { work: NonNullable<P
           {work.goal && work.goal !== work.title ? <p className="unit-card-line">{work.goal}</p> : null}
         </div>
       </div>
-      {work.artifacts.length ? (
+      {work.next ? (
+        <p className="proposal-next">
+          <Icon name="arrowRight" size={13} />
+          {work.next}
+        </p>
+      ) : null}
+      {work.key ? (
+        <button type="button" className="proposal-drop" aria-pressed={gone} aria-label={`${gone ? "Put back" : "Leave out"} ${work.title}`} onClick={() => toggle(work.key!)}>
+          {gone ? "Put it back" : "Leave it out"}
+        </button>
+      ) : null}
+      {/* Beside others, the papers in it say what is in it already; only what they don't show is listed. */}
+      {work.artifacts.length > (work.key ? PAPERS : 0) && !gone ? (
         <ul className="proposal-items" aria-label={`In ${work.title}`}>
           {work.artifacts.map(({ artifactId, title, type }) => (
-            <ItemChip key={artifactId} item={{ id: artifactId, title, kind: "work", typeKey: type }} kept={!out.has(artifactId)} onToggle={() => toggle(artifactId)} />
+            <ItemChip key={artifactId} item={{ id: artifactId, title, kind: "work", typeKey: type }} kept={!out.has(artifactId)} onToggle={() => toggle(artifactId)} onLook={() => look(artifactId)} />
           ))}
         </ul>
       ) : null}

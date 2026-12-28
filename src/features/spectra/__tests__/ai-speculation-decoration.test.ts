@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AiSpeculationDecoration,
   aiSpeculationKey,
@@ -46,6 +46,43 @@ describe("a collaborator's words while they are still writing", () => {
   const show = (targets: SpeculativeBlockText[]) =>
     editor.view.dispatch(editor.state.tr.setMeta(aiSpeculationKey, targets));
   const block = (index: number) => editor.view.dom.children[index]!;
+
+  it("lets words that arrive in two bursts appear in the order they are read", () => {
+    const words = Array.from({ length: 12 }, (_, index) => `word${index}`);
+    editor.commands.setContent(`<p>${words.join(" ")}</p>`);
+    // The clock only moves as told, however busy the machine is.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      show([{ index: 0, text: words.slice(0, 1).join(" ") }]);
+      show([{ index: 0, text: words.slice(0, 8).join(" ") }]);
+      vi.advanceTimersByTime(5);
+      show([{ index: 0, text: words.join(" ") }]);
+    } finally {
+      vi.useRealTimers();
+    }
+    const delays = [...block(0).querySelectorAll<HTMLElement>(".spectra-ink")].map((word) => Number.parseInt(word.style.animationDelay || "0", 10));
+    expect(delays).toHaveLength(12);
+    // Give or take the moment between the two.
+    delays.slice(1).forEach((delay, index) => expect(delay).toBeGreaterThan(delays[index]! - 8));
+    expect(delays.at(-1)).toBeGreaterThan(100);
+  });
+
+  it("never draws over a paragraph the person is typing in", () => {
+    editor.destroy();
+    editor = new Editor({
+      element: document.body,
+      extensions: [...documentSchemaExtensions(), AiSpeculationDecoration],
+      content: { type: "doc", content: ["a", "b"].map((blockId) => ({ type: "paragraph", attrs: { blockId }, content: [{ type: "text", text: "Some words here" }] })) },
+    });
+    editor.view.dispatch(editor.state.tr.insertText("!", 16));
+    show([{ blockId: "a", text: "Some" }, { blockId: "b", text: "Some" }]);
+    expect(visible(block(0))).toBe("Some words here!");
+    expect(visible(block(1))).toBe("Some");
+    // Theirs still as they go on, and as someone else's change comes in.
+    editor.view.dispatch(editor.state.tr.insertText("?", 17));
+    editor.view.dispatch(editor.state.tr.insertText("x", editor.state.doc.content.size - 1).setMeta("addToHistory", false));
+    expect(visible(block(0))).toBe("Some words here!?");
+  });
 
   it("draws the block as the writer has it over what the room holds", () => {
     // The room already has the finished line; the writer is half way through typing it.

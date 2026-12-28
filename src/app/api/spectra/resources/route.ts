@@ -42,7 +42,9 @@ async function handlePost(request: NextRequest) {
         ? String(form.get("parentNodeId")).trim()
         : undefined;
 
-    const made = await importResource({ name: file.name, bytes: buffer, mimeType, title, workspaceId, parentNodeId });
+    const modifiedAt = Number(form.get("modifiedAt")) || undefined;
+
+    const made = await importResource({ name: file.name, bytes: buffer, mimeType, title, workspaceId, parentNodeId, modifiedAt });
     return NextResponse.json({ ok: true, ...made });
   }, request);
 }

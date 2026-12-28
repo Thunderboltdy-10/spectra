@@ -13,6 +13,7 @@ import {
   type MutableRefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -450,7 +451,7 @@ export function useStudioContextMenu(common: StudioMenuProvider) {
           </DropdownMenuContent>
         </DropdownMenu>,
         // The panel moves on a transform, which would carry a fixed anchor with it.
-        document.body,
+        layerRoot(),
       )
     : null;
 
@@ -519,7 +520,7 @@ export function FloatingMenu({
         />
       </DropdownMenuContent>
     </DropdownMenu>,
-    document.body,
+    layerRoot(),
   );
 }
 

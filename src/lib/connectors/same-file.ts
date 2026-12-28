@@ -35,6 +35,8 @@ export async function bringResource(input: {
   file: { id: string; name: string; mimeType?: string };
   /** What its bytes are at the source (a content tag or checksum). */
   mark: string | undefined;
+  /** When it was last edited there. */
+  modifiedAt: number;
   parentNodeId: string;
   sourceMountId?: string;
   known: boolean;
@@ -69,6 +71,6 @@ export async function bringResource(input: {
       return;
     }
   }
-  const made = await importResource({ name: file.name, bytes: Buffer.from(bytes), mimeType, parentNodeId });
+  const made = await importResource({ name: file.name, bytes: Buffer.from(bytes), mimeType, parentNodeId, modifiedAt: input.modifiedAt });
   if (sourceMountId) await remember(made.artifactId);
 }

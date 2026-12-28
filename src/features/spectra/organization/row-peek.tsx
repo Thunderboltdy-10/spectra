@@ -3,6 +3,7 @@
 import { objectIdOf } from "@/components/ui/spectra-targets";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { aiWorking } from "../artifacts/ai-working";
 import { authoredSummary } from "../artifacts/identity";
 import { useWorkPreview } from "../artifacts/use-work-previews";
@@ -88,7 +89,7 @@ export function useRowPeek(nodeById: (nodeId: string) => TreeNode | undefined, d
     timer.current = window.setTimeout(() => setPeek(null), 120);
   }, []);
 
-  const card = peek && typeof document !== "undefined" ? createPortal(<PeekCard key={peek.node.nodeId} {...peek} />, document.body) : null;
+  const card = peek && typeof document !== "undefined" ? createPortal(<PeekCard key={peek.node.nodeId} {...peek} />, layerRoot()) : null;
   return { handlers: { onPointerOver, onPointerLeave }, card };
 }
 

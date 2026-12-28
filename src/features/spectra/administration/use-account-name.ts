@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { syncRetryDelayMs } from "../../../../shared/sync-retry-policy";
+import { ShowcaseName } from "../showcase/showcase-time";
 import { readIdentity } from "./identity";
 
 /** Soon at first, then up to five minutes apart: every open tab asks. */
@@ -12,6 +13,7 @@ const retryIn = (tries: number) => syncRetryDelayMs(tries, "identity", 5 * 60_00
  * cannot be. Not reached yet, it is asked for again until it arrives.
  */
 export function useAccountName() {
+  const story = useContext(ShowcaseName);
   const [name, setName] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -29,5 +31,5 @@ export function useAccountName() {
       clearTimeout(retry);
     };
   }, []);
-  return name;
+  return story ?? name;
 }

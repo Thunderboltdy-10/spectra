@@ -30,6 +30,46 @@ function sameKey(given: string, expected: string) {
   return difference === 0;
 }
 
+function requireSite(key: string) {
+  const expected = process.env.SPECTRA_SECRET_BRIDGE_KEY;
+  if (!expected || expected.length < 32)
+    throw new Error("LANDING_REQUESTS_CONFIG_MISSING: The site's server key is not configured.");
+  if (!sameKey(key, expected))
+    throw new Error("AUTH_SERVER_REQUIRED: Only the site's server can send requests.");
+}
+
+/** Letters to schools the site sends in a day, whoever asks. */
+export const INVITES_PER_DAY = 200;
+
+/**
+ * Whether a visitor's letter may go to this address (a keyed hash of it): one
+ * each, and so many a day. Taking the place comes before the email, so two
+ * presses at once send one; `giveBackInvite` returns it when the email fails.
+ */
+export const takeInvite = mutation({
+  args: { key: v.string(), address: v.string() },
+  handler: async (ctx, args) => {
+    requireSite(args.key);
+    const now = Date.now();
+    const earlier = await ctx.db.query("landingInvites").withIndex("by_address", (q) => q.eq("address", args.address)).first();
+    if (earlier) return { status: "already" as const };
+    const today = await ctx.db.query("landingInvites").withIndex("by_sent", (q) => q.gt("sentAt", now - 24 * 60 * 60_000)).take(INVITES_PER_DAY);
+    if (today.length >= INVITES_PER_DAY) return { status: "full" as const };
+    await ctx.db.insert("landingInvites", { address: args.address.slice(0, 128), sentAt: now });
+    return { status: "send" as const };
+  },
+});
+
+export const giveBackInvite = mutation({
+  args: { key: v.string(), address: v.string() },
+  handler: async (ctx, args) => {
+    requireSite(args.key);
+    const row = await ctx.db.query("landingInvites").withIndex("by_address", (q) => q.eq("address", args.address)).first();
+    if (row) await ctx.db.delete(row._id);
+    return null;
+  },
+});
+
 export const submit = mutation({
   args: {
     key: v.string(),
@@ -41,11 +81,7 @@ export const submit = mutation({
     usesManageBac: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const expected = process.env.SPECTRA_SECRET_BRIDGE_KEY;
-    if (!expected || expected.length < 32)
-      throw new Error("LANDING_REQUESTS_CONFIG_MISSING: The site's server key is not configured.");
-    if (!sameKey(args.key, expected))
-      throw new Error("AUTH_SERVER_REQUIRED: Only the site's server can send requests.");
+    requireSite(args.key);
     const email = args.email.trim().toLowerCase().slice(0, 320);
     const earlier = await ctx.db
       .query("landingRequests")

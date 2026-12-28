@@ -6,11 +6,14 @@ import {
   closeTab,
   cycle,
   follow,
+  frontKept,
   moveTab,
   openTab,
   readPanes,
+  rememberFront,
   retitle,
   seedForAddress,
+  type PaneTab,
   type Panes,
   type TabSeed,
 } from "../pane-model";
@@ -156,7 +159,32 @@ describe("readPanes", () => {
     expect(panes.main.map((tab) => tab.id)).toEqual(["1"]);
     expect(panes.mainActive).toBe("1");
     expect(panes.side.map((tab) => tab.id)).toEqual(["4"]);
-    expect(panes.sideActive).toBe("4");
+    // Nothing in front beside means it was closed: it stays closed.
+    expect(panes.sideActive).toBeNull();
+  });
+});
+
+describe("what each page has in front beside it", () => {
+  const work = (id: string, page?: string): PaneTab => ({ id, kind: "artifact", ref: id, href: `/library/${id}`, title: id, glyph: "document", ...(page ? { page } : {}) });
+  const chat: PaneTab = { id: "chat", kind: "thread", ref: "chat", href: "/home?threadId=chat", title: "Chat", glyph: "conversations" };
+
+  it("closing the last one here leaves the page with nothing, and other pages with their own", () => {
+    const side = [work("a"), work("b", "library")];
+    let panes: Panes = rememberFront({ ...EMPTY_PANES, side, sideActive: "b" }, "library");
+    panes = rememberFront({ ...panes, sideActive: "a" }, undefined);
+    panes = rememberFront(closeTab(panes, "side", "a").panes, undefined);
+    panes = rememberFront({ ...panes, sideActive: null }, undefined);
+    expect(frontKept(panes, undefined)).toBeNull();
+    expect(frontKept(panes, "library")).toBe("b");
+  });
+
+  it("a thread comes along to every page until it is closed", () => {
+    let panes: Panes = rememberFront({ ...EMPTY_PANES, side: [work("a"), chat], sideActive: "chat" }, "library");
+    expect(frontKept(panes, undefined)).toBe("chat");
+    expect(frontKept(panes, "library")).toBe("chat");
+    expect(frontKept(panes, "home")).toBeNull();
+    panes = rememberFront({ ...closeTab(panes, "side", "chat").panes, sideActive: null }, "library");
+    expect(frontKept(panes, undefined)).toBeNull();
   });
 
   it("starts empty from nothing", () => {

@@ -20,7 +20,7 @@ import { publishBridgeAvailability } from "./availability";
 import { publishBridgeEntryIssue, publishDesktopUpdate, type BridgeIssue } from "./bridge-issues";
 import { sealedBrowser } from "../devices/this-mac";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { useSetupDue } from "../onboarding/setup-state";
+import { offerDesktopSetup, useSetupDue } from "../onboarding/setup-state";
 import { useBridgeHealth } from "./use-bridge";
 import { NewWorksToDisk } from "./new-works-to-disk";
 import { WorkMoves } from "./work-moves";
@@ -35,6 +35,7 @@ import {
   setBridgeAgentHub,
 } from "./client";
 import { useDesktop } from "../desktop/desktop";
+import { setupJustEnded } from "../onboarding/setup-state";
 
 /*
  * Signed-in accounts can discover an installed Bridge before their first
@@ -59,6 +60,8 @@ const BACKUP_SETTLE_MS = 45_000;
 const BACKUP_CHECK_MS = 60 * 60_000;
 
 const OFFER_KEY = "spectra:bridge-connect-offered";
+/** How long the app has to join by itself before the page offers to connect it. */
+const CONNECT_OFFER_MS = 8_000;
 const OFFER_EVERY_MS = 7 * 24 * 60 * 60_000;
 
 function offeredRecently() {
@@ -263,12 +266,19 @@ export function BridgeConnection() {
     return () => window.removeEventListener(RELAY_REACHED_EVENT, reached);
   }, []);
   useEffect(() => {
-    if (inSetup || !unjoined || rejoinable || pathname.startsWith("/connections") || offeredRecently()) return;
-    toast.info("Spectra for desktop is on this computer. Connect it to sync your files.", {
-      id: "bridge-connect-offer",
-      action: { label: "Connect", onClick: () => router.push("/connections/computers?connect=1") },
-    });
-  }, [inSetup, pathname, rejoinable, router, unjoined]);
+    // Joined, or Setup has the app: nothing is left to offer.
+    if (inSetup || joined) return void toast.dismiss("bridge-connect-offer");
+    if (!unjoined || rejoinable || pathname.startsWith("/connections") || setupJustEnded()) return;
+    // It usually joins by itself a moment after it starts; only one that doesn't needs a press.
+    const offer = window.setTimeout(() => {
+      if (offeredRecently()) return;
+      toast.info("Spectra for desktop is on this computer. Connect it to sync your files.", {
+        id: "bridge-connect-offer",
+        action: { label: "Connect", onClick: () => router.push("/connections/computers?connect=1") },
+      });
+    }, CONNECT_OFFER_MS);
+    return () => window.clearTimeout(offer);
+  }, [inSetup, joined, pathname, rejoinable, router, unjoined]);
   useEffect(() => {
     if (joined || discovery.kind === "running" || inSetup) {
       toast.dismiss("bridge-entry");
@@ -296,7 +306,8 @@ export function BridgeConnection() {
     // The mark on Devices keeps it; the toast says it once, when it is first seen.
     publishBridgeEntryIssue(issue);
     // The work already opens through the hub: the Devices mark keeps the issue, the toast would mislead.
-    if (!issue || entryPromptShown || pathname.startsWith("/connections") || relayReachedRecently()) return;
+    // Setup has just asked about the app, and what leaving it out means: not again the moment it ends.
+    if (!issue || entryPromptShown || pathname.startsWith("/connections") || relayReachedRecently() || setupJustEnded()) return;
     entryPromptShown = true;
     toast.warning(issue.detail ? `${issue.title}. ${issue.detail}` : issue.title, {
       id: "bridge-entry",
@@ -318,15 +329,22 @@ export function BridgeConnection() {
       action: { label: "Restart", onClick: () => void restartForUpdate() },
     });
   }, [updateReady]);
+  // Spectra for desktop is here for the first time, for someone set up already: its own part of Setup
+  // (08), the next time they aren't in the middle of something. Folders here already mean it isn't new.
+  const newHere = !inSetup && storeKnown && workSettings !== undefined && !workSettings?.storage && preferences.integrations.desktopSetup === "pending" && status?.mounts?.length === 0;
+  const busyHere = /^\/(workspace|library)\/./.test(pathname) || /^\/(chat|code)/.test(pathname);
+  useEffect(() => {
+    if (newHere && !busyHere) offerDesktopSetup();
+  }, [busyHere, newHere]);
   // Someone who was here before there was a choice hears about it once.
   useEffect(() => {
-    if (inSetup || !joined || !workSettings || workSettings.storage || pathname.startsWith("/connections")) return;
+    if (inSetup || newHere || !storeKnown || !joined || !workSettings || workSettings.storage || pathname.startsWith("/connections")) return;
     if (askedWhereWorkLives()) return;
     toast.info("Your artifacts can now live on this computer.", {
       id: "work-home-offer",
       action: { label: "Choose", onClick: () => router.push("/connections/computers") },
     });
-  }, [inSetup, joined, pathname, router, workSettings]);
+  }, [inSetup, joined, newHere, pathname, router, storeKnown, workSettings]);
   const undecided = joined && hydrated && !preferences.ai.runtimeChosen && preferences.ai.runtime === "spectra";
   const deviceId = joined && isAuthenticated ? status?.deviceId : undefined;
   return (

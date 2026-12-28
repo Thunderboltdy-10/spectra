@@ -7,6 +7,7 @@ import type { SpectraArtifact } from "../data/api";
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("PointerEvent", MouseEvent);
+  HTMLElement.prototype.setPointerCapture = () => {};
   vi.spyOn(window,"requestAnimationFrame").mockImplementation(callback => { callback(0); return 1; });
   vi.spyOn(window,"cancelAnimationFrame").mockImplementation(() => {});
   vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockImplementation(function(this:HTMLElement) {
@@ -39,13 +40,22 @@ it("leaves the studio when closing a side work without activating a retained tab
 function route(onWidthChange:(width:number)=>void, width = 420, padding = 0) {
   return <div className="spectra-global-stage" style={{paddingLeft:padding,paddingRight:padding}}><main/><div className="spectra-wave-y"><StudioSplitShell width={width} onWidthChange={onWidthChange} ariaLabel="Live chat"><p>Conversation</p></StudioSplitShell></div></div>;
 }
+/** Takes the panel's edge, moves it and lets go. */
+function pull(from:number,to:number) {
+  const edge = screen.getByRole("button",{name:"Resize Live chat"});
+  fireEvent.pointerDown(edge,{button:0,clientX:from});
+  fireEvent.pointerMove(edge,{clientX:(from+to)/2});
+  fireEvent.pointerMove(edge,{clientX:to});
+  fireEvent(edge,new Event("lostpointercapture",{bubbles:true}));
+}
 it("fits a route panel against the canvas instead of its own wrapper", () => {
   const changed = vi.fn(); render(route(changed)); expect(changed).not.toHaveBeenCalled();
 });
 it("allows a route panel drag to grow within the actual canvas budget", () => {
   const changed = vi.fn(); render(route(changed)); changed.mockClear();
-  fireEvent.pointerDown(screen.getByRole("button",{name:"Resize Live chat"}));
-  fireEvent.pointerMove(document,{clientX:560});
+  pull(580,560);
+  // The page hears of it once, where it came to rest.
+  expect(changed).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenLastCalledWith(440);
 });
 it("retains the workbench row's existing responsive first-fit budget", () => {
@@ -59,11 +69,15 @@ it("keeps canvas padding out of the available panel budget", () => {
 });
 it("uses the content edge when dragging beside a padded route canvas", () => {
   const changed = vi.fn(); render(route(changed,420,32)); changed.mockClear();
-  fireEvent.pointerDown(screen.getByRole("button",{name:"Resize Live chat"}));
-  fireEvent.pointerMove(document,{clientX:528});
+  pull(548,528);
   expect(changed).toHaveBeenLastCalledWith(440);
 });
 
+it("covers the whole page when it is over it, whatever is open inside the page", () => {
+  vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(600);
+  render(<div data-split-host><div className="work-frame" data-split-host><aside data-studio-panel style={{width:680}}/></div><StudioSplitShell overlay width={360} ariaLabel="Work"><p>Artifact</p></StudioSplitShell></div>);
+  expect(screen.getByRole("complementary",{name:"Work"}).style.right).toBe("0px");
+});
 it("promotes a padded workbench when the content box cannot hold both minimums", () => {
   vi.spyOn(HTMLElement.prototype,"clientWidth","get").mockReturnValue(782);
   render(<div className="spectra-wave-y" data-split-host style={{paddingLeft:32,paddingRight:32}}><StudioSplitShell width={360} onWidthChange={vi.fn()} ariaLabel="Work"><p>Artifact</p></StudioSplitShell></div>);

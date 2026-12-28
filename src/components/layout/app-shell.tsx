@@ -29,11 +29,15 @@ import { useStartPage } from "@/features/spectra/settings/use-start-page";
 import { FirstRunMount } from "@/features/spectra/onboarding/first-run-mount";
 import { HelpMount } from "@/features/spectra/onboarding/page-guide";
 import { SetupMount } from "@/features/spectra/onboarding/setup-mount";
+import { SetupGuard } from "@/features/spectra/onboarding/setup-guard";
+import { SETUP_OPENS, useSetupScene } from "@/features/spectra/onboarding/setup-scene";
+import { useSetupAhead, useSetupOnScreen } from "@/features/spectra/onboarding/setup-state";
 import { AppChoreographyMount } from "@/features/spectra/collaboration/app-choreography-host";
 import { spectraBus } from "@/features/spectra/events";
 import { ActivityBeat } from "@/features/spectra/activity/activity-beat";
 import { rememberPagePlace, showPage } from "@/features/spectra/components/page-sides";
 import { ConnectSheetMount } from "@/features/spectra/connections/connect-sheet-mount";
+import { ShareHost } from "@/features/spectra/components/share/share-anywhere";
 import { SourceWalksMount } from "@/features/spectra/connectors/source-walks";
 import { MainTabRow } from "@/features/spectra/panes/main-tab-row";
 import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
@@ -53,7 +57,7 @@ const under = (pathname: string, roots: readonly string[]) =>
   roots.some((root) => pathname === root || pathname.startsWith(`${root}/`));
 
 /** Pages that manage their own scrolling. */
-const FIXED_PAGES = ["/agents", "/calendar", "/home", "/library", "/workspace"];
+const FIXED_PAGES = ["/agents", "/calendar", "/code", "/home", "/library", "/workspace"];
 /** Pages that keep open works as tabs. */
 const TABBED_PAGES = ["/library", "/mail", "/workspace"];
 
@@ -77,6 +81,19 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
   const ahead = useMemo(() => pageAhead((path) => router.prefetch(path)), [router]);
   const noScroll = under(pathname, FIXED_PAGES);
   const workTabs = !phone && under(pathname, TABBED_PAGES);
+  // Setup has the app to itself (08): it says what of it is out (setup-scene.ts), and nothing leads away.
+  const setupHere = useSetupOnScreen();
+  const setupAhead = useSetupAhead();
+  const settingUp = (setupHere || setupAhead) && ownWindow;
+  const setupNow = useSetupScene();
+  const scene = settingUp && !setupNow.on ? SETUP_OPENS : setupNow;
+  const stage = settingUp && scene.stage;
+  useLayoutEffect(() => {
+    if (!settingUp) return;
+    const root = document.documentElement;
+    root.dataset.spectraSetup = stage ? "stage" : "beside";
+    return () => void delete root.dataset.spectraSetup;
+  }, [settingUp, stage]);
   useStartPage();
 
   useLayoutEffect(() => {
@@ -106,17 +123,17 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
       }}
       className="spectra-app-shell min-h-dvh pl-[var(--spectra-rail-width,232px)] text-[var(--text-primary)] transition-[padding] duration-[var(--motion-base)] ease-standard"
     >
-      <KeyboardShortcutsRegistrar
+      {settingUp ? null : <KeyboardShortcutsRegistrar
         onNewChat={() => spectraBus.emit("island.compose", { fresh: true })}
         onOpenSettings={() => router.push("/settings")}
         onFocusComposer={() => spectraBus.emit("island.compose", {})}
         onFocusSearch={() => spectraBus.emit("threads.open", {})}
-      />
+      />}
       <KeyboardShortcutsHelp />
       {ownWindow ? <SignedInContinue /> : null}
-      <AroundThePage><UniversalKBarMount /></AroundThePage>
+      {settingUp ? null : <AroundThePage><UniversalKBarMount /></AroundThePage>}
       {ownWindow ? <DesktopOpenListener /> : null}
-      {rail === "side" && !phone ? <AroundThePage><Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></AroundThePage> : null}
+      {rail === "side" && !phone && !stage ? <SetupGuard on={settingUp}><AroundThePage><Rail onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></AroundThePage></SetupGuard> : null}
       <div
         data-shell-sheet=""
         data-tabbed={workTabs ? "" : undefined}
@@ -131,10 +148,10 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
         {/* The island's light lives here, under the page: cards and the week sit on top of it (island-light.tsx). */}
         <div id="spectra-light-slot" aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
         {/* The Library's row of open works (01, "Panes and tabs"), outside the content so "Skip to content" passes it. */}
-        <header className="spectra-shell-tab-header pane-main-header shrink-0" hidden={!workTabs}>
-          <Suspense fallback={<div id="spectra-shell-tab-slot" hidden />}>
+        <header className="spectra-shell-tab-header pane-main-header shrink-0" hidden={!workTabs || stage}>
+          <SetupGuard on={settingUp}><Suspense fallback={<div id="spectra-shell-tab-slot" hidden />}>
             <MainTabRow />
-          </Suspense>
+          </Suspense></SetupGuard>
         </header>
         <main id="main-content" tabIndex={-1} className={cn("relative flex min-h-0 flex-1 flex-col outline-none", noScroll && "overflow-hidden")}>
         {/* The computer's Bridge answers Spectra's own window, not one inside another app's page. */}
@@ -155,22 +172,24 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
         <WindowDropGuard />
         <div style={{ minHeight: 0 }} className="spectra-global-stage flex min-h-0 flex-1 overflow-hidden">
           <div className="relative min-h-0 min-w-0 flex-1" data-spectra-app-surface="true">
-            {children}
+            {settingUp && !scene.page ? null : children}
           </div>
           <TileDropLayer />
           <SideDropZone />
           <ViewportReferencePicker />
         </div>
-        {island ? <AroundThePage><IslandHost /></AroundThePage> : null}
+        {/* Code has a composer of its own: what is written there goes to an agent on this computer, never to Spectra. */}
+        {island && (!settingUp || scene.island) && !under(pathname, ["/code"]) ? <AroundThePage><IslandHost /></AroundThePage> : null}
         <AroundThePage><Tray /></AroundThePage>
         <AroundThePage><WorkUnitsMount /></AroundThePage>
+        <AroundThePage><ShareHost /></AroundThePage>
         {ownWindow ? <AroundThePage><SchoolSetupMount /></AroundThePage> : null}
         <AroundThePage><TaskMoveMount /></AroundThePage>
         <AroundThePage><SchoolTaskCardHost /></AroundThePage>
         {ownWindow ? (
           <>
             <AroundThePage><FirstRunMount /></AroundThePage>
-            <AroundThePage><HelpMount /></AroundThePage>
+            {settingUp ? null : <AroundThePage><HelpMount /></AroundThePage>}
             <AroundThePage><SetupMount /></AroundThePage>
           </>
         ) : null}
@@ -181,7 +200,7 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
         <RouteSidePanelHost />
       </div>
       {/* On a phone the desk is under the page, not beside it. */}
-      {rail === "side" && phone ? <AroundThePage><Suspense fallback={null}><PhoneBar onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></Suspense></AroundThePage> : null}
+      {rail === "side" && phone && !settingUp ? <AroundThePage><Suspense fallback={null}><PhoneBar onOpenElsewhere={onOpenElsewhere} seenBy={seenBy} /></Suspense></AroundThePage> : null}
     </div>
   );
 }

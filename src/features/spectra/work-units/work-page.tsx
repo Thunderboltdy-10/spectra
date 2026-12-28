@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { presentNode } from "../artifacts/presentation";
 import { useWorkPreviews } from "../artifacts/use-work-previews";
+import { openShare } from "../components/share/share-anywhere";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import type { SetWork } from "../panes/library-sets";
 import { artifactSeed, tabDrag } from "../panes/pane-drop";
@@ -23,9 +24,10 @@ import { Ways } from "./ways";
 import { facesOf, groupsOf, paperOf, ROLES, type WorkRole, type WorkUnitRead } from "./work-unit-model";
 
 /*
- * A work, open (docs/product/WORK.md). Its own row of tabs, one for each thing
- * in it, over either its page or whatever of it is open side by side. A tab
- * shows that one; dragging it onto what is open lays the two side by side.
+ * A work, open (docs/product/WORK.md). Its page, and a tab for each of its
+ * things that was opened full screen, over whichever of them is in front. What
+ * is only pressed opens beside, as any artifact does, and gets no tab.
+ * Dragging a tab onto what is open lays the two side by side.
  */
 
 type Actions = {
@@ -33,12 +35,14 @@ type Actions = {
   onShow: (artifact: SetWork) => void;
   /** Lays one beside what is open. */
   onBeside: (artifact: SetWork) => void;
+  /** Its tab goes, and it with it if it was open. */
   onPutAway: (artifactId: string) => void;
 };
 
 export function WorkFrame({
   unitId,
   open,
+  tabs = open,
   lead,
   onTitle,
   onGone,
@@ -48,6 +52,8 @@ export function WorkFrame({
   /** The work this tab is. Without one it is only things side by side, and this draws nothing of its own. */
   unitId: string | undefined;
   open: readonly string[];
+  /** Those opened full screen here, in the order they were. */
+  tabs?: readonly string[];
   /** Back, forward and the Library's top, as in every place of the Library. */
   lead: ReactNode;
   onTitle: (title: string) => void;
@@ -68,8 +74,9 @@ export function WorkFrame({
     if (gone) tell.current.onGone();
   }, [gone]);
   return (
-    <div className="work-frame">
-      {unitId ? unit ? <WorkBar unit={unit} open={open} overview={shown} lead={lead} {...actions} /> : <div className="work-bar">{lead}</div> : null}
+    // What is open in it is its own row: the panel beside the work never counts it.
+    <div className="work-frame" data-split-host data-bar={unitId ? "" : undefined}>
+      {unitId ? unit ? <WorkBar unit={unit} open={open} tabs={tabs} overview={shown} lead={lead} {...actions} /> : <div className="work-bar">{lead}</div> : null}
       <div className="work-frame-body">
         {/* Kept as it is under the work's page: an editor in it stays connected, at its own size. */}
         <div className="work-frame-tiles" inert={shown} data-under={shown || undefined}>
@@ -84,20 +91,23 @@ export function WorkFrame({
 const asWork = (link: WorkUnitRead["links"][number]): SetWork => ({ id: String(link.artifactId), title: link.title, type: link.type });
 
 function useLinkEdits(unit: WorkUnitRead) {
-  const { edit } = useWorkUnitActions();
+  const { edit, takeOut } = useWorkUnitActions();
   const id = String(unit.workUnitId);
+  const { title, links: held } = unit;
   return useMemo(
     () => ({
       add: (works: readonly SetWork[]) => edit(id, [{ kind: "add_links", links: works.map((work) => ({ artifactId: work.id as Id<"spectraArtifacts">, role: "material" })) }], "Those were not added."),
       take: (artifactId: string) => edit(id, [{ kind: "remove_links", artifactIds: [artifactId as Id<"spectraArtifacts">] }]),
+      /** Out of the work, said with an Undo: it was put in on purpose, or by Spectra. */
+      takeOut: (work: SetWork) => takeOut({ id, title }, { ...work, role: held.find((link) => String(link.artifactId) === work.id)?.role }),
       use: (artifactId: string, role: WorkRole) => edit(id, [{ kind: "set_role", artifactId: artifactId as Id<"spectraArtifacts">, role }]),
       notFor: (artifactIds: readonly string[]) => edit(id, [{ kind: "not_for", artifactIds: artifactIds.map((each) => each as Id<"spectraArtifacts">) }]),
     }),
-    [edit, id],
+    [edit, held, id, takeOut, title],
   );
 }
 
-function WorkBar({ unit, open, overview, lead, onShow, onBeside, onPutAway }: Actions & { unit: WorkUnitRead; open: readonly string[]; overview: boolean; lead: ReactNode }) {
+function WorkBar({ unit, open, tabs, overview, lead, onShow, onBeside, onPutAway }: Actions & { unit: WorkUnitRead; open: readonly string[]; tabs: readonly string[]; overview: boolean; lead: ReactNode }) {
   const actions = useWorkUnitActions();
   const links = useLinkEdits(unit);
   const id = String(unit.workUnitId);
@@ -113,7 +123,9 @@ function WorkBar({ unit, open, overview, lead, onShow, onBeside, onPutAway }: Ac
         <button type="button" className="work-tab" data-page aria-current={overview ? "page" : undefined} onClick={() => showOverview(id, true)}>
           <span className="truncate">{unit.title}</span>
         </button>
-        {unit.links.map((link) => {
+        {tabs.map((tab) => {
+          const link = unit.links.find((each) => String(each.artifactId) === tab);
+          if (!link) return null;
           const work = asWork(link);
           const look = presentNode(work.type, work.title, link.nativeFormat);
           const isOpen = open.includes(work.id);
@@ -138,11 +150,9 @@ function WorkBar({ unit, open, overview, lead, onShow, onBeside, onPutAway }: Ac
                 <Icon name={look.glyph} size={14} style={{ color: look.color }} />
                 <span className="truncate">{work.title}</span>
               </button>
-              {isOpen && !overview && open.length > 1 ? (
-                <button type="button" className="work-tab-close" aria-label={`Put away ${work.title}`} title="Put away" onClick={() => onPutAway(work.id)}>
-                  <Icon name="close" size={11} />
-                </button>
-              ) : null}
+              <button type="button" className="work-tab-close" aria-label={`Close ${work.title}`} title="Close" onClick={() => onPutAway(work.id)}>
+                <Icon name="close" size={11} />
+              </button>
             </span>
           );
         })}
@@ -171,7 +181,7 @@ function WorkBar({ unit, open, overview, lead, onShow, onBeside, onPutAway }: Ac
             <span aria-hidden style={{ position: "fixed", left: menu.x, top: menu.y, width: 0, height: 0 }} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="bottom" sideOffset={2} className="w-[216px]" layer="composer-dock">
-            <LinkMenu unit={unit} work={menu.work} isOpen={open.includes(menu.work.id)} onShow={onShow} onBeside={onBeside} links={links} />
+            <LinkMenu unit={unit} work={menu.work} isOpen={open.includes(menu.work.id)} onShow={onShow} onBeside={onBeside} onPutAway={onPutAway} links={links} />
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
@@ -179,7 +189,7 @@ function WorkBar({ unit, open, overview, lead, onShow, onBeside, onPutAway }: Ac
   );
 }
 
-function LinkMenu({ unit, work, isOpen, onPanel, onShow, onBeside, links }: { unit: WorkUnitRead; work: SetWork; isOpen: boolean; /** On the work's page, a press opens beside it, so opening it whole is its own choice. */ onPanel?: () => void; onShow: (work: SetWork) => void; onBeside: (work: SetWork) => void; links: ReturnType<typeof useLinkEdits> }) {
+function LinkMenu({ unit, work, isOpen, onPanel, onShow, onBeside, onPutAway, links }: { unit: WorkUnitRead; work: SetWork; isOpen: boolean; /** On the work's page, a press opens beside it, so opening it whole is its own choice. */ onPanel?: () => void; onShow: (work: SetWork) => void; onBeside: (work: SetWork) => void; /** Open in the work, it goes from the screen with leaving the work. */ onPutAway?: (artifactId: string) => void; links: ReturnType<typeof useLinkEdits> }) {
   const role = unit.links.find((link) => String(link.artifactId) === work.id)?.role;
   return (
     <>
@@ -197,6 +207,10 @@ function LinkMenu({ unit, work, isOpen, onPanel, onShow, onBeside, links }: { un
         <Icon name="board" size={14} className="text-[var(--text-tertiary)]" />
         Open side by side
       </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => openShare({ resourceType: "artifact", resourceId: work.id, title: work.title, storageHome: unit.links.find((link) => String(link.artifactId) === work.id)?.storageHome })}>
+        <Icon name="share" size={14} className="text-[var(--text-tertiary)]" />
+        Share…
+      </DropdownMenuItem>
       <DropdownMenuSeparator />
       {ROLES.map((each) => (
         <DropdownMenuItem key={each.role} role="menuitemradio" aria-checked={role === each.role} onSelect={() => void links.use(work.id, each.role)}>
@@ -205,9 +219,9 @@ function LinkMenu({ unit, work, isOpen, onPanel, onShow, onBeside, links }: { un
         </DropdownMenuItem>
       ))}
       <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => void links.take(work.id)}>
+      <DropdownMenuItem onSelect={() => void links.takeOut(work).then((out) => out && isOpen && onPutAway?.(work.id))}>
         <Icon name="close" size={14} className="text-[var(--text-tertiary)]" />
-        Remove from this work
+        Take out of this work
       </DropdownMenuItem>
     </>
   );
@@ -376,8 +390,8 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
               const work = asWork(link);
               const paper = paperById.get(work.id)!;
               return (
+                <div key={work.id} className="work-page-slot">
                 <button
-                  key={work.id}
                   type="button"
                   className="work-card group"
                   style={workCardStyle(paper.blueprintKey, null, link.title, link.nativeFormat)}
@@ -391,6 +405,10 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
                 >
                   <WorkCardBody type={paper.blueprintKey} title={link.title} nativeFormat={link.nativeFormat} preview={previewOf(paper)} />
                 </button>
+                <button type="button" className="work-page-out" aria-label={`Take ${link.title} out of this work`} title="Take out of this work" onClick={() => void links.takeOut(work)}>
+                  <Icon name="close" size={13} />
+                </button>
+                </div>
               );
             })}
           </div>

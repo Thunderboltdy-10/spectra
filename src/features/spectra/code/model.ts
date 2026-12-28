@@ -67,6 +67,10 @@ export type CodeContent = {
   runtimeVersion?: string;
   entryFileId: string;
   files: CodeFile[];
+  /** The file the Library shows of it, by path. Without one: what it makes, or its README. */
+  shows?: string;
+  /** A folder on a computer. Its files are there and are never in `files`. */
+  project?: { id: string; computer: string };
   visualisation: {
     enabled: boolean;
     title?: string;
@@ -170,7 +174,7 @@ const MAX_EXPANDED_IMPORT_BYTES = MAX_IMPORT_BYTES + MAX_IMPORTED_ASSET_BYTES;
 const MAX_ARCHIVE_CONTAINER_BYTES = 20_000_000;
 const MAX_RECOVERY_ASSET_BYTES = 25_000_000;
 const SENSITIVE_SOURCE_PATH =
-  /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|credentials?(?:\.[^/]*)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:pem|p12|pfx|key|keystore))$/i;
+  /(?:^|\/)(?:\.env(?!\.(?:example|sample|template)$)(?:\..*)?|\.envrc|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials?(?!\.(?:[^/]*\.)?(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|cs|php|swift|c|h|cpp|html|css|vue|svelte|sql|md)$)(?:\.[^/]*)?|id_(?:rsa|dsa|ecdsa|ed25519)|[^/]+\.(?:pem|p12|pfx|key|keystore|jks|ppk))$/i;
 const BINARY_SOURCE_PATH =
   /\.(?:exe|dll|so|dylib|class|jar|war|wasm|bin|dat|db|sqlite\d*|png|jpe?g|gif|webp|avif|ico|pdf|docx?|xlsx?|pptx?|mp[34]|mov|avi|wav|flac|woff2?|ttf|otf)$/i;
 const ASSET_MEDIA_BY_EXTENSION: Record<string, string> = {
@@ -223,6 +227,21 @@ export function normalizeCodePath(value: string) {
   if (!path || path.length > 500)
     throw new Error("File paths must be between 1 and 500 characters.");
   return path;
+}
+
+/** Passwords and keys (.env and its like). Spectra never keeps one, whoever asks. */
+export const isKeyFile = (path: string) => SENSITIVE_SOURCE_PATH.test(path);
+
+/** A path a file may be given here. */
+export function keptCodePath(value: string) {
+  const path = normalizeCodePath(value);
+  if (isKeyFile(path)) throw new Error("Files with passwords or keys are never kept in Spectra. Keep it in a folder on your computer.");
+  return path;
+}
+
+function projectOf(value: unknown): Pick<CodeContent, "project"> {
+  const { id, computer } = (value && typeof value === "object" ? value : {}) as { id?: unknown; computer?: unknown };
+  return typeof id === "string" && id ? { project: { id, computer: typeof computer === "string" ? computer : "" } } : {};
 }
 
 export function languageForPath(path: string) {
@@ -388,6 +407,8 @@ export function normalizeCodeContent(value: unknown): CodeContent {
     runtimeVersion: codeRuntimeVersion(runtime),
     entryFileId,
     files,
+    ...(typeof input.shows === "string" && files.some((file) => file.path === input.shows) ? { shows: input.shows } : {}),
+    ...projectOf(input.project),
     visualisation: {
       enabled: visual.enabled !== false,
       ...(typeof visual.title === "string" ? { title: visual.title } : {}),

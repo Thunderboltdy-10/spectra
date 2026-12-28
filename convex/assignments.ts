@@ -112,6 +112,7 @@ export const create = mutation({
         tags: frozen.tags,
         workspaceId: workspace._id,
         ...(frozen.nativeFormat ? { nativeFormat: frozen.nativeFormat } : {}),
+        ...(frozen.contextSummary ? { contextSummary: frozen.contextSummary } : {}),
         source: "artifact",
       });
       if (artifact.blueprintKey === "quiz") await shareWithWorkspace(ctx, actor, template.artifactId, workspace._id);
@@ -369,6 +370,7 @@ export const open = mutation({
       tags: frozen.tags,
       ...(workspaceId ? { workspaceId } : {}),
       ...(frozen.nativeFormat ? { nativeFormat: frozen.nativeFormat } : {}),
+      ...(frozen.contextSummary ? { contextSummary: frozen.contextSummary } : {}),
       source: "artifact",
     });
     if (existing) await ctx.db.patch(existing._id, { copyArtifactId: created.artifactId, updatedAt: now });

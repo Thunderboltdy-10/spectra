@@ -1,0 +1,146 @@
+/*
+ * Spectra's cursor (docs/design/LIFE.md, "Spectra's cursor"): one body for
+ * everything it does, on every page. Drawn over the page and never part of it.
+ */
+.spectra-hand,
+.spectra-hand-caret {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: calc(var(--z-toast) + 20);
+  pointer-events: none;
+  will-change: transform;
+  contain: layout style;
+}
+.spectra-hand {
+  width: 1px;
+  height: 1px;
+}
+.spectra-hand > svg {
+  display: block;
+  width: 22px;
+  height: 24px;
+  overflow: visible;
+  transform-origin: 3px 2px;
+  transition:
+    transform 120ms var(--ease-standard),
+    opacity 140ms linear;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.26));
+}
+.spectra-hand path {
+  fill: url(#spectra-hand-ink);
+}
+.spectra-hand[data-other] path {
+  fill: var(--hand-ink);
+}
+.spectra-hand[data-down] > svg {
+  transform: scale(0.8);
+}
+.spectra-hand[data-shown="false"] > svg {
+  transform: scale(0.4);
+  opacity: 0;
+}
+.spectra-hand > i {
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid var(--hand-ink, #7c5cf0);
+  opacity: 0;
+}
+.spectra-hand[data-shown="true"][data-down] > i {
+  animation: spectra-hand-press 360ms ease-out;
+}
+@keyframes spectra-hand-press {
+  from {
+    opacity: 0.75;
+    transform: scale(0.25);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+.spectra-hand > span {
+  position: absolute;
+  left: 17px;
+  top: 19px;
+  padding: 4px 7px;
+  border-radius: 4px 9px 9px 9px;
+  background: var(--hand-ink, #6a4fe0);
+  color: #fff;
+  font: 600 11px/1 var(--font-sans);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 200ms linear;
+}
+.spectra-hand[data-side="left"] > span {
+  left: auto;
+  right: 4px;
+  border-radius: 9px 4px 9px 9px;
+}
+.spectra-hand[data-named][data-shown="true"] > span {
+  opacity: 1;
+}
+.spectra-hand-caret {
+  width: 2.5px;
+  border-radius: 2px;
+  background: linear-gradient(#e5588a, #8b6cf6 45%, #3aa7d8);
+  opacity: 0;
+  transition: opacity 120ms linear;
+}
+.spectra-hand-caret[data-other] {
+  background: var(--hand-ink);
+}
+.spectra-hand-caret[data-shown="true"] {
+  opacity: 1;
+}
+
+/* The control under the hand answers it the way it answers a person's pointer. */
+[data-spectra-hand] {
+  transition:
+    transform 120ms var(--ease-standard),
+    box-shadow 120ms linear !important;
+}
+[data-spectra-hand="near"] {
+  box-shadow: inset 0 0 0 100vmax color-mix(in oklab, var(--text-primary) 5%, transparent) !important;
+}
+[data-spectra-hand="down"] {
+  scale: 0.965;
+  box-shadow: inset 0 0 0 100vmax color-mix(in oklab, #7c5cf0 16%, transparent) !important;
+}
+
+/* A document opened for the first time since Spectra wrote it: nothing shows before its hand does. */
+[data-ai-opening] .ProseMirror > * {
+  visibility: hidden;
+}
+
+/* A page Spectra is about to write on does not invite someone to start typing. */
+[data-ai-preview] .ProseMirror [data-placeholder]::before {
+  content: none;
+}
+
+/* Words as Spectra writes them: each one arrives in its colour and dries to the page's. */
+.spectra-ink {
+  animation: spectra-ink 420ms ease-out both;
+}
+@keyframes spectra-ink {
+  0% {
+    opacity: 0;
+    color: #7c5cf0;
+  }
+  35% {
+    opacity: 1;
+    color: #7c5cf0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spectra-ink {
+    animation: none;
+  }
+}
+html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) .spectra-ink {
+  animation: none;
+}

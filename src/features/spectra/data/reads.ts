@@ -161,7 +161,14 @@ export const READS: Readonly<Record<string, Read>> = {
   artifactCommentNotifications: notifications("artifactComments:listNotifications"),
   plannerReminderNotifications: notifications("plannerReminders:listMine"),
   timetableReminderNotifications: notifications("timetableReminders:listMine"),
-  artifact: async (params, ask) => ({ artifact: await ask("spectraArtifacts:get", { artifactId: id(params, "artifactId") }) }),
+  /* With the stamp of the copy the reader holds (data/kept-bodies.ts), an unchanged
+     artifact answers `same` and no body. The stamp is written first, where it is read. */
+  artifact: async (params, ask) => {
+    const have = text(params, "have");
+    if (!have && !params.has("stamped")) return { artifact: await ask("spectraArtifacts:get", { artifactId: id(params, "artifactId") }) };
+    const { stamp, artifact } = await ask<{ stamp: string; artifact: unknown }>("spectraArtifacts:getUnlessSame", { artifactId: id(params, "artifactId"), have });
+    return artifact === null ? { stamp, same: true } : { stamp, artifact };
+  },
   workspace: async (params, ask) => {
     const workspaceId = params.get("workspaceId");
     if (!workspaceId) throw new BadRead("Choose a workspace first.");

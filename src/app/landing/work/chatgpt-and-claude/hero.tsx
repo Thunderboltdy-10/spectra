@@ -23,8 +23,8 @@ const STORY: Record<AppId, string[]> = { chatgpt: [ASKS.notes, ASKS.slides], cla
 /** The page in each one's own colours. */
 export const HUES: Record<AppId, [string, string]> = { chatgpt: ["#48b08c", "#4f9fe6"], claude: ["#e58a5c", "#ffab4a"] };
 
-/** The browser, the same at the top of the page and at its end. */
-export function InBrowser({ app, children }: { app: AppId; children: ReactNode }) {
+/** The browser they have it in. */
+function InBrowser({ app, children }: { app: AppId; children: ReactNode }) {
   return (
     <Scaled width={1240} height={650} shortest={600} least={0.8}>
       <Chrome tab={APPS[app].name} mark={<AppMark app={app} size={16} />} host={APPS[app].host} path={app === "claude" ? "/new" : ""}>{children}</Chrome>
@@ -70,7 +70,7 @@ function Story({ app, scene }: { app: AppId; scene: RefObject<HTMLElement | null
     threshold: 0.2,
     open: async ({ wait, still, signal }) => {
       if (still) await room.ask(STORY[app][0]!, { wait: () => Promise.resolve(), signal });
-      else await wait(1100);
+      else await wait(200);
     },
     round: async (beat) => {
       const { wait, signal, round } = beat;
@@ -79,11 +79,11 @@ function Story({ app, scene }: { app: AppId; scene: RefObject<HTMLElement | null
       const text = STORY[app][round % 2]!;
       room.reset();
       const whole = await room.play(async (clock) => {
-        await clock.wait(round ? 900 : 300);
+        await clock.wait(round ? 500 : 150);
         await room.talk.type(text, clock.wait);
-        await clock.wait(380);
+        await clock.wait(180);
       }, beat);
-      if (whole && (await room.ask(text, beat))) await wait(5200);
+      if (whole && (await room.ask(text, beat))) await wait(4200);
     },
   });
 

@@ -16,13 +16,13 @@ import { Thought, tone } from "./thought";
 /*
  * The three words of Spectra, shown with the things themselves: artifacts
  * lie about, each goes into its class, and the four a lab report needs come
- * back out of it and into the piece of work.
+ * back out of it and into the work.
  */
 
 const STEPS: Step[] = [
   { name: "Artifact", ink: "#4f9fe6", text: "Anything you make or bring in. A document, some slides, a quiz, a Word file." },
   { name: "Workspace", ink: "#3cbd8a", text: "One for each class, already made from your ManageBac. Every artifact lives in one." },
-  { name: "Piece of work", ink: "#9176e8", text: "One thing you have to finish, like a lab report, with every artifact you need for it." },
+  { name: "Work", ink: "#9176e8", text: "One thing you have to finish, like a lab report, with every artifact you need for it." },
 ];
 
 /** Where each artifact lies, on a stage of 800 by 640, and how far back it stands in its class; the first four are what the lab report needs. */
@@ -37,7 +37,8 @@ const LIE: { id: string; x: number; y: number; turn: number; lab?: boolean; deep
 /** The workspaces, across the foot of the stage. */
 const TILES = ["biology", "history", "english"] as const;
 const noop = () => undefined;
-const HOLD = 4400;
+/** How long each is shown: the first two only long enough to be read. */
+const HOLD = [1300, 1500, 3600];
 
 export function Places() {
   const world = useWorld() as HowWorld;
@@ -50,7 +51,7 @@ export function Places() {
 
   const hold = ({ wait }: Beat, ms: number) => Promise.race([wait(ms), new Promise<void>((resolve) => (skip.current = resolve))]);
   useLoop(sceneRef, {
-    threshold: 0.35,
+    threshold: 0.2,
     open: async ({ still }) => {
       if (still) setAt(2);
     },
@@ -59,7 +60,7 @@ export function Places() {
         setAt(index);
         const chosen = next.current !== null;
         next.current = null;
-        await hold(beat, chosen ? HOLD * 2 : HOLD);
+        await hold(beat, chosen ? 7000 : HOLD[index]!);
         if (next.current !== null) return;
       }
     },

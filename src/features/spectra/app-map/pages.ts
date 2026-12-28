@@ -441,7 +441,7 @@ const PAGES: readonly PageManifest[] = [
 
   // Before sign-in.
   { id: "landing", route: "/landing", aliases: ["/", "/landing/work"], title: "Spectra", purpose: "What Spectra is.", aiPurpose: "The public landing page.", audience: "public", since: FIRST },
-  { id: "landing.film", route: "/landing/film/[shot]", parent: "landing", title: "Film", purpose: "One shot of the landing film.", aiPurpose: "A landing film shot.", audience: "public", since: FIRST },
+  { id: "landing.home", route: "/landing/home", parent: "landing", title: "Home, beside the sign-in form", purpose: "The real Home with a sample account, shown in a frame beside the sign-in form.", aiPurpose: "A picture of Home for people who are not signed in; nobody opens it by itself.", audience: "public", since: FIRST },
   { id: "landing.how-it-works", route: "/landing/work/how-it-works", parent: "landing", title: "How Spectra works", purpose: "See what is due, find notes, study and plan, and try it.", aiPurpose: "The public page showing how Spectra works.", audience: "public", since: FIRST },
   { id: "landing.connectors", route: "/landing/work/connectors", parent: "landing", title: "Everything Spectra connects to", purpose: "Google, Microsoft, Notion and ManageBac in Spectra.", aiPurpose: "The public page about connected apps.", audience: "public", since: FIRST },
   { id: "landing.assistants", route: "/landing/work/chatgpt-and-claude", parent: "landing", title: "Spectra in ChatGPT and Claude", purpose: "How Spectra opens inside ChatGPT and Claude.", aiPurpose: "The public page about Spectra in ChatGPT and Claude.", audience: "public", since: FIRST },
@@ -462,7 +462,7 @@ const PAGES: readonly PageManifest[] = [
 export const APP_PAGES: readonly PageManifest[] = PAGES.map(withGuide);
 
 /** Routes only for building Spectra, never in the map. */
-export const DEVELOPMENT_ROUTES = ["/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/landing", "/dev/life", "/dev/notebooks"] as const;
+export const DEVELOPMENT_ROUTES = ["/code", "/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks"] as const;
 
 /**
  * One menu per object type (01, "Object menus"), shown on right-click, on a
@@ -534,6 +534,7 @@ export const OBJECT_MENUS: readonly ObjectMenu[] = [
     items: [
       { id: "open", command: "navigation.open_workspace", label: "Open" },
       { id: "tray", command: "tray.manage", label: "Add to tray" },
+      { id: "share", command: "sharing.change", label: "Share…" },
       { id: "rename", command: "library.workspaces", label: "Rename", shortcut: "F2" },
       { id: "edit", command: "library.workspaces", label: "Edit…" },
       { id: "colour", command: "library.workspaces", label: "Colour…" },

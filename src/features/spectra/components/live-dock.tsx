@@ -2,7 +2,7 @@
 
 import { SKIP_QUESTION } from "../../../../shared/questions";
 import { AnimatePresence, motion } from "framer-motion";
-import { CircleHelp, Loader2, MessageSquarePlus, SquareArrowOutUpRight, RotateCcw, ShieldCheck, Square, AlertCircle, CheckCircle2, ChevronDown, FileText, X, PauseCircle, Undo2, Unplug, Crosshair } from "@/components/icons/glyph-icons";
+import { CircleHelp, Loader2, MessageSquarePlus, SquareArrowOutUpRight, RotateCcw, ShieldCheck, Square, AlertCircle, CheckCircle2, ChevronDown, FileText, X, PauseCircle, Undo2, Unplug, Eye } from "@/components/icons/glyph-icons";
 import {
   useCallback,
   useEffect,
@@ -691,7 +691,7 @@ export function LiveDock({
           <button
             type="button"
             onClick={onStartNewThread}
-            className="spectra-live-dock-slot pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-hover hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="spectra-live-dock-slot pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-hover hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             aria-label="Start a new chat"
             title="New chat"
           >
@@ -912,10 +912,8 @@ export function LiveDock({
                     items={[
                       {
                         key: "follow" as const,
-                            label: followingThis
-                              ? "Stop following"
-                              : "Follow AI",
-                        icon: Crosshair,
+                        label: followingThis ? "Stop watching" : follow.leftActorId === tab.runId ? "Back to Spectra" : "Watch",
+                        icon: Eye,
                       },
                       ...(canUndo && card
                         ? [

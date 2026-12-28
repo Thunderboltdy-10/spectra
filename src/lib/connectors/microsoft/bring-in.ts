@@ -3,7 +3,7 @@ import "server-only";
 import { convexMutation } from "@/lib/convex-server";
 import { uploadNativePayload } from "@/features/spectra/lenses/native-payload-server";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { createImportedArtifact } from "../create-imported";
+import { createImportedArtifact, dateOf } from "../create-imported";
 import type { WalkPort } from "../folder-walk";
 import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "../link-guard";
 import { bringResource, sameFile, walkFolder } from "../same-file";
@@ -75,6 +75,7 @@ export async function bringInOneDrive(
     source: "manual",
     contextSummary: copy ? `Copied from a ${LABEL[read.kind]} in OneDrive.` : `Synced with a ${LABEL[read.kind]} in OneDrive.`,
     ...(parentNodeId ? { parentNodeId } : {}),
+    modifiedAt: dateOf(file.lastModifiedDateTime),
   }, async (workId) => {
     try {
       await uploadNativePayload(workId as Id<"spectraArtifacts">, read.bytes, read.sha256, read.format);
@@ -144,7 +145,7 @@ export function oneDrivePort(
         return;
       }
       await bringResource({
-        provider: "microsoft", file: { id: item.id, name: item.name, mimeType: item.file?.mimeType }, mark: oneDriveMark(item),
+        provider: "microsoft", file: { id: item.id, name: item.name, mimeType: item.file?.mimeType }, mark: oneDriveMark(item), modifiedAt: dateOf(item.lastModifiedDateTime),
         parentNodeId, sourceMountId, known: marks[item.id] !== undefined,
         download: () => owner.client.download(item.id).catch(graphRemoteError),
       });

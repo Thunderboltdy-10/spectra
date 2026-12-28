@@ -51,13 +51,22 @@ export function useKeptPlace(editor: Editor | null, desk: RefObject<HTMLElement 
       const kept = place.current;
       const block = kept && blocksOf(prose)[kept.block];
       if (kept && block) scroller.scrollTop += block.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
+      let resting: ReturnType<typeof setTimeout> | undefined;
       const note = () => {
         // The page being emptied scrolls too; that is not the reader moving.
         if (!prose.isConnected || editor.isDestroyed) return;
         place.current = scroller.scrollTop > 1 ? placeIn(prose, scroller.getBoundingClientRect().top) : null;
       };
-      scroller.addEventListener("scroll", note, { passive: true });
-      stop = () => scroller.removeEventListener("scroll", note);
+      // Read when the page comes to rest, not on every frame of the scroll.
+      const moved = () => {
+        clearTimeout(resting);
+        resting = setTimeout(note, 80);
+      };
+      scroller.addEventListener("scroll", moved, { passive: true });
+      stop = () => {
+        clearTimeout(resting);
+        scroller.removeEventListener("scroll", moved);
+      };
     };
     if (editor.isInitialized) start();
     else editor.once("create", start);

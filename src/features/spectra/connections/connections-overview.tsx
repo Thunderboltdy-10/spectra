@@ -5,8 +5,10 @@ import { useMemo, useState, type CSSProperties } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { appPage } from "../app-map";
+import { useLastAnswer } from "../data/use-last-answer";
 import { NeedsYouRow, useNeedsYou } from "../sync/needs-you";
 import { SYNC_STATES } from "../sync/states";
 import { useConnectedSources } from "../organization/connected-section";
@@ -27,8 +29,8 @@ type AccountIssue = { id: string; title: string; detail: string; fix: { label: s
 
 export function ConnectionsOverview() {
   const sources = useConnectedSources();
-  const overview = useQuery(api.cloudConnections.overview, {}) as { connections: AccountOverview[]; more: boolean } | undefined;
-  const school = useQuery(api.managebac.connectionCard, {}) as SchoolCard | null | undefined;
+  const overview = useLastAnswer("accounts", useQuery(api.cloudConnections.overview, {}) as { connections: AccountOverview[]; more: boolean } | undefined);
+  const school = useLastAnswer("school-card", useQuery(api.managebac.connectionCard, {}) as SchoolCard | null | undefined);
   const needs = useNeedsYou(3);
   const switchAbility = useSwitchAbility();
   const syncConnection = useMutation(api.cloudConnections.syncConnection);
@@ -88,7 +90,6 @@ export function ConnectionsOverview() {
         <section className="cx-needs" aria-labelledby="cx-needs-title" data-spectra-section="needs-you">
           <div className="cx-section-head">
             <h2 id="cx-needs-title" className="cx-heading">
-              <Icon name="needsYou" size={14} accent={SYNC_STATES["needs-you"].accent} />
               Needs you
             </h2>
             {total > 3 ? (
@@ -119,14 +120,12 @@ function IssueRow({ issue }: { issue: AccountIssue }) {
   const [busy, setBusy] = useState(false);
   return (
     <li className="cx-needs-row cx-issue">
-      <Icon name="unlinked" size={14} accent={SYNC_STATES["no-access"].accent} className="mt-0.5 shrink-0" />
+      <Icon name="unlinked" size={18} accent={SYNC_STATES["no-access"].accent} className="mt-px shrink-0 text-[var(--text-secondary)]" />
       <div className="min-w-0 flex-1">
         <p className="cx-issue-title">{issue.title}</p>
         <p className="cx-issue-detail">{issue.detail}</p>
       </div>
-      <button
-        type="button"
-        className="cx-fix"
+      <Button
         disabled={busy}
         onClick={() => {
           setBusy(true);
@@ -134,9 +133,9 @@ function IssueRow({ issue }: { issue: AccountIssue }) {
           window.setTimeout(() => setBusy(false), 1500);
         }}
       >
-        {busy ? <Icon name="working" size={12} animate /> : null}
+        {busy ? <Icon name="working" animate /> : null}
         {issue.fix.label}
-      </button>
+      </Button>
     </li>
   );
 }

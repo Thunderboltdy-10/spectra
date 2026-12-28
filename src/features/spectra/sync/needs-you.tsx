@@ -1,13 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Doc, Id } from "../../../../convex/_generated/dataModel";
 import { Icon } from "@/components/icons/icon";
+import type { IconName } from "@/components/icons/glyphs";
+import { Button } from "@/components/ui/button";
 import { WorkingMark } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { useLastAnswer } from "../data/use-last-answer";
+import { openWorkInSide, sideClick } from "../components/side-open";
+import { AsideDialog } from "./aside-dialog";
+import { askToSettle } from "./settle-beside";
 import { SYNC_STATES } from "./states";
 
 /*
@@ -35,7 +42,7 @@ export type NeedsYouList = { entries: NeedsYouItem[]; count: number; more: boole
 export const CONNECTIONS_HREF = "/connections";
 
 export function useNeedsYou(limit = 3, enabled = true): NeedsYouList | undefined {
-  return useQuery(api.needsYou.list, enabled ? { limit } : "skip") as NeedsYouList | undefined;
+  return useLastAnswer(enabled ? `needs-you:${limit}` : null, useQuery(api.needsYou.list, enabled ? { limit } : "skip") as NeedsYouList | undefined);
 }
 
 export function actionHref(action: NeedsYouItem["actions"][number], entry: Pick<NeedsYouItem, "workId" | "emailId">) {
@@ -51,17 +58,29 @@ export function needsYouCountWords(list: Pick<NeedsYouList, "count" | "more">) {
   return list.count === 1 && !list.more ? "1 thing needs you" : `${count} things need you`;
 }
 
-const CHIP = "inline-flex h-7 items-center gap-1 rounded-chip border border-[var(--border-default)] px-2.5 text-micro font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60";
+/** What each kind is about, drawn as the thing itself rather than one mark for all of them. */
+export const NEEDS_YOU_LOOK: Record<NeedsYouItem["kind"], { glyph: IconName; accent: string }> = {
+  clash: { glyph: "compare", accent: "var(--warning)" },
+  held_batch: { glyph: "trash", accent: "var(--danger)" },
+  missing_folder: { glyph: "folder", accent: "var(--warning)" },
+  reconnect: { glyph: "unlinked", accent: "var(--danger)" },
+  failed_write: { glyph: "problem", accent: "var(--danger)" },
+  send_failed: { glyph: "mail", accent: "var(--danger)" },
+  choose: { glyph: "folderTree", accent: "var(--brand-primary)" },
+};
 
 /**
- * One entry: the filled dot, the sentence, the reason and its buttons. Most
- * buttons open the place the decision is made; a held batch is decided right
- * here, and "Show me" opens what it holds under the sentence.
+ * One entry: what kind of thing it is, the sentence, the reason and its
+ * buttons, all in the one look buttons have. Most open the place the decision
+ * is made; a held batch is decided right here ("Show me" opens what it holds
+ * under the sentence), and folders set aside are chosen in a dialog.
  */
 export function NeedsYouRow({ entry, onChoose, className }: { entry: NeedsYouItem; onChoose?: () => void; className?: string }) {
-  const look = SYNC_STATES["needs-you"];
+  const look = NEEDS_YOU_LOOK[entry.kind];
   const [working, setWorking] = useState<string | null>(null);
+  const router = useRouter();
   const [showing, setShowing] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const inPlace = entry.actions.some((action) => action.to === "settle" || action.to === "show");
   return (
     <li
@@ -70,31 +89,55 @@ export function NeedsYouRow({ entry, onChoose, className }: { entry: NeedsYouIte
       data-working={working ? "" : undefined}
     >
       <div className={cn("flex min-w-0 items-start gap-2.5", !inPlace && "flex-1")}>
-        <Icon name="needsYou" size={14} accent={look.accent} className="mt-0.5 shrink-0" label={look.word} />
+        <Icon name={look.glyph} size={18} accent={look.accent} className="mt-px shrink-0 text-[var(--text-secondary)]" />
         <div className="min-w-0 flex-1">
           <p className="text-caption font-medium text-[var(--text-primary)]">{entry.title}</p>
           {entry.detail ? <p className="mt-0.5 text-micro text-[var(--text-secondary)]">{entry.detail}</p> : null}
         </div>
       </div>
-      <div className={cn("flex shrink-0 flex-wrap gap-1", inPlace && "pl-6")}>
+      <div className={cn("flex shrink-0 flex-wrap gap-1", inPlace && "-mt-1 pl-4")}>
         {entry.actions.map((action) => {
           if (action.to === "settle" && action.settle)
             return <SettleButton key={action.label} needsYouId={entry.id} label={action.label} choice={action.settle} working={working} onWorking={setWorking} />;
           if (action.to === "show")
             return (
-              <button key={action.label} type="button" aria-expanded={showing} onClick={() => setShowing((open) => !open)} className={CHIP}>
-                <Icon name="chevronDown" size={12} className={cn("transition-transform duration-200", showing && "rotate-180")} />
+              <Button key={action.label} aria-expanded={showing} onClick={() => setShowing((open) => !open)}>
                 {showing ? "Hide" : action.label}
-              </button>
+                <Icon name="chevronDown" className={cn("transition-transform duration-200", showing && "rotate-180")} />
+              </Button>
             );
+          if (action.to === "folders")
+            return (
+              <Button key={action.label} onClick={() => setChoosing(true)}>
+                {action.label}
+              </Button>
+            );
+          const href = actionHref(action, entry);
+          // The artifact opens beside the page they are on; its own page is only for where nothing beside can show it.
+          const beside = action.to === "work" && entry.workId ? entry.workId : null;
           return (
-            <Link key={action.label} href={actionHref(action, entry)} prefetch={false} onClick={onChoose} className={CHIP}>
-              {action.label}
-            </Link>
+            <Button key={action.label} asChild>
+              <Link
+                href={href}
+                prefetch={false}
+                onClick={(event) => {
+                  if (beside) {
+                    sideClick(() => {
+                      if (entry.kind === "clash") askToSettle(beside);
+                      if (!openWorkInSide(beside)) router.push(href);
+                    })(event);
+                  }
+                  onChoose?.();
+                }}
+              >
+                {action.label}
+              </Link>
+            </Button>
           );
         })}
       </div>
       {showing ? <HeldList needsYouId={entry.id} onChoose={onChoose} /> : null}
+      {choosing ? <AsideDialog subject={{ needsYouId: entry.id as Id<"needsYou"> }} onClose={() => setChoosing(false)} /> : null}
     </li>
   );
 }
@@ -109,8 +152,8 @@ function SettleButton({ needsYouId, label, choice, working, onWorking }: {
 }) {
   const settle = useMutation(api.sourceDeletes.settleHeld);
   return (
-    <button
-      type="button"
+    <Button
+      variant={choice === "trash-held" ? "destructive" : "secondary"}
       disabled={Boolean(working)}
       onClick={async () => {
         onWorking(choice);
@@ -120,11 +163,10 @@ function SettleButton({ needsYouId, label, choice, working, onWorking }: {
           onWorking(null);
         }
       }}
-      className={cn(CHIP, choice === "trash-held" && "border-transparent bg-[var(--bg-tertiary)]")}
     >
       {working === choice ? <WorkingMark className="size-3" /> : null}
       {label}
-    </button>
+    </Button>
   );
 }
 
@@ -135,7 +177,7 @@ function HeldList({ needsYouId, onChoose }: { needsYouId: string; onChoose?: () 
   const [back, setBack] = useState<Set<string>>(() => new Set());
   if (!items) return <WorkingMark className="ml-6 size-3" label="Loading" />;
   return (
-    <ul className="needs-held ml-6 flex max-h-48 flex-col overflow-y-auto rounded-control border border-[var(--border-subtle)]" data-held-list>
+    <ul className="needs-held ml-6 flex max-h-48 flex-col overflow-y-auto" data-held-list>
       {items.map((item, index) => (
         <li key={item._id} className="needs-held-row flex items-center gap-2 px-2.5 py-1.5" style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}>
           <Link href={`/library/${encodeURIComponent(item.workId)}`} prefetch={false} onClick={onChoose} className="min-w-0 flex-1 truncate text-micro text-[var(--text-primary)] hover:underline">

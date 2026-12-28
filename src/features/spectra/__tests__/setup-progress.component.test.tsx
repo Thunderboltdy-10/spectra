@@ -3,14 +3,22 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
 import { mergePreferenceValues } from "../settings/schema";
+import { navigationHeld } from "../hooks/navigation-hold";
 import { Setup, SetupMount } from "../onboarding/setup-mount";
-import { SchoolSetupMount } from "../school/school-setup-mount";
+import { SETUP_PLACES } from "../onboarding/setup-script";
+import { offerDesktopSetup } from "../onboarding/setup-state";
+
+/* Setup beside the app as a person meets it: it goes on, saves each answer, and can't be left or got stuck in. */
 
 const remote = vi.hoisted(() => {
   const state = {
-    layers: [{ scope: "account" as const, values: { integrations: { setupStatus: "pending", setupStep: "classes", classShelvesStatus: "chosen", classShelfRecordIds: ["biology"] } }, updatedAt: 1 }],
-    createdAt: new Date("2026-11-17T00:00:00Z"),
-    listeners: new Set<() => void>(), phase: "ready", mutation: vi.fn(), request: vi.fn(),
+    layers: [] as { scope: "account"; values: Record<string, unknown>; updatedAt: number }[],
+    path: "/home",
+    listeners: new Set<() => void>(),
+    routes: new Set<() => void>(),
+    mutation: vi.fn(),
+    calls: vi.fn(),
+    push: vi.fn(),
   };
   const client = {
     mutation: state.mutation,
@@ -18,217 +26,127 @@ const remote = vi.hoisted(() => {
       localQueryResult: () => state.layers,
       onUpdate: (callback: () => void) => {
         state.listeners.add(callback);
-        return () => { state.listeners.delete(callback); };
+        return () => void state.listeners.delete(callback);
       },
     }),
   };
   return { state, client };
 });
-vi.mock("@clerk/nextjs", () => ({ useUser: () => ({ user: { createdAt: remote.state.createdAt } }) }));
+vi.mock("@clerk/nextjs", () => ({ useUser: () => ({ user: { createdAt: new Date("2026-12-20T00:00:00Z"), firstName: "Ana" } }), useClerk: () => ({ signOut: vi.fn() }) }));
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return { usePathname: () => useSyncExternalStore((change) => (remote.state.routes.add(change), () => void remote.state.routes.delete(change)), () => remote.state.path), useSearchParams: () => new URLSearchParams(), useRouter: () => ({}) };
+});
 vi.mock("convex/react", async (original) => ({
   ...(await original<typeof import("convex/react")>()),
   useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
   useConvex: () => remote.client,
-  useMutation: () => vi.fn().mockResolvedValue(undefined),
+  useQuery: () => undefined,
+  useMutation: (ref: Parameters<typeof getFunctionName>[0]) => (args: unknown) => remote.state.calls(getFunctionName(ref), args),
 }));
-vi.mock("../data/use-kept-query", () => ({ useQuery: (ref: Parameters<typeof getFunctionName>[0]) =>
-  getFunctionName(ref) === "managebac:onboardingStatus" ? { phase: remote.state.phase } : { kinds: [] },
-}));
-vi.mock("../hooks/use-spectra-router", () => ({ useSpectraRouter: () => ({ push: vi.fn() }) }));
-vi.mock("../connections/assistant-connection", () => ({ HOSTS: [{ name: "ChatGPT", after: [] }, { name: "Claude", after: [] }], useAssistantAddress: () => "https://spectra.test/mcp", useAssistantGrants: () => () => [], AssistantSteps: () => <p>Its steps</p> }));
-vi.mock("../bridge/availability", () => ({ useBridgeAvailability: () => "not-installed", SAFARI_BRIDGE_REASON: "" }));
-vi.mock("../devices/this-mac", () => ({ sealedBrowser: () => false }));
-vi.mock("../onboarding/bridge-flow", () => ({ BridgeFlow: () => null }));
-vi.mock("../bridge/network-permission", () => ({ useNetworkPermission: () => "granted", NETWORK_PERMISSION_FIX: "" }));
-vi.mock("../bridge/client", () => ({ bridgePlatform: () => "windows", bridgeDownloadUrl: () => null, setBridgeRemovedHere: vi.fn() }));
-vi.mock("../devices/pairing", () => {
-  const pairing = { subscribe: () => () => {}, get: () => idle, reset: vi.fn(), cancel: vi.fn() };
-  const idle = { phase: "idle" };
-  return { devicePairing: () => pairing };
-});
-vi.mock("../devices/bridge-install-steps", () => ({ BridgeInstallSteps: () => null }));
-vi.mock("../devices/pairing-panel", () => ({ PairingPanel: () => null }));
-vi.mock("../devices/work-home-choice", () => ({ WorkHomeChoice: () => null }));
-vi.mock("../profile/passport-import", () => ({ PassportImport: ({ only }: { only: string }) => <p>Import from {only}</p>, useBrought: () => () => null }));
-vi.mock("../ai/provider-setup", () => ({ SubscriptionSetup: () => null }));
-vi.mock("../ai/use-agent-runtime", () => ({ useAgentRuntime: () => ({ status: null }) }));
-vi.mock("../island/phone-rest", () => ({ useIslandShowcase: () => {} }));
+vi.mock("../data/use-kept-query", () => ({ useQuery: () => null }));
+vi.mock("../data/shared-queries", () => ({ useSchoolOnboardingStatus: () => ({ phase: "no_school" }) }));
+vi.mock("../hooks/use-spectra-router", () => ({ useSpectraRouter: () => ({ push: remote.state.push }) }));
+vi.mock("../bridge/client", async (original) => ({ ...(await original<typeof import("../bridge/client")>()), bridgePlatform: () => "windows" }));
+vi.mock("../bridge/device-works", () => ({ useDeviceState: () => ({}) }));
+vi.mock("../onboarding/setup-answers", async (original) => ({ ...(await original<typeof import("../onboarding/setup-answers")>()), DesktopApp: () => null, YourAccounts: () => null, YourClasses: () => null }));
+vi.mock("../onboarding/setup-memory", async (original) => ({ ...(await original<typeof import("../onboarding/setup-memory")>()), OtherAi: () => <p>Another AI</p> }));
+vi.mock("../onboarding/setup-picture", () => ({ WorkPicture: () => null, WorkspacePicture: () => null }));
+vi.mock("../onboarding/setup-stage", () => ({ SetupStage: () => <h1>The stage</h1>, StageWords: () => null }));
+vi.mock("../life/live-prism", () => ({ LivePrism: () => null }));
 vi.mock("@/components/layout/feedback-button", () => ({ FeedbackButton: () => null }));
-vi.mock("@/components/theme-provider", () => ({ useTheme: () => ({ theme: "light", setTheme: vi.fn(), toggleTheme: vi.fn() }) }));
-vi.mock("../school/use-class-book", () => ({ inkStyle: () => ({}), useClassBook: () => ({ classes: [], of: () => null }) }));
+vi.mock("@/components/theme-provider", () => ({ useTheme: () => ({ theme: "light", setTheme: vi.fn() }) }));
+vi.mock("../motion", async (original) => ({ ...(await original<typeof import("../motion")>()), useSpectraMotion: () => ({ reduced: true, disabled: true }) }));
 
 // Its code is read once the page has settled; here it is here from the start.
 beforeAll(async () => void (await Setup.prepare()));
 
-const choice = { classShelvesStatus: "chosen", classShelfRecordIds: ["biology"] };
-function answerClasses() { fireEvent.click(screen.getByRole("button", { name: "Use selected classes" })); }
-const accountsHeading = { name: "Bring in your accounts" };
-function accountsVisible() { expect(screen.getByRole("heading", accountsHeading)).toBeTruthy(); }
+const at = (setupStep: string) => {
+  remote.state.layers = [{ scope: "account", values: { integrations: { setupStatus: "pending", setupStep } }, updatedAt: 1 }];
+};
+const soon = { timeout: 5_000 };
+const saved = () => remote.state.mutation.mock.calls.map(([, args]) => (args as { values: unknown }).values);
+
 beforeEach(() => {
-  remote.state.createdAt = new Date("2026-11-17T00:00:00Z");
-  remote.state.phase = "ready";
-  remote.state.layers = [{ scope: "account", values: { integrations: { setupStatus: "pending", setupStep: "classes", ...choice } }, updatedAt: 1 }];
+  at("");
+  remote.state.path = "/home";
   remote.state.listeners.clear();
+  remote.state.push.mockReset().mockImplementation((path: string) => {
+    remote.state.path = path.split("?")[0]!;
+    queueMicrotask(() => remote.state.routes.forEach((change) => change()));
+  });
+  remote.state.calls.mockReset().mockResolvedValue({});
   remote.state.mutation.mockReset().mockImplementation(async (_ref: unknown, args: { values: unknown }) => {
-    remote.state.layers = [{ scope: "account", values: mergePreferenceValues(remote.state.layers[0].values, args.values) as typeof remote.state.layers[0]["values"], updatedAt: 2 }];
-    remote.state.listeners.forEach(callback => callback());
+    remote.state.layers = [{ scope: "account", values: mergePreferenceValues(remote.state.layers[0]!.values, args.values) as Record<string, unknown>, updatedAt: Date.now() }];
+    remote.state.listeners.forEach((callback) => callback());
   });
-  remote.state.request.mockReset().mockImplementation(async (_url: string, init?: RequestInit) => {
-    if (init?.method === "POST") return new Response(JSON.stringify({ selectionRevision: 3 }));
-    return new Response(JSON.stringify({ integration: {}, selectionRevision: 2, classes: [{ recordId: "biology", title: "Biology", selected: true, workspaceId: "existing-workspace" }] }));
-  });
-  vi.stubGlobal("fetch", remote.state.request);
   window.localStorage.clear();
+  window.sessionStorage.clear();
   window.localStorage.setItem("spectra:preferences:account-migrated:v2", "true");
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(cleanup);
 
-it("advances an existing account immediately with one combined save and stays on Bridge after acknowledgement and remount", async () => {
-  let resolve!: () => void;
-  remote.state.mutation.mockImplementation((_ref: unknown, args: { values: unknown }) => new Promise<void>(done => {
-    resolve = () => {
-      remote.state.layers = [{ scope: "account", values: mergePreferenceValues(remote.state.layers[0].values, args.values) as typeof remote.state.layers[0]["values"], updatedAt: 2 }];
-      remote.state.listeners.forEach(callback => callback());
-      done();
-    };
-  }));
-  const view = render(<SetupMount />);
-  await screen.findByRole("button", { name: "Use selected classes" });
-  answerClasses();
-  accountsVisible();
-  expect(remote.state.request).toHaveBeenCalledTimes(1); // Class list only: no selection rebuild or sync.
-  expect(remote.state.mutation).toHaveBeenCalledTimes(1);
-  expect(remote.state.mutation.mock.calls[0][1].values).toEqual({ integrations: { ...choice, setupStep: "accounts" } });
-  await act(async () => resolve());
-  accountsVisible();
-  view.unmount();
+it("goes to the page it talks about, holds the rest of the app there, and changes the real setting", async () => {
+  at("brief");
   render(<SetupMount />);
-  await screen.findByRole("heading", accountsHeading);
+  const eight = await screen.findByRole("button", { name: /^0?8:00/ }, soon);
+  expect(remote.state.path).toBe("/home");
+  expect(navigationHeld("/home")).toBe(false);
+  expect(navigationHeld("/mail")).toBe(true);
+  // Spectra for desktop is offered here: its file isn't a page to stray to.
+  expect(navigationHeld("/desktop/download/windows")).toBe(false);
+  expect(screen.queryByRole("button", { name: /skip|close|later/i })).toBeNull();
+  fireEvent.click(eight);
+  await waitFor(() => expect(saved()).toContainEqual(expect.objectContaining({ notifications: expect.objectContaining({ dailyBrief: true, dailyBriefTime: "08:00" }) })));
+  expect(await screen.findByRole("group", { name: "Workspaces to make" }, soon)).toBeTruthy();
+  expect(remote.state.path).toBe("/library");
+  expect(navigationHeld("/home")).toBe(true);
 });
 
-it("still confirms a new account with the server before advancing, even if its selection is unchanged", async () => {
-  remote.state.phase = "choose_classes";
-  let saved!: () => void;
-  remote.state.request.mockImplementation(async (_url: string, init?: RequestInit) => {
-    if (!init) return new Response(JSON.stringify({ integration: {}, selectionRevision: 2, classes: [{ recordId: "biology", title: "Biology", selected: true }] }));
-    if (JSON.parse(init.body as string).action === "selectClasses") return new Promise<Response>(resolve => { saved = () => resolve(new Response(JSON.stringify({ selectionRevision: 3 }))); });
-    return new Response("{}");
+it("carries on after a reload with what was said, and can go back a question", async () => {
+  at("library");
+  remote.state.calls.mockImplementation(async (name: string) => (name === "proposals:offer" ? { proposalId: "one" } : {}));
+  const first = render(<SetupMount />);
+  const name = async () => screen.findByRole("textbox", { name: "Another workspace" }, soon);
+  fireEvent.change(await name(), { target: { value: "Astronomy" } });
+  fireEvent.click(screen.getByRole("button", { name: "Make it" }));
+  await screen.findByRole("button", { name: "Makes sense" }, soon);
+  expect(remote.state.calls).toHaveBeenCalledWith("proposals:offer", { make: [expect.objectContaining({ kind: "workspace", name: "Astronomy" })] });
+  expect(remote.state.calls).toHaveBeenCalledWith("proposals:answer", { proposalId: "one", accept: true });
+  first.unmount();
+  render(<SetupMount />);
+  await screen.findByRole("button", { name: "Makes sense" }, soon);
+  expect(screen.getByText("Astronomy")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to the last question" }));
+  expect(await name()).toBeTruthy();
+  expect(screen.queryByText("Astronomy")).toBeNull();
+});
+
+it("never keeps anyone where something fails: it says so, and can go on without", async () => {
+  at("library");
+  remote.state.calls.mockImplementation(async (name: string) => {
+    if (name === "proposals:offer") throw new Error("Broken");
+    return {};
   });
   render(<SetupMount />);
-  await screen.findByRole("button", { name: "Use selected classes" });
-  answerClasses();
-  expect(screen.getByRole("heading", { name: "Choose this year's classes" })).toBeTruthy();
-  expect(remote.state.mutation).not.toHaveBeenCalled();
-  await waitFor(() => expect(saved).toBeTypeOf("function"));
-  await act(async () => saved());
-  accountsVisible();
-  expect(remote.state.mutation).toHaveBeenCalledTimes(1);
+  fireEvent.change(await screen.findByRole("textbox", { name: "Another workspace" }, soon), { target: { value: "Astronomy" } });
+  fireEvent.click(screen.getByRole("button", { name: "Make it" }));
+  await screen.findByRole("alert", {}, soon);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Carry on" }));
+  expect(await screen.findByRole("button", { name: "Makes sense" }, soon)).toBeTruthy();
 });
 
-
-it("saves changed choices for an existing account instead of taking the unchanged fast path", async () => {
+it("isn't there for an account that is done, until its computer is seen for the first time", async () => {
+  remote.state.layers = [{ scope: "account", values: { integrations: { setupStatus: "done" } }, updatedAt: 1 }];
   render(<SetupMount />);
-  await screen.findByRole("button", { name: "Use selected classes" });
-  fireEvent.click(screen.getByRole("option", { name: /Biology/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue without classes" }));
-  await screen.findByRole("heading", accountsHeading);
-  const submission = remote.state.request.mock.calls.find(([, init]) => init?.method === "POST");
-  expect(JSON.parse(submission![1].body)).toMatchObject({ action: "selectClasses", recordIds: [], expectedRevision: 2 });
-  expect(remote.state.mutation.mock.calls[0][1].values).toEqual({ integrations: {
-    classShelvesStatus: "skipped", classShelfRecordIds: [], setupStep: "accounts",
-  } });
-});
-
-it("shows a failed progress save and lets the user retry", async () => {
-  remote.state.mutation.mockRejectedValueOnce(new Error("offline"));
-  render(<SetupMount />);
-  await screen.findByRole("button", { name: "Use selected classes" });
-  answerClasses();
-  expect((await screen.findByRole("alert")).textContent).toContain("Settings could not be saved");
-  expect(screen.getByRole("heading", { name: "Choose this year's classes" })).toBeTruthy();
-  await screen.findByRole("button", { name: "Use selected classes" });
-  await act(async () => answerClasses());
-  accountsVisible();
-  expect(remote.state.mutation).toHaveBeenCalledTimes(2);
-});
-
-
-it.each(["classes", "bridge", ""])("does not show Setup for an existing account with saved step '%s'", async (setupStep) => {
-  remote.state.createdAt = new Date("2026-11-15T00:00:00Z");
-  remote.state.layers[0].values.integrations.setupStep = setupStep;
-  const view = render(<SetupMount />);
-  await act(async () => {});
-  expect(view.container.querySelector(".spectra-setup")).toBeNull();
-  expect(remote.state.request).not.toHaveBeenCalled();
-  expect(remote.state.mutation).not.toHaveBeenCalled();
-});
-
-
-it("does not replace Setup with the old class-choice popup for an existing account", async () => {
-  remote.state.createdAt = new Date("2026-11-15T00:00:00Z");
-  remote.state.phase = "choose_classes";
-  remote.state.layers[0].values.integrations.classShelvesStatus = "pending";
-  render(<><SetupMount /><SchoolSetupMount /></>);
-  await act(async () => {});
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(remote.state.request).not.toHaveBeenCalled();
-});
-
-it("moves past Spectra for desktop with Later and stays there after acknowledgement and remount", async () => {
-  remote.state.layers[0].values.integrations.setupStep = "bridge";
-  let resolve!: () => void;
-  remote.state.mutation.mockImplementation((_ref: unknown, args: { values: unknown }) => new Promise<void>(done => {
-    resolve = () => {
-      remote.state.layers = [{ scope: "account", values: mergePreferenceValues(remote.state.layers[0].values, args.values) as typeof remote.state.layers[0]["values"], updatedAt: 2 }];
-      remote.state.listeners.forEach(callback => callback());
-      done();
-    };
-  }));
-  const view = render(<SetupMount />);
-  // An older Setup's saved step resumes at the screen that now holds it.
-  await screen.findByRole("heading", { name: "Put Spectra for desktop on this computer" });
-  fireEvent.click(screen.getByRole("button", { name: "Later" }));
-  const tryIt = { name: "Meet the island" };
-  await screen.findByRole("heading", tryIt);
-  expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStep: "try" } });
-  await act(async () => resolve());
-  expect(screen.getByRole("heading", tryIt)).toBeTruthy();
-  // An older answer echoing back afterwards does not send them back.
-  const acknowledged = remote.state.layers;
-  remote.state.layers = [{ scope: "account", values: { integrations: { setupStatus: "pending", setupStep: "bridge", ...choice } }, updatedAt: 1 }];
-  await act(async () => remote.state.listeners.forEach(callback => callback()));
-  expect(screen.getByRole("heading", tryIt)).toBeTruthy();
-  remote.state.layers = acknowledged;
-  view.unmount();
-  render(<SetupMount />);
-  await screen.findByRole("heading", tryIt);
-});
-
-it("shows every way their AI and Spectra work together, and takes their plan straight to the desktop app", async () => {
-  remote.state.layers[0].values.integrations.setupStep = "assistants";
-  render(<SetupMount />);
-  await screen.findByRole("heading", { name: "Do you already use an AI?" });
-  // Another AI can only hand over what it knows.
-  fireEvent.click(screen.getByRole("button", { name: /Another AI/ }));
-  fireEvent.click(screen.getByRole("button", { name: /Bring over what it knows about you/ }));
-  expect(screen.getByText("Import from Other")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /plan in Spectra/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Claude/ }));
-  fireEvent.click(screen.getByRole("button", { name: /Open Spectra in Claude/ }));
-  expect(screen.getByText("Its steps")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: /Use your Claude plan in Spectra/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Set up Spectra for desktop" }));
-  await screen.findByRole("heading", { name: "Put Spectra for desktop on this computer" });
-  // The rest of Setup still follows it.
-  fireEvent.click(screen.getByRole("button", { name: "Later" }));
-  await screen.findByRole("heading", { name: "Choose this year's classes" });
-});
-
-it("finishes from any screen with Finish later", async () => {
-  remote.state.layers[0].values.integrations.setupStep = "welcome";
-  render(<SetupMount />);
-  await screen.findByRole("heading", { name: "Welcome to Spectra" });
-  fireEvent.click(screen.getByRole("button", { name: "Finish later" }));
-  await waitFor(() => expect(remote.state.mutation).toHaveBeenCalled());
-  expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStatus: "done", setupStep: "" } });
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 60))));
+  expect(document.querySelector(".setup")).toBeNull();
+  act(() => offerDesktopSetup());
+  expect(await screen.findByText("I'm on this computer now.", {}, soon)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Let's go" }));
+  expect(await screen.findByRole("button", { name: "Pick a folder" }, soon)).toBeTruthy();
+  expect(remote.state.path).toBe(SETUP_PLACES.folders!.path);
+  // The account's own place in Setup isn't touched by it.
+  expect(saved()).not.toContainEqual(expect.objectContaining({ integrations: expect.objectContaining({ setupStep: expect.anything() }) }));
 });

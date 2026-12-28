@@ -114,29 +114,27 @@
 /* ---- Buttons that answer, and a long list ---- */
 .spectra-answer-press,
 .spectra-answer-select {
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--control-radius);
-  background: var(--bg-elevated);
   color: var(--text-primary);
   font-size: var(--text-ui);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 .spectra-answer-press {
   min-height: 34px;
   padding: 0 14px;
   font-weight: 550;
   transition:
-    border-color var(--motion-fast),
     opacity var(--motion-fast);
 }
 .spectra-answer-press:hover {
-  border-color: var(--border-strong);
+  background: color-mix(in oklab, var(--text-primary) 9%, transparent);
 }
 .spectra-answer-press:focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
 }
 .spectra-answer-press[data-main] {
-  border-color: transparent;
   background: var(--text-primary);
   color: var(--bg-primary);
 }

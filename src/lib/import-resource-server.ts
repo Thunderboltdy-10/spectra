@@ -42,6 +42,8 @@ export async function importResource(input: {
   title?: string;
   workspaceId?: string;
   parentNodeId?: string;
+  /** When the file was last edited where it comes from; 0 when that isn't known. */
+  modifiedAt?: number;
 }): Promise<ImportedResource> {
   const sha256 = createHash("sha256").update(input.bytes).digest("hex");
   const title = (input.title ?? input.name.replace(/\.[^.]+$/, "")).trim() || "Untitled file";
@@ -53,6 +55,7 @@ export async function importResource(input: {
     contentHash: sha256,
     mimeType: input.mimeType,
     tags: ["imported"],
+    ...(input.modifiedAt !== undefined ? { modifiedAt: input.modifiedAt } : {}),
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
     ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
   });

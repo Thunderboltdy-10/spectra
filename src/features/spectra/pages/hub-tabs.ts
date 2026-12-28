@@ -8,6 +8,8 @@ export type WorkspaceHubTab = {
   workSet?: SpectraOpenObject[];
   /** The work this tab is: its tiles are its own, it is named by the work, and it stays with none of them open. */
   unit?: string;
+  /** What of the work was opened full screen here: those have a tab in its row. */
+  row?: string[];
   /** The blank Library tab "+" opened: one at a time, and "+" goes back to it. */
   fresh?: true;
   /** A "+" tab that went somewhere: a view of its own, as a browser's tab is, that never folds into another. */

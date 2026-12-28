@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import { ClassSkeleton } from "./school-skeletons";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation } from "convex/react";
@@ -219,7 +220,7 @@ export function ClassesSection({
             {waiting.map(({ candidate, identity }) => {
               const on = choice.chosen.has(candidate.recordId);
               return (
-                <li key={candidate.recordId}>
+                <li key={candidate.recordId} {...objectAttrs("class", candidate.recordId)}>
                   <button type="button" aria-pressed={on} title={identity.code ?? undefined} disabled={choice.saving} onClick={() => choice.toggle(candidate.recordId)} style={inkStyle(identity)} className="school-choice-item">
                     <span aria-hidden className="school-choice-box">
                       {on ? <Icon name="check" size={12} /> : null}

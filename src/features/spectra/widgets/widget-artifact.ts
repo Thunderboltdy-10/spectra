@@ -1,4 +1,5 @@
 import { codeFromSpec } from "../ai/harness/authoring/code";
+import { SAVED_VISUAL } from "../../../../shared/saved-visual";
 import type { CodeContent } from "../code/model";
 import { WIDGET_LIMITS, widgetFragment, widgetThemeCss } from "./widget-document";
 
@@ -21,8 +22,8 @@ export function chooseWidgetArtifactType(html: string): WidgetArtifactChoice {
     type: "code",
     runtime: "browser",
     reason: scripted
-      ? "Saved from a Spectra widget as code (browser runtime): only code keeps its script interactive."
-      : "Saved from a Spectra widget as code (browser runtime): only code keeps its HTML and SVG exactly as drawn.",
+      ? `${SAVED_VISUAL} as code (browser runtime): only code keeps its script interactive.`
+      : `${SAVED_VISUAL} as code (browser runtime): only code keeps its HTML and SVG exactly as drawn.`,
   };
 }
 
@@ -56,14 +57,14 @@ export type WidgetSaveArgs = {
 
 /** The create call for spectraArtifacts.create; the caller adds the thread. */
 export function widgetArtifactArgs(widget: { title: string; html: string }): WidgetSaveArgs {
-  const title = widget.title.trim().slice(0, WIDGET_LIMITS.maxTitleChars) || "Widget";
+  const title = widget.title.trim().slice(0, WIDGET_LIMITS.maxTitleChars) || "Visual";
   const choice = chooseWidgetArtifactType(widget.html);
   const content = codeFromSpec({
     files: [{ path: "index.html", source: widgetSourceDocument(title, widget.html) }],
     runtime: choice.runtime,
     entry: "index.html",
     title,
-    description: "Saved from a Spectra widget.",
+    description: "Saved from a chat.",
   });
   return {
     blueprintKey: choice.type,

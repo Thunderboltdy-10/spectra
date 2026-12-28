@@ -22,6 +22,7 @@ import { pagesNote } from "./page-estimate";
 import { withContents, withCountedCaptions } from "./word-parts";
 import { FigureError, plainFigure } from "../../../widgets/figure";
 import { settleLabels } from "../../../widgets/figure-labels";
+import { drawIcons } from "../../../components/figure-icons";
 import { AuthoringError, type IdFactory, defaultIdFactory, record, truncate } from "./shared";
 
 /*
@@ -242,7 +243,7 @@ export function documentFromMarkdown(
       entries.push({ node: parsed });
       continue;
     }
-    const html = settleLabels(String(parsed.attrs?.html ?? ""));
+    const html = drawIcons(settleLabels(String(parsed.attrs?.html ?? "")), "html");
     // A Word file keeps a figure as a picture (word-figures.ts), so it has to be one that can be drawn.
     if (wordFile) {
       try {

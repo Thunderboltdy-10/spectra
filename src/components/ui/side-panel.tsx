@@ -128,6 +128,7 @@ export function PanelTabs({
   onChange,
   label,
   primaryCount,
+  words = false,
   className,
 }: {
   tabs: readonly PanelTab[];
@@ -136,6 +137,8 @@ export function PanelTabs({
   label: string;
   /** How many tabs stay in the row; the rest go to the More menu. All, when unset. */
   primaryCount?: number;
+  /** Every tab says its name and none has a picture: a few short names on a line of their own. */
+  words?: boolean;
   className?: string;
 }) {
   const refs = React.useRef(new Map<string, HTMLButtonElement>());
@@ -168,7 +171,7 @@ export function PanelTabs({
       {shown.map((tab, index) => {
         const selected = tab.id === value;
         return (
-          <Tooltip key={tab.id} label={tab.label} disabled={selected}>
+          <Tooltip key={tab.id} label={tab.label} disabled={selected || words}>
           <button
             ref={(node) => {
               if (node) refs.current.set(tab.id, node);
@@ -196,8 +199,8 @@ export function PanelTabs({
                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
             )}
           >
-            <Icon name={tab.icon} size={16} animate={tab.busy} />
-            <span className={cn(selected ? "inline" : cn("hidden phone:inline", tabs.length < 3 ? "@min-[240px]/tabs:inline" : tabs.length < 4 ? "@min-[340px]/tabs:inline" : "@min-[420px]/tabs:inline"))}>{tab.label}</span>
+            {words ? null : <Icon name={tab.icon} size={16} animate={tab.busy} />}
+            <span className={cn(selected || words ? "inline" : cn("hidden phone:inline", tabs.length < 3 ? "@min-[240px]/tabs:inline" : tabs.length < 4 ? "@min-[340px]/tabs:inline" : "@min-[420px]/tabs:inline"))}>{tab.label}</span>
             {tab.count ? (
               <span
                 data-alert={tab.alert || undefined}

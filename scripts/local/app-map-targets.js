@@ -1,6 +1,6 @@
 // The rendered half of check:app-map (docs/workspace/07-ai.md): on each rail
 // page of a running, signed-in app, the App Map's placed control or its
-// section is on screen, so Spectra's performer has somewhere to work.
+// section is on screen, so Spectra's cursor has somewhere to press.
 //
 //   playwright-cli -s=spectra run-code --filename=scripts/local/app-map-targets.js
 //

@@ -5,7 +5,7 @@ import { pinchAsWheel } from "@/lib/pinch-as-wheel";
 import { IslandMark } from "@/components/ui/island-marks";
 import { StudioNote } from "./studio-note";
 import { isDefaultView, openingView } from "../whiteboard/view";
-import { loadPdfjs } from "@/lib/pdfjs";
+import { loadPdfjs, pdfParts } from "@/lib/pdfjs";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
 import { StudioToolPane } from "./studio-pane";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -69,6 +69,7 @@ import {
   Map as MapIcon,
 } from "lucide-react";
 import { createPortal, flushSync } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { useMutation } from "convex/react";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
@@ -4331,6 +4332,7 @@ export function WhiteboardStudio({
     const bytes = new Uint8Array(await file.arrayBuffer());
     enforcePdfInput(bytes);
     const pdfOptions = {
+      ...pdfParts(pdfjs.version),
       data: bytes,
       useWorkerFetch: false,
       disableFontFace: true,
@@ -6231,7 +6233,7 @@ export function WhiteboardStudio({
               </div>
               {renderCanvas(true)}
             </div>,
-            document.body,
+            layerRoot(),
           )
         : null}
     </section>

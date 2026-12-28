@@ -179,15 +179,15 @@
   display: flex;
   flex: none;
 }
-.cloud-place-icons > * + * {
+.cloud-place-icons > :not(:first-child) {
   margin-left: -10px;
 }
 .cloud-place-icons > * {
   filter: drop-shadow(0 1px 0 var(--bg-elevated));
   transition: transform 200ms var(--ease-standard);
 }
-.cloud-place:hover .cloud-place-icons > *:nth-child(2) { transform: translateY(-2px); }
-.cloud-place:hover .cloud-place-icons > *:nth-child(3) { transform: translateX(3px); }
+.cloud-place:hover .cloud-place-icons > .spectra-icon:nth-child(2) { transform: translateY(-2px); }
+.cloud-place:hover .cloud-place-icons > .spectra-icon:nth-child(3) { transform: translateX(3px); }
 .cloud-place-live {
   margin-left: auto;
   color: var(--text-tertiary);

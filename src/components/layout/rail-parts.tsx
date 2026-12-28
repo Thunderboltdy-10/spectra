@@ -247,10 +247,10 @@ function RestorableNotice({ item, onRestore, children }: { item: ShellNotificati
         disabled={state === "working" || state === "done"}
         aria-live="polite"
         className={cn(
-          "inline-flex h-7 shrink-0 items-center gap-1 rounded-chip border px-2.5 text-micro font-medium transition-colors",
+          "inline-flex h-7 shrink-0 items-center gap-1 rounded-chip px-2.5 text-micro font-medium transition-colors",
           state === "done"
-            ? "border-transparent text-[var(--brand-primary)]"
-            : "border-[var(--border-default)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]",
+            ? "text-[var(--brand-primary)]"
+            : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]",
         )}
       >
         {state === "working" ? <WorkingMark className="size-3" /> : <Icon name={state === "done" ? "check" : "undo"} size={12} />}

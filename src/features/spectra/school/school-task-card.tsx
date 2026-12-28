@@ -11,6 +11,7 @@ import { presentNode } from "../artifacts/presentation";
 import { openWorkInSide } from "../components/side-open";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { SchoolHtml, SchoolTaskFacts } from "./school-task-details";
+import { SchoolTaskHead } from "./school-task-head";
 import { TaskGhost } from "./school-task-host";
 import { daysFrom, sentenceOf, type SchoolTaskDetail } from "./school-model";
 import { inkStyle, useClassBook } from "./use-class-book";
@@ -124,36 +125,30 @@ export function SchoolTaskBody({ recordId, onOpenWork }: { recordId: string; onO
       data-late={late ? "" : undefined}
       style={{ ...inkStyle(identity), ["--task-ink" as string]: late ? "var(--danger)" : identity?.ink ?? "var(--type-task)" }}
     >
-      <p className="school-task-class">
-        <span aria-hidden className="school-task-dot" />
-        {identity?.name ?? task.className ?? "School"}
-      </p>
-      <div className="school-task-top">
-        <button
-          type="button"
-          role="checkbox"
-          aria-checked={done}
-          aria-label={done ? "Mark as not done" : "Mark as done"}
-          className="task-check school-task-check"
-          onClick={() => void toggleDone()}
-          disabled={!task.keepsOwn}
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-            <path className="school-task-tick" d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          {burst ? <Burst key={burst} /> : null}
-        </button>
-        <h2 className="school-task-title">
-          <span>{task.title}</span>
-        </h2>
-      </div>
-      {task.dueAt !== null ? (
-        <p className="school-task-when">
-          <span>{dueSentence(task.dueAt, now)}</span>
-          {away ? <span className="school-task-away" data-late={late ? "" : undefined}>{away}</span> : null}
-          {done ? <span className="school-task-away" data-done="">Done</span> : null}
-        </p>
-      ) : null}
+      <SchoolTaskHead
+        place={identity?.name ?? task.className ?? "School"}
+        title={task.title}
+        tick={
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={done}
+            aria-label={done ? "Mark as not done" : "Mark as done"}
+            className="task-check school-task-check"
+            onClick={() => void toggleDone()}
+            disabled={!task.keepsOwn}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+              <path className="school-task-tick" d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            {burst ? <Burst key={burst} /> : null}
+          </button>
+        }
+        when={task.dueAt !== null ? dueSentence(task.dueAt, now) : null}
+        away={away}
+        late={late}
+        done={done}
+      />
 
       {task.brief ? (
         <section className="task-brief school-task-brief" aria-label="What your teacher asked">

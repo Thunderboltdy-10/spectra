@@ -1,4 +1,5 @@
 import type { WorkCard } from "@/features/spectra/assistants/contract";
+import type { ActorIdentity } from "@/features/spectra/collaboration/interaction-model";
 import type { SpectraArtifact } from "@/features/spectra/data/api";
 import { dayAt, dayName } from "../../world/story";
 import { DAYS } from "../../world/school";
@@ -20,7 +21,7 @@ export type Answering = {
   /** Opens an artifact beside the conversation. */
   bring: (work: SpectraArtifact) => void;
   open: () => void;
-  write: (on: SpectraArtifact, from: unknown, to: unknown, clock: Clock) => Promise<void>;
+  write: (on: SpectraArtifact, from: unknown, to: unknown, clock: Clock, actor?: ActorIdentity) => Promise<void>;
   /** The same for slides, one thing on them after another. */
   build: (on: SpectraArtifact, to: Deck, clock: Clock) => Promise<void>;
 };
@@ -56,17 +57,17 @@ const soonest = DUE[0]!;
 const dayOf = (days: number) => dayName(dayAt(days, 9)).replace(/^./, (letter) => letter.toUpperCase());
 
 const make = (start: SpectraArtifact, words: string, write: (room: Answering, clock: Clock) => Promise<void>): Answer => async (room, clock) => {
-  await clock.wait(900);
+  await clock.wait(420);
   room.talk.put(<Opened work={start} onOpen={room.open} />);
   room.bring(start);
-  await clock.wait(1500);
+  await clock.wait(650);
   const saying = room.talk.say(words, clock.wait);
   await Promise.all([saying, write(room, clock)]);
 };
 const show = (work: SpectraArtifact, words: string, region?: string): Answer => async (room, clock) => {
-  await clock.wait(1000);
-  room.talk.put(<Part work={work} region={region} onOpen={() => room.bring(work)} />);
   await clock.wait(700);
+  room.talk.put(<Part work={work} region={region} onOpen={() => room.bring(work)} />);
+  await clock.wait(320);
   await room.talk.say(words, clock.wait);
 };
 
@@ -76,10 +77,10 @@ const ANSWERS: Array<{ like: RegExp; answer: Answer }> = [
   {
     like: /due|hand in|deadline|homework|this week|next|managebac/i,
     answer: async (room, clock) => {
-      await clock.wait(1000);
+      await clock.wait(700);
       const open = (card: WorkCard) => room.bring(card.workUnitId === "unit-lab" ? LAB_REPORT : told(WORKS.cards));
       room.talk.put(<Works cards={DUE} onContinue={open} />);
-      await clock.wait(800);
+      await clock.wait(320);
       await room.talk.say(`Start with the ${soonest.title === "Biology test" ? "biology test" : "lab report"}. ManageBac says ${dayOf(soonest.workUnitId === "unit-lab" ? LAB_DUE : DAYS.biologyTest)}, and there is one step left in it.`, clock.wait);
     },
   },
@@ -93,7 +94,7 @@ export function answerTo(text: string): Answer {
   return (
     ANSWERS.find(({ like }) => like.test(text))?.answer ??
     (async (room, clock) => {
-      await clock.wait(900);
+      await clock.wait(500);
       await room.talk.say("This one only knows a few things. Ask it for notes, slides or flashcards on respiration, or what is due this week.", clock.wait);
     })
   );

@@ -101,7 +101,7 @@ describe("a Notion page with subpages", () => {
     await world.bringIn(sourceMountId, page(2), "Cells", rootNodeId);
     expect((await world.mount(sourceMountId))?.fileCount).toBe(2);
     const known = await world.me.query(api.sourceMounts.known, { sourceMountId });
-    expect(new Set(known?.linked)).toEqual(new Set([page(1), page(2)]));
+    expect(new Set(known?.linkedText.split("\n"))).toEqual(new Set([page(1), page(2)]));
 
     // Marked from its start until its walk's last round, so a page that closes mid-walk leaves the rest to the next one.
     expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([expect.objectContaining({ sourceMountId, walking: false })]);
@@ -256,7 +256,23 @@ describe("a OneDrive or Drive folder's walk", () => {
       await world.me.mutation(api.sourceMounts.rememberResource, { sourceMountId: world.sourceMountId, externalId: "ROOT!PDF-1", workId: artifactId, version: "etag-1" });
     expect((await world.mount(world.sourceMountId))?.fileCount).toBe(1);
     const known = await world.me.query(api.sourceMounts.known, { sourceMountId: world.sourceMountId });
-    expect(known?.linked).toEqual(["ROOT!PDF-1"]);
+    expect(known?.linkedText).toBe("ROOT!PDF-1");
+    expect(known?.marksText).toBe("ROOT!PDF-1\tetag-1");
+  });
+
+  it("still knows what it has when a folder holds more pictures than an answer has room for fields", async () => {
+    const t = setupTest();
+    const world = await oneDrive(t);
+    const { artifactId } = await world.me.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "Cells.pdf", parentNodeId: String(world.rootNodeId) } as never) as { artifactId: Id<"spectraArtifacts"> };
+    await t.run(async (ctx) => {
+      const mount = (await ctx.db.get(world.sourceMountId))!;
+      for (let i = 0; i < 1_200; i += 1)
+        await ctx.db.insert("sourceResources", { accountId: mount.accountId, sourceMountId: mount._id, externalId: `ROOT!PIC-${i}`, workId: artifactId, version: `v${i}`, createdAt: 1 });
+    });
+    const known = await world.me.query(api.sourceMounts.known, { sourceMountId: world.sourceMountId });
+    expect(known?.marksText.split("\n")).toHaveLength(1_200);
+    // Nothing in the answer is an object with a field per file.
+    expect(Object.keys(known ?? {}).length).toBeLessThan(20);
   });
 
   it("waits while its account is signed out", async () => {

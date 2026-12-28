@@ -46,7 +46,7 @@ async function fly(from: HTMLElement, text: string) {
         { transform: `translate(${dx * 0.5}px, ${dy * 0.45}px) rotate(-2deg) scale(1.03)`, opacity: 1, offset: 0.5 },
         { transform: `translate(${dx}px, ${dy}px) scale(0.92)`, opacity: 0 },
       ],
-      { duration: 720, easing: "cubic-bezier(0.5, 0, 0.2, 1)", fill: "both" },
+      { duration: 380, easing: "cubic-bezier(0.5, 0, 0.2, 1)", fill: "both" },
     )
     .finished.catch(() => undefined);
   slip.remove();
@@ -92,8 +92,8 @@ export function GuideProvider({ onStart, onAnswer, children }: { onStart: (reply
           waiting.current = { runId: null, done };
           signal?.addEventListener("abort", () => done(null));
         });
-        world.pace = 0.7;
-        await typeIntoIsland(text, { fresh: true, perLetter: 16 });
+        world.pace = 0.4;
+        await typeIntoIsland(text, { fresh: true, perLetter: 9 });
         return answered;
       },
     }),
@@ -103,7 +103,7 @@ export function GuideProvider({ onStart, onAnswer, children }: { onStart: (reply
 }
 
 /** The island itself, there while its scene is on the screen or just off it. */
-export function Isle() {
+export function Isle({ quiet }: { quiet?: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(true);
   useEffect(() => {
@@ -114,17 +114,17 @@ export function Isle() {
   }, []);
   return (
     <div ref={ref} className="hw-isle">
-      {near ? <RealIsland /> : null}
+      {near ? <RealIsland quiet={quiet} /> : null}
     </div>
   );
 }
 
 const nowhere = () => undefined;
-/** What it does shows on the page, so its answers stay out of the way; only a question the page has nothing to show for opens one. */
-function RealIsland() {
+/** What it does shows on the page, so its answers stay out of the way; only a question the page has nothing to show for opens one. `quiet` names the answers this page shows. */
+function RealIsland({ quiet }: { quiet?: string[] }) {
   useIslandShowcase();
   const world = useWorld();
   const [words, setWords] = useState(false);
-  useEffect(() => world.on((event) => event.type === "run_started" && setWords(event.reply.key === "how-else")), [world]);
+  useEffect(() => world.on((event) => event.type === "run_started" && setWords(quiet ? !quiet.includes(event.reply.key) : event.reply.key === "how-else")), [quiet, world]);
   return <LandingIsland engine={useLandingEngine(nowhere)} bindsThread={!words} />;
 }

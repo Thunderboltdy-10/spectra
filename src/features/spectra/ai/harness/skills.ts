@@ -82,6 +82,7 @@ export function loadSkillTool(): HarnessTool<LoadSkillArgs> {
     effect: "read",
     label: (args) => `Loading the ${args.name} skill`,
     quiet: true,
+    carryGiven: true,
     parse: (raw) => {
       if (typeof raw.name !== "string" || !SKILLS.has(raw.name))
         throw new ToolInputError(`name must be one of ${SKILL_NAMES.join(", ")}.`);

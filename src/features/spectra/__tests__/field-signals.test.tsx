@@ -342,8 +342,8 @@ describe("DS-4 brand violet contrast", () => {
     const followToggle = appCss.match(
       /\.spectra-follow-toggle\[data-following="true"\]\s*\{[^}]*\}/,
     )![0];
-    expect(followToggle).toContain("background: var(--brand-primary)");
-    expect(followToggle).toContain("color: var(--text-inverse)");
+    // Watching is a quiet tint, so its words keep the ink of the page.
+    expect(followToggle).toContain("color: var(--text-primary)");
     expect(followToggle).not.toContain("color: #fff");
 
     const landingCss = readFileSync("src/styles/spectra-landing.css", "utf8");

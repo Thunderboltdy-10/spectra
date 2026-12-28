@@ -170,6 +170,9 @@
   caret-color: transparent;
 }
 
+/* Laying every word out again at each step of a resize is what made it stutter. */
+.pdf-view[data-settling] .pdf-text { display: none; }
+
 .pdf-text :is(span, br) {
   position: absolute;
   color: transparent;
@@ -349,6 +352,7 @@
 }
 
 .pdf-page-count {
+  white-space: nowrap;
   color: var(--text-tertiary);
 }
 

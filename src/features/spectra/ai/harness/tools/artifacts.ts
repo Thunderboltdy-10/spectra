@@ -322,6 +322,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
           type: current.type,
           ...(args.title ? { title: args.title } : {}),
           content: authored.content,
+          read: current.content,
           toolCallId: ctx.toolCallId,
           approved: Boolean(ctx.approved),
           ...(prepareFromLive ? { prepareFromLive } : {}),
@@ -412,6 +413,7 @@ export function readArtifactTool(session: HarnessSession): HarnessTool<ReadArgs>
       additionalProperties: false,
     },
     effect: "read",
+    carryLatest: 2,
     shows: (args) => args.id,
     label: (args) => `Reading ${titled(session, args.id, "your artifact")}${rangeLabel(args)}`,
     parse: (raw) => ({

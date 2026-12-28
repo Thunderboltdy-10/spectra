@@ -115,7 +115,7 @@ export function CapabilityTruthState({
         <button
           type="button"
           onClick={onRetry}
-          className="shrink-0 rounded-lg border border-[var(--border-default)] px-2.5 py-1.5 text-micro font-semibold hover:bg-[var(--bg-hover)]"
+          className="shrink-0 rounded-control px-2.5 py-1.5 text-micro font-semibold hover:bg-[var(--bg-hover)]"
         >
           Retry
         </button>

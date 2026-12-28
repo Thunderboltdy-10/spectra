@@ -86,7 +86,7 @@ export function originWords(origin: Origin) {
 }
 
 /** Which route saves changes back, switchable while a computer and an account both carry it. */
-function WriterChoice({ origin }: { origin: Origin }) {
+export function WriterChoice({ origin }: { origin: Origin }) {
   const choose = useMutation(api.sources.chooseWriter);
   const [busy, setBusy] = useState(false);
   const source = origin.source;
@@ -244,51 +244,22 @@ export function RouteSwitch({ origin }: { origin: Origin }) {
   );
 }
 
-/** One quiet line under an opened folder's path: where it comes from, and the way to Connections. */
-export function FolderOrigin({ nodeId, name }: { nodeId: string; name: string }) {
-  const origin = useQuery(api.sources.forNode, { nodeId: nodeId as Id<"orgNodes"> });
-  if (!origin) return null;
-  const words = originWords(origin);
-  if (!words) return null;
-  // The top of a synced folder, still called what it is called at the source: the path above already says it.
-  const place = words.place && words.place !== name ? words.place : null;
-  return (
-    <p className="origin-line" aria-label="Where this folder comes from">
-      <Icon name={words.glyph} size={13} />
-      <span className="origin-says">{words.says}</span>
-      {place ? (
-        <span className="origin-place" title={place}>
-          {origin.moved ? "At the source in " : "At the source: "}
-          {place}
-        </span>
-      ) : null}
-      <WriterChoice origin={origin} />
-      <RouteSwitch origin={origin} />
-      <Link href={words.href} className="origin-go">
-        Show in Connections
-      </Link>
-    </p>
-  );
-}
-
 /** The same offer where Connections shows a computer's folder: found by the Library folder it fills. */
 export function FolderRouteSwitch({ nodeId }: { nodeId: string }) {
   const origin = useQuery(api.sources.forNode, { nodeId: nodeId as Id<"orgNodes"> });
   return origin ? <RouteSwitch origin={origin} /> : null;
 }
 
-/** The same for an artifact's details, in the frame its colophon gives: nothing when it was made in Spectra. */
-export function WorkOrigin({ workId, frame }: { workId: string; frame: (content: ReactNode) => ReactNode }) {
+/** The same for an artifact's About, in the row it gives: nothing when it was made in Spectra. */
+export function WorkOrigin({ workId, frame }: { workId: string; frame: (glyph: IconName, content: ReactNode) => ReactNode }) {
   const origin = useQuery(api.sources.forWork, { workId });
   if (!origin) return null;
   const words = originWords(origin);
   if (!words) return null;
   return frame(
+    words.glyph,
     <span className="origin-fact">
-      <span className="flex min-w-0 items-center gap-1.5">
-        <Icon name={words.glyph} size={14} />
-        <span className="min-w-0">{words.says}</span>
-      </span>
+      <span className="block min-w-0">{words.says}</span>
       {words.place ? <span className="block truncate text-caption text-[var(--text-tertiary)]" title={words.place}>{words.place}</span> : null}
       <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
         <WriterChoice origin={origin} />

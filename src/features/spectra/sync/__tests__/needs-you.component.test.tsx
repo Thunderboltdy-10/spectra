@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { withoutHubDuplicates } from "@/features/spectra/devices/sections/computer-parts";
 import { NeedsYouLine, NeedsYouSection, actionHref, needsYouCountWords, type NeedsYouItem } from "../needs-you";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 afterEach(cleanup);
 

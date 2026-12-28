@@ -1,13 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
-import { useMutation } from "convex/react";
-import { api } from "../../../../convex/_generated/api";
-import type { Id } from "../../../../convex/_generated/dataModel";
 import { Icon } from "@/components/icons/icon";
-import { Button } from "@/components/ui/button";
-import { toast } from "@/components/ui/toast";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,8 +10,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { VISUAL } from "../../../../shared/saved-visual";
 import { ChevronDown } from "@/components/icons/glyph-icons";
-import { connectionHref } from "../connections/model";
 import { sourceTint, type ConnectedSource } from "./connected-section";
 import { controlActiveClass, controlClass } from "./surface-chrome";
 import type { TreeNode } from "./tree-client";
@@ -44,7 +37,7 @@ export function matchesFrom(node: TreeNode, filter: FromFilter) {
 
 /** What the From column says for a row with no connection. */
 function ownOrigin(node: TreeNode) {
-  if (node.kind === "work") return node.source?.nativeFormat ? "Uploaded" : "Made in Spectra";
+  if (node.kind === "work") return node.source?.nativeFormat && node.source.nativeFormat !== VISUAL ? "Uploaded" : "Made in Spectra";
   if (node.kind === "thread") return "Chat";
   return null;
 }
@@ -113,59 +106,5 @@ export function FromChoices({ value, onChange, sources }: FromChoice) {
         </DropdownMenuRadioItem>
       ))}
     </DropdownMenuRadioGroup>
-  );
-}
-
-/**
- * A synced folder whose account is gone: it stays, with Spectra's last copy,
- * and says what can be done about it. Shown at the top of that folder.
- */
-export function DisconnectedFolderBanner({
-  nodeId,
-  name,
-  source,
-  onRemove,
-}: {
-  nodeId: string;
-  name: string;
-  source: ConnectedSource;
-  onRemove: () => void;
-}) {
-  const keep = useMutation(api.sourceMounts.keepInSpectra);
-  const [busy, setBusy] = useState(false);
-  const cloud = source.key.startsWith("cloud:");
-  return (
-    <div role="status" className="library-disconnected-banner">
-      <span aria-hidden className="connected-tile connected-tile--small" style={{ "--tile-tint": sourceTint(source) } as React.CSSProperties}>
-        <Icon name={source.glyph} size={11} />
-      </span>
-      <p className="min-w-0 flex-1">
-        {source.name} is disconnected. {name} is kept in Spectra with its last copy. Anything you made inside it stays either way.
-      </p>
-      <span className="flex shrink-0 items-center gap-1.5">
-        <Button asChild size="sm" variant="secondary">
-          <Link href={connectionHref(source.key)}>Reconnect</Link>
-        </Button>
-        {cloud ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              keep({ nodeId: nodeId as Id<"orgNodes"> })
-                .then(() => toast.success(`${name} is now a Spectra folder.`))
-                .catch(() => toast.error(`${name} still follows ${source.name}. Try again.`))
-                .finally(() => setBusy(false));
-            }}
-          >
-            Keep as a Spectra folder
-          </Button>
-        ) : null}
-        <Button size="sm" variant="ghost" onClick={onRemove}>
-          Remove
-        </Button>
-      </span>
-    </div>
   );
 }

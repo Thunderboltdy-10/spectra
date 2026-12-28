@@ -842,19 +842,16 @@
 }
 
 /* More of the work to pick up, a row at a time. */
-.today[data-mockup] .morning-body,
-.auth-home-page .morning-body {
+.today[data-mockup] .morning-body {
   flex-wrap: nowrap;
 }
 
-.today[data-mockup] .morning-body > *,
-.auth-home-page .morning-body > * {
+.today[data-mockup] .morning-body > * {
   flex: 1 1 0;
   max-width: none;
 }
 
-.today[data-mockup] .morning-body > .morning-moves-fold,
-.auth-home-page .morning-body > :last-child {
+.today[data-mockup] .morning-body > .morning-moves-fold {
   flex-grow: 1.35;
 }
 
@@ -981,7 +978,8 @@
   font-weight: 500;
   transition:
     background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
+    color var(--motion-fast) var(--ease-standard),
+    opacity var(--motion-fast) var(--ease-standard);
 }
 
 .home-edit-trigger:hover,
@@ -1063,11 +1061,12 @@
   gap: 8px;
   margin-top: 8px;
   padding-inline: 10px;
-  border: 1px dashed var(--card-border);
+  border: 0;
   border-radius: var(--radius-control);
   color: var(--text-secondary);
   font-size: var(--text-ui);
   font-weight: 500;
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .home-edit-add:hover {
@@ -1321,3 +1320,7 @@
     grid-column: 3;
   }
 }
+
+/* A morning as one looks, while Setup asks when it should be ready (morning-example.tsx). */
+.morning-example { display: grid; width: 100%; max-width: 860px; align-content: start; gap: 32px; padding-top: clamp(24px, 7vh, 72px); }
+.morning-example-time { margin-bottom: 6px; color: var(--brand-primary); font-size: var(--text-ui); font-weight: 500; font-variant-numeric: tabular-nums; animation: setup-rise 320ms var(--ease-out-expo) both; }

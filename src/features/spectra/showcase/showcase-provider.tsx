@@ -1,7 +1,7 @@
 "use client";
 
 import { ConvexProviderWithAuth, type ConvexReactClient } from "convex/react";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { LocalOnlyCollaboration } from "../collaboration/local-only";
 import { invalidateSpectraCache, invalidateSpectraRunTabsCache } from "../data/api";
 import { clearRunTabs, refreshRunTabs } from "../island/run-tabs";
@@ -29,7 +29,15 @@ export type ShowcaseWorld = {
 const SIGNED_IN = { isLoading: false, isAuthenticated: true, fetchAccessToken: async () => "showcase" };
 const signedIn = () => SIGNED_IN;
 
-export function ShowcaseProvider({ world, children }: { world: ShowcaseWorld; children: ReactNode }) {
+const Ready = createContext(true);
+/** What reads the story, inside a provider that is there `atOnce`: drawn once the story can answer. */
+export const WhenReady = ({ children }: { children: ReactNode }) => (useContext(Ready) ? children : null);
+
+/**
+ * `atOnce` draws what is inside from the first HTML, so a page's words don't
+ * wait for its code. Whatever reads the story there goes in a `WhenReady`.
+ */
+export function ShowcaseProvider({ world, atOnce = false, children }: { world: ShowcaseWorld; atOnce?: boolean; children: ReactNode }) {
   const [client] = useState(() => new ShowcaseConvexClient(world));
   const [ready, setReady] = useState(false);
 
@@ -54,10 +62,12 @@ export function ShowcaseProvider({ world, children }: { world: ShowcaseWorld; ch
     };
   }, [world.route]);
 
-  if (!ready) return null;
+  if (!ready && !atOnce) return null;
   return (
     <ConvexProviderWithAuth client={client as unknown as ConvexReactClient} useAuth={signedIn}>
-      <LocalOnlyCollaboration.Provider value={true}>{children}</LocalOnlyCollaboration.Provider>
+      <LocalOnlyCollaboration.Provider value={true}>
+        <Ready.Provider value={ready}>{children}</Ready.Provider>
+      </LocalOnlyCollaboration.Provider>
     </ConvexProviderWithAuth>
   );
 }

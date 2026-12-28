@@ -3,13 +3,14 @@
 import { type GlyphIcon } from "@/components/icons/glyph-icons";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { planLayout, type BarCommand, type CollapseStep } from "@/components/ui/adaptive-bar";
+import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { WorkbarMenuAction, WorkbarMore } from "./artifact-workbar";
 
 /*
  * The right end of an artifact header, on AdaptiveBar's plan engine. The
  * status control and the people here are pinned: they never collapse. The
- * header's own commands (Comments, Chats, Open full) step into the header's
+ * header's own commands (Share, About, Comments, Open full) step into the header's
  * More when the title needs the room, so the header never grows a second
  * overflow button beside the one it has.
  */
@@ -21,14 +22,17 @@ export type HeaderCommand = {
   onSelect: () => void;
   /** Showing right now: pressing it again puts it away. */
   pressed?: boolean;
+  /** Something waits there: a dot on it, and these words for a screen reader. */
+  waiting?: string;
   /** Extra attributes for the button in the row (a command target). */
   attrs?: Record<string, string>;
 };
 
 /** What the work's name keeps before a header command gives way. */
 export const HEADER_IDENTITY_MIN = 168;
-/** A long name never asks for more than this. */
+/** A long name never asks for more than this, nor for more than its share of a narrow row: past it the name fades out, and what can be done stays in sight. */
 const HEADER_IDENTITY_MAX = 420;
+const HEADER_IDENTITY_SHARE = 0.46;
 const COMMAND_WIDTH = 36;
 const GAP = 4;
 
@@ -48,7 +52,7 @@ function identityWant(row: HTMLElement) {
   context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
   // The kind mark and the gap before the name: 24 + 10, and a little air.
   const want = context.measureText(text).width + 44;
-  return Math.round(Math.min(HEADER_IDENTITY_MAX, Math.max(HEADER_IDENTITY_MIN, want)));
+  return Math.round(Math.max(HEADER_IDENTITY_MIN, Math.min(HEADER_IDENTITY_MAX, row.clientWidth * HEADER_IDENTITY_SHARE, want)));
 }
 
 let canvas: HTMLCanvasElement | null = null;
@@ -179,21 +183,29 @@ export function ArtifactHeaderActions({
       </span>
       {visible.map((command) => {
         const Glyph = command.icon;
-        return <IconButton key={command.id} label={command.label} onClick={command.onSelect} pressed={command.pressed} icon={<Glyph className="size-4" />} {...command.attrs} />;
+        return (
+          <span key={command.id} className="header-command" data-waiting={command.waiting ? "" : undefined}>
+            <IconButton label={command.waiting ? `${command.label}. ${command.waiting}` : command.label} onClick={command.onSelect} pressed={command.pressed} icon={<Glyph className="size-4" />} {...command.attrs} />
+          </span>
+        );
       })}
       <span ref={tailRef} className="inline-flex items-center gap-1">
         {status}
+        <span className="header-command" data-waiting={folded.some((command) => command.waiting) ? "" : undefined}>
         <WorkbarMore label={moreLabel}>
           {folded.map((command) => {
             const Glyph = command.icon;
             return (
               <WorkbarMenuAction key={command.id} onSelect={command.onSelect}>
                 <Glyph className="h-4 w-4" /> {command.label}
+                {command.waiting ? <span className="ml-auto text-[var(--text-tertiary)]">{command.waiting}</span> : null}
               </WorkbarMenuAction>
             );
           })}
+          {folded.length ? <DropdownMenuSeparator /> : null}
           {more}
         </WorkbarMore>
+        </span>
         {close}
       </span>
     </div>

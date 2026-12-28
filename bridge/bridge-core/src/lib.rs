@@ -5,6 +5,8 @@ pub mod activity;
 pub mod agent_relay;
 pub mod cloud_drive;
 pub mod cloud_gate;
+pub mod code;
+pub mod computer_index;
 pub mod computer_names;
 pub mod edition;
 pub mod folder_rules;

@@ -7,6 +7,7 @@ import { findPrimaryNode, workspaceIsClass, type OrgNode } from "./orgTreeShared
 import type { vProposalApplied, vProposalStep } from "./proposalSchema";
 import { startUnit } from "./workUnits";
 import { SETUP_CAPS } from "../shared/proposals";
+import { sameWork } from "../shared/context-look";
 import { sameWorkspace } from "../shared/same-workspace";
 
 /*
@@ -20,7 +21,7 @@ type Applied = Infer<typeof vProposalApplied>;
 type Owner = { accountId: Id<"accounts">; schoolId: Id<"schools"> };
 export type SetUpWhat = {
   subjects: Array<{ name: string; color?: string }>;
-  works: Array<{ title: string; goal?: string; dueDay?: string }>;
+  works: Array<{ title: string; goal?: string; dueDay?: string; /** The first small step. */ next?: string; /** What belongs to it already. */ artifactIds?: string[] }>;
   dates: Array<{ title: string; startAt: number; allDay: boolean; timezone: string; task: boolean }>;
   facts: string[];
 };
@@ -79,9 +80,9 @@ export async function setUpSteps(ctx: MutationCtx, owner: Owner, given: SetUpWha
       .order("desc")
       .take(60)
   ).filter((unit) => !unit.removedAt);
-  const works = distinct(given.works, ({ title }) => title).filter(({ title }) => !units.some((unit) => plain(unit.title) === plain(title)));
-  for (const [at, { title, goal, dueDay }] of works.slice(0, SETUP_CAPS.works).entries())
-    steps.push({ kind: "work", key: `work${at + 1}`, title: tidy(title, 120), goal: tidy(goal ?? "", 400) || tidy(title, 120), artifactIds: [], ...(/^\d{4}-\d{2}-\d{2}$/.test(dueDay ?? "") ? { dueDay } : {}) });
+  const works = distinct(given.works, ({ title }) => title).filter(({ title }) => !units.some((unit) => sameWork(unit.title, title)));
+  for (const [at, { title, goal, dueDay, next, artifactIds = [] }] of works.slice(0, SETUP_CAPS.works).entries())
+    steps.push({ kind: "work", key: `work${at + 1}`, title: tidy(title, 120), goal: tidy(goal ?? "", 400) || tidy(title, 120), artifactIds: artifactIds.flatMap((id) => ctx.db.normalizeId("spectraArtifacts", id) ?? []).slice(0, 12), ...(/^\d{4}-\d{2}-\d{2}$/.test(dueDay ?? "") ? { dueDay } : {}), ...(next?.trim() ? { next: { text: tidy(next, 160) } } : {}) });
 
   // A work already says when it is due: the same thing again as a date would only be there twice.
   const due = new Set([...works, ...units].filter((work) => work.dueDay).map((work) => plain(work.title)));
@@ -138,7 +139,9 @@ export async function applySetUp(ctx: MutationCtx, owner: Owner, row: Doc<"propo
       const node = twin ?? (await findPrimaryNode(ctx, owner.accountId, "workspace", await makeWorkspace(ctx, { title: step.name, ...(step.color ? { color: step.color } : {}) })));
       if (node) applied.made.push({ key: step.key, nodeId: node._id, found: Boolean(twin) });
     } else if (step.kind === "work") {
-      setUp.workUnitIds.push(await startUnit(ctx, { title: step.title, goal: step.goal, links: [], ...(step.dueDay ? { dueDay: step.dueDay } : {}) }, `proposal:${row._id}:${step.key}`));
+      const workUnitId = await startUnit(ctx, { title: step.title, goal: step.goal, links: step.artifactIds.map((artifactId) => ({ artifactId })), ...(step.dueDay ? { dueDay: step.dueDay } : {}) }, `proposal:${row._id}:${step.key}`);
+      if (step.next) await ctx.db.patch(workUnitId, { next: step.next });
+      setUp.workUnitIds.push(workUnitId);
     } else if (step.kind === "date") {
       if ((await datesNear(ctx, owner.accountId, step.startAt)).some((item) => plain(item.title) === plain(step.title))) continue;
       setUp.itemIds.push(
@@ -176,7 +179,7 @@ export async function undoSetUp(ctx: MutationCtx, owner: Owner, { workUnitIds, i
   const now = Date.now();
   for (const id of workUnitIds) {
     const unit = await ctx.db.get(id);
-    if (unit && !unit.removedAt && !unit.links.length) await ctx.db.patch(id, { removedAt: now });
+    if (unit && !unit.removedAt && unit.revision === 1) await ctx.db.patch(id, { removedAt: now });
   }
   for (const id of itemIds) {
     const item = await ctx.db.get(id);

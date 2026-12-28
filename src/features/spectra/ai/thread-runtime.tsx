@@ -17,6 +17,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useSpectraPreferences } from "../settings/preference-store";
+import { isPracticeId } from "../data/practice";
 import { PROVIDER_LABEL, providerProblem, useAgentRuntime } from "./use-agent-runtime";
 import { isRuntimeId, type RuntimeId } from "./thread-runtime-marks";
 import { RuntimeLogo } from "./runtime-logo";
@@ -38,7 +39,7 @@ export function useThreadRuntime(threadId: string | undefined) {
   const { ai } = useSpectraPreferences().preferences;
   const live = useQuery(
     api.spectraThreads.liveName,
-    useAuthedArgs(threadId ? { threadId: threadId as Id<"spectraThreads"> } : "skip", "account"),
+    useAuthedArgs(threadId && !isPracticeId(threadId) ? { threadId: threadId as Id<"spectraThreads"> } : "skip", "account"),
   );
   const write = useMutation(api.spectraThreads.setRuntime).withOptimisticUpdate((store, args) => {
     const current = store.getQuery(api.spectraThreads.liveName, { threadId: args.threadId });
@@ -128,7 +129,8 @@ export function ThreadRuntimeChip({ threadId }: { threadId: string }) {
             className={cn("runtime-chip", problem && "runtime-chip--problem")}
           >
             <RuntimeDot provider={runtime.provider} problem={Boolean(problem)} />
-            <span className="runtime-chip-name truncate">{problem ? `${problem.short}, Spectra answers` : label}</span>
+            {/* The mark says which; words only when Spectra stands in for it. */}
+            {problem ? <span className="runtime-chip-name truncate">Spectra answers</span> : null}
             <Icon name="chevronDown" size={14} className="shrink-0 text-[var(--text-tertiary)]" />
           </DropdownMenuTrigger>
         </Tooltip>
@@ -157,8 +159,8 @@ export function RuntimeMark({ provider, fresh }: { provider: RuntimeId; fresh?: 
       <div className="runtime-mark__line">
         <span className="runtime-mark__rule" aria-hidden />
         <span className="runtime-mark__label">
+          Continued with
           <RuntimeDot provider={provider} />
-          {words}
         </span>
         <span className="runtime-mark__rule" aria-hidden />
       </div>

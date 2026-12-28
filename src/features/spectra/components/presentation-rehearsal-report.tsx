@@ -3,6 +3,7 @@
 import { IslandMark } from "@/components/ui/island-marks";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { X } from "@/components/icons/glyph-icons";
 import { useModalFocus } from "@/components/ui/use-modal-focus";
 import { presentationSlideLabel, type PresentationSlide } from "../presentation/model";
@@ -120,6 +121,6 @@ export function PresentationRehearsalReport({
         </footer>
       </div>
     </div>,
-    document.body,
+    layerRoot(),
   );
 }

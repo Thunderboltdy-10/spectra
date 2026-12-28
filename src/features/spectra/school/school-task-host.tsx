@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { usePathname } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Icon } from "@/components/icons";
@@ -93,6 +94,6 @@ export function SchoolTaskCardHost() {
         </motion.div>
       ) : null}
     </AnimatePresence>,
-    document.body,
+    layerRoot(),
   );
 }

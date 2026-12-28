@@ -10,7 +10,10 @@ import type { TimetablePersonalState } from "../timetable/model";
 import { spectraBus } from "../events";
 import { coalesceInFlight } from "@/lib/coalesce-inflight";
 import { createCatalogPageCache, type CatalogPage } from "./catalog-page-cache";
+import { dropBody, keepBody, keptBody } from "./kept-bodies";
+import { practising } from "./practice";
 import { requestSpectra } from "./request";
+import { somethingNew } from "../proposals/look-ahead";
 import type { SchoolSyncKind } from "../../../../shared/school-sync";
 
 export type SpectraBlueprintKey = ArtifactTypeKey | "thread_reference" | "resource";
@@ -1255,13 +1258,33 @@ function takeAhead(artifactId: string) {
   return ahead.response.then((response) => response.clone());
 }
 
+const STAMPED = /^\{"stamp":"([\w-]+)"(,"same":true)?/;
+
+/** One artifact's detail, asked for with the copy already here: an unchanged one is not sent again. */
+async function readStamped(artifactId: string, signal: AbortSignal): Promise<Response> {
+  const kept = await keptBody(artifactId);
+  const ask = (have?: string) =>
+    requestSpectra(`/api/spectra?${new URLSearchParams({ action: "artifact", artifactId, ...(have ? { have } : { stamped: "1" }) })}`, { cache: "no-store", signal });
+  const answer = (body: string) => new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+  const response = await ask(kept?.stamp);
+  if (response.status === 403 || response.status === 404) dropBody(artifactId);
+  if (!response.ok) return response;
+  const body = await response.text();
+  const stamped = STAMPED.exec(body);
+  if (stamped?.[2]) return kept ? answer(kept.body) : ask();
+  if (stamped) keepBody(artifactId, { stamp: stamped[1]!, body });
+  return answer(body);
+}
+
 export function readArtifactResponse(artifactId: string, signal?: AbortSignal, request: typeof requestSpectra = requestSpectra): Promise<Response> {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("The read was stopped.", "AbortError"));
   let shared = artifactReads.get(artifactId);
   if (!shared) {
-    const qs = new URLSearchParams({ action: "artifact", artifactId });
     const stop = new AbortController();
-    const response = takeAhead(artifactId) ?? request(`/api/spectra?${qs.toString()}`, { cache: "no-store", signal: stop.signal });
+    // A chat's own view brings its own way of asking, and keeps nothing.
+    const response = takeAhead(artifactId) ?? (request === requestSpectra
+      ? readStamped(artifactId, stop.signal)
+      : request(`/api/spectra?${new URLSearchParams({ action: "artifact", artifactId })}`, { cache: "no-store", signal: stop.signal }));
     const entry: SharedRead = { response, stop, waiting: 0, kept: false };
     shared = entry;
     artifactReads.set(artifactId, entry);
@@ -1534,10 +1557,12 @@ export type SpectraSchoolSyncJob = {
  * background (`queued`). See convex/school.README.md.
  */
 export async function syncSpectraManageBac(kind?: SchoolSyncKind) {
-  return postManageBac<{ jobs: SpectraSchoolSyncJob[]; queued: SchoolSyncKind[] }>({
+  const result = await postManageBac<{ jobs: SpectraSchoolSyncJob[]; queued: SchoolSyncKind[] }>({
     action: "sync",
     ...(kind ? { kind } : {}),
   });
+  somethingNew("school");
+  return result;
 }
 
 export async function syncSpectraManageBacOnLogin() {
@@ -2759,7 +2784,7 @@ export async function getSpectraThreads(params?: {
       requestSpectra(`/api/spectra?${qs.toString()}`, { cache: "no-store" })
         .then((response) => readJson<SpectraThreadPage>(response))
         .then((page) => {
-          if (!params?.cursor) keepThreadIndex(key, page);
+          if (!params?.cursor && !practising()) keepThreadIndex(key, page);
           return page;
         }),
     { force: params?.force },
@@ -2820,6 +2845,11 @@ function keepThreadIndex(key: string, page: SpectraThreadPage) {
 /** The newest page of this thread list as last read, to show while a fresh one loads. */
 export function keptSpectraThreads(params?: Omit<ThreadIndexParams, "cursor">): SpectraThreadPage | null {
   return loadKeptThreadIndex()[threadIndexQuery(params).toString()]?.page ?? null;
+}
+
+/** Practice begins or ends: a list read a moment ago answers for the other world. */
+export function forgetThreadRequests() {
+  threadIndexRequests.clear();
 }
 
 export function clearKeptThreadIndex() {

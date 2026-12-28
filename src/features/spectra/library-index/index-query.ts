@@ -15,7 +15,9 @@ export type IndexRequest =
   | ({
       kind: "children";
       parentId: string | null;
-      sortKey?: "manual" | "name" | "updated" | "type";
+      sortKey?: "manual" | "name" | "updated" | "type" | "size";
+      /** Folders and workspaces alone. */
+      containers?: boolean;
       direction?: "asc" | "desc";
       withoutThreads?: boolean;
     } & Filters)
@@ -73,12 +75,14 @@ function children(rows: ReadonlyMap<string, IndexRow>, request: Extract<IndexReq
       row.trashedAt === undefined &&
       !row.tucked &&
       !(request.withoutThreads && row.kind === "thread") &&
+      !(request.containers && row.kind !== "folder" && row.kind !== "workspace") &&
       passes(row, request),
   );
   const sortKey = request.sortKey ?? "manual";
   const sign = (request.direction ?? "asc") === "desc" ? -1 : 1;
   if (sortKey === "manual") return list.sort((a, b) => byText(a.orderKey, b.orderKey));
   if (sortKey === "updated") return list.sort((a, b) => sign * (a.activityAt - b.activityAt));
+  if (sortKey === "size") return list.sort((a, b) => sign * ((a.size ?? -1) - (b.size ?? -1)));
   if (sortKey === "type")
     return list.sort((a, b) => sign * (byText(a.typeKey ?? "", b.typeKey ?? "") || byText(a.name, b.name)));
   return list.sort((a, b) => sign * byText(a.name, b.name));

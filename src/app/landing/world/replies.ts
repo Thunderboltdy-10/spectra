@@ -170,6 +170,4 @@ export function replyFor(text: string): Reply {
   return STORY_REPLIES.find((reply) => reply.matches(text)) ?? ABOUT.find((reply) => reply.matches(text)) ?? PREVIEW;
 }
 
-export const SUGGESTED = ["What do I actually have to do this week?", "Is this the same as ManageBac?", "Can it use the files on my computer?"];
-
 export { DAYS };

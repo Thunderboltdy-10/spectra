@@ -38,8 +38,19 @@ const noop = () => undefined;
 const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
 export function Asks() {
-  const world = useWorld() as HowWorld;
   const { app } = useChosen();
+  return (
+    <section className="hw-scene" data-lay="middle" {...tone("#ffab4a", "#4f9fe6")} aria-labelledby="ca-asks">
+      <Thought id="ca-asks" text={`Now ${APPS[app].name} knows your classes.`}>
+        What is due on ManageBac, what you wrote in your notes, the cards you keep getting wrong. Ask, and the answer comes from your own things.
+      </Thought>
+      <Round key={app} app={app} />
+    </section>
+  );
+}
+
+function Round({ app }: { app: AppId }) {
+  const world = useWorld() as HowWorld;
   const ref = useRef<HTMLDivElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
   const room = useRoom(`ca-asks-${app}`);
@@ -59,7 +70,7 @@ export function Asks() {
         const log = waiting.parentElement!.getBoundingClientRect();
         thing.dataset.lent = "";
         flash({ el: card, rx: 220, ry: 170, strength: 0.6, hues: app === "chatgpt" ? [2.8, 3.8] : [0.4, 1.4], hold: 500 });
-        void lend(card, new DOMRect(log.left + 24, waiting.getBoundingClientRect().top, log.width - 48, 40), layerRef.current, 1050).then(() => setTimeout(() => delete thing.dataset.lent, 500));
+        void lend(card, new DOMRect(log.left + 24, waiting.getBoundingClientRect().top, log.width - 48, 40), layerRef.current, 820).then(() => setTimeout(() => delete thing.dataset.lent, 500));
       }
     }
     return asked;
@@ -70,10 +81,10 @@ export function Asks() {
   };
 
   useLoop(ref, {
-    threshold: 0.3,
+    threshold: 0.2,
     open: async ({ wait, still, signal }) => {
       if (still) await room.ask(THINGS[ROUNDS[app][0]!].ask, { wait: () => Promise.resolve(), signal });
-      else await wait(900);
+      else await wait(150);
     },
     round: async (beat) => {
       const { wait, signal, round } = beat;
@@ -82,16 +93,16 @@ export function Asks() {
       const id = ROUNDS[app][round % 4]!;
       room.reset();
       const whole = await room.play(async (clock) => {
-        await clock.wait(700);
+        await clock.wait(round ? 350 : 80);
         await room.talk.type(THINGS[id].ask, clock.wait);
-        await clock.wait(350);
+        await clock.wait(180);
       }, beat);
       if (!whole || !(await ask(THINGS[id].ask, beat))) return;
       if (id === "cards") {
-        await wait(1300);
+        await wait(900);
         if (!theirs.now()) ref.current?.querySelector<HTMLElement>(".work-embed-flashcard")?.click();
       }
-      await wait(4600);
+      await wait(3800);
     },
   });
 
@@ -101,10 +112,6 @@ export function Asks() {
     </Thing>
   );
   return (
-    <section className="hw-scene" data-lay="middle" {...tone("#ffab4a", "#4f9fe6")} aria-labelledby="ca-asks">
-      <Thought id="ca-asks" text={`Now ${APPS[app].name} knows your classes.`}>
-        What is due on ManageBac, what you wrote in your notes, the cards you keep getting wrong. Ask, and the answer comes from your own things.
-      </Thought>
       <div ref={ref} className="hw-stage ca-round" {...theirs.on}>
         <Thing id="due">
           <button type="button" className="ca-task" onClick={() => press("due")}>
@@ -122,7 +129,6 @@ export function Asks() {
         {work("lab", LAB_REPORT._id)}
         <div ref={layerRef} className="ca-layer" aria-hidden />
       </div>
-    </section>
   );
 }
 

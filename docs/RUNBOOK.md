@@ -41,6 +41,15 @@ The Bridge builds and runs on Linux too, enough to test syncing for real. It nee
    variables, its own `HOME` and `SPECTRA_BRIDGE_DATA_DIR`, and `LIBGL_ALWAYS_SOFTWARE=1`.
 4. Open Connections in the signed-in browser: it pairs by itself, and "Add a folder" opens the picker on that screen.
 
+### Trying the desktop download on this computer
+
+"Get Spectra for desktop" sends the released installer. To try the one built here instead, set `SPECTRA_DESKTOP_LOCAL_INSTALLER` to its
+full path in the instance's environment. Build it with `cargo tauri build --bundles nsis --features dev-app` and a `--config` that names it Spectra Dev
+(`productName`, `mainBinaryName: spectra-dev`, `identifier: com.spectra.bridge.dev`, no updater artifacts), so it installs beside a real Spectra. It is only read when Spectra is
+opened at `localhost`, so a hosted Spectra always sends the real one.
+
+In development, `localStorage["spectra.dev.setup"] = "1"` shows Setup to any account, and `"desktop"` the desktop app's own part.
+
 ## Where the keys live
 
 All git-ignored, at the repository root, plain `KEY="value"` lines:
@@ -155,6 +164,10 @@ Tick an entry once it has run on production.
   Ran December 23, 2026: production had no stacks.
 - [x] Blob mover drain: every file under the size limit is in R2.
 - [x] Notion webhook verified.
+- [ ] After the release where the Library is ordered by the last edit:
+  `orgTreeIntegrity:settleImports '{}'`. Once is enough, it continues by itself.
+  Works brought in and never edited stand undated, after what the person worked
+  on, and every row gets its size. Safe to repeat: a second run changes nothing.
 
 These predate production's database and are safe to repeat if unsure:
 `bridgeSync:purgeNonOfficeResources`, `lessons:retireAllLessonRows`,

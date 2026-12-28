@@ -4,12 +4,12 @@ async (page) => {
   );
   const follow = page
     .getByRole("button", {
-      name: /Follow the AI as it works|Stop following the AI/i,
+      name: /^(Watch|Stop watching)$/i,
     })
     .filter({ visible: true })
     .first();
   if ((await follow.count()) === 0)
-    return { ready: false, reason: "Reach an active Follow AI state first." };
+    return { ready: false, reason: "Press Watch while Spectra works first." };
   const before = await follow.evaluate((element) => ({
     label: element.getAttribute("aria-label") || element.textContent?.trim(),
     pressed: element.getAttribute("aria-pressed"),
@@ -33,7 +33,7 @@ async (page) => {
   const disengaged =
     after.state === "detached" ||
     after.pressed === "false" ||
-    !/following/i.test(after.label || "");
+    !/stop watching/i.test(after.label || "");
   return {
     ready: true,
     input: mode,

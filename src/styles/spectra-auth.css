@@ -19,7 +19,7 @@
 }
 
 .landing-window {
-  --landing-rail-w: 204px;
+  --landing-rail-w: 58px;
   display: grid;
   grid-template-columns: var(--landing-rail-w) minmax(0, 1fr);
   width: 100%;
@@ -41,68 +41,41 @@
 .landing-window-rail {
   display: flex;
   flex-direction: column;
+  align-items: center;
   min-width: 0;
-  padding: 6px 8px 8px;
-  font-size: 13px;
+  padding: 8px 0 12px;
   color: var(--text-secondary);
 }
 
 .landing-window-brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
+  display: grid;
+  place-items: center;
   height: 46px;
-  padding-left: 8px;
-  font-family: var(--font-display);
-  font-size: 16.5px;
-  font-weight: 600;
-  color: var(--text-primary);
 }
 
 .landing-window-places {
   display: grid;
-  gap: 1px;
-  margin: 0;
+  gap: 4px;
+  margin: 6px 0 0;
   padding: 0;
   list-style: none;
 }
 
-.landing-window-places li,
-.landing-window-threads li,
-.landing-window-account {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  height: 31px;
-  padding: 0 10px;
-  border-radius: 8px;
-  white-space: nowrap;
-}
-
-.landing-window-places li > a,
-.landing-window-threads li > a {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  height: 100%;
+.landing-window-places a {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 34px;
+  border-radius: 9px;
   color: inherit;
-  text-decoration: none;
-}
-
-.landing-window-places li,
-.landing-window-threads li {
   transition: background-color 0.15s ease;
 }
 
-.landing-window-places li:not([data-current]):hover,
-.landing-window-threads li:hover {
+.landing-window-places li:not([data-current]) a:hover {
   background: rgb(52 40 28 / 0.05);
 }
 
-.landing-window-places li[data-current] {
+.landing-window-places li[data-current] a {
   background: var(--bg-primary);
   box-shadow:
     0 0 0 1px var(--border-subtle),
@@ -110,67 +83,21 @@
   color: var(--text-primary);
 }
 
-.landing-window-threads {
-  min-height: 0;
-  margin-top: 18px;
-  overflow: hidden;
-}
-
-.landing-window-threads p {
-  margin: 0;
-  padding: 0 10px 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-}
-
-.landing-window-threads ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.landing-window-threads li {
-  font-size: 12.5px;
-}
-
-.landing-window-threads li a > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.landing-window-thread-mark {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin: 0 5px;
-  border-radius: 50%;
-  background: var(--bg-tertiary);
-}
-
 .landing-window-account {
-  height: 42px;
   margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-  border-radius: 0;
-}
-
-.landing-window-nobody {
-  width: 84px;
-  height: 9px;
-  border-radius: 5px;
-  background: color-mix(in oklab, var(--text-primary) 10%, transparent);
 }
 
 .landing-window-face {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: var(--bg-primary);
   box-shadow: 0 0 0 1px var(--border-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .landing-window-sheet {
@@ -249,8 +176,11 @@
   color: var(--text-primary);
 }
 
+/* It stays in view beside a form longer than the screen. */
 .auth-scene {
-  position: relative;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
   isolation: isolate;
   display: grid;
   place-items: center;
@@ -290,30 +220,73 @@
   user-select: none;
 }
 
-.auth-home-page {
-  display: flex;
-  flex-direction: column;
-  gap: 34px;
-  padding: 46px 56px;
+.auth-home-frame,
+.auth-home-wait {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
-.auth-home-page .page-greeting {
-  margin: 0;
+.auth-home-frame {
+  border: 0;
+  opacity: 0;
+  transition: opacity 500ms ease;
 }
 
-.auth-home .suggestion-row-action {
-  pointer-events: none;
+.auth-home-frame[data-ready] {
+  opacity: 1;
 }
 
-.auth-home .suggestion-row {
-  transition: opacity 400ms ease;
+/* Where the greeting, the suggestions and the week will be, until Home is there. */
+.auth-home-wait {
+  transition: opacity 300ms ease;
 }
 
-.auth-home .suggestion-row-tile {
-  transition: background-color 400ms ease, color 400ms ease;
+.auth-home-wait[data-over] {
+  opacity: 0;
 }
 
-.auth-home .today-day-item {
+.auth-home-wait i {
+  position: absolute;
+  left: 4.5%;
+  width: 41%;
+  height: 62px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--text-primary) 4%, transparent);
+}
+
+:is(.auth-home-wait i):nth-child(1) {
+  top: 54px;
+  width: 26%;
+  height: 34px;
+}
+
+:is(.auth-home-wait i):nth-child(2) {
+  top: 170px;
+}
+
+:is(.auth-home-wait i):nth-child(3) {
+  top: 246px;
+}
+
+:is(.auth-home-wait i):nth-child(4) {
+  top: 322px;
+}
+
+:is(.auth-home-wait i):nth-child(5) {
+  top: 170px;
+  left: 51%;
+  width: 44%;
+  height: 214px;
+}
+
+/* In the frame: Home fills it, and what is new on it comes in softly. */
+.home-picture {
+  height: 100dvh;
+}
+
+.home-picture :is(.suggestion-row, .today-day-item) {
   animation: auth-arrive 600ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
@@ -322,6 +295,24 @@
   place-items: center;
   padding: 48px clamp(28px, 2.6vw, 56px);
   border-left: 1px solid var(--border-subtle);
+}
+
+.auth-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  width: fit-content;
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.auth-brand:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 6px;
 }
 
 .auth-form {
@@ -473,7 +464,7 @@
   min-height: 42px;
   width: 100%;
   padding: 0 16px;
-  border: 1px solid var(--border-strong, var(--border-default));
+  border: 0;
   border-radius: 10px;
   background: var(--bg-elevated);
   color: var(--text-primary);
@@ -603,8 +594,13 @@ html[data-spectra-desktop] .auth-clerk :is(.cl-socialButtonsRoot, .cl-dividerRow
 
 @media (prefers-reduced-motion: reduce) {
   .auth-scene-light,
-  .auth-home .today-day-item {
+  .home-picture :is(.suggestion-row, .today-day-item) {
     animation: none;
+  }
+
+  .auth-home-frame,
+  .auth-home-wait {
+    transition: none;
   }
 }
 

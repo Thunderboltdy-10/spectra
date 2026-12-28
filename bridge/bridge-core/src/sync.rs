@@ -498,6 +498,10 @@ pub struct DiscoveredResource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
     pub native_format: String,
+    /// When the file was last edited, in milliseconds: it takes its place in
+    /// the Library by this, not by when it came in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2680,6 +2684,31 @@ pub async fn report_folders(
         }),
     )
     .await
+}
+
+/// Tells Spectra which folders of source material stayed out, and hears which
+/// of them the person asked for. A server from before this has no such
+/// function; the caller ignores that error.
+pub async fn report_aside(
+    deployment_url: &str,
+    credential: &str,
+    mount_id: &str,
+    folders: &[crate::folder_rules::AsideFolder],
+    complete: bool,
+) -> anyhow::Result<Vec<String>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Response {
+        #[serde(default)]
+        bring_in: Vec<String>,
+    }
+    let response: Response = mutation(
+        deployment_url,
+        "asideFolders:report",
+        serde_json::json!({ "credential": credential, "mountId": mount_id, "folders": folders, "complete": complete }),
+    )
+    .await?;
+    Ok(response.bring_in)
 }
 
 /// A folder change made in Spectra, to be made on this computer.

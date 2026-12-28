@@ -26,6 +26,9 @@ import { outlineFigure, rowsFigure, type Figure, type Point } from "../life/figu
  * at most a few moments run per frame, so a large re-render never floods it.
  */
 
+/** A scroll has come to rest after this long without another. */
+const SCROLL_REST_MS = 160;
+
 /** Objects of every editor, by the classes they already carry. */
 export const FIELD_OBJECTS = [
   "[data-life-object]",
@@ -43,8 +46,8 @@ export const FIELD_OBJECTS = [
 export const FIELD_TEXT_BLOCKS = ".ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol)";
 
 const AI_REGION = '[data-ai-region="true"]';
-/** Collaborators' cursors, and Spectra's spark when it drives the interface. */
-const CURSORS = ".spectra-presence-cursor, .spectra-ai-spark";
+/** Collaborators' cursors, and Spectra's own. */
+const CURSORS = '.spectra-presence-cursor, .spectra-hand[data-shown="true"]';
 /** Spectra's light in the island: where its matter comes from when it has no cursor here. */
 const HOME = "[data-island-home]";
 
@@ -246,7 +249,7 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       const cursors: { point: Point; ai: boolean }[] = [];
       for (const cursor of document.querySelectorAll(CURSORS)) {
         const box = cursor.getBoundingClientRect();
-        if (box.width || box.height) cursors.push({ point: [box.x, box.y], ai: cursor.getAttribute("data-ai") === "true" || cursor.classList.contains("spectra-ai-spark") });
+        if (box.width || box.height) cursors.push({ point: [box.x, box.y], ai: cursor.getAttribute("data-ai") === "true" || cursor.classList.contains("spectra-hand") });
       }
       const prismElement = document.querySelector(HOME);
       const prismBox = prismElement?.getBoundingClientRect();
@@ -552,12 +555,11 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key.length === 1 || event.key === "Enter" || event.key === "Backspace" || event.key === "Delete") markLocal(null);
     };
-    let scrollFrame = 0;
+    // Once it comes to rest: measuring every object on each frame made a long document stutter.
+    let settled: ReturnType<typeof setTimeout> | undefined;
     const onScroll = () => {
-      if (!scrollFrame) scrollFrame = requestAnimationFrame(() => {
-        scrollFrame = 0;
-        remember(true);
-      });
+      clearTimeout(settled);
+      settled = setTimeout(() => remember(true), SCROLL_REST_MS);
     };
     root.addEventListener("pointerdown", onPointerDown, true);
     root.addEventListener("keydown", onKeyDown, true);
@@ -572,7 +574,7 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       observer.disconnect();
       cancelAnimationFrame(frame);
       cancelAnimationFrame(wakeFrame);
-      cancelAnimationFrame(scrollFrame);
+      clearTimeout(settled);
       for (const release of glows.values()) release();
       glows.clear();
       seenObserver?.disconnect();

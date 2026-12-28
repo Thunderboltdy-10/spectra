@@ -1207,6 +1207,12 @@ async function synchronizeMutation(params: {
     } else {
       // A prepared candidate may never fall through to a second, unadmitted plan.
       if (preparation || finalHead) throw new Error("AI_NATIVE_COMMIT_RECEIPT_REQUIRED");
+      // Letters typed since the edit was worked out are in the document by now: it is brought onto them first.
+      for (let tries = 0; tries < 5; tries += 1) {
+        const latest = await params.rebaseAfterHumanWait?.();
+        if (!latest) break;
+        plan = latest.plan;
+      }
       params.provider.beginDurableTransaction?.();
       params.document.transact(plan.apply, { kind: "spectra-ai-operation", runId: params.runId, operationId: params.operationId });
     }

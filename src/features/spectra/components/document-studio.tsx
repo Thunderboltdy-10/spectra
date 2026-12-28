@@ -9,7 +9,7 @@ import { writersLanguage } from "../writing/autocorrect-state";
 import { LANGUAGE_NAME } from "../writing/proofing/language";
 import { IslandMark } from "@/components/ui/island-marks";
 import { FormatPainter, heldFormat } from "../editor/format-painter";
-import { loadPdfjs } from "@/lib/pdfjs";
+import { loadPdfjs, pdfParts } from "@/lib/pdfjs";
 import { StudioToolPane } from "./studio-pane";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { uniqueToken } from "@/lib/unique-token";
@@ -64,6 +64,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { CircleSlash, MoreHorizontal, BookmarkPlus, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Square, Columns3, Trash2, Unplug, ImageIcon, Minus } from "@/components/icons/glyph-icons";
 import { FloatingMenu, useStudioContextItems, useLatest, type StudioMenuGroup, type StudioMenuItem } from "./studio-context-menu";
 import type * as Y from "yjs";
@@ -134,7 +135,7 @@ import {
   useDocumentCanvas,
   useDocumentSpread,
 } from "./document-spread";
-import { useSettledLayout } from "../editor/settle-layout";
+import { useParkedSheets, useSettledLayout } from "../editor/settle-layout";
 import {
   DocumentStatusRail,
   useDocumentZoom,
@@ -1211,6 +1212,12 @@ export const DocumentStudio = memo(function DocumentStudio({
   useEffect(() => {
     wordConflictChoose.current = onWordConflictChoose ?? null;
   }, [onWordConflictChoose, wordConflictChoose]);
+  // A page bound to the room holds the finished words from its first frame: what is still being written is told to it as it opens.
+  const roomSpeculation = collaborationDocument ? speculation : NO_SPECULATION;
+  const [speculationAtStart] = useState(() => ({ current: roomSpeculation }));
+  useEffect(() => {
+    speculationAtStart.current = roomSpeculation;
+  }, [roomSpeculation, speculationAtStart]);
   const [suggestionHands] = useState<{ current: DocumentSuggestions | undefined }>(() => ({ current: undefined }));
   useEffect(() => {
     suggestionHands.current = suggestions;
@@ -1263,7 +1270,7 @@ export const DocumentStudio = memo(function DocumentStudio({
         }),
         PageFlow,
         AiRegionDecoration,
-        AiSpeculationDecoration,
+        AiSpeculationDecoration.configure({ initial: () => speculationAtStart.current }),
         SuggestedEditDecoration.configure({ answer: (id, given) => suggestionHands.current?.onAnswer(id, given), fits: (ids) => suggestionHands.current?.onFits(ids) }),
         WordConflictDecoration.configure({ choose: (regionId, choice) => wordConflictChoose.current?.(regionId, choice) }),
         FormatPainter.configure({ allowed: () => formatPainterAllowed.current }),
@@ -1587,6 +1594,7 @@ export const DocumentStudio = memo(function DocumentStudio({
     Boolean(editor && !editor.isDestroyed && editor.isInitialized && editor.view),
   );
   useSettledLayout(editor, studioRef, pageLayout === "continuous");
+  useParkedSheets(editor, studioRef, pageLayout === "page");
   const spread = useDocumentSpread(editor, deskRef, pageLayout === "spread");
   const [zoom, setZoom] = useDocumentZoom();
   const sheetScale = zoom * useSheetFit(deskRef, pageLayout === "page");
@@ -1983,13 +1991,14 @@ export const DocumentStudio = memo(function DocumentStudio({
   // are drawn over it instead (ai-speculation-decoration).
   const speculationKey = JSON.stringify(speculation);
   useEffect(() => {
-    if (!editor || editor.isDestroyed || !editor.isInitialized || !editor.view) return;
-    editor.view.dispatch(
-      editor.state.tr
-        // A page not bound to the room is drawn from the writer's own value;
-        // only a work being set down into it still needs telling.
-        .setMeta(aiSpeculationKey, collaborationDocument ? speculation : speculation.filter((target) => target.arrival === "placed"))
-        .setMeta("addToHistory", false),
+    return whenDrawn(editor, (ready) =>
+      ready.view.dispatch(
+        ready.state.tr
+          // A page not bound to the room is drawn from the writer's own value;
+          // only a work being set down into it still needs telling.
+          .setMeta(aiSpeculationKey, collaborationDocument ? speculation : speculation.filter((target) => target.arrival === "placed"))
+          .setMeta("addToHistory", false),
+      ),
     );
     // speculationKey stands for speculation's contents.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2447,6 +2456,7 @@ export const DocumentStudio = memo(function DocumentStudio({
         const bytes = new Uint8Array(await file.arrayBuffer());
         enforcePdfInput(bytes);
         const pdfOptions = {
+          ...pdfParts(pdfjs.version),
           data: bytes,
           enableScripting: false,
         };
@@ -3941,7 +3951,7 @@ export const DocumentStudio = memo(function DocumentStudio({
           </DropdownMenuContent>
         </DropdownMenu>,
         // The panel moves on a transform, which would carry a fixed anchor with it.
-        document.body,
+        layerRoot(),
       ) : null}
       {!focusMode ? header : null}
       {/* One bar. Off-default activities (Page canvas, Focus) stay in the bar

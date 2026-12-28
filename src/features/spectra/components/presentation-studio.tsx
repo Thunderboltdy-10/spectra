@@ -68,6 +68,7 @@ import {
 } from "react";
 import { useModalFocus } from "@/components/ui/use-modal-focus";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { LocalAutocompleteTextarea } from "../compute/autocomplete";
 import {
   createPresentationObject,
@@ -1045,7 +1046,7 @@ export function PresentationStudio({
     }
   }, [activeSlideId, deck.slides]);
 
-  // Follow AI: a reveal request names a slide path; switch to that slide so
+  // Watching Spectra: a reveal request names a slide path; switch to that slide so
   // the studio's own scroll-reveal can find the exact target afterwards.
   useEffect(() => {
     function onReveal(detail: { workId: string; path?: string }) {
@@ -4639,7 +4640,7 @@ export function PresentationStudio({
                 />
               ) : null}
             </div>,
-            document.body,
+            layerRoot(),
           )
         : null}
       <FileViewer file={viewingOriginal} onClose={() => setViewingOriginal(null)} />

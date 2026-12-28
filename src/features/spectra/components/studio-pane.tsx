@@ -34,13 +34,11 @@ import { useSpectraMotion } from "../motion/motion-level";
  * the same pane through `StudioToolPane`.
  */
 
-export type StudioPaneKind = "about" | "comments" | "threads" | "references" | "history";
+export type StudioPaneKind = "about" | "comments" | "history";
 
 const PANES: Record<StudioPaneKind, { label: string; title: string; icon: IconName }> = {
-  about: { label: "About", title: "About this artifact", icon: "info" },
+  about: { label: "About", title: "About this artifact", icon: "about" },
   comments: { label: "Comments", title: "Comments", icon: "reply" },
-  threads: { label: "Threads", title: "Threads about this artifact", icon: "conversations" },
-  references: { label: "Embeds", title: "Embeds and links", icon: "link" },
   history: { label: "History", title: "Version history", icon: "activity" },
 };
 
@@ -251,15 +249,16 @@ export function StudioPane({
         tabs={kinds.map((id) => ({ id, label: PANES[id].label, icon: PANES[id].icon }))}
         value={kind}
         onChange={(id) => onKind(id as StudioPaneKind)}
+        words
+        className="mt-0 flex-1 border-b-0 pb-0"
       />
     ) : null;
+  const close = <IconButton icon={<X className="size-4" />} label="Close this pane" size="compact" onClick={pane.close} />;
   if (usePhone())
     return (
       <BottomSheet open={open} onOpenChange={(next) => !next && pane.close()} label={title} tall>
         <div data-studio-pane={kind ?? tool?.id} className="flex min-h-0 flex-1 flex-col">
-          <PanelHeader title={title} icon={icon} className="pt-0">
-            {tabs}
-          </PanelHeader>
+          {tabs ? <div className="studio-pane-head">{tabs}</div> : <PanelHeader title={title} icon={icon} className="pt-0" />}
           {kind ? <div className="studio-pane-body">{children}</div> : <div ref={pane.setHost} className="studio-pane-body studio-pane-tool" />}
         </div>
       </BottomSheet>
@@ -324,13 +323,15 @@ export function StudioPane({
             }}
             className="studio-pane-grip"
           />
-          <PanelHeader
-            title={title}
-            icon={icon}
-            control={<IconButton icon={<X className="size-4" />} label="Close this pane" size="compact" onClick={pane.close} />}
-          >
-            {tabs}
-          </PanelHeader>
+          {/* An artifact's own pane is named by the tab that is open; a tool's by its title. */}
+          {tabs ? (
+            <div className="studio-pane-head">
+              {tabs}
+              {close}
+            </div>
+          ) : (
+            <PanelHeader title={title} icon={icon} control={close} />
+          )}
           {/* What it shows changes in place: the pane itself does not come and go. */}
           {kind ? (
             <motion.div

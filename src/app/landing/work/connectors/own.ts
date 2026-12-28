@@ -6,7 +6,7 @@ import { dayAt } from "../../world/story";
 import { schoolDay } from "../../world/school";
 import { WORKS } from "../../world/works";
 import { HowWorld } from "../how-it-works/how-world";
-import { LAB_METHOD } from "../how-it-works/how-works";
+import { LAB_METHOD, LAB_REPORT } from "../how-it-works/how-works";
 
 /*
  * What the student on this page has in each of their accounts: some of it
@@ -20,17 +20,58 @@ const sheet = (id: string, title: string, rows: (string | number)[][]): SpectraA
   return { ...WORKS.sheet, _id: id, title, content: { workbook: { calculationMode: "automatic", locale: "en-GB" }, sheets: [{ id: `${id}-1`, name: "Sheet1", cells, tables: [], charts: [], columnWidths: { A: 140, B: 110, C: 110 } }], activeSheetId: `${id}-1` }, placements: [], placementStatus: "inbox" } as SpectraArtifact;
 };
 
-/** Pages in Notion. */
+export const BUDGET_ROWS = [["Item", "Cost"], ["Projector", 40], ["Popcorn", 18], ["Posters", 12], ["Drinks", 25]];
+export const TIMES_ROWS = [["Acid (mol)", "Time (s)", "Rate"], [0.5, 92, 0.011], [1, 47, 0.021], [1.5, 31, 0.032], [2, 24, 0.042]];
+
+/** Pages in Notion. Each line is one line long in either program, so the two can be laid over each other. */
 export const PAGES = [
-  doc("cn-books", "Reading list", [text("b1", "heading", "Reading list", { level: 1 }), text("b2a", "list", "Frankenstein"), text("b2b", "list", "Persepolis"), text("b2c", "list", "The Handmaid's Tale"), text("b2d", "list", "A Doll's House"), text("b3", "paragraph", "One a month, two in summer.")]),
-  doc("cn-trip", "River field trip", [text("t1", "heading", "River field trip", { level: 1 }), text("t2", "paragraph", "We measure how fast the river moves at three places."), text("t3a", "list", "Waterproof coat"), text("t3b", "list", "Tape measure"), text("t3c", "list", "Stopwatch"), text("t3d", "list", "Spare socks")]),
-  doc("cn-club", "Film club", [text("f1", "heading", "Film club", { level: 1 }), text("f2", "paragraph", "Wednesdays at 4:30 in room 12. Everyone brings one film and one question about it."), text("f3a", "list", "Parasite"), text("f3b", "list", "Spirited Away"), text("f3c", "list", "City of God")]),
-  doc("cn-plan", "Revision plan", [text("p1", "heading", "Revision plan", { level: 1 }), text("p2a", "list", "Monday: respiration"), text("p2b", "list", "Tuesday: sequences"), text("p2c", "list", "Wednesday: Weimar"), text("p2d", "list", "Thursday: unseen poems"), text("p3", "paragraph", "Forty minutes each, then stop.")]),
-  doc("cn-summer", "Summer job", [text("s1", "heading", "Summer job", { level: 1 }), text("s2", "paragraph", "The bookshop answers in March. The pool needs a first aid course before June."), text("s3a", "list", "Write the letter"), text("s3b", "list", "Ask for a reference")]),
+  doc("cn-books", "Reading list", [
+    text("cn-books0", "heading", "Reading list", { level: 1 }),
+    text("cn-books1", "paragraph", "One book a month, and two in the summer. A line about each, so I remember it for the exam."),
+    text("cn-books2", "list", "Frankenstein, Mary Shelley: who is the monster? For English, by the end of January."),
+    text("cn-books3", "list", "Persepolis, Marjane Satrapi: the drawings say what the words leave out. Read it twice."),
+    text("cn-books4", "list", "The Handmaid's Tale, Margaret Atwood: she never tells us her name. Ask why in class."),
+    text("cn-books5", "list", "A Doll's House, Henrik Ibsen: the door at the end. It is short, so read it in one evening."),
+    text("cn-books6", "paragraph", "Any film comes after the book, never before, and I write down what they changed."),
+  ]),
+  doc("cn-trip", "River field trip", [
+    text("cn-trip0", "heading", "River field trip", { level: 1 }),
+    text("cn-trip1", "paragraph", "We measure how fast the river moves at three places, and why it is faster at the last one."),
+    text("cn-trip2", "list", "Site 1, under the old bridge: shallow, a lot of stones. Measure the width first."),
+    text("cn-trip3", "list", "Site 2, behind the school farm: the bank is soft here, so only two people at a time."),
+    text("cn-trip4", "list", "Site 3, where the streams meet: deepest of the three. Mr Okafor holds the rope."),
+    text("cn-trip5", "list", "To bring: waterproof coat, tape measure, stopwatch, five corks and spare socks."),
+    text("cn-trip6", "paragraph", "The bus leaves at 8:15 from the front gate, and lunch is at the second site if it is dry."),
+  ]),
+  doc("cn-club", "Film club", [
+    text("cn-club0", "heading", "Film club", { level: 1 }),
+    text("cn-club1", "paragraph", "Wednesdays at 4:30 in room 12. Everyone brings one film and one question about it."),
+    text("cn-club2", "list", "Parasite, Bong Joon-ho: where are the stairs, and who is going up them each time?"),
+    text("cn-club3", "list", "Spirited Away, Hayao Miyazaki: what does it cost her to forget her own name?"),
+    text("cn-club4", "list", "City of God, Fernando Meirelles: who is holding the camera, and what does it get him?"),
+    text("cn-club5", "paragraph", "The club pays for the popcorn out of the film night money, so keep the receipt."),
+  ]),
+  doc("cn-plan", "Revision plan", [
+    text("cn-plan0", "heading", "Revision plan", { level: 1 }),
+    text("cn-plan1", "paragraph", "Forty minutes each, then stop. The hardest one goes first, while I am still awake."),
+    text("cn-plan2", "list", "Monday, respiration: the four stages out loud, then ten cards without looking."),
+    text("cn-plan3", "list", "Tuesday, sequences: questions 4 to 9 from the 2022 paper, with the clock running."),
+    text("cn-plan4", "list", "Wednesday, Weimar: one page on why the Enabling Act passed, from memory only."),
+    text("cn-plan5", "list", "Thursday, unseen poems: two poems, twenty minutes each, and read one to Maya."),
+    text("cn-plan6", "paragraph", "Friday is for whatever went wrong that week. If nothing did, it is for football."),
+  ]),
+  doc("cn-summer", "Summer job", [
+    text("cn-summer0", "heading", "Summer job", { level: 1 }),
+    text("cn-summer1", "paragraph", "The bookshop answers in March. The pool needs a first aid course done before June."),
+    text("cn-summer2", "list", "The bookshop: Saturdays and two evenings. Ask if they need help with the orders."),
+    text("cn-summer3", "list", "The pool: better paid, but the course is on the same weekend as the field trip."),
+    text("cn-summer4", "list", "The letter: half a page, why this shop, and when I can start. No long words."),
+    text("cn-summer5", "paragraph", "Ask Ms Lindqvist for a reference before the holidays, when she still has the time."),
+  ]),
 ];
-const RUBRIC = doc("cn-speech", "Speech for the open evening", [text("o1", "heading", "Speech for the open evening", { level: 1 }), text("o2", "paragraph", "Good evening, and thank you for coming. I joined this school three years ago and got lost on the way to my first lesson.")]);
-const BUDGET = sheet("cn-budget", "Film night budget", [["Item", "Cost"], ["Projector", 40], ["Popcorn", 18], ["Posters", 12], ["Drinks", 25]]);
-const TIMES = sheet("cn-times", "Rates of reaction", [["Acid (mol)", "Time (s)", "Rate"], [0.5, 92, 0.011], [1, 47, 0.021], [1.5, 31, 0.032], [2, 24, 0.042]]);
+const RUBRIC = doc("cn-speech", "Speech for the open evening", [text("o1", "heading", "Speech for the open evening", { level: 1 }), text("o2", "paragraph", "Good evening, and thank you for coming. I joined this school three years ago and got lost on the way to my first lesson."), text("o3", "paragraph", "Someone I had never met walked me there. Nobody had asked them to. That is the first thing I would like you to know about this place."), text("o4", "paragraph", "The second is the labs. You can see one tonight, and Mr Okafor will let you set fire to something if you ask nicely."), text("o5", "paragraph", "The third is harder to show you in an evening, so I will tell you about a Tuesday in October instead.")]);
+const BUDGET = sheet("cn-budget", "Film night budget", BUDGET_ROWS);
+const TIMES = sheet("cn-times", "Rates of reaction", TIMES_ROWS);
 
 export class ConnectedWorld extends HowWorld {
   constructor() {
@@ -43,10 +84,15 @@ export type Card = { id: string; node: TreeNode };
 /** A work as the Library shows it; with `format`, one that is still an Office file. */
 export function card(id: string, name: string, minutes: number, format?: string): Card {
   const at = dayAt(0, 20) - minutes * 60_000;
-  const work = [...PAGES, RUBRIC, BUDGET, TIMES, LAB_METHOD, ...Object.values(WORKS)].find((each) => each._id === id)!;
+  const work = [...PAGES, RUBRIC, BUDGET, TIMES, LAB_METHOD, LAB_REPORT, ...Object.values(WORKS)].find((each) => each._id === id)!;
   const row = treeNode({ ...work, title: name, updatedAt: at }, "root");
   return { id, node: { ...row, activityAt: at, source: { ...row.source!, updatedAt: at, summary: undefined, nativeFormat: format } } as TreeNode };
 }
+
+const folder = (nodeId: string, name: string, color: string, childCount: number, minutes: number) =>
+  ({ nodeId, kind: "folder", name, color, childCount, parentId: "root", activityAt: dayAt(0, 20) - minutes * 60_000 }) as unknown as TreeNode;
+/** Folders in Drive. */
+export const FOLDERS = [folder("cn-f-history", "History", "blue", 6, 30), folder("cn-f-club", "Film club", "green", 4, 95)];
 
 /* ---- The week ----------------------------------------------------------- */
 
@@ -103,5 +149,6 @@ export const NEW_SENT = () => sent("s0", "Leo", "Yeast lab report", "Hi Leo, her
 export const INBOX = () => [
   email("m1", "Football club", "Training is on pitch 2", "Same time, bring both shirts.", 95, { unread: true }),
   email("m2", "School library", "Your book is due back", "The Weimar Republic is due back this week.", 210),
+  email("m3", "Maya", "Notes from Tuesday", "Thank you! The diagram is on the second page.", 372),
 ];
 export const NEW_EMAIL = () => email("m0", "Leo", "Yeast results for the report", "I timed the last tube again and it gave 2.3 cm³.", 0, { unread: true, attachments: true });

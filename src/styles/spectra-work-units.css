@@ -274,12 +274,20 @@
 
 /* --- An open work ------------------------------------------------------- */
 
+/* It gives way to what is open beside it; at its own full width it pushed that past the window's edge. */
 .work-frame {
   display: flex;
   width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
   flex-direction: column;
+}
+/* Where a panel has to lie over the work, the work's own row stays in sight above it: it is the way back. */
+.work-frame[data-bar] ~ .spectra-studio-split-panel--overlay,
+.work-frame[data-bar] ~ * > .spectra-studio-split-panel--overlay {
+  top: 40px;
+  height: calc(100% - 40px);
 }
 .work-frame-body {
   position: relative;
@@ -292,6 +300,8 @@
   display: flex;
   flex-direction: column;
 }
+/* What stands in for an artifact still loading takes the room it will. */
+.work-frame-tiles > .spectra-studio-split-placeholder { width: 100% !important; max-width: none; flex: 1 1 auto !important; border-left: 0; }
 .work-frame-tiles[data-under] { visibility: hidden; }
 .work-frame-page {
   position: absolute;
@@ -459,6 +469,33 @@
 .work-page-groups { display: flex; flex-wrap: wrap; gap: 28px 34px; }
 .work-page-cards { display: flex; flex-wrap: wrap; gap: 20px 16px; }
 .work-page-cards .work-card { width: 188px; text-align: left; }
+/* Out of the work, not deleted: on the card or the row in hand. */
+.work-page-slot { position: relative; }
+.work-page-out,
+.unit-peek-out {
+  display: grid;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  outline: none;
+}
+.work-page-out {
+  position: absolute;
+  top: 8px;
+  right: 6px;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+}
+.unit-peek-row { display: flex; align-items: center; }
+.unit-peek-out { width: 26px; height: 26px; margin-right: 2px; }
+:is(.work-page-out, .unit-peek-out):hover { background: var(--bg-hover); color: var(--text-primary); }
+:is(.work-page-out, .unit-peek-out):focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+@media (hover: hover) {
+  :is(.work-page-out, .unit-peek-out) { opacity: 0; }
+  :is(.work-page-slot, .unit-peek-row):is(:hover, :focus-within) > :is(.work-page-out, .unit-peek-out) { opacity: 1; }
+}
 .work-belongs { display: flex; max-width: 640px; flex-direction: column; }
 .work-belongs > li {
   display: flex;

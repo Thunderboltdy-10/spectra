@@ -618,6 +618,19 @@ body {
   max-width: min(1280px, 100%);
 }
 
+/* The Side is as wide as what it shows, never as its row of tabs, which
+   scrolls; and whatever it shows fills it, whatever width it asked for. */
+.pane-side > .pane-row--side {
+  width: 0;
+  min-width: 100%;
+}
+[data-side-slot] {
+  flex: 1 1 auto;
+}
+[data-side-slot] > .spectra-studio-split-panel {
+  flex-grow: 1 !important;
+}
+
 /* Below the width where the library reserve and the studio's own floor both
    fit, the panel leaves the flow and overlays the content column at full
    width (the boundary is computed once in `split-presentation.ts`). The
@@ -1305,12 +1318,13 @@ body {
 .whiteboard-file-open {
   flex: none;
   padding: 5px 10px;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--control-radius);
   color: var(--brand-ink);
   font-size: var(--text-micro);
   font-weight: 650;
   text-decoration: none;
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 .whiteboard-file-open:hover {
   background: var(--brand-wash);
@@ -3059,9 +3073,21 @@ html[data-input="pointer"] :focus-visible {
   padding-right: 22px;
 }
 
+/* The action looks like every other button: a fill, no edge. The words keep the width they need beside it. */
 [data-sonner-toast][data-styled] [data-button]:not([data-cancel]) {
-  background: var(--text-primary);
-  color: var(--bg-primary);
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--text-primary) 7%, transparent);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 550;
+}
+[data-sonner-toast][data-styled] [data-button]:not([data-cancel]):hover {
+  background: color-mix(in oklab, var(--text-primary) 11%, transparent);
+}
+[data-sonner-toast][data-styled] [data-content]:has(~ [data-button]) {
+  padding-right: 0;
 }
 
 /* An action sits clear of the close mark rather than under it. */
@@ -4282,128 +4308,6 @@ button:not(:disabled),
   from {
     background-color: transparent;
     box-shadow: inset 1.5px 0 0 transparent;
-  }
-}
-
-/* Following Spectra: one slim sheet at the top centre of the screen, over the
-   empty middle of the tab bar, saying what the run is doing, with Stop. */
-.spectra-follow-ai-status {
-  position: fixed;
-  z-index: calc(var(--z-panel) + 10);
-  inset-block-start: 10px;
-  left: calc((100vw + var(--spectra-rail-width, 0px) + var(--spectra-lead-width, 0px) - var(--spectra-side-width, 0px) - 8px) / 2);
-  display: flex;
-  max-width: min(460px, calc(100vw - 32px));
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--card-border);
-  border-radius: 999px;
-  padding: 3px 3px 3px 12px;
-  background: var(--card-paper);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-lg);
-  translate: -50% 0;
-  transition: left 300ms var(--ease-standard);
-  animation: spectra-follow-status-in 320ms var(--ease-standard) both;
-}
-
-.spectra-follow-ai-status-light {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 999px;
-  background: conic-gradient(from 200deg, var(--brand-primary), var(--accent-coral), var(--warning), var(--success), var(--brand-primary));
-  animation: spectra-follow-light 2.4s linear infinite;
-}
-
-.spectra-follow-ai-status-label {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
-}
-
-.spectra-follow-ai-status > strong {
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--text-caption);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  animation: island-content-in 260ms var(--ease-standard) both;
-}
-
-.spectra-follow-ai-status-stop {
-  flex: none;
-  border-radius: 999px;
-  padding: 3px 10px;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  font-weight: 500;
-  transition: background-color 150ms, color 150ms;
-}
-
-.spectra-follow-ai-status-stop:hover,
-.spectra-follow-ai-status-stop:focus-visible {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-}
-
-@keyframes spectra-follow-status-in {
-  from {
-    opacity: 0;
-    translate: -50% -8px;
-  }
-}
-
-@keyframes spectra-follow-light {
-  to {
-    rotate: 1turn;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spectra-follow-ai-status,
-  .spectra-follow-ai-status-light,
-  .spectra-follow-ai-status > strong {
-    animation: none;
-  }
-}
-
-/* Spectra's body when it acts in the interface: a spark of the prism's light.
-   It glides between controls while its light crosses the field (LIFE.md). */
-.spectra-follow-ai-cursor {
-  position: fixed;
-  z-index: calc(var(--z-panel) + 11);
-  pointer-events: none;
-  transition:
-    left 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    top 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.spectra-ai-spark {
-  width: 15px;
-  height: 15px;
-  margin: -7.5px 0 0 -7.5px;
-  border-radius: 999px;
-  background: conic-gradient(#8b6cf6, #4f9fe6, #40c48e, #f6be40, #f05468, #8b6cf6);
-  box-shadow:
-    0 0 0 2px var(--bg-primary),
-    0 0 14px 2px color-mix(in oklab, #8b6cf6 45%, transparent);
-  animation: spectra-spark-turn 2.6s linear infinite;
-}
-
-@keyframes spectra-spark-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spectra-follow-ai-cursor {
-    transition: none;
-  }
-  .spectra-ai-spark {
-    animation: none;
   }
 }
 
@@ -5676,7 +5580,6 @@ button[data-spectra-context-trigger="true"]::after {
 }
 
 .presentation-theme-grid > button[data-active="true"] {
-  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .presentation-theme-grid > button > span {
@@ -5694,13 +5597,13 @@ button[data-spectra-context-trigger="true"]::after {
   width: 24%;
   border-radius: 3px;
 }
-.presentation-theme-grid > button i:nth-child(1) {
+:is(.presentation-theme-grid > button i):nth-child(1) {
   height: 70%;
 }
-.presentation-theme-grid > button i:nth-child(2) {
+:is(.presentation-theme-grid > button i):nth-child(2) {
   height: 48%;
 }
-.presentation-theme-grid > button i:nth-child(3) {
+:is(.presentation-theme-grid > button i):nth-child(3) {
   height: 32%;
 }
 
@@ -5742,13 +5645,13 @@ button[data-spectra-context-trigger="true"]::after {
   line-height: 1.5;
 }
 
-.presentation-component-library > div:nth-child(2) {
+:is(.presentation-component-library > div):nth-child(2) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
 }
 
-.presentation-component-library > div:nth-child(2) > button {
+:is(.presentation-component-library > div):nth-child(2) > button {
   display: grid;
   min-height: 54px;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -5839,7 +5742,6 @@ button[data-spectra-context-trigger="true"]::after {
 
 .presentation-layer-list > button[data-active="true"] {
   border-color: transparent;
-  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .presentation-layer-list > button > span {
@@ -6362,7 +6264,7 @@ button[data-spectra-context-trigger="true"]::after {
   .presentation-geometry-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .presentation-component-library > div:nth-child(2) {
+  :is(.presentation-component-library > div):nth-child(2) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -6387,7 +6289,7 @@ button[data-spectra-context-trigger="true"]::after {
   .presentation-citation-list > div {
     grid-template-columns: minmax(0, 1fr);
   }
-  .presentation-component-library > div:nth-child(2) {
+  :is(.presentation-component-library > div):nth-child(2) {
     grid-template-columns: minmax(0, 1fr);
   }
   .presentation-source-binding .presentation-check {
@@ -7095,9 +6997,10 @@ button[data-spectra-context-trigger="true"]::after {
 
 .foundry-ghost-button {
   align-self: flex-start;
-  border: 1px dashed var(--border-default);
+  border: 0;
   border-radius: var(--radius-input);
   padding: 8px 13px;
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .foundry-icon-button {
@@ -8604,7 +8507,7 @@ button[data-spectra-context-trigger="true"]::after {
   width: 100%;
 }
 
-.spectra-command-bar > button:first-of-type {
+:is(.spectra-command-bar > button):first-of-type {
   grid-column: 1;
   margin-right: 0;
 }
@@ -8647,7 +8550,7 @@ button[data-spectra-context-trigger="true"]::after {
   background: color-mix(in oklab, var(--danger) 4%, var(--bg-primary));
 }
 
-.spectra-command-bar > button:first-of-type,
+:is(.spectra-command-bar > button):first-of-type,
 .spectra-command-surface {
   border: 1px solid color-mix(in oklab, var(--border-default) 78%, #aa9a86);
   background:
@@ -8690,7 +8593,7 @@ button[data-spectra-context-trigger="true"]::after {
   box-shadow: none;
 }
 
-.spectra-artifact-header textarea:first-of-type {
+:is(.spectra-artifact-header textarea):first-of-type {
   letter-spacing: -0.032em;
 }
 
@@ -9369,15 +9272,15 @@ button[data-spectra-context-trigger="true"]::after {
   padding-inline: 8px;
 }
 
-.spectra-artifact-studio[data-blueprint="quiz"]
+:is(.spectra-artifact-studio[data-blueprint="quiz"]
   .spectra-quiz-studio
-  aside:first-of-type {
+  aside):first-of-type {
   background: transparent;
 }
 
-.spectra-artifact-studio[data-blueprint="quiz"]
+:is(.spectra-artifact-studio[data-blueprint="quiz"]
   .spectra-quiz-studio
-  aside:first-of-type
+  aside):first-of-type
   button {
   min-height: 44px;
 }
@@ -10325,7 +10228,7 @@ button[data-spectra-context-trigger="true"]::after {
     gap: 8px;
   }
   .spectra-live-dock-slot,
-  .spectra-command-bar > button:first-of-type {
+  :is(.spectra-command-bar > button):first-of-type {
     width: 44px;
     height: 44px;
     margin-right: 0;
@@ -10447,17 +10350,17 @@ body {
 
 
 
-.spectra-artifact-studio[data-blueprint="flashcard_deck"]
+:is(.spectra-artifact-studio[data-blueprint="flashcard_deck"]
   [data-side-card-title="tags"]
-  > div:first-of-type {
+  > div):first-of-type {
   flex-wrap: nowrap !important;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.spectra-artifact-studio[data-blueprint="flashcard_deck"]
+:is(.spectra-artifact-studio[data-blueprint="flashcard_deck"]
   [data-side-card-title="tags"]
-  > div:first-of-type::-webkit-scrollbar {
+  > div):first-of-type::-webkit-scrollbar {
   display: none;
 }
 
@@ -11174,11 +11077,6 @@ body {
   background: var(--presence-color);
 }
 
-/* Spectra's words come faster than a slide takes, so a sliding caret would never catch up with them. */
-.spectra-presence-caret[data-writing="true"] {
-  transition: none;
-}
-
 /* Blinks only while characters are actually being entered. */
 .spectra-presence-caret[data-typing="true"] {
   animation: spectra-presence-caret 1.05s steps(2, jump-none) infinite;
@@ -11286,19 +11184,6 @@ body {
   filter: drop-shadow(0 1px 1.5px rgba(26, 20, 14, 0.16));
 }
 
-/* The I-beam of a pointer over text, on its way to the word it will click. */
-.spectra-presence-beam {
-  position: absolute;
-  left: -4px;
-  display: block;
-  filter: drop-shadow(0 1px 1px rgba(26, 20, 14, 0.14));
-}
-
-.spectra-presence-cursor[data-mode="text"] .spectra-presence-flag {
-  left: 9px;
-  top: 12px;
-}
-
 .spectra-presence-flag {
   position: absolute;
   left: 17px;
@@ -11348,20 +11233,6 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
     var(--control-radius) 2px;
 }
 
-/* Spectra writing: its name keeps just ahead of the words, on the line they are
-   going to fill, so it never covers what has been written. */
-.spectra-presence-cursor[data-writing="true"] {
-  display: flex;
-  align-items: center;
-}
-.spectra-presence-cursor[data-writing="true"] .spectra-presence-flag {
-  position: static;
-  margin-left: 6px;
-  height: 17px;
-  border-radius: var(--radius-chip);
-  animation: spectra-presence-fade var(--motion-fast) var(--ease-standard) both;
-}
-
 .spectra-presence-flag-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -11379,45 +11250,6 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   text-overflow: ellipsis;
   font-weight: 500;
   opacity: 0.86;
-}
-
-/* --- off-surface marker ------------------------------------------ */
-/* A collaborator working outside the visible area gets an honest edge
-   marker rather than a cursor clamped to the border. */
-
-.spectra-presence-edge {
-  position: absolute;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 180px;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: var(--radius-chip);
-  background: var(--presence-color);
-  color: #fff;
-  font-size: var(--text-micro);
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: 0 2px 6px rgba(26, 20, 14, 0.2);
-  animation: spectra-presence-fade var(--motion-base) var(--ease-standard) both;
-}
-
-
-.spectra-presence-edge-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Spectra writing out of view: a chip at the edge that scrolls there. */
-.spectra-presence-edge--writing {
-  max-width: 240px;
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  cursor: pointer;
-  pointer-events: auto;
 }
 
 /* --- keyframes --------------------------------------------------- */
@@ -11597,10 +11429,9 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   animation: spectra-presence-fade var(--motion-fast) var(--ease-standard) both;
 }
 
-/* --- follow AI ---------------------------------------------------- *
-   Spectator mode is a state the user chooses to be in, so its control
-   holds its own shape in the header row and its strip states plainly
-   what is being watched. */
+/* --- watch ------------------------------------------------------- *
+   Watching Spectra work is something the person asks for, one task at a
+   time: a quiet button in the thread's own row. */
 
 .spectra-follow-toggle {
   display: inline-flex;
@@ -11635,8 +11466,8 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
 
 .spectra-follow-toggle[data-following="true"] {
   border-color: transparent;
-  background: var(--brand-primary);
-  color: var(--text-inverse);
+  background: color-mix(in oklab, #7c5cf0 12%, var(--bg-elevated));
+  color: var(--text-primary);
 }
 
 @container (max-width: 420px) {
@@ -12453,7 +12284,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   flex: 0 0 auto;
   align-items: center;
   gap: 5px;
-  border: 1px dashed var(--border-default);
+  border: 0;
   border-radius: var(--control-radius);
   padding: 0 8px;
   color: var(--text-secondary);
@@ -12462,8 +12293,8 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   white-space: nowrap;
   cursor: grab;
   transition:
-    border-color var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .spectra-workbar-group-handle {
@@ -12482,7 +12313,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 .spectra-workbar-group-handle:focus-visible,
 .spectra-workbar-chip:hover,
 .spectra-workbar-group-handle:hover {
-  border-color: var(--brand-primary);
+  background: color-mix(in oklab, var(--text-primary) 9%, transparent);
 }
 
 .spectra-workbar-chip[data-dragging] {
@@ -12645,6 +12476,10 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   color: var(--text-tertiary);
 }
 @layer base {
+  /* Whatever can be pressed says so under the pointer, unless it names a cursor of its own. */
+  :where(button, [role="button"], [role="tab"], [role="option"], summary, select):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
   :where([role="menu"] [role^="menuitem"]) > svg {
     color: var(--text-tertiary);
   }
@@ -12657,12 +12492,12 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
    title with its glyph, the facts as quiet rows (what, then when), and its
    actions as the underlined words used across the app. */
 .spectra-status-popover {
-  width: min(24rem, calc(100vw - 24px));
+  width: min(19rem, calc(100vw - 24px));
   background: var(--card-paper, var(--bg-elevated));
 }
 /* Two versions to weigh up need room for both. */
-.spectra-status-popover[data-choice] {
-  width: min(30rem, calc(100vw - 24px));
+.spectra-status-popover:has(.spectra-status-details) {
+  width: min(26rem, calc(100vw - 24px));
 }
 
 .spectra-status-popover-head {
@@ -13101,7 +12936,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   flex: 0 0 auto;
   align-items: center;
   gap: 5px;
-  border: 1px solid var(--border-subtle);
+  border: 0;
   border-radius: var(--control-radius);
   background: var(--bg-primary);
   padding: 0 7px;
@@ -13111,7 +12946,6 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 }
 
 .spectra-workbar-control:hover:not(:disabled):not([aria-disabled="true"]) {
-  border-color: var(--border-default);
   background: var(--bg-hover);
 }
 
@@ -14574,6 +14408,145 @@ button.work-origin:hover {
   opacity: 0.55;
 }
 
+/* The top of an artifact's pane: its tabs in words, and the way out. */
+.studio-pane-head {
+  display: flex;
+  min-height: 52px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+}
+
+/* About an artifact (about-artifact): what is suggested, what it is, a line for
+   each thing around it with its one action, then what goes with it. */
+.about {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 20px 28px;
+}
+.about > * { flex: none; }
+.about-description {
+  width: 100%;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 1.5;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+}
+.about-description::placeholder { color: var(--text-tertiary); }
+.about-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: -10px;
+}
+.about-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.about-row {
+  display: grid;
+  min-height: 36px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 12px;
+  color: var(--text-secondary);
+}
+.about-row > :first-child { margin-top: 10px; }
+.about-row-words {
+  min-width: 0;
+  padding-block: 8px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.about-row-more {
+  display: block;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.about-row > .about-action { margin-top: 4px; }
+.about-row-below { grid-column: 2 / -1; padding-bottom: 12px; }
+.about-place { display: flex; min-width: 0; }
+.about-place .work-origin-path { white-space: normal; }
+.about-action {
+  display: inline-flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  margin-right: -8px;
+  border-radius: var(--control-radius);
+  padding-inline: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 550;
+  outline: none;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.about-action:hover { background: var(--bg-hover); color: var(--text-primary); }
+.about-action:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.about-section > header {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+}
+.about-section h3 {
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+/* Rows start where the words above them do. */
+.about-section ul { margin-inline: -8px; }
+.about-section > .about-action { margin-left: -8px; }
+.about-add { display: flex; flex-direction: column; gap: 6px; margin-block: 6px 12px; }
+.about-add > .about-action { align-self: flex-start; margin-left: -8px; }
+.about-note {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.about-note .about-action { height: 22px; margin: 0; }
+.about-item { display: grid; min-width: 0; }
+.about-item > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.about-item > span { color: var(--text-primary); font-size: var(--text-caption); font-weight: 500; }
+.about-item > small { color: var(--text-tertiary); font-size: var(--text-micro); }
+.about-facts {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+@media (pointer: coarse) {
+  .about-action { height: 40px; }
+  .about-row > .about-action { margin-top: -2px; }
+}
+
+/* Something waits behind this button: a small dot on its corner. */
+.header-command { position: relative; display: inline-flex; }
+.header-command[data-waiting]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand-primary);
+  box-shadow: 0 0 0 2px var(--bg-primary);
+  pointer-events: none;
+}
+
 /* References */
 .reference-search {
   display: flex;
@@ -14602,13 +14575,6 @@ button.work-origin:hover {
 .reference-search input::placeholder {
   color: var(--text-tertiary);
 }
-.reference-section > h3 {
-  margin-bottom: 4px;
-  padding-inline: 8px;
-  font-size: var(--text-caption);
-  font-weight: 600;
-  color: var(--text-secondary);
-}
 .reference-row {
   display: flex;
   min-width: 0;
@@ -14621,6 +14587,13 @@ button.work-origin:hover {
 .reference-row:focus-within {
   background: var(--bg-hover);
 }
+/* Taking one off, or its other choices, shows on the row in hand: a list of what goes with it stays a list of names. */
+@media (hover: hover) {
+  .reference-row-more { opacity: 0; }
+  .reference-row:hover > .reference-row-more,
+  .reference-row-more:is(:focus-within, :has([data-state="open"])) { opacity: 1; }
+}
+.reference-row-more { display: flex; flex: none; align-items: center; }
 .reference-row-main {
   display: flex;
   min-width: 0;

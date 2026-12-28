@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  expandedAncestorsForPath,
   isOpenWorkNode,
   opensOnPlainClick,
   pickIntent,
@@ -29,13 +28,6 @@ function workRow(nodeId: string, sourceId: string): TreeNode {
 }
 
 describe("Library row interactions", () => {
-  it("keeps ancestors open without forcing the current folder open", () => {
-    expect(
-      expandedAncestorsForPath({
-        ancestors: [{ nodeId: "school" }, { nodeId: "class" }],
-      }),
-    ).toEqual(["school", "class"]);
-  });
   it("opens folders and work on an ordinary click", () => {
     expect(
       opensOnPlainClick(

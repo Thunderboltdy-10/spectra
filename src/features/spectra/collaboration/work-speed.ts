@@ -4,36 +4,23 @@ import { pointForOffset } from "./text-transition";
 import { msToReveal, REVEAL_MAX_MS } from "../editor/ai-reveal";
 
 /*
- * How fast this person watches the AI work. It is a viewer's choice: the edit
- * is committed the moment it is ready, and the same performance plays at each
- * viewer's own speed.
+ * How fast the AI's work is shown. The edit is committed the moment it is
+ * ready; this only paces its performance on screen.
  *
  * - fast (the default): the work appears as it arrives, at the pace of streamed
  *   text, with a short glide so it still reads as being written. In a document
  *   the words come at the pace of Spectra's writing (editor/ai-reveal.ts), and
  *   the hand is always where they are appearing: both follow these beats.
  * - medium: the hand is there, with the pauses taken out.
- * - slow: the full human-paced performance. Follow AI uses this by default.
+ * - slow: the full human-paced performance.
  */
 
 export type WorkSpeed = "fast" | "medium" | "slow";
 
 export const WORK_SPEEDS: readonly WorkSpeed[] = ["slow", "medium", "fast"];
 
-let speed: WorkSpeed = "fast";
-let followSpeed: WorkSpeed = "slow";
-let following = false;
-
-/** Set from the shell, which knows the preferences and whether Follow AI is on. */
-export function setWorkSpeeds(next: { speed?: WorkSpeed; followSpeed?: WorkSpeed; following?: boolean }) {
-  if (next.speed) speed = next.speed;
-  if (next.followSpeed) followSpeed = next.followSpeed;
-  if (next.following !== undefined) following = next.following;
-}
-
-export function currentWorkSpeed(): WorkSpeed {
-  return following ? followSpeed : speed;
-}
+/** The app shows the work as fast as it comes, watched or not; the slower ones are for the public pages' scenes. */
+export const currentWorkSpeed = (): WorkSpeed => "fast";
 
 /** One frame: nothing on screen changes faster than this. */
 const FRAME_MS = 33;
@@ -178,6 +165,8 @@ function wordByWord(end: AiStreamBeat, before: string, after: string, wordsSoFar
  */
 export function beatsAtSpeed(beats: readonly AiStreamBeat[], at: WorkSpeed, typeKey?: string): AiStreamBeat[] {
   if (beats.length < 2 || at === "slow") return [...beats];
+  // Selecting words and pressing their button is short already.
+  if (at === "fast" && beats.some((beat) => beat.press)) return [...beats];
   if (at === "fast" && typeKey === "document") return atWritingPace(beats);
   const total = beats.reduce((sum, beat) => sum + Math.max(0, beat.delayMs), 0);
   if (total <= 0) return [...beats];

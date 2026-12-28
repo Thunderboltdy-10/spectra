@@ -63,7 +63,8 @@ export function LivePrism({
     let last = 0;
     let drawnKey = "";
     let visible = true;
-    let side = box.clientWidth;
+    // The observer says how large it is; asking now would lay the whole page out as it opens.
+    let side = typeof ResizeObserver === "undefined" ? box.clientWidth : 0;
     let dragFrom: { x: number; y: number; at: number } | null = null;
 
     const draw = (force = false) => {

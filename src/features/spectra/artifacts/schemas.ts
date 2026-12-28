@@ -846,6 +846,8 @@ export const codeContentSchema = lazily(() => z
     runtime: z.enum(["browser", "react", "python", "none"]),
     runtimeVersion: z.string().min(1).max(60).optional(),
     entryFileId: id,
+    shows: z.string().min(1).max(500).optional(),
+    project: z.object({ id: z.string().min(1).max(100), computer: z.string().max(200) }).strict().optional(),
     files: z
       .array(
         z

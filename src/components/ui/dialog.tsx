@@ -1,6 +1,7 @@
 "use client";
 
 import { IslandMark } from "./island-marks";
+import { layerContainer } from "./layer-root";
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Icon } from "@/components/icons";
@@ -98,7 +99,7 @@ const DialogContent = React.forwardRef<
     const sheet = usePhone() && !ownShape;
     // A dialog forms from what opened it and parts where it was when it closes (LIFE.md).
     return (
-      <DialogPortal>
+      <DialogPortal container={layerContainer()}>
         <DialogOverlay layer={layer} className={overlayClassName} />
         <DialogPrimitive.Content
           ref={ref}

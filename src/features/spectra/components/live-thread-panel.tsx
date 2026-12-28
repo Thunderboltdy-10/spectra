@@ -1,15 +1,15 @@
 "use client";
 
 import { carryWorkBeside } from "./page-sides";
-import { Crosshair } from "@/components/icons/glyph-icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { useEffect } from "react";
 import type { SpectraLiveExchange } from "../ai/use-spectra-run";
-import { followAiActor, useFollowAi } from "../collaboration/follow-ai";
+import { useWatch } from "../collaboration/use-watch";
 import { spectraBus } from "../events";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { ThreadConversation } from "./conversation-part";
 import { StudioSplitShell } from "./artifact-studio-shell";
+import { WatchButton } from "./watch-button";
 import { runIdForLiveThread } from "../island/run-tabs";
 import { acknowledgeViewportReady } from "../viewport-readiness";
 import { threadHref } from "../chat/home-routes";
@@ -39,10 +39,10 @@ export function LiveThreadPanel({
   /** In the Side's row of tabs: the tab names it and carries "open as a page" and close, so no header of its own. */
   tabbed?: boolean;
 }) {
-  const follow = useFollowAi();
   const router = useSpectraRouter();
   const state = liveExchange?.status;
   const standing = state === "starting" || state === "streaming" ? "Spectra is working" : state === "waiting" ? "Waiting for you" : null;
+  const watch = useWatch(liveExchange?.runId ?? runIdForLiveThread(threadId));
   useEffect(() => {
     const frame = requestAnimationFrame(() => acknowledgeViewportReady({
       targetId: threadId,
@@ -75,27 +75,9 @@ export function LiveThreadPanel({
               </p>
             ) : null}
           </div>
-          {/* The card's own actions (thread-view.tsx): follow the run while it works, open the thread as a page, close. */}
-          {standing === "Spectra is working" || follow.following ? (
-            <button
-              type="button"
-              data-spectra-follow-control=""
-              onClick={() => {
-                if (follow.following) {
-                  followAiActor(null);
-                  return;
-                }
-                const actor = liveExchange?.runId ?? runIdForLiveThread(threadId) ?? follow.location?.actorId;
-                if (actor) followAiActor(actor);
-                else follow.setFollowing(true);
-              }}
-              className="spectra-follow-toggle shrink-0"
-              data-following={follow.following ? "true" : undefined}
-              aria-pressed={follow.following}
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span>{follow.following ? "Following" : "Follow AI"}</span>
-            </button>
+          {/* The card's own actions (thread-view.tsx): watch the run while it works, open the thread as a page, close. */}
+          {standing === "Spectra is working" && watch.label === "Watch" ? (
+            <WatchButton watch={watch} />
           ) : null}
           <IconButton
             icon="openFull"
@@ -108,27 +90,9 @@ export function LiveThreadPanel({
           />
           <IconButton icon="close" label="Close thread" onClick={onClose} />
         </header>}
-        {tabbed && (standing === "Spectra is working" || follow.following) ? (
-          <div className="pointer-events-none absolute right-3 top-2.5 z-chrome flex justify-end">
-            <button
-              type="button"
-              data-spectra-follow-control=""
-              onClick={() => {
-                if (follow.following) {
-                  followAiActor(null);
-                  return;
-                }
-                const actor = liveExchange?.runId ?? runIdForLiveThread(threadId) ?? follow.location?.actorId;
-                if (actor) followAiActor(actor);
-                else follow.setFollowing(true);
-              }}
-              className="spectra-follow-toggle pointer-events-auto shrink-0"
-              data-following={follow.following ? "true" : undefined}
-              aria-pressed={follow.following}
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              <span>{follow.following ? "Following" : "Follow AI"}</span>
-            </button>
+        {tabbed && standing === "Spectra is working" && watch.label === "Watch" ? (
+          <div className="pointer-events-none absolute left-3 top-2.5 z-chrome flex">
+            <WatchButton watch={watch} />
           </div>
         ) : null}
         {/* The island stands over the page beside the Side, never under it, so the thread runs to the bottom. */}

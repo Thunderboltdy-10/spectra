@@ -1,5 +1,5 @@
 import { unedited } from "../shared/work-edit";
-import { liveConflicts } from "./agreedConflicts";
+import { liveConflicts, settleAgreedConflicts, whichCopy } from "./agreedConflicts";
 import { computerMayWrite } from "./sourcesShared";
 import { withLiveVector } from "./artifactLiveState";
 import { externalReconciliationArgs, recordExternalConflict } from "./nativeReconciliation";
@@ -511,7 +511,7 @@ export const forWork = query({
     });
     const openConflicts = liveConflicts(
       await ctx.db.query("syncConflicts").withIndex("by_work_account_state", (q) => q.eq("workId", workId).eq("accountId", actor.accountId).eq("state", "open")).take(20),
-      presented,
+      visibleReplicas,
     );
     const pending = await ctx.db.query("syncOperations").withIndex("by_work_account_created", (q) => q.eq("workId", workId).eq("accountId", actor.accountId)).order("desc").take(50);
     const replicaById = new Map(presented.map((replica) => [String(replica._id), replica]));
@@ -811,9 +811,7 @@ export const payloadForWork = query({
         };
       }
     }
-    const local = visibleReplicas
-      .filter((replica) => replica.kind === "local" && replica.payloadRef)
-      .sort((left, right) => right.updatedAt - left.updatedAt)[0];
+    const local = whichCopy(visibleReplicas);
     const cloud = visibleReplicas.find((replica) => replica.kind === "cloud" && replica.payloadRef);
     const selected = prefer === "local-latest" ? local ?? cloud : cloud ?? local;
     if (!selected?.payloadRef) return null;
@@ -1337,6 +1335,20 @@ export const attachPortablePayload = mutation({
 export const recordExternalReconciliation = mutation({
   args: externalReconciliationArgs,
   handler: recordExternalConflict,
+});
+
+/**
+ * A choice was asked for, but Spectra and every copy still there already hold
+ * the same version: the question is closed instead of answered.
+ */
+export const settleConflicts = mutation({
+  args: { workId: v.id("spectraArtifacts") },
+  handler: async (ctx, { workId }) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    await requireArtifactCapabilityByAuthority(ctx, actor, workId, "modify");
+    return { open: await settleAgreedConflicts(ctx, actor.accountId, workId) };
+  },
 });
 
 export const resolveExternalConflict = mutation({

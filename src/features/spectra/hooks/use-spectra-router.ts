@@ -4,6 +4,7 @@ import { useMemo, type MouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "@/components/ui/toast";
 import { SPECTRA_REQUEST_UNREACHABLE } from "../data/request";
+import { navigationHeld } from "./navigation-hold";
 
 function navigationDestination(href: string) {
   try { return new URL(href, window.location.href); } catch { return null; }
@@ -23,9 +24,8 @@ function preventOfflineNavigation(href: string) {
   return true;
 }
 
-/** Preserve the mounted shell before a failed route fetch can become a hard navigation. */
+/** Preserve the mounted shell before a failed route fetch can become a hard navigation, and keep to where Setup is. */
 export function captureSpectraNavigation(event: MouseEvent<HTMLElement>) {
-  if (typeof navigator === "undefined" || navigator.onLine !== false) return;
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
     return;
   const link = event.target instanceof Element
@@ -34,7 +34,7 @@ export function captureSpectraNavigation(event: MouseEvent<HTMLElement>) {
   const href = link.getAttribute("href")!;
   const destination = navigationDestination(href);
   if (!destination || destination.origin !== window.location.origin || !["http:", "https:"].includes(destination.protocol)) return;
-  if (!preventOfflineNavigation(href)) return;
+  if (!navigationHeld(destination.href) && !preventOfflineNavigation(href)) return;
   event.preventDefault();
   event.stopPropagation();
 }
@@ -45,12 +45,12 @@ export function useSpectraRouter() {
   return useMemo(() => ({
     ...router,
     push(...args: Parameters<typeof router.push>) {
-      if (preventOfflineNavigation(args[0])) return false;
+      if (navigationHeld(args[0]) || preventOfflineNavigation(args[0])) return false;
       router.push(...args);
       return true;
     },
     replace(...args: Parameters<typeof router.replace>) {
-      if (preventOfflineNavigation(args[0])) return false;
+      if (navigationHeld(args[0]) || preventOfflineNavigation(args[0])) return false;
       router.replace(...args);
       return true;
     },

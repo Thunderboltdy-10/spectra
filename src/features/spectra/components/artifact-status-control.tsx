@@ -66,6 +66,7 @@ export function ArtifactStatusControl({
   onAction,
   busy = false,
   details,
+  asked = false,
 }: {
   status: ArtifactStatus;
   onAction: (kind: ArtifactStatusActionKind) => void;
@@ -73,9 +74,15 @@ export function ArtifactStatusControl({
   busy?: boolean;
   /** Extra detail for the popover, such as the two versions side by side. */
   details?: ReactNode;
+  /** The person came here to choose between two versions: it opens by itself, once. */
+  asked?: boolean;
 }) {
   const status = useQuietSaves(given);
   const [open, setOpen] = useState(false);
+  const choosing = asked && status.state === "versions";
+  useEffect(() => {
+    if (choosing) setOpen(true);
+  }, [choosing]);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();
   const changed = useChanged(status.state);

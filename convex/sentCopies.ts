@@ -405,6 +405,7 @@ export const keep = mutation({
       tags: frozen.tags,
       ...(workspaceId ? { workspaceId } : {}),
       ...(frozen.nativeFormat ? { nativeFormat: frozen.nativeFormat } : {}),
+      ...(frozen.contextSummary ? { contextSummary: frozen.contextSummary } : {}),
       source: "artifact",
     });
     const entry = await recipientRow(ctx, actor, row, recipient);

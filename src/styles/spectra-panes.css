@@ -327,11 +327,9 @@ html[data-spectra-side-over] {
     transform: translateX(6px);
   }
 }
-.pane-side:has(.pane-row--side[data-dropping]) {
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent), inset 0 0 36px color-mix(in oklab, var(--accent) 6%, transparent);
-}
-.pane-side:has(.pane-row--side[data-over]) {
-  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--accent) 48%, transparent), inset 0 0 48px color-mix(in oklab, var(--accent) 12%, transparent);
+/* A tab held over the row: the row itself answers, never a light around the pane. */
+.pane-row--side[data-over] {
+  background: var(--bg-hover);
 }
 
 .pane-side-page {

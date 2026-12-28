@@ -7,7 +7,7 @@ import { FOLDER_ACTIONS, LOCAL_DEVICE_ACTIONS } from "@/features/spectra/devices
 import { normalizeAiPreferencePatch } from "@/features/spectra/settings/schema/ai-preference-patch";
 import { preferenceLayerValuesSchema } from "@/features/spectra/settings/schema/preferences";
 import { normalizeCalendarTimeInput } from "../../../../../../shared/calendar-time";
-import { MAX_MOVES, MAX_PLACES, MAX_RENAMES } from "../../../../../../shared/proposals";
+import { MAX_MOVES, MAX_PLACES, MAX_RENAMES, MAX_WORKS } from "../../../../../../shared/proposals";
 import { AI_SYNC_PURPOSES, SCHOOL_SYNC_KINDS, SCHOOL_SYNC_MODES, type AiSyncPurpose } from "../../../../../../shared/school-sync";
 
 /*
@@ -46,6 +46,13 @@ const emailFields = {
 };
 
 /** What an artifact is for in a work, and what an update can change (docs/product/WORK.md). */
+const PROPOSED_WORK = z.object({
+  title: z.string().trim().min(1).max(120),
+  goal: z.string().trim().min(1).max(400).optional(),
+  artifactIds: z.array(z.string().trim().min(1).max(200)).max(24).default([]),
+  dueDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  next: z.object({ text: z.string().trim().min(1).max(240), why: z.string().trim().min(1).max(240).optional() }).optional(),
+});
 export const WORK_ROLES = ["draft", "evidence", "criteria", "practice", "material"] as const;
 const WORK_CHANGES = ["title", "goal", "message", "dueDay", "add", "remove", "next", "options", "decision"] as const;
 const workStep = z.object({
@@ -62,7 +69,7 @@ type ApplicationCommand = { input: z.ZodType<Record<string, unknown>>; authority
 
 const COMMANDS: Record<string, ApplicationCommand> = {
   navigate_spectra: {
-    input: z.object({ destination: z.enum(NAVIGATION_DESTINATIONS), targetId: z.string().optional(), region: z.string().trim().min(1).max(400).optional() }),
+    input: z.object({ destination: z.enum(NAVIGATION_DESTINATIONS), targetId: z.string().optional(), region: z.string().trim().min(1).max(400).optional(), highlight: z.string().trim().min(1).max(200).optional() }),
     authority: "navigation",
   },
   add_comment: {
@@ -183,13 +190,12 @@ const COMMANDS: Record<string, ApplicationCommand> = {
           .optional(),
         move: z.array(z.object({ ids: z.array(z.string().trim().min(1).max(200)).min(1).max(MAX_MOVES), into: z.string().trim().min(1).max(260).optional() })).max(20).optional(),
         rename: z.array(z.object({ id: z.string().trim().min(1).max(200), name: z.string().trim().min(1).max(120) })).max(MAX_RENAMES).optional(),
-        work: z
-          .object({ title: z.string().trim().min(1).max(120), goal: z.string().trim().min(1).max(400).optional(), artifactIds: z.array(z.string().trim().min(1).max(200)).max(24).default([]), dueDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
-          .optional(),
+        work: PROPOSED_WORK.optional(),
+        works: z.array(PROPOSED_WORK).max(MAX_WORKS).optional(),
       })
       .superRefine((value, ctx) => {
         if (value.action !== "offer" && !value.proposalId) ctx.addIssue({ code: "custom", path: ["proposalId"], message: "proposalId is required." });
-        if (value.action === "offer" && !value.make?.length && !value.move?.length && !value.rename?.length && !value.work) ctx.addIssue({ code: "custom", message: "Say what it would do: make, move, rename or work." });
+        if (value.action === "offer" && !value.make?.length && !value.move?.length && !value.rename?.length && !value.work && !value.works?.length) ctx.addIssue({ code: "custom", message: "Say what it would do: make, move, rename or work." });
       }),
     authority: "content",
   },

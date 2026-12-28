@@ -2,101 +2,98 @@
 
 ## What the person sees
 
-The first day is a few short screens, each with one choice, and every one can be skipped: **Welcome**, **The AI you
-use**, **Classes** (when there is a school), **Your accounts**, **Your Library**, **Spectra for desktop**,
-**Try Spectra**, then Home. Nothing
-is taught as a lesson. Instead, a few key buttons the person hasn't used yet show their hint open, one at a time,
-until they are first used. What isn't done on day one waits on Home in a short **Finish setup** card. Each time the
-person gains something new (installing Spectra for desktop, connecting Google), a **New for you** card shows what it
-unlocked, once. After that, every page introduces itself the first time it is opened (a small picture, two lines,
-"Show me"), and a **?** beside every page title explains the page and does its common actions. Nothing is ever
-required: no account has to be connected and nothing nags.
+Spectra says hello over the whole window, on its own moving background, with its prism to turn. The prism goes to the foot of
+the screen and draws the island there. They choose how it waits, watch it used, and try it. Then Setup goes to the pages it talks
+about, beside them, lights what it means and asks one thing at a time, and each answer changes something real. Meanwhile what they
+bring in is read, so the end is **Home** with their first works on it, not a chat.
+
+After that, a **New for you** card shows what each new ability unlocked, once, and the **?** beside every page title
+explains the page, does its common actions and shows them around it.
 
 ## Setup
 
-| Screen | What it shows | The one choice |
-| --- | --- | --- |
-| **1. Welcome** | The prism splitting light, and "Your files, calendar, mail and an AI that knows them, in one place" | Start |
-| **2. The AI you use** | ChatGPT, Claude or another. Picking one shows every way it and Spectra work together (below) | Do any of them, or Skip |
-| **3. Classes** (school only) | The classes ManageBac lists for the person, ticked (the classes they teach, for teachers) | Untick any to hide it; they become the Library's Classes |
-| **4. Your accounts** | Tiles for Google, Microsoft, Notion and Upload, each with what it brings as chips (files, calendar, mail, tasks) | Connect one, or Skip |
-| **5. Your Library** | Folder, workspace and work side by side, each as its real card with one line on what it is for (`onboarding/kinds.tsx`) | Next |
-| **6. Spectra for desktop** | What it adds: folders on this computer, Word, Excel and PowerPoint files, and your own AI subscriptions. The download for this system, then "Waiting for Spectra for desktop…" until it pairs | Download, or Later |
-| **7. Try Spectra** | The island with one suggested first message made from what was added ("What's due this week?" with a school, "What's in my Biology folder?" with files, "What do I have tomorrow?" with a calendar), and where the island sits and how to open it, as two small pictures | Send it, or Skip |
-| **8. Done** | Home, with the Finish setup card and any New for you cards | |
+What it says and asks is plain data in `onboarding/setup-script.ts`; `setup.tsx` runs it. It alternates between two looks:
 
-### Screen 2: The AI you use
+- **The stage** (`setup-stage.tsx`, `setup-finish.tsx`): the whole window. The words stand on Spectra's own background and nothing is laid
+  over it, not even for the first instant.
+- **Beside the app**: the real page with the thread next to it (`setup-thread.tsx`, said by the same renderer as any reply). The page is never greyed out, and what is on it can be used. What
+  they had open beside pages is put away until the end.
 
-One page holds the three ways (`onboarding/ai-you-use.tsx`), easiest first. They never compete: the first is for when
-the person is in ChatGPT or Claude, the third for when they are in Spectra. Each is a row that opens in place and says
-when it is done.
+| Step | Where | Asked | What it changes |
+| --- | --- | --- | --- |
+| Hello | The stage | Let's go | |
+| The island | The stage | Waits as the icon (to begin with), always open, or out of sight. After sending: stay, or open the thread beside | The island's own settings, seen on it as they are chosen |
+| Brief | Home, showing what a morning looks like | 7, 8, 9, another time, or none | The brief and its time |
+| Workspaces | Library | Which classes are theirs; without a school, which workspaces to make | The classes chosen, each a workspace |
+| Works | Library, Works | Makes sense | |
+| Another AI | Library, Works | ChatGPT, Claude, Gemini, another, or none | Brings over what it knows, then offers to open Spectra there |
+| Desktop | Connections, Computers | Put Spectra for desktop on (Windows and Mac) | Joins the computer |
+| Accounts | Connections | Google, Microsoft, Notion | Connects them, with the Connect sheet (03) |
+| Add | Library, with the Add sheet open | Got it | Nothing: it is shown, not used |
+| Where work is kept | Connections, Settings | On this computer with a daily backup (recommended), online, or only here | Where artifacts are kept |
+| The end | The stage, then Home | | Waits for the classes, the memory, the first works and the first brief, and opens Home with them |
 
-1. **Open Spectra in ChatGPT (or Claude).** Works right away, nothing to install: the address already copied, their
-   page opened, and the few presses left there. Left out where Spectra isn't offered to them.
-2. **Bring over what it knows about you.** One message to copy there, its answer pasted back. The same flow as in the
-   Passport, for the AI already picked. This is the only row for another AI (Gemini, Copilot).
-3. **Use your plan in Spectra.** Spectra's own chats run on the plan they already pay for. It needs Spectra for
-   desktop, so pressing it makes that the next screen, and the rest of Setup follows. Left out on a Chromebook, iPad
-   or phone.
+Rules:
 
-### Screen 4: Your accounts
+- **No way out, and never stuck.** While it runs the app goes only where Setup goes: the rail, search and typed addresses wait
+  (`hooks/navigation-hold.ts`, `setup-guard.tsx`), and pressing one says why. A step that fails says so, with Try again and Carry on.
+  Offline, the storage answer is kept and sent once there is a connection (`setup-unsent.ts`). A page that won't open doesn't
+  hold it up.
+- **No real thread starts.** From the island's step on, what they send is answered by a made-up world on the real island
+  (`practice-world.ts`, `practice-replies.ts`), in its card only, never as a page. Its threads count as read once the island has been shown, and nothing of it is kept.
+- **Asked only what matters.** Theme, clock, calendar, mail and agents are not asked. They never type out their subjects or what they are
+  in the middle of: classes, another AI's memory and their accounts say it.
+- **Bringing things in can be skipped**, and skipping says in one line what that means.
+- **Set it all up for me** is on to begin with, once for the classes and once for the memory: what comes in becomes workspaces and works by itself. Off, it
+  waits as suggestions ([PROPOSALS.md](../product/PROPOSALS.md#when-something-new-comes-in)).
+- **Yes, get it starts the download by itself.** The steps are on the page beside; the thread says only where it is.
+- **Where work is kept is asked only once the desktop app is there.** Downloaded and not started yet, Setup waits for it at the end, with Ask
+  me later; then it is asked the first time Spectra sees the app.
+- **It carries on.** The step is saved with the account and the answers in this browser, so a reload or another device
+  goes on at the same question. Back returns to the question before.
+- **On a phone** the page keeps the upper part and the thread the lower. The island's choices and demonstration, the desktop app and Add are left out.
 
-- Tiles for Google, Microsoft and Notion, each with what it brings as chips (files, calendar, mail, tasks), and
-  **Upload**, which works on every device. Pressing a tile runs the Connect sheet (03) inside setup, with Files,
-  Calendar and Tasks ticked and Mail not.
-- Connecting is an offer, never a step. Skipping every tile is normal, and the screen says so ("You can connect these
-  any time in Connections").
-- Nothing is taught here. New and Add are learned where they live, from their open hints (below).
+### The island, shown by using it
 
-### Screen 6: Spectra for desktop
+- Its entrance is once: the prism falls to its place and draws the island's edge round itself (`island-entrance.ts`), and it folds to its icon.
+- Spectra's own cursor then uses it (`island-tour.ts`): asks something, shows its tab, starts a second without waiting for the first, looks into
+  one by pointing, carries it on by pressing, and starts a new one that already knows. The reason is said: in other AIs one chat is
+  the only one that knows you; here every conversation has all of it.
+- While it is shown the island listens to the demonstration alone. **Skip the tour** leaves it, and then it is their turn.
+- What a cursor can show is shared (`demo-hand.ts`): the Add sheet is shown the same way (`add-tour.ts`), with their own things when something of theirs can be ticked
+  there and an example otherwise. It says what would happen, and adds nothing. As soon as they use the sheet it is theirs.
 
-- On Windows and macOS: the download for the system, and the screen waits for the pairing without blocking ("Later"
-  is always there). When it pairs, the screen shows the computer's card and, if Claude Code or Codex is found on the
-  computer, offers **Use your own AI subscription** ("Spectra can use your Claude or ChatGPT plan on this computer") ·
-  Use it · Not now. AI subscriptions come here, after the desktop app, because they run through it.
-- Where new artifacts are kept is asked when the computer first pairs, with "On this computer, with a copy in Spectra"
-  recommended (WORKSPACE decision 33).
-- On a Chromebook, iPad or phone the screen is skipped: "Spectra for desktop is for Windows and Mac. Everything else
-  works here."
-- If the person chooses Later, the step stays on the Finish setup card until a computer is paired. It can be
-  collapsed, not removed, because local folders, Office files and own AI subscriptions depend on it.
+### What comes in while it goes on
 
-### Moved out of setup
+- The classes start to sync when they are chosen. A pasted memory starts to be read when it is pasted.
+- Once the tasks are in, Spectra looks through all of it once ([PROPOSALS.md](../product/PROPOSALS.md#when-something-new-comes-in)) and makes, or suggests, the first works.
+- The first brief is written at the end, from all of it.
+- The end waits for these and says which it is waiting for, under the prism the first screen has. ManageBac gets 20 seconds there, then the rest goes on without it. A kind of data the school's key doesn't allow holds nothing up. After 45 seconds it offers to open Home while the rest comes in.
+- Folders and accounts can take longer. Nothing waits for them: they are looked through when they are in.
 
-Each to the moment it matters: embedding and island tips (the first time the person does the thing), ManageBac sync
-choices (sensible defaults, in Connections › School), Mail (asked when Mail is first opened).
-Every screen has **Finish later**; the card holds the rest. Setup never blocks the app.
+### Spectra for desktop's own part
 
-## Hints on key buttons
+Someone set up already who puts Spectra for desktop on has three questions left (`desktop-setup.tsx`): a folder to begin with, their
+ChatGPT or Claude plan, and where their work is kept.
 
-A few buttons matter more than the rest. Until the person has used one, its tooltip stands open beside it, as a small
-hint in plain words with "Got it". Using the button, or Got it, closes it for good.
+- It begins after signing in, once the computer has joined, in the app's window or in the browser, whichever sees it first. The app asks nothing
+  when it is opened, before anyone has signed in.
+- Only once per account, and never when Setup asked these already, when where work is kept was chosen before, or when folders of this computer sync already.
+- It waits while they are in the middle of an artifact, a chat or code, and comes on the next page.
+- New to Spectra and first opened in the app: the whole of Setup, there.
 
-| Button | Hint |
-| --- | --- |
-| **New** (Library) | "Make a document, flashcards, a quiz and more" |
-| **Add** (Library) | "Bring in files you already have" |
-| **Sync** and **Copy** (the Add sheet's footer, the first time it opens) | "Sync: changes go both ways" · "Copy: a separate copy in Spectra" |
-| **Search** (Ctrl+K) | "Find anything, or ask Spectra" |
-| **The island** | "Ask Spectra anything about your work" |
-| **Share** (an artifact's header) | "Send a copy or edit together" |
-| **Hand in** (an assignment) | "Hand it in when you're done" |
+## The highlight
 
-Rules, so it never feels busy:
+A line of Spectra's light runs once round the part of the screen that matters, holds, and fades
+([MOTION.md](../design/MOTION.md#the-highlight)). Setup uses it at each step, the help panel's **Show me around** for each
+section in turn, a setting opened by name for its row, and Spectra AI anywhere (`open_in_spectra` with `highlight`).
 
-- **One at a time.** At most one hint is open on screen. When a page has several, the first in the table above goes
-  first; the next waits for another visit.
-- **After the page settles.** A hint opens only once the page's intro (below) is dismissed or absent, nothing else is
-  open (menus, dialogs, the Side's sheets), and the page has been still for 1.5 seconds.
-- **It comes back.** A hint returns on each visit to its page until its button is used or Got it is pressed.
-- **Short list.** At most eight buttons in the whole app have a hint. A button gets one only when people miss it in a
-  test or in the activation counters. Hints are declared in the App Map with the button (`hint` on its command, 07),
-  and `check:app-map` fails above eight.
-- **Tips.** Something new that appears only once it is opened or picked has a tip instead (`TIPS` in
-  `app-map/guide.ts`): a tab beside the page, the tray, the row at the top of a work, Continue. One short sentence, an
-  arrow at the thing itself, Got it. A tip comes before a button's hint, shows once each time Spectra is opened, and
-  comes back until it is closed or the thing is used.
-- Keyboard and screen readers: the hint is the button's description while it is open; Escape closes it like Got it.
+## Tips
+
+Something new that appears only once it is opened or picked has a tip (`TIPS` in `app-map/guide.ts`): a tab beside the page,
+the tray, the row at the top of a work, Continue. One short sentence, an arrow at the thing itself, Got it. One at a time, once
+the page is still and nothing else is open. It shows once each time Spectra is opened, and comes back until it is closed or the
+thing is used. Escape closes it like Got it.
 
 ## Set up from ChatGPT or Claude
 
@@ -104,25 +101,9 @@ The first time Spectra is used in ChatGPT or Claude, the assistant offers to set
 dates and notes it knows about the student, all in, with **Add to Spectra** and **Not now**. When it shows, what is on it and how
 often are in [PROPOSALS.md](../product/PROPOSALS.md#the-first-time-in-chatgpt-or-claude). Nothing in Setup waits for it.
 
-## Finish setup
-
-A card on Home with a progress ring and only the items that apply:
-
-| Item | Done when | Opens |
-| --- | --- | --- |
-| Add your first files | Anything was added, in sync or as a copy | The Add sheet |
-| Make something | The first artifact is made | The Library's New |
-| Install Spectra for desktop | A computer is paired (Windows and macOS only). Stays until done | The download |
-| Try the island | The first message from the island | The island, with a suggestion |
-| Bring your memory | The Passport is stamped | Profile › Passport |
-
-Each item opens its place and plays "Show me" there. The card goes when every item is done, or when the person hides
-it (the desktop item then stays as a single quiet line until a computer is paired). A school's later arrival (an
-invitation after signing up) adds a card "Your school joined Spectra: choose your classes".
-
 ## New for you
 
-The first time the person gains an ability, a **New for you** card shows it, like a new ability in a game: the
+The first time the person gains an ability after setup, a **New for you** card shows it, like a new ability in a game: the
 ability's glyph drawing itself in (360 ms), one line on what it unlocked, and one or two **Show me** chips. It appears
 on Home and, smaller, at the top of the page where the ability lives. Each card is shown once; dismissed, it never
 returns.
@@ -142,24 +123,12 @@ a computer folder with no desktop app), the page's empty state says what would b
 
 ## Every page explains itself
 
-### The intro
-
-The first time a person opens a page, an intro strip sits at its top: the page's picture, at most two lines, one to
-three **Show me** chips, and Got it. Show me makes Spectra's cursor do that action on the page while the person watches
-(07's performer). Dismissed, it never returns for that page. Pages and their intros come from the App Map, so a new
-page has an intro the day it ships.
-
-The Library's intro and help panel also show the difference between a folder, a workspace and a work (`kinds` on the
-intro), with the same pictures as Setup.
-
-The ten-step tour and the seven first-time tips are removed. Intros replace the tour; tips about doing a thing become
-just-in-time hints declared in the App Map.
-
 ### The help panel
 
 The **?** beside each page title (and the `?` key) opens the help panel in the side:
 
 - What the page is for.
+- **Show me around**, which lights each of its sections in turn.
 - Its sections, each with its common actions as Show me buttons.
 - Questions and answers, each with Show me.
 - What's new here (changes from the last 14 days).
@@ -176,7 +145,7 @@ readers:
 
 | Diagram | Shows | Used in |
 | --- | --- | --- |
-| **The sync picture** | The source's glyph and the prism, with two arrows between them (Sync) or a sheet duplicating (Copy) | The Add sheet's footer, Sync settings, first-time questions, setup, the Library and Connections intros |
+| **The sync picture** | The source's glyph and the prism, with two arrows between them (Sync) or a sheet duplicating (Copy) | The Add sheet's footer, Sync settings, first-time questions, setup |
 | **The connection map** | The prism and its connections with their lines | Connections (full size), the Library's Connected section header |
 | **Where it went** | The path of a new or moved thing ("Biology › Labs"), and its row lighting up on Show | Every "added" and "moved" toast |
 | **Both trashes** | A file going to the trash on each side | The first-time delete question (02) |
@@ -204,11 +173,7 @@ readers:
 Teachers lead their ManageBac classes; anyone the school admin makes a leader (a student running a club) leads that
 group (11). Being a leader changes only what they can do in that workspace, nothing else.
 
-- Setup: the same screens. Classes lists the classes they teach. Try Spectra suggests a leader's first message, such
-  as "Make a quiz for 10B from this PDF".
-- Their Finish setup card adds: Send something to a class, **Create an assignment**, **See what members see** (a
-  class overview previewed as a member).
-- A teacher who understands Spectra brings thirty students, so leaders' intros say what members see on the same page.
+- Setup: the same. The Library step lists the classes they teach.
 
 ## Activation, counted
 
@@ -218,32 +183,36 @@ third-party analytics. Shown in Superadmin, and per school in School admin, as n
 
 ## Edge cases
 
-- **No school**: no Classes screen, no School connection.
-- **Setup left halfway**: the card holds the rest; nothing is asked twice.
-- **A connection that fails during setup**: the tile shows why in plain words (03), with Try again; setup carries on.
-- **Spectra for desktop installed before setup**: screen 6 sees it paired and shows only the AI subscription offer.
-- **Screen readers and keyboard**: every screen, intro, card and diagram works with both (WCAG 2.2 AA).
+- **No school**: the Library step offers workspaces to make instead of classes, and can be passed by.
+- **Setup left halfway**: it goes on at the same question the next time Spectra is opened, on any device.
+- **A connection that fails during setup**: it says why in plain words (03), with Try again; setup carries on.
+- **Spectra for desktop is there already**: the desktop step shows this computer and goes on.
+- **Reloaded near the end**: what was looked through already isn't looked through again.
+- **An older Spectra for desktop** still asks about an AI plan when it is first opened. It does no harm.
+- **Screen readers and keyboard**: every step, card and diagram works with both (WCAG 2.2 AA).
 
 ## Decisions
 
 | Decision | Rule | What would change it |
 | --- | --- | --- |
-| Seven setup screens; everything else just in time | Decide when it first matters; setup under two minutes | Day-28 activity at least 10 points higher for people who did Passport in setup, in a test |
-| Nothing is taught as a lesson; key buttons show an open hint until first used, one at a time, at most eight | Pablo's friends couldn't find how to bring things in, and lessons are forgotten | Hints being missed in a test (then the button's design changes, not more hints) |
-| The desktop step stays on the card until a computer is paired | Several abilities depend on it | None expected |
-| AI subscriptions are offered after the desktop app pairs | They run through it | None expected |
+| Setup alternates between its own stage and the pages it is about | It shows people round while it configures, and it is how Spectra is used from then on | People not finishing it |
+| It can't be left; what brings things in can be skipped | People who leave halfway never see what Spectra is (Pablo) | People getting stuck in it |
+| The island first, and longer than the rest | It is how Spectra is used from then on (Pablo) | People skipping the tour |
+| A daily backup is recommended | Fast and safe (Pablo) | None expected |
+| It ends on Home, with works made from what came in | Nobody starts by reading a chat, or by typing what Spectra can find out (Pablo) | The first works being thrown away often |
+| No page intros, open button hints or Finish setup card | They were second and third systems for what the thread and the help panel do | None expected |
 | New for you cards, once per ability; no locked tiles | Show what was gained; never force a connection | None expected |
 | Mail isn't ticked in setup | Setup stays short (03) | None expected |
-| Intros replace the tour | Every page explains itself | None expected |
 | Help lives in the App Map; `check:help` folds into `check:app-map` | Spectra describes itself once | None expected |
 | The reverse passport is a paste-out block | Paste-first, like Passport itself | None expected |
 
 ## Done when
 
-- Five people new to Spectra finish setup in under two minutes each, unaided, in a usability test, and afterwards
-  bring in a file and make something without help, guided only by the open hints.
-- Never more than one hint is open at once, and a used button's hint never returns.
-- Every page in the rail shows its intro once and has a working ? panel with Show me.
-- Pairing Spectra for desktop shows its New for you card once, and the Finish setup item disappears.
+- Five people new to Spectra finish setup unaided in about five minutes each, in a usability test, and afterwards bring in
+  a file and make something without help.
+- Reloading at any step goes on at that step, and no failure leaves anyone without a way on.
+- Every answer is the setting it names, seen in Settings or Connections afterwards.
+- It ends on Home with works made from their own classes and memory, each of which can be taken away.
+- Pairing Spectra for desktop shows its New for you card once.
 - `check:copy` passes with "Bridge" and the other words banned.
 - Passport writes show a draft first and can be undone in one press.

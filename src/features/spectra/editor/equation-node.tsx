@@ -116,7 +116,7 @@ function EquationBody({ props, inline }: { props: NodeViewProps; inline: boolean
   };
   const exit = (direction: "forward" | "backward") => leaveEquation(editor, getPos, direction);
   const preview = latex
-    ? <EquationPreview latex={latex} displayMode={!inline} forceRender={editing} />
+    ? <EquationPreview latex={latex} displayMode={!inline} forceRender={editing} bare />
     : <span className="spectra-equation-empty">{inline ? "equation" : "Type equation here"}</span>;
   return <>
     {!editing

@@ -6,6 +6,7 @@ import type { CatalogCommand } from "../commands/ai-reach";
 import { placedAction } from "../app-map";
 import { presentAppControl } from "../collaboration/app-choreography-host";
 import { visibleBox } from "../collaboration/ai-touch";
+import { highlight } from "../highlight/highlight";
 import { getSpectraMotionSnapshot } from "../motion/motion-level";
 
 /*
@@ -13,7 +14,7 @@ import { getSpectraMotionSnapshot } from "../motion/motion-level";
  * control the App Map places for a command and presses it, while the person
  * watches. The same spark and band as the AI's own work (07's performer), so
  * help looks like Spectra doing it, not a slideshow. Reduced motion: the
- * control is ringed, then pressed.
+ * control is lit, then pressed.
  */
 
 const TRAVEL_MS = 520;
@@ -46,11 +47,6 @@ function press(element: HTMLElement) {
   // A menu trigger that opened on pointer down ignores the click; everything else answers it.
   if (control.getAttribute("aria-haspopup") === "menu" && control.getAttribute("aria-expanded") === "true") return;
   control.click();
-}
-
-function ring(element: HTMLElement) {
-  element.setAttribute("data-show-me", "");
-  window.setTimeout(() => element.removeAttribute("data-show-me"), 1_200);
 }
 
 /* Every command's words are a long list; only a guide on screen needs them. */
@@ -102,30 +98,15 @@ export async function showMe(command: string): Promise<boolean> {
   element.scrollIntoView({ block: "nearest", inline: "nearest" });
   const motion = getSpectraMotionSnapshot();
   if (motion.reduced || motion.disabled) {
-    ring(element);
+    void highlight(command);
     await new Promise((resolve) => window.setTimeout(resolve, 360));
     press(element);
     return true;
   }
   const release = presentAppControl("spectra", `show-me:${command}`, element);
-  ring(element);
+  void highlight(command);
   await new Promise((resolve) => window.setTimeout(resolve, TRAVEL_MS));
   press(element);
   window.setTimeout(release, 240);
   return true;
-}
-
-let pending: { command: string; path: string } | null = null;
-
-/** Show me on another page: performed once that page has opened and settled (HelpMount). */
-export function showMeAfter(path: string, command: string) {
-  pending = { command, path };
-}
-
-/** The Show me waiting for this page, taken once. */
-export function takePendingShowMe(pathname: string): string | null {
-  if (!pending || !pathname.startsWith(pending.path)) return null;
-  const { command } = pending;
-  pending = null;
-  return command;
 }

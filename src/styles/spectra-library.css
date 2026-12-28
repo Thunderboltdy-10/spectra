@@ -86,13 +86,14 @@
   align-items: center;
   justify-content: center;
   border-radius: 12px;
-  border: 1px dashed var(--card-border);
+  border: 0;
   font-size: 14px;
   font-weight: 500;
   color: var(--text-secondary);
   transition:
     background var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 [data-gather-over] > .library-shelf-new--cover,
@@ -220,6 +221,10 @@
   color: var(--text-tertiary);
 }
 
+/* The empty notice stands clear of the folders over it. */
+.library-shelf :is(.shelf-section, section) + .class-shelf-empty {
+  margin-top: 40px;
+}
 .class-shelf-empty {
   display: flex;
   flex-wrap: wrap;
@@ -571,9 +576,6 @@ button.library-crumb-step:hover {
 .library-list {
   padding-inline: 24px;
 }
-.library-list .origin-line {
-  margin: 14px 8px 12px;
-}
 
 .library-grid {
   outline: none;
@@ -828,7 +830,7 @@ button.library-crumb-step:hover {
   position: relative;
   display: block;
   width: 100%;
-  height: 138px;
+  height: 118px;
   isolation: isolate;
   text-align: left;
   outline: none;
@@ -838,7 +840,7 @@ button.library-crumb-step:hover {
 .folder-card::before {
   content: "";
   position: absolute;
-  inset: 12px 0 0;
+  inset: 10px 0 0;
   z-index: -2;
   border-radius: 16px;
   background: linear-gradient(var(--folder-back), color-mix(in oklab, var(--folder-back) 82%, var(--folder-kraft)) 48px);
@@ -852,7 +854,7 @@ button.library-crumb-step:hover {
   right: 16px;
   left: 16px;
   z-index: -1;
-  height: 62px;
+  height: 42px;
   border-radius: 7px 7px 0 0;
   background: var(--card-paper);
   box-shadow: 0 0 0 1px var(--card-border), 0 4px 10px -6px rgb(68 44 20 / 0.35);
@@ -864,15 +866,16 @@ button.library-crumb-step:hover {
   rotate: -0.9deg;
 }
 
-.folder-card-sheets[data-count="2"] > span:nth-child(2) {
+:is(.folder-card-sheets[data-count="2"] > span):nth-child(2) {
   top: 3px;
   left: calc(50% + 4px);
   rotate: 0.7deg;
 }
 
+/* Only the tops of the sheets stand out of it, their names: what is written in them isn't read for this. */
 .folder-card-front {
   position: absolute;
-  inset: 48px 0 0;
+  inset: 28px 0 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -984,7 +987,7 @@ button.library-crumb-step:hover {
 /* A problem with a synced folder sits on the corner of its front. */
 .folder-card-issue {
   position: absolute;
-  top: 40px;
+  top: 20px;
   right: 14px;
   z-index: 1;
   display: grid;
@@ -1942,7 +1945,6 @@ button.add-sheet-row:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 .add-sheet-row[data-on="true"] {
-  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 .add-sheet-row:disabled {
   cursor: default;
@@ -2146,15 +2148,15 @@ button.add-sheet-row:hover:not(:disabled) {
   max-width: 220px;
   height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-chip);
-  background: var(--bg-elevated);
   color: var(--text-primary);
   font-size: var(--text-ui);
-  transition: background-color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 .add-sheet-place:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  background: color-mix(in oklab, var(--text-primary) 9%, transparent);
 }
 .add-sheet-actions {
   display: flex;
@@ -2788,13 +2790,13 @@ button.add-sheet-row:hover:not(:disabled) {
 .sync-media-pair > svg:first-child {
   transform: translate(-4px, -3px) rotate(-8deg);
 }
-.sync-media-pair > svg:nth-child(2) {
+:is(.sync-media-pair > svg):nth-child(2) {
   transform: translate(4px, 3px) rotate(6deg);
 }
 .sync-settings-offer--media:hover .sync-media-pair > svg:first-child {
   transform: translate(-5px, -4px) rotate(-12deg);
 }
-.sync-settings-offer--media:hover .sync-media-pair > svg:nth-child(2) {
+:is(.sync-settings-offer--media:hover .sync-media-pair > svg):nth-child(2) {
   transform: translate(5px, 4px) rotate(10deg);
 }
 .sync-settings-offer--media[data-state="done"] .sync-media-pair {
@@ -3043,35 +3045,24 @@ button.add-sheet-row:hover:not(:disabled) {
   font-weight: 500;
 }
 
-/* A synced folder whose account is gone: what it is now, and the three ways on. */
-.library-disconnected-banner {
+/* How many there are: one bar at the foot of the page, wherever the last row ends. The island floats over its middle. */
+.library-foot {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 8px 16px 0;
-  padding: 8px 10px 8px 12px;
-  border: 1px solid color-mix(in oklab, var(--warning) 35%, var(--border-subtle));
-  border-radius: var(--radius-control);
-  background: color-mix(in oklab, var(--warning) 7%, var(--bg-elevated));
-  color: var(--text-secondary);
-  font-size: var(--text-caption, 0.8125rem);
-  line-height: 1.4;
-}
-
-/* How many there are, at the end of the list. */
-.library-list-foot {
-  display: flex;
+  height: 28px;
+  flex: none;
   align-items: center;
   gap: 12px;
-  padding: 14px 8px;
+  padding: 0 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
   font-size: var(--text-micro);
   color: var(--text-tertiary);
 }
-.library-list-foot button {
+.library-foot button {
   border-radius: 6px;
   color: var(--text-secondary);
 }
-.library-list-foot button:hover {
+.library-foot button:hover {
   color: var(--text-primary);
 }
 
@@ -3335,7 +3326,7 @@ button.add-sheet-row:hover:not(:disabled) {
   min-height: 26px;
   padding: 0 10px;
 }
-.add-anywhere-head > span:first-of-type {
+:is(.add-anywhere-head > span):first-of-type {
   color: var(--text-primary);
 }
 .add-anywhere-account {
@@ -3540,33 +3531,75 @@ button.add-sheet-row:hover:not(:disabled) {
   padding: 1px 8px;
 }
 
-/* Where an opened folder comes from (source-origin.tsx): one quiet line under its path. */
-.origin-line {
+/* Where an opened folder comes from (folder-source.tsx): kept behind the source's icon beside its name. */
+.folder-source {
   display: flex;
-  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  font-size: var(--text-ui, 0.875rem);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.folder-source-says {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.folder-source-place {
+  overflow-wrap: anywhere;
+  color: var(--text-tertiary);
+}
+.folder-source-acts {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  margin: 0 0 18px;
-  font-size: var(--text-caption, 0.8125rem);
-  line-height: 1.4;
-  color: var(--text-secondary);
 }
-.origin-line > svg {
-  flex-shrink: 0;
-  margin-right: -4px;
+/* Folders of source material a sync left out (aside-dialog.tsx). */
+.aside-folders {
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+  margin-inline: -8px;
+}
+.aside-folder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 8px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-ui, 0.875rem);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.aside-folder:hover {
+  background: var(--bg-hover);
+}
+.aside-folder input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--brand-primary);
+}
+.aside-folder-all {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+  font-weight: 500;
+}
+.aside-folder-path,
+.aside-folder-count {
+  font-size: var(--text-caption, 0.8125rem);
   color: var(--text-tertiary);
 }
-.origin-says {
-  color: var(--text-primary);
-}
-.origin-place {
-  min-width: 0;
-  max-width: 48ch;
+.aside-folder-path {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-tertiary);
+}
+.aside-folder-count {
+  flex: none;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .origin-writer {
   display: inline-flex;
@@ -3575,7 +3608,7 @@ button.add-sheet-row:hover:not(:disabled) {
   height: 22px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  background: var(--bg-tertiary);
   font-size: var(--text-caption, 0.8125rem);
   color: var(--text-secondary);
 }

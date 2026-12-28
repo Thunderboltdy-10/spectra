@@ -115,7 +115,7 @@ export function getRunTabs() {
   return sharedTabs;
 }
 
-/** The run that belongs to an open thread, so Follow AI locks the right actor. */
+/** The run that belongs to an open thread, so Watch follows the right one. */
 export function runIdForLiveThread(threadId: string): string | null {
   const id = threadId.trim();
   if (!id) return null;

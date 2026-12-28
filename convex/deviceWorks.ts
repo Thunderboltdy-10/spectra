@@ -474,7 +474,7 @@ export async function backupBytes(
 export const backupUrl = (ctx: QueryCtx, row: Doc<"deviceBackups">) => bytesReadUrl(ctx, row);
 
 /** Lets a backup's bytes go, wherever they are. */
-export async function forgetBackup(ctx: MutationCtx, row: Doc<"deviceBackups">) {
+export async function forgetBackup(ctx: MutationCtx, row: Pick<Doc<"deviceBackups">, "storageId" | "blobKey">) {
   if (row.storageId) await dropConvexCopy(ctx, row.storageId);
   await forgetBlob(ctx, row.blobKey);
 }

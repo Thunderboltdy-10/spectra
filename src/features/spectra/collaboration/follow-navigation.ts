@@ -9,8 +9,11 @@
  */
 
 import { spectraBus } from "../events";
-import { getFollowedAiActorId, isFollowingAi } from "./follow-ai";
+import { getFollowedAiActorId, isFollowingAi, subscribeFollowAi } from "./follow-ai";
+import { walkTo } from "../hand/play";
 import { followHref } from "../app-map";
+import { highlight } from "../highlight/highlight";
+import { SETTING_ROWS } from "../settings/settings-sections";
 
 export { FOLLOW_ROUTES, isFollowRoute, type FollowRoute } from "./follow-routes";
 import { isFollowRoute, type FollowRoute } from "./follow-routes";
@@ -20,10 +23,20 @@ export type NavigationShow = {
   intent?: "explicit";
   route: FollowRoute;
   target?: string;
+  /** What to light once the page is there: a control, a section, an item, or the words on it (highlight/highlight.ts). */
+  highlight?: string;
+  /** The day to show, for the calendar. */
+  at?: number;
 };
 
 /** The page for a destination, from the App Map. A work item opens through work.open first. */
-export function followRouteHref(route: FollowRoute, target?: string): string {
+export function followRouteHref(route: FollowRoute, target?: string, highlight?: string, at?: number): string {
+  if (route === "calendar" && at) return `/calendar?at=${at}`;
+  // A setting named by its words is on one of Settings' pages: that page opens.
+  if (route === "settings" && !target && highlight) {
+    const row = SETTING_ROWS.find((entry) => entry.label.toLowerCase() === highlight.trim().toLowerCase());
+    if (row) return `/settings/${row.section}`;
+  }
   return followHref(route, target);
 }
 
@@ -47,21 +60,50 @@ export function registerInPageNavigation(navigator: InPageNavigator): () => void
   };
 }
 
+/** Pages that stay as they are and show the target among other things; the rest open the target itself. */
+const POINTS_AT_TARGET: ReadonlySet<string> = new Set(["library", "calendar", "school"]);
+
 function currentHref() {
   return typeof window === "undefined" ? "" : `${window.location.pathname}${window.location.search}`;
 }
 
 /** Handle `navigation.show` for the whole app with the client router's push. */
 export function startFollowNavigation(push: (href: string) => void): () => void {
-  return spectraBus.handle("navigation.show", async (detail) => {
+  // A page Spectra was on its way to and that is still loading: once they take the page back, it does not open under them.
+  let onTheWay: { from: string } | null = null;
+  const stopTakingBack = subscribeFollowAi(() => {
+    if (isFollowingAi() || !onTheWay) return;
+    if (currentHref() === onTheWay.from) push(onTheWay.from);
+    onTheWay = null;
+  });
+  const stopShowing = spectraBus.handle("navigation.show", async (detail) => {
     if (!detail || !isFollowRoute(detail.route) || !navigationAllowed(detail)) return;
-    for (const navigator of inPage) if (navigator(detail)) return;
+    // Asked to be shown, it is pointed out too; the light waits for the page and what is on it.
+    const point = () => {
+      // While they watch, Spectra's cursor points at it.
+      const place = detail.intent !== "explicit" ? undefined : detail.highlight ?? (detail.intent === "explicit" && POINTS_AT_TARGET.has(detail.route) ? detail.target : undefined);
+      if (place) void highlight(place);
+    };
+    for (const navigator of inPage) if (navigator(detail)) return point();
     if (detail.route === "artifact" && detail.target) {
       // An open work surface (a panel or the studio) shows it in place.
       const listeners = await spectraBus.commandAsync("work.open", { workId: detail.target, surface: "panel" });
       if (listeners > 0) return;
     }
-    const href = followRouteHref(detail.route, detail.target);
-    if (href !== currentHref()) push(href);
+    const href = followRouteHref(detail.route, detail.target, detail.highlight, detail.at);
+    if (href !== currentHref()) {
+      // Someone watching sees it get there the way they would: by pressing the link.
+      if (detail.actorId && isFollowingAi()) {
+        await walkTo(detail.actorId, href);
+        if (!navigationAllowed(detail)) return;
+        onTheWay = { from: currentHref() };
+      }
+      push(href);
+    }
+    point();
   });
+  return () => {
+    stopTakingBack();
+    stopShowing();
+  };
 }

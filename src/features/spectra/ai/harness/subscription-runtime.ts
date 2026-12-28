@@ -1467,6 +1467,8 @@ async function claudeStatus(accountId: string | undefined, includeUsage: boolean
   relay.onLine = (line) => lines.push(line);
   relay.onFrame = (frame) => lines.push(JSON.stringify(frame));
   relay.onClose = () => ended.resolve();
+  // The quota is a second start of the CLI: begun now, it is ready about when the login is known.
+  const details = includeUsage ? claudeDetails(accountId, true) : undefined;
   try {
     const status = await withinStatusTime(
       (async (): Promise<RuntimeProviderStatus> => {
@@ -1478,7 +1480,7 @@ async function claudeStatus(accountId: string | undefined, includeUsage: boolean
       })(),
     );
     if (status.state === "ready") {
-      const { models, usage } = await claudeDetails(accountId, includeUsage);
+      const { models, usage } = await (details ?? claudeDetails(accountId, false));
       status.models = models;
       if (usage) status.usage = usage;
     }
@@ -1519,6 +1521,11 @@ export async function setupRuntime(provider: SubscriptionProvider, action: Runti
 export async function runtimeStatus(accountId: string | undefined, includeUsage = false) {
   const [codex, claude] = await Promise.all([codexStatus(accountId, includeUsage), claudeStatus(accountId, includeUsage)]);
   return { codex, claude };
+}
+
+/** The same for one of them, so a slow one never holds up the other. */
+export async function oneRuntimeStatus(provider: SubscriptionProvider, accountId: string | undefined, includeUsage: boolean) {
+  return { [provider]: await (provider === "codex" ? codexStatus : claudeStatus)(accountId, includeUsage) };
 }
 
 /** Who can run the work: the person's own CLIs, or Spectra's model. */

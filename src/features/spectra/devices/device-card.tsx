@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import { useClosedNotice } from "@/components/ui/closed-notices";
 import Link from "next/link";
 import { useMutation } from "convex/react";
@@ -116,6 +117,7 @@ export function DeviceCard({
       data-device-row={device.isThisComputer ? "this" : "other"}
       data-device-key={device.isThisComputer ? "this" : (device.id ?? device.name)}
       data-tone={device.tone}
+      {...(device.id ? objectAttrs("device", device.id) : {})}
       aria-labelledby={`device-${lifeKey}`}
       className="device-card"
     >
@@ -337,7 +339,7 @@ function FolderTile({
     </>
   );
   return (
-    <li className="device-folder" data-tone={folder.tone} data-paused={folder.paused || undefined} style={style}>
+    <li {...objectAttrs("synced", folder.id)} className="device-folder" data-tone={folder.tone} data-paused={folder.paused || undefined} style={style}>
       {folder.kind !== "file" ? (
         <button type="button" className="device-folder-main" title={folder.path} onClick={onOpen}>
           {body}

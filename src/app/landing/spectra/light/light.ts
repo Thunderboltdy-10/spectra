@@ -108,10 +108,6 @@ export function dim(id: string, ease?: number) {
   wake();
 }
 
-export function dimAll(prefix: string, ease?: number) {
-  for (const id of sources.keys()) if (id.startsWith(prefix)) dim(id, ease);
-}
-
 /** A short burst where something happened: it swells, then fades by itself. */
 export function flash(source: Source & { hold?: number }) {
   const id = `flash-${(counter += 1)}`;
@@ -196,8 +192,4 @@ export function frame(now: number, dt: number, view: { width: number; height: nu
     out.push({ x, y, rx: Math.max(1, rx), ry: Math.max(1, ry), strength: live.shown * live.strength, h0: live.hues[0], h1: live.hues[1], flow: live.disc ? -Math.max(0.01, live.flow) : live.flow, box });
   }
   return { drawn: out, moving: moving || out.some((source) => source.strength > 0.001) };
-}
-
-export function anyLight() {
-  return sources.size > 0;
 }

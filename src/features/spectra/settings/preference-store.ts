@@ -1,6 +1,7 @@
 "use client";
 
 import { setDocumentDark } from "@/lib/document-theme";
+import { markRoot } from "@/lib/root-mark";
 import { setTimeOfDayFormat } from "@/components/ui/when";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConvex, useConvexAuth } from "convex/react";
@@ -112,6 +113,22 @@ function readDevicePreferencesFresh(
   return DEFAULT_SPECTRA_PREFERENCES;
 }
 
+/*
+ * Every hook works its own answer out of the account's settings. Two answers
+ * that say the same are one: passing on each as news made every part of the
+ * app draw again once for every other part, for one press.
+ */
+const preferenceTexts = new WeakMap<SpectraPreferences, string>();
+function textOf(preferences: SpectraPreferences) {
+  let text = preferenceTexts.get(preferences);
+  if (text === undefined) preferenceTexts.set(preferences, (text = JSON.stringify(preferences)));
+  return text;
+}
+export const samePreferences = (left: SpectraPreferences, right: SpectraPreferences) => left === right || textOf(left) === textOf(right);
+
+const resolveLayers = (layers: ReadonlyArray<{ scope: PreferenceScope; values: unknown }>) =>
+  resolvePreferences(layers.map((layer) => ({ scope: layer.scope, values: layer.values as PreferenceLayerValues })), MERGE_OPTIONS);
+
 export function writeDevicePreferences(
   storage: Pick<Storage, "setItem">,
   preferences: SpectraPreferences,
@@ -134,34 +151,28 @@ export function documentMotionLevel(
 
 // The preferences the page last took on; the same ones again change nothing.
 let appliedPreferences: SpectraPreferences | null = null;
+let appliedTheme: SpectraPreferences["appearance"]["theme"] | null = null;
 
 function applyDocumentPreferences(preferences: SpectraPreferences) {
   if (appliedPreferences === preferences) return;
   appliedPreferences = preferences;
-  const root = document.documentElement;
   // A light or dark chosen for this computer holds after a reload;
-  // "Match computer" leaves the page as this browser last had it.
+  // "Match computer" follows the computer once it is chosen, and otherwise leaves the page as this browser last had it.
   const theme = preferences.appearance.theme;
   if (theme !== "system") setDocumentDark(theme === "dark");
-  root.dataset.spectraDensity = preferences.appearance.density;
+  else if (appliedTheme && appliedTheme !== "system") setDocumentDark(window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
+  appliedTheme = theme;
   setTimeOfDayFormat(preferences.general.timeFormat);
-  root.dataset.spectraContrast =
-    preferences.appearance.contrast === "high" ||
-    preferences.accessibility.highContrast
-      ? "high"
-      : "standard";
-  root.dataset.spectraMotion = documentMotionLevel(preferences);
-  root.dataset.spectraStreamingReveal = preferences.appearance.streamingReveal
-    ? "true"
-    : "false";
-  root.dataset.spectraTailShimmer = preferences.appearance.activeTailShimmer
-    ? "true"
-    : "false";
-  root.dataset.spectraEditorText = preferences.appearance.editorTextScale;
-  root.dataset.spectraInterfaceText = preferences.appearance.interfaceTextScale;
-  root.dataset.spectraFocus = preferences.accessibility.alwaysVisibleFocus
-    ? "always"
-    : "automatic";
+  markRoot({
+    spectraDensity: preferences.appearance.density,
+    spectraContrast: preferences.appearance.contrast === "high" || preferences.accessibility.highContrast ? "high" : "standard",
+    spectraMotion: documentMotionLevel(preferences),
+    spectraStreamingReveal: String(Boolean(preferences.appearance.streamingReveal)),
+    spectraTailShimmer: String(Boolean(preferences.appearance.activeTailShimmer)),
+    spectraEditorText: preferences.appearance.editorTextScale,
+    spectraInterfaceText: preferences.appearance.interfaceTextScale,
+    spectraFocus: preferences.accessibility.alwaysVisibleFocus ? "always" : "automatic",
+  });
 }
 
 export function useSpectraPreferences({
@@ -216,6 +227,9 @@ export function useSpectraPreferences({
   const confirmedRef = useRef(DEFAULT_SPECTRA_PREFERENCES);
   const externalRefreshGeneration = useRef(0);
   const remoteGeneration = useRef(0);
+  const remoteSeen = useRef(false);
+  /** The account's settings are the ones given out, not only here: until then the defaults would pass for its own. */
+  const [caughtUp, setCaughtUp] = useState(false);
   const inflightWrites = useRef(0);
   preferencesRef.current = preferences;
 
@@ -233,6 +247,10 @@ export function useSpectraPreferences({
   }, [writes]);
 
   const commitLocal = useCallback((next: SpectraPreferences) => {
+    if (samePreferences(preferencesRef.current, next) && samePreferences(readDevicePreferences(window.localStorage), next)) {
+      applyDocumentPreferences(next);
+      return;
+    }
     preferencesRef.current = next;
     setPreferences(next);
     writeDevicePreferences(window.localStorage, next);
@@ -243,7 +261,7 @@ export function useSpectraPreferences({
   useEffect(
     () =>
       spectraBus.on("settings.changed", ({ preferences: next }) => {
-        if (preferencesRef.current === next) return;
+        if (samePreferences(preferencesRef.current, next)) return;
         preferencesRef.current = next;
         setPreferences(next);
         applyDocumentPreferences(next);
@@ -280,13 +298,15 @@ export function useSpectraPreferences({
           const value = watch.localQueryResult();
           if (value === undefined) return;
           remoteGeneration.current = writes.generation;
-          setRemoteLayers(value ?? undefined);
+          const resolved = value === null ? null : resolveLayers(value);
+          // What the account holds is what is on screen already: nothing to draw again.
+          if (resolved && remoteSeen.current && samePreferences(resolved, preferencesRef.current)) confirmedRef.current = preferencesRef.current;
+          else setRemoteLayers(value ?? undefined);
+          // An answer from before the account had a layer is no answer yet: the next one is news even where it says the same.
+          remoteSeen.current = remotePreferenceLayersAreReady(value ?? undefined);
           // Setup must observe the acknowledged write, not a parked query's
           // cached answer. Keep it live until Setup is durably finished.
-          if (value === null || resolvePreferences(value.map(layer => ({
-            scope: layer.scope,
-            values: layer.values as PreferenceLayerValues,
-          })), MERGE_OPTIONS).integrations.setupStatus !== "done") return;
+          if (resolved?.integrations.setupStatus !== "done") return;
           unsub?.();
           unsub = null;
         } catch (error) {
@@ -299,27 +319,24 @@ export function useSpectraPreferences({
     writes.refreshers.add(subscribe);
     subscribe();
     const stopIdle = subscribeIdleSurfaceRefresh(subscribe);
+    const stopElsewhere = spectraBus.on("settings.changedElsewhere", subscribe);
     return () => {
       cancelled = true;
       writes.refreshers.delete(subscribe);
       unsub?.();
       stopIdle();
+      stopElsewhere();
     };
   }, [convex, currentDeviceId, workspaceId, workType, signedIn, writes]);
 
   const resolvedRemote = useMemo(() => {
     if (!remotePreferenceLayersAreReady(remoteLayers)) return null;
-    return resolvePreferences(
-      remoteLayers.map((layer) => ({
-        scope: layer.scope,
-        values: layer.values as PreferenceLayerValues,
-      })),
-      MERGE_OPTIONS,
-    );
+    return resolveLayers(remoteLayers);
   }, [remoteLayers]);
 
   useEffect(() => {
     if (!resolvedRemote || !hydrated) return;
+    setCaughtUp(true);
     if (writes.pending > 0 || remoteGeneration.current !== writes.generation) return;
     confirmedRef.current = resolvedRemote;
     commitLocal(resolvedRemote);
@@ -474,6 +491,6 @@ export function useSpectraPreferences({
   /* What the account says has arrived (or there is no account to ask): a
      default read before then is not the person's choice, so anything that
      opens by itself on an account value waits for this. */
-  const accountReady = hydrated && !authLoading && (!signedIn || resolvedRemote !== null);
+  const accountReady = hydrated && !authLoading && (!signedIn || (resolvedRemote !== null && caughtUp));
   return { preferences, hydrated, accountReady, saveError, saving, update, replace, reset, refreshConfirmedPreferences };
 }

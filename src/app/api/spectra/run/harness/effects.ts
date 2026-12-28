@@ -1,4 +1,5 @@
 import { applyPassageEdit } from "@/features/spectra/operations/passage-edit";
+import { keepOthersWriting } from "@/features/spectra/operations/keep-others-writing";
 import { storeArtifactContent } from "@/lib/convex-server";
 import { reachableDeviceStore } from "@/lib/device-store";
 import { bringFromComputer, readComputerNames } from "./computer-files";
@@ -681,12 +682,14 @@ export async function executeApplicationCommand(
     const targetId =
       typeof parsed.targetId === "string" ? parsed.targetId : undefined;
     const region = destination === "artifact" && typeof parsed.region === "string" && parsed.region ? parsed.region : undefined;
+    const highlight = destination !== "artifact" && typeof parsed.highlight === "string" && parsed.highlight ? parsed.highlight : undefined;
     onUiEvent?.({
       key: "navigate_spectra",
       payload: {
         destination,
         ...(targetId ? { targetId } : {}),
         ...(region ? { region } : {}),
+        ...(highlight ? { highlight } : {}),
         note: `Opening ${destination}`,
         requestedAt: Date.now(),
       },
@@ -1202,6 +1205,8 @@ export type EffectContext = {
   assistantName?: string;
   /** Where a new work goes, settled before its operation is recorded (newWorkHome). */
   home?: NewWorkHome;
+  /** The content an artifact edit was worked out on, so what anyone wrote since then stays. */
+  read?: unknown;
   onUiEvent?: UiEventSink;
 };
 
@@ -1418,7 +1423,9 @@ export async function executeOperation(
         title: input.title ?? current.title,
         ...(input.summary !== null ? { summary: input.summary } : current.summary ? { summary: current.summary } : {}),
         tags: input.tags ?? current.tags,
-        content: input.passageEdit ? applyPassageEdit(current.content, input.passageEdit) : input.content ?? current.content,
+        content: input.passageEdit ? applyPassageEdit(current.content, input.passageEdit)
+          : input.content === null ? current.content
+          : context.read ? keepOthersWriting(input.blueprintKey, context.read, input.content, current.content) : input.content,
       }),
     });
     const { performance, acceptedFrontier, ...receipt } = mutationResult as typeof mutationResult & {

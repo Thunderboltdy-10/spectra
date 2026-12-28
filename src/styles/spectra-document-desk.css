@@ -129,9 +129,13 @@
 /* A long document opens as fast as a short one: blocks out of view are not
    laid out or painted at first. The rest is laid out right after opening
    (editor/settle-layout.ts), so nothing fills in under a scroll.
-   Flowing only, since the page views measure every block to place breaks;
-   pictures and floats are left whole, as containment would clip them. */
-.spectra-document-studio[data-layout="continuous"]:not([data-settled]) .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, .tableWrapper):not([data-editor-selection]):not(:has(img, [data-float])) {
+   On sheets every block is measured first, to place the breaks, and a large
+   document is skipped out of view after that. Pictures and floats are left
+   whole, as containment would clip them. */
+.spectra-document-studio:is([data-layout="page"], [data-settled]) .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, .tableWrapper) {
+  contain-intrinsic-size: auto 1.6em;
+}
+.spectra-document-studio:is([data-layout="continuous"]:not([data-settled]), [data-layout="page"][data-parked]) .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, .tableWrapper):not([data-editor-selection]):not(:has(img, [data-float])) {
   content-visibility: auto;
   contain-intrinsic-size: auto 1.6em;
 }
@@ -269,7 +273,7 @@
   width: 12px;
   height: 12px;
 }
-.document-rail-zoom button:nth-child(2) {
+:is(.document-rail-zoom button):nth-child(2) {
   min-width: 40px;
 }
 .document-rail-views {

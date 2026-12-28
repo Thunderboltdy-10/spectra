@@ -7,44 +7,37 @@ import { Icon, type IconName } from "@/components/icons";
 import { isEditableTarget, OPEN_SHORTCUTS_EVENT, SHORTCUTS } from "@/components/keyboard-shortcuts";
 import { ConnectionMini, SyncPicture } from "@/components/ui/kit-diagrams";
 import { LAYER_CLASS } from "@/components/ui/layers";
-import { spectraTargetSelector } from "@/components/ui/spectra-targets";
 import { cn } from "@/lib/utils";
-import { useBridgeAvailability } from "../bridge/availability";
-import { useLayoutProfile } from "../shell/layout-profile";
 import { appPage, pageForPath } from "../app-map";
 import { TIPS } from "../app-map/guide";
 import type { PageManifest } from "../app-map/types";
 import { visibleBox } from "../collaboration/ai-touch";
 import { spectraBus } from "../events";
+import { clearHighlight, highlight } from "../highlight/highlight";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { HINT_SETTLE_MS, hintDue } from "./first-run";
+import { HINT_SETTLE_MS } from "./first-run";
 import { Kinds } from "./kinds";
-import { readCommandWords, showMe, showMeLabel, shownLabel, takePendingShowMe } from "./show-me";
+import { readCommandWords, showMe, showMeLabel, shownLabel } from "./show-me";
 
 /*
- * Every page explains itself (docs/workspace/08-first-run.md): the intro the
- * first time a page opens, the ? beside its title and its help panel, and the
- * open hints on a few key buttons. All of it reads the page's App Map entry
- * (app-map/guide.ts), so a page has its help the day it ships.
+ * Every page explains itself (docs/workspace/08-first-run.md): the ? beside
+ * its title and its help panel, which can show the person round the page, and
+ * the tips. All of it reads the page's App Map entry (app-map/guide.ts), so a
+ * page has its help the day it ships. The first way round the app is Setup's.
  */
 
 type GuideState = {
-  /** The page whose intro is on screen: hints wait for it. */
-  intro: string | null;
   help: boolean;
   /** The shell's route, set by HelpMount: a page header outside the shell has no help to offer. */
   pathname: string | null;
   setPathname: (pathname: string | null) => void;
-  setIntro: (page: string | null) => void;
   setHelp: (open: boolean | ((open: boolean) => boolean)) => void;
 };
 
 export const useGuideStore = create<GuideState>((set) => ({
-  intro: null,
   help: false,
   pathname: null,
   setPathname: (pathname) => set({ pathname }),
-  setIntro: (intro) => set({ intro }),
   setHelp: (open) => set((state) => ({ help: typeof open === "function" ? open(state.help) : open })),
 }));
 
@@ -58,9 +51,8 @@ function guidedPage(pathname: string | null): PageManifest | undefined {
 }
 
 /**
- * Whether the guide may speak yet: the person's preferences are loaded. Setup
- * covers the page while it is on screen, so an intro waits underneath it and
- * a hint waits for it to close (it is a dialog).
+ * Whether the guide may speak yet: the person's preferences are loaded. A tip
+ * waits for Setup to be over.
  */
 function useGuideReady() {
   const { preferences, hydrated, accountReady, update } = useSpectraPreferences();
@@ -69,80 +61,14 @@ function useGuideReady() {
 
 /* ---------------------------------------------------------------- picture */
 
-/** An intro's picture: a kit diagram, or the page's glyph drawing itself in. */
-export function GuidePicture({ picture, size = 56 }: { picture: string; size?: number }) {
+/** A page's picture: a kit diagram, or the page's glyph drawing itself in. */
+function GuidePicture({ picture, size = 56 }: { picture: string; size?: number }) {
   if (picture === "sync") return <SyncPicture size={size * 1.9} className="guide-picture guide-picture--wide" />;
   if (picture === "connections") return <ConnectionMini size={size * 1.15} className="guide-picture" />;
   return (
     <span className="guide-picture guide-glyph" style={{ "--guide-size": `${size}px` } as CSSProperties} aria-hidden>
       <Icon name={picture as IconName} size={Math.round(size * 0.72)} />
     </span>
-  );
-}
-
-/* ------------------------------------------------------------------ intro */
-
-/**
- * The intro strip under a page's title, the first time the page opens: its
- * picture, at most two lines, Show me, and Got it. Dismissed, it never returns.
- */
-export function PageIntro({ pageId }: { pageId?: string }) {
-  // Only inside the shell, where HelpMount has said which page this is.
-  const pathname = useGuideStore((state) => state.pathname);
-  const page = !pathname ? undefined : pageId ? appPage(pageId) : guidedPage(pathname);
-  if (!page?.intro) return null;
-  return <PageIntroCard key={page.id} page={page} />;
-}
-
-function PageIntroCard({ page }: { page: PageManifest }) {
-  const { ready, integrations, update } = useGuideReady();
-  const setIntro = useGuideStore((state) => state.setIntro);
-  const [leaving, setLeaving] = useState(false);
-  const intro = page.intro;
-  const id = page.id;
-  const seen = intro?.key ?? id;
-  // Connecting this computer is no use once it is connected, and can't be done from inside another app.
-  const { ownWindow } = useLayoutProfile();
-  const settled = useBridgeAvailability() === "ready" || !ownWindow;
-  const due = Boolean(ready && intro && !(settled && intro.show?.includes("devices.pair")) && !integrations.introsSeen.includes(seen));
-
-  useEffect(() => {
-    if (!due || !id) return;
-    setIntro(id);
-    return () => {
-      if (useGuideStore.getState().intro === id) setIntro(null);
-    };
-  }, [due, id, setIntro]);
-
-  const dismiss = () => {
-    setLeaving(true);
-    window.setTimeout(() => {
-      update("integrations", { introsSeen: [...new Set([...integrations.introsSeen, seen])].slice(-64) });
-      setIntro(null);
-    }, 220);
-  };
-
-  if (!due || !intro) return null;
-  return (
-    <section className="guide-intro" data-kinds={intro.kinds} data-leaving={leaving || undefined} aria-label={`About ${page.title}`}>
-      {intro.kinds ? null : <GuidePicture picture={intro.picture} />}
-      <div className="guide-intro-body">
-        {intro.lines.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-        {intro.kinds ? <Kinds /> : null}
-        {intro.show?.length ? (
-          <div className="guide-intro-chips">
-            {intro.show.map((command) => (
-              <ShowMeChip key={command} command={command} />
-            ))}
-          </div>
-        ) : null}
-      </div>
-      <button type="button" className="guide-intro-done" onClick={dismiss}>
-        Got it
-      </button>
-    </section>
   );
 }
 
@@ -198,6 +124,8 @@ export function HelpButton() {
 /* ------------------------------------------------------------ help panel */
 
 const WHATS_NEW_DAYS = 14;
+/** How long each part of the page is lit while being shown round: long enough to read its line. */
+const AROUND_MS = 2_600;
 
 function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void }) {
   const titleId = useId();
@@ -226,6 +154,35 @@ function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void 
     close();
     window.setTimeout(() => void showMe(command), 200);
   };
+  const sections = (page.sections ?? []).filter((section) => !section.reveal || section.reveal.kind !== "panel");
+  // Shown round the page: each part is lit in turn, with its line marked here. Any press on the page ends it.
+  const [at, setAt] = useState<number | null>(null);
+  const around = at === null ? null : (sections[at] ?? null);
+  useEffect(() => {
+    if (at === null) return;
+    if (!around) return setAt(null);
+    let current = true;
+    let timer = 0;
+    panelRef.current?.querySelector(`[data-section="${CSS.escape(around.id)}"]`)?.scrollIntoView({ block: "nearest" });
+    void highlight(around.title, { waitMs: 600 }).then((found) => {
+      // A part that isn't here now (nothing in it yet) is passed over.
+      if (current) timer = window.setTimeout(() => setAt(at + 1), found ? AROUND_MS : 0);
+    });
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [around, at]);
+  useEffect(() => {
+    if (at === null) return;
+    const stop = (event: PointerEvent) => {
+      if (panelRef.current?.contains(event.target as Node)) return;
+      setAt(null);
+      clearHighlight();
+    };
+    window.addEventListener("pointerdown", stop, true);
+    return () => window.removeEventListener("pointerdown", stop, true);
+  }, [at]);
   const doable = (page.actions ?? []).filter((action) => action.placement === "header" || action.placement === "section" || action.placement === "palette");
   const now = Date.now();
   const news = [page.changed, page.since].filter((change): change is NonNullable<typeof change> => Boolean(change?.at && now - Date.parse(change.at) < WHATS_NEW_DAYS * 86_400_000));
@@ -257,16 +214,20 @@ function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void 
             <Kinds />
           </section>
         ) : null}
-        {page.sections?.length ? (
+        {sections.length ? (
           <section className="guide-panel-block">
             <h3>On this page</h3>
+            {sections.length > 1 ? (
+              <button type="button" className="guide-chip guide-around" onClick={() => { clearHighlight(); setAt(at === null ? 0 : null); }}>
+                <Icon name="pointer" size={13} />
+                {at === null ? "Show me around" : "Stop"}
+              </button>
+            ) : null}
             <ul className="guide-sections">
-              {page.sections
-                .filter((section) => !section.reveal || section.reveal.kind !== "panel")
-                .map((section) => {
+              {sections.map((section) => {
                   const here = doable.filter((action) => action.section === section.id);
                   return (
-                    <li key={section.id}>
+                    <li key={section.id} data-section={section.id} data-now={around?.id === section.id || undefined}>
                       <strong>{section.title}</strong>
                       <span>{section.purpose}</span>
                       {here.length ? (
@@ -354,16 +315,11 @@ function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void 
   );
 }
 
-/* ------------------------------------------------------------------ hints */
+/* ------------------------------------------------------------------- tips */
 
-/** Something else is open: a menu, a dialog, a sheet. A hint never talks over it. */
+/** Something else is open: Setup, a menu, a dialog, a sheet. A tip never talks over it. */
 function somethingOpen() {
-  return Boolean(document.querySelector(".spectra-setup, [role='dialog'][data-state='open'], [role='alertdialog'], [role='menu'][data-state='open'], [data-radix-popper-content-wrapper]"));
-}
-
-function visibleTarget(command: string): HTMLElement | null {
-  for (const element of document.querySelectorAll<HTMLElement>(spectraTargetSelector(command))) if (visibleBox(element)) return element;
-  return null;
+  return Boolean(document.querySelector(".setup, [role='dialog'][data-state='open'], [role='alertdialog'], [role='menu'][data-state='open'], [data-radix-popper-content-wrapper]"));
 }
 
 type Place = { left: number; top: number; side: "below" | "above" | "right"; ring: { left: number; top: number; width: number; height: number } };
@@ -386,33 +342,36 @@ type Shown = { id: string; text: string; element: HTMLElement };
 /** Tips shown since the app opened: each comes back another day, not on the next page. */
 const tipsShown = new Set<string>();
 
+/** Nothing lies over it: a tip never points at what is under the island or a notice. */
+function uncovered(element: HTMLElement) {
+  const box = element.getBoundingClientRect();
+  return [box.left + 6, box.left + box.width / 2, box.right - 6].every((x) => {
+    const top = document.elementFromPoint(x, box.top + box.height / 2);
+    return !top || element.contains(top) || top.contains(element);
+  });
+}
+
 /** A tip whose thing is on screen now. */
 function tipDue(done: readonly string[]): Shown | null {
   for (const tip of TIPS) {
     if (done.includes(tip.id) || tipsShown.has(tip.id)) continue;
-    for (const element of document.querySelectorAll<HTMLElement>(tip.at)) if (visibleBox(element)) return { id: tip.id, text: tip.text, element };
+    for (const element of document.querySelectorAll<HTMLElement>(tip.at)) if (visibleBox(element) && uncovered(element)) return { id: tip.id, text: tip.text, element };
   }
   return null;
 }
 
 /**
- * One open hint at a time (08, "Hints on key buttons" and "Tips"): after the
- * page has settled, never over an intro, a menu or a dialog, and gone for good
- * once its button is used or Got it is pressed. Until then it comes back.
+ * One tip at a time (08, "Tips"): after the page has settled, never over a menu
+ * or a dialog, and gone for good once its thing is used or Got it is pressed.
+ * Until then it comes back another day.
  */
-function HintLayer() {
+function TipLayer() {
   const pathname = usePathname();
-  const page = pathname ? pageForPath(pathname) : undefined;
   const { ready, integrations, update } = useGuideReady();
-  const intro = useGuideStore((state) => state.intro);
   const help = useGuideStore((state) => state.help);
   const [shown, setShown] = useState<Shown | null>(null);
   const [place, setPlace] = useState<Place | null>(null);
   const hintId = useId();
-  // One button's hint per visit: once one has been shown here, the next waits for another visit.
-  const spent = useRef(false);
-
-  const due = ready && page ? hintDue(page.hints, integrations.hintsDone) : null;
 
   const finish = (id: string) => {
     setShown(null);
@@ -421,22 +380,14 @@ function HintLayer() {
   };
   // The open hint's listeners always close it with what is saved now.
   const finishing = useEffectEvent(finish);
-  const next = useEffectEvent((): Shown | null => {
-    const tip = tipDue(integrations.hintsDone);
-    if (tip) return tip;
-    const element = due && !spent.current ? visibleTarget(due.command) : null;
-    return element && due ? { id: due.command, text: due.text, element } : null;
-  });
+  const next = useEffectEvent(() => tipDue(integrations.hintsDone));
 
   // A new page is a new visit.
-  useEffect(() => {
-    spent.current = false;
-    setShown(null);
-  }, [pathname]);
+  useEffect(() => setShown(null), [pathname]);
 
-  // Wait for stillness, then open the due hint on its button.
+  // Wait for stillness, then open the due tip on its thing.
   useEffect(() => {
-    if (!ready || shown || intro || help) return;
+    if (!ready || shown || help) return;
     let timer = 0;
     const arm = () => {
       window.clearTimeout(timer);
@@ -445,8 +396,7 @@ function HintLayer() {
         // Nothing due waits for the next press: whatever opens, opens with one.
         const found = next();
         if (!found) return;
-        if (found.id.startsWith("tip.")) tipsShown.add(found.id);
-        else spent.current = true;
+        tipsShown.add(found.id);
         setShown(found);
       }, HINT_SETTLE_MS);
     };
@@ -457,7 +407,7 @@ function HintLayer() {
       window.clearTimeout(timer);
       for (const event of restless) window.removeEventListener(event, arm, { capture: true });
     };
-  }, [due, help, intro, ready, shown]);
+  }, [help, ready, shown]);
 
   // While open: follow the button, describe it, and close when it is used or Escape is pressed.
   useLayoutEffect(() => {
@@ -467,11 +417,15 @@ function HintLayer() {
     const before = control.getAttribute("aria-describedby");
     control.setAttribute("aria-describedby", [before, hintId].filter(Boolean).join(" "));
     let frame = 0;
+    let top = Number.NaN;
     const follow = () => {
-      if (!element.isConnected || !visibleBox(element)) {
+      // Scrolled away, or under the island: it was seen where it could be, and leaves with its thing.
+      const moved = element.getBoundingClientRect().top !== top;
+      if (!element.isConnected || !visibleBox(element) || (moved && !uncovered(element))) {
         setShown(null);
         return;
       }
+      top = element.getBoundingClientRect().top;
       setPlace(placeFor(element));
       frame = window.requestAnimationFrame(follow);
     };
@@ -496,10 +450,10 @@ function HintLayer() {
     };
   }, [hintId, shown]);
 
-  // Another layer opening puts the hint away for this visit (not for good).
+  // Another layer opening puts the tip away for this visit (not for good).
   useEffect(() => {
-    if (shown && (intro || help)) setShown(null);
-  }, [help, intro, shown]);
+    if (shown && help) setShown(null);
+  }, [help, shown]);
 
   if (!shown || !place) return null;
   return (
@@ -523,7 +477,7 @@ function HintLayer() {
 
 /* ------------------------------------------------------------------ mount */
 
-/** The help panel, the `?` key and the hint layer, once in the shell. */
+/** The help panel, the `?` key and the tips, once in the shell. */
 export function HelpMount() {
   const pathname = usePathname();
   const page = guidedPage(pathname);
@@ -545,14 +499,6 @@ export function HelpMount() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [setHelp]);
-  // A Finish setup item that brought the person here plays its Show me once the page has drawn.
-  useEffect(() => {
-    if (!pathname) return;
-    const command = takePendingShowMe(pathname);
-    if (!command) return;
-    const timer = window.setTimeout(() => void showMe(command), 900);
-    return () => window.clearTimeout(timer);
-  }, [pathname]);
   // Another page, another help: the panel follows the person.
   useEffect(() => {
     if (!page) setHelp(false);
@@ -561,7 +507,7 @@ export function HelpMount() {
   return (
     <>
       {open && page ? <HelpPanel key={page.id} page={page} onClose={() => setHelp(false)} /> : null}
-      <HintLayer />
+      <TipLayer />
     </>
   );
 }

@@ -1283,10 +1283,10 @@
   transform: rotate(var(--turn)) translateY(0);
   animation: school-task-burst 520ms var(--ease-out-expo) forwards;
 }
-.school-task-burst i:nth-child(3n + 1) {
+:is(.school-task-burst i):nth-child(3n + 1) {
   background: var(--hue-blue);
 }
-.school-task-burst i:nth-child(3n + 2) {
+:is(.school-task-burst i):nth-child(3n + 2) {
   background: var(--success);
 }
 @keyframes school-task-burst {
@@ -1479,15 +1479,15 @@
   align-items: center;
   gap: 8px;
   padding: 0 14px 0 11px;
-  border: 1px dashed color-mix(in oklab, var(--task-ink) 45%, var(--border-default));
+  border: 0;
   border-radius: 10px;
   color: color-mix(in oklab, var(--task-ink) 70%, var(--text-primary));
   font-size: var(--text-ui);
   font-weight: 550;
   transition:
     background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
     transform var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 .school-task-plan:hover:not(:disabled) {
   border-style: solid;

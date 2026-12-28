@@ -200,7 +200,7 @@ describe("the School card", () => {
   it("says how the school's ManageBac stands for this person", async () => {
     const t = setup();
     const world = await seed(t);
-    await t.run(async (ctx) => {
+    const integrationId = await t.run(async (ctx) => {
       const now = Date.now();
       const integrationId = await ctx.db.insert("schoolIntegrations", {
         schoolId: world.schoolId, provider: "managebac", baseUrl: "https://mb.example.test", authHeaderName: "X-API-Key", authScheme: "raw",
@@ -213,6 +213,18 @@ describe("the School card", () => {
       return integrationId;
     });
     expect(await world.me.query(api.managebac.connectionCard, {})).toMatchObject({ status: "connected", running: false, failed: false, classes: 0, toReview: 0 });
+    const ran = (errorCode: string) => t.run(async (ctx) => {
+      const now = Date.now();
+      await ctx.db.insert("externalSyncRuns", {
+        schoolId: world.schoolId, accountId: world.accountId, integrationId, kind: "manual", syncKind: "dropbox_files", status: "failed", errorCode, trigger: "user", stage: "complete", capabilityIds: [],
+        counts: { fetched: 0, created: 0, updated: 0, unchanged: 0, tombstoned: 0, projected: 0, skipped: 0, quarantined: 0, conflicts: 0, errors: 0 }, attemptCount: 1, nextAttemptAt: now, createdAt: now, updatedAt: now,
+      } as never);
+    });
+    // A kind the school's key was never given asks nothing of anyone; a real failure does.
+    await ran("INTEGRATION_PERMISSION_DENIED");
+    expect(await world.me.query(api.managebac.connectionCard, {})).toMatchObject({ failed: false });
+    await ran("INTEGRATION_SYNC_FAILED");
+    expect(await world.me.query(api.managebac.connectionCard, {})).toMatchObject({ failed: true });
   });
 });
 

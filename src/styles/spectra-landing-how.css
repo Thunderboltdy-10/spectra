@@ -7,8 +7,6 @@
  */
 
 .hw-root { --hw-edge: max(clamp(20px, 4vw, 48px), calc(50vw - 656px)); --edge: var(--hw-edge); }
-.hw-root { transition: none; }
-.hw-root > .wk-light { transition: --wk-a 1.1s ease, --wk-b 1.1s ease; }
 .hw-main { padding-top: 64px; }
 /* What is written goes on past the foot of an editor: it follows the caret, and the wheel stays the page's. */
 .hw-root .landing-studio-ghost { padding: 28px 32px; }
@@ -31,7 +29,7 @@
 }
 .hw-hero-copy { grid-row: 2; }
 .hw-asks { grid-row: 3; }
-.hw-top { position: relative; grid-column: 2; grid-row: 1 / -1; align-self: center; min-width: 0; animation: hw-rise 1.2s 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.hw-top { position: relative; grid-column: 2; grid-row: 1 / -1; align-self: center; min-width: 0; animation: hw-rise 0.75s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @keyframes hw-rise { from { transform: perspective(1800px) translateY(90px) rotateX(16deg) scale(0.94); opacity: 0; } }
 .hw-top .sp-window-app { box-shadow: 0 0 0 1px var(--wk-hair), 0 60px 110px -50px rgb(52 40 28 / 0.6); }
 /* One page of it over another; the notes give half their room to what was made from them. */
@@ -55,16 +53,16 @@
   line-height: 1;
   text-wrap: balance;
 }
-.hw-hero h1 span { animation: wk-written 1.1s calc(0.1s + var(--i) * 0.09s) cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.hw-hero h1 span { animation: wk-written 0.8s calc(var(--i) * 0.05s) cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .hw-hero-copy > p {
   margin: 22px 0 0;
   color: var(--wk-soft);
   font-size: 20px;
   line-height: 1.45;
   text-wrap: pretty;
-  animation: wk-appear 0.9s 0.9s ease both;
+  animation: wk-appear 0.5s 0.3s ease both;
 }
-.hw-asks { margin: 34px -14px 0; padding: 0; list-style: none; animation: wk-appear 0.9s 1.2s ease both; }
+.hw-asks { margin: 34px -14px 0; padding: 0; list-style: none; animation: wk-appear 0.4s 0.35s ease both; }
 .hw-asks > div { padding: 2px 14px; border-radius: 16px; transition: background-color 0.4s ease, box-shadow 0.4s ease; }
 .hw-asks > div[data-on] { background: var(--wk-sheet); box-shadow: 0 0 0 1px var(--wk-hair), 0 22px 40px -28px rgb(52 40 28 / 0.6); }
 
@@ -120,21 +118,18 @@
   line-height: 1.45;
   text-wrap: pretty;
 }
-/* Typed the way it is thought: letter after letter, still coloured as it lands. */
-.hw-word { display: inline-block; white-space: nowrap; }
-.hw-word i { font-style: normal; opacity: 0; }
-.hw-thought[data-seen] .hw-word i { animation: hw-typed 0.5s calc(var(--i) * 34ms) ease-out both; }
+.hw-word { display: inline-block; white-space: nowrap; opacity: 0; }
+.hw-thought[data-seen] .hw-word { opacity: 1; animation: hw-worded 0.62s calc(var(--i) * 45ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 .hw-thought > p { opacity: 0; }
-.hw-thought[data-seen] > p { opacity: 1; transition: opacity 0.7s calc(var(--letters) * 34ms + 120ms) ease; }
-@keyframes hw-typed {
-  0% { color: var(--wk-a); opacity: 0; }
-  12% { color: var(--wk-a); opacity: 1; }
-  100% { opacity: 1; }
+.hw-thought[data-seen] > p { opacity: 1; transition: opacity 0.45s 0.22s ease; }
+@keyframes hw-worded {
+  0% { color: var(--hue); opacity: 0; transform: translateY(0.22em); filter: blur(6px); }
+  50% { color: var(--hue); opacity: 1; filter: blur(0); }
 }
 
 .hw-scene[data-lay="middle"] .hw-thought { max-width: 900px; margin: 0 auto; text-align: center; }
 .hw-scene[data-lay="middle"] .hw-thought p { max-width: 620px; margin-inline: auto; }
-.hw-scene[data-lay="middle"] .hw-stage { margin-top: 64px; }
+.hw-scene[data-lay="middle"] .hw-stage { margin-top: 44px; }
 
 .hw-scene:is([data-lay="left"], [data-lay="right"]) {
   display: grid;
@@ -178,7 +173,7 @@
 
 /* ---- Home --------------------------------------------------------------- */
 
-.hw-due { max-width: 1160px; margin-inline: auto; }
+.hw-due { max-width: 1180px; margin-inline: auto; }
 .hw-due .sp-drift[data-side="left"] { left: -92px; }
 .hw-due .sp-drift[data-side="right"] { right: -92px; }
 .hw-due .sp-home[data-filing] .suggestion-row:not([data-known]) { opacity: 0; }
@@ -197,6 +192,22 @@
 }
 .hw-beside[data-open] { translate: 0; visibility: visible; transition-delay: 0s; }
 .hw-beside > .sp-studio { height: 100%; }
+/* The work a suggestion belongs to, opened out of it. */
+.hw-due-unit {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  clip-path: inset(var(--from, 40% 40% 50% 8%) round 16px);
+  opacity: 0;
+  visibility: hidden;
+  transition: clip-path 0.46s cubic-bezier(0.3, 0.8, 0.2, 1), opacity 0.18s ease, visibility 0s 0.46s;
+}
+.hw-due-unit[data-open] { clip-path: inset(0 round 0); opacity: 1; visibility: visible; transition-delay: 0s; }
+.hw-due-unit > .hw-back { align-self: flex-start; margin: 10px 14px 4px; }
+.hw-due-unit > .hw-work-room { flex: 1; min-height: 0; }
 .hw-managebac { box-shadow: 0 0 0 1px rgb(52 40 28 / 0.08), 0 18px 40px -22px rgb(52 40 28 / 0.45); }
 
 /* ---- What a scene explains, listed beside it --------------------------- */
@@ -245,12 +256,12 @@
   translate: var(--x) var(--y);
   rotate: var(--turn);
   transition:
-    translate 1s calc(var(--i) * 0.07s) cubic-bezier(0.6, 0, 0.2, 1),
-    rotate 1s calc(var(--i) * 0.07s) cubic-bezier(0.6, 0, 0.2, 1),
-    scale 1s calc(var(--i) * 0.07s) cubic-bezier(0.6, 0, 0.2, 1),
+    translate 0.62s calc(var(--i) * 0.035s) cubic-bezier(0.6, 0, 0.2, 1),
+    rotate 0.62s calc(var(--i) * 0.035s) cubic-bezier(0.6, 0, 0.2, 1),
+    scale 0.62s calc(var(--i) * 0.035s) cubic-bezier(0.6, 0, 0.2, 1),
     opacity 0.4s ease;
 }
-.hw-places-tiles { position: absolute; right: 0; bottom: 6px; left: 0; z-index: 12; translate: 0 90px; opacity: 0; transition: translate 0.9s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.5s ease; }
+.hw-places-tiles { position: absolute; right: 0; bottom: 6px; left: 0; z-index: 12; translate: 0 90px; opacity: 0; transition: translate 0.55s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.5s ease; }
 .hw-places-tiles .school-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .hw-places[data-step="1"] .hw-places-tiles { translate: 0 -176px; opacity: 1; }
 .hw-places[data-step="2"] .hw-places-tiles { translate: 0 0; opacity: 1; }
@@ -266,8 +277,8 @@
 /* The four it needs go into the work. */
 .hw-places-work { position: absolute; z-index: 11; top: 120px; left: 180px; width: 440px; translate: 0 70px; opacity: 0; transition: translate 0.8s ease, opacity 0.35s ease; }
 .hw-places-work > * { filter: drop-shadow(0 40px 40px rgb(52 40 28 / 0.18)); }
-.hw-places[data-step="2"] .hw-places-work { translate: 0 0; opacity: 1; transition: translate 0.9s 0.3s cubic-bezier(0.2, 0.9, 0.25, 1.06), opacity 0.35s 0.3s ease; }
-.hw-places[data-step="2"] .hw-lying[data-lab] { animation: hw-gather 1.35s calc(var(--i) * 0.14s) cubic-bezier(0.45, 0, 0.2, 1) both; }
+.hw-places[data-step="2"] .hw-places-work { translate: 0 0; opacity: 1; transition: translate 0.6s 0.12s cubic-bezier(0.2, 0.9, 0.25, 1.06), opacity 0.25s 0.12s ease; }
+.hw-places[data-step="2"] .hw-lying[data-lab] { animation: hw-gather 0.8s calc(var(--i) * 0.08s) cubic-bezier(0.45, 0, 0.2, 1) both; }
 @keyframes hw-gather {
   0% { translate: calc(286px + var(--deep) * 9px) calc(184px - var(--deep) * 52px); scale: calc(0.95 - var(--deep) * 0.04); }
   46% { translate: calc(150px + var(--i) * 92px) calc(var(--i) * -10px + 16px); rotate: calc((var(--i) - 1.5) * 6deg); scale: 0.72; opacity: 1; }
@@ -296,7 +307,9 @@
 .hw-library { position: relative; display: flex; height: 100%; flex-direction: column; background: var(--bg-primary); }
 .hw-library > header { display: flex; min-height: 76px; align-items: center; gap: 14px; padding: 14px 30px 0; }
 .hw-library h3 { flex: 1; margin: 0; font-family: var(--font-display); font-size: 30px; font-weight: 500; letter-spacing: -0.02em; }
-.hw-library-page { flex: 1; min-height: 0; overflow: auto; padding: 22px 30px 30px; container: library-body / inline-size; }
+/* The wheel is the page's wherever the cursor is; the tour moves what is in here. */
+.hw-library-page, .hw-root .work-frame-page { overflow: hidden !important; }
+.hw-library-page { flex: 1; min-height: 0; padding: 22px 30px 30px; container: library-body / inline-size; }
 .hw-back {
   display: inline-flex;
   min-height: 34px;
@@ -501,7 +514,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hw-top, .hw-beside, .hw-top-beside, .hw-lying, .hw-places-tiles, .hw-places-work, .hw-result, .hw-agent, .hw-task { transition: none !important; animation: none !important; }
+  .hw-top, .hw-beside, .hw-due-unit, .hw-top-beside, .hw-lying, .hw-places-tiles, .hw-places-work, .hw-result, .hw-agent, .hw-task { transition: none !important; animation: none !important; }
   .hw-places[data-step="2"] .hw-lying[data-lab] { opacity: 0; }
-  .hw-word i, .hw-thought > p { opacity: 1; animation: none !important; transition: none; }
+  .hw-word, .hw-thought > p { opacity: 1; animation: none !important; transition: none; }
 }

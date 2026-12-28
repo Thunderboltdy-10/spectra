@@ -75,3 +75,23 @@ it("keeps Sunday's review through Monday, makes a goal taken on a work once, and
   await me.mutation(api.dailyBriefs.claim, { day: "2026-12-15" });
   expect((await today("2026-12-15"))?.review).toBeUndefined();
 });
+
+it("gives whoever joined at the week's end no review of a week that wasn't theirs", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-12T11:00:00Z"));
+  const t = convexTest(schema, modules);
+  const identity = { subject: "student", email: "student@example.test", emailVerified: true };
+  await t.run(async (ctx) => {
+    const now = Date.now();
+    const schoolId = await ctx.db.insert("schools", { name: "School", slug: "school", verifiedDomains: [], status: "active", timezone: "UTC", policyVersion: 1, createdAt: now, updatedAt: now });
+    const accountId = await ctx.db.insert("accounts", { clerkId: identity.subject, email: identity.email, emailVerified: true, name: "Student", status: "active", createdAt: now, updatedAt: now });
+    await ctx.db.insert("schoolMemberships", { accountId, schoolId, role: "student", status: "active", joinedAt: now, createdAt: now, updatedAt: now });
+    await ctx.db.insert("accountPreferences", { accountId, scope: "account", scopeKey: "account", schemaVersion: 1, values: { integrations: { setupStatus: "done" } }, updatedAt: now });
+  });
+  const me = t.withIdentity(identity);
+  vi.setSystemTime(new Date("2026-12-13T08:00:00Z"));
+  expect(await me.mutation(api.dailyBriefs.claim, { day: "2026-12-13" })).toBe(true);
+  const row = await me.query(api.dailyBriefs.today, { day: "2026-12-13" });
+  expect(row).toMatchObject({ reviewed: true });
+  expect(row?.review).toBeUndefined();
+});

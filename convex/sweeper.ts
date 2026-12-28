@@ -309,6 +309,12 @@ async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult>
     .take(SMALL_BATCH);
   for (const row of nights) await ctx.db.delete(row._id);
   add(removed, "sweeperNights", nights.length);
+  const letters = await ctx.db
+    .query("landingInvites")
+    .withIndex("by_sent", (q) => q.lt("sentAt", now - SWEEPER_RECORD_KEEP_MS))
+    .take(SMALL_BATCH);
+  for (const row of letters) await ctx.db.delete(row._id);
+  add(removed, "landingInvites", letters.length);
   const markers = await ctx.db
     .query("libraryRemovals")
     .withIndex("by_removed", (q) => q.lt("removedAt", now - LIBRARY_REMOVAL_KEEP_MS))

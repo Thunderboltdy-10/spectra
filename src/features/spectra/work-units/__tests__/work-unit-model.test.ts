@@ -34,8 +34,9 @@ describe("a work on its card and page", () => {
     expect(inProgress(list).map((each) => each.workUnitId)).toEqual(["due", "new", "old"]);
   });
 
-  it("resumes at the next step when nothing was left open, and never at something no longer in it", () => {
-    expect(resumeOf(unit({ links: [link("a", "draft"), link("b", "evidence")], next: { text: "Label it", artifactId: "b" } })).open).toEqual(["b"]);
-    expect(resumeOf(unit({ links: [link("a", "draft")], arrangement: { open: ["gone", "a"], side: [] } })).open).toEqual(["a"]);
+  it("goes on at the next step, and puts back only what was laid side by side and is still in it", () => {
+    expect(resumeOf(unit({ links: [link("a", "draft"), link("b", "evidence")], next: { text: "Label it", artifactId: "b" } }))).toMatchObject({ front: "b", open: [] });
+    expect(resumeOf(unit({ links: [link("a", "draft")], arrangement: { open: ["gone", "a"], side: [] } }))).toMatchObject({ front: "a", open: [] });
+    expect(resumeOf(unit({ links: [link("a", "draft"), link("b", "evidence")], arrangement: { open: ["a", "gone", "b"], side: [] } })).open).toEqual(["a", "b"]);
   });
 });

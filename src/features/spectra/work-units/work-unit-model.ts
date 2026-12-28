@@ -49,23 +49,22 @@ function layoutOf(text: string | undefined): WorkbenchNode | null {
 
 /**
  * Where Continue goes (docs/product/WORK.md, "What Continue does"): the next
- * step when it names a place, inside everything as it was left; else as it was
- * left; else the draft, or what was touched last. With nothing in it, its page.
+ * step when it names a place, else what was open last, else the draft or what
+ * was touched last, beside the work's own page.
  */
 export function resumeOf(unit: Pick<WorkUnitRead, "links" | "next" | "arrangement">) {
   const { arrangement, next } = unit;
   // Something let go of since it was left does not come back with it.
   const left = (arrangement?.open ?? []).map(String);
   const kept = left.filter((id) => unit.links.some((link) => String(link.artifactId) === id));
-  const open = kept.length === left.length ? left : kept;
   const target = next?.artifactId ? String(next.artifactId) : null;
-  const shown = target && !open.includes(target) ? [target] : open;
   const fallback = facesOf(unit.links, 1).faces[0];
   return {
     /** The one to go on in. */
-    front: target ?? open[0] ?? (fallback ? String(fallback.artifactId) : null),
-    open: shown.length ? shown : fallback ? [String(fallback.artifactId)] : [],
-    layout: shown === left ? layoutOf(arrangement?.layout) : null,
+    front: target ?? kept[0] ?? (fallback ? String(fallback.artifactId) : null),
+    /** Only what was laid side by side: that took arranging. One alone opens again with a press. */
+    open: kept.length > 1 ? kept : [],
+    layout: kept.length > 1 && kept.length === left.length ? layoutOf(arrangement?.layout) : null,
     side: arrangement?.side ?? [],
     thread: arrangement?.thread ?? null,
     reveal: target && next?.anchor ? next.anchor : null,
@@ -140,7 +139,7 @@ export function workFailure(error: unknown, fallback: string) {
   return said?.[1] ?? fallback;
 }
 
-/** Soonest due first, then what was worked on last: the order stays put between visits. */
-export function inProgress(units: readonly WorkUnitRead[]) {
-  return units.filter((unit) => unit.status === "active").sort((a, b) => (a.dueDay ?? "9999").localeCompare(b.dueDay ?? "9999") || b.updatedAt - a.updatedAt);
+/** Soonest due first, then what was worked on last: the order stays put between visits. `also` are finished ones still to be shown among them. */
+export function inProgress(units: readonly WorkUnitRead[], also: (id: string) => boolean = () => false) {
+  return units.filter((unit) => unit.status === "active" || also(String(unit.workUnitId))).sort((a, b) => (a.dueDay ?? "9999").localeCompare(b.dueDay ?? "9999") || b.updatedAt - a.updatedAt);
 }

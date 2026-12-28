@@ -3,7 +3,7 @@ import type { SpectraArtifact } from "@/features/spectra/data/api";
 import { fn, type ShowcaseWorld } from "@/features/spectra/showcase/showcase-provider";
 import { TODAY } from "../../world/story";
 import { StoryWorld } from "../../world/world";
-import { SUBJECTS, type Subject, type SubjectId } from "../film/subjects";
+import { clearer, draftId, SUBJECTS, type Subject, type SubjectId } from "../film/subjects";
 import type { Edit } from "./reel";
 
 /*
@@ -19,10 +19,6 @@ export type DraftStory = { work: SpectraArtifact; takes: Take[] };
 
 type Words = { opening?: string; point: string; own?: string };
 const block = (id: string, type: string, text: string, attrs?: Record<string, unknown>) => ({ id, type, text, ...(attrs ? { attrs } : {}) });
-
-export const draftId = (id: SubjectId) => `${id}-draft`;
-/** The opening once Spectra has made it clearer. */
-export const clearer = ({ draft }: Subject) => draft.opening.replace(draft.clearer[0], draft.clearer[1]);
 
 function storyOf(subject: Subject): DraftStory {
   const { draft } = subject;

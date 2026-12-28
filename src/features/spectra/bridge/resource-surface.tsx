@@ -3,8 +3,9 @@ import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
 import { StudioExit } from "../components/studio-exit";
 import { useWorkAvailability } from "../components/use-work-availability";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { loadPdfjs } from "@/lib/pdfjs";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
-import { useMutation } from "convex/react";
+import { useConvex, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
 import { api } from "../../../../convex/_generated/api";
@@ -27,7 +28,8 @@ import { fileViewKind, type OfficeViewKind } from "../files/file-kind";
 import { OfficeGhost } from "../files/office-ghost";
 import { isDocxExtension, isOneNoteFormat, isPresentationExtension, isSpreadsheetExtension } from "../../../../shared/native-formats";
 
-const PdfView = lazy(() => import("../files/pdf-view"));
+const pdfView = () => import("../files/pdf-view");
+const PdfView = lazy(pdfView);
 const ImageView = lazy(() => import("../files/image-view"));
 
 const DOCUMENT_LENS = { has: isDocxExtension };
@@ -86,6 +88,19 @@ export function ResourceSurface({
           ].includes(format)
         ? "text"
         : "identity";
+  const convex = useConvex();
+  /* A PDF reads its bytes from where they are kept: by way of the server they
+     travelled twice, and nothing began until each step before it was done.
+     Now the address, the viewer and pdf.js are all asked for at once. */
+  const [bytesAt] = useState(() => {
+    if (previewKind !== "pdf") return undefined;
+    void pdfView().catch(() => undefined);
+    void loadPdfjs().catch(() => undefined);
+    return convex.query(api.replicas.payloadForWork, { workId: artifact._id as never, prefer: "cloud", withBase: false }).then(
+      (kept) => kept?.url ?? null,
+      () => null,
+    );
+  });
   const nativeUrl = `/api/spectra/native?artifactId=${encodeURIComponent(artifact._id)}`;
   const hasPayload =
     truth?.replicas.some((replica) => Boolean(replica.payloadRef)) ?? false;
@@ -249,7 +264,8 @@ export function ResourceSurface({
   }
   // A PDF or a picture opens in the viewer itself, filling the page or the Side,
   // never as a download (01-map.md). The file's actions sit in its header.
-  const inlineKind = hasPayload && !protectedPending && (previewKind === "pdf" || previewKind === "image") ? previewKind : null;
+  // Until its copies are read it is taken to have one: the viewer's sheet, never another page first.
+  const inlineKind = (hasPayload || truth === undefined) && !protectedPending && (previewKind === "pdf" || previewKind === "image") ? previewKind : null;
   if (inlineKind) {
     return (
       <section className="resource-surface resource-viewer" aria-label={artifact.title} data-resource-viewer={inlineKind}>
@@ -299,7 +315,7 @@ export function ResourceSurface({
         ) : null}
         <div className="resource-viewer-stage">
           <Suspense fallback={<ViewerGhost />}>
-            {inlineKind === "pdf" ? <PdfView url={nativeUrl} filename={artifact.title} /> : <ImageView url={nativeUrl} filename={artifact.title} />}
+            {inlineKind === "pdf" ? <PdfView url={nativeUrl} direct={bytesAt} filename={artifact.title} /> : <ImageView url={nativeUrl} filename={artifact.title} />}
           </Suspense>
         </div>
       </section>

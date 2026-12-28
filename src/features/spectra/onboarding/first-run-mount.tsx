@@ -72,7 +72,6 @@ export function FirstRunMount() {
     update("integrations", {
       firstRunSince: 1,
       newForYouSeen: status ? gainsOf(status) : [],
-      finishSetup: "hidden",
     });
   }, [createdAt, integrations.firstRunSince, ready, status, update]);
 

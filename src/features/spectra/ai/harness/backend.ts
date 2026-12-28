@@ -198,6 +198,8 @@ export interface HarnessBackend {
       type: ArtifactTypeKey;
       title?: string;
       content: Record<string, unknown>;
+      /** The content this edit was worked out on: what anyone wrote since then stays. */
+      read?: unknown;
       toolCallId: string;
       approved: boolean;
       prepareFromLive?: boolean;

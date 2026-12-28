@@ -4,6 +4,7 @@ import { useIslandMarks } from "@/components/ui/island-marks";
 import { IslandSeal } from "./island-seal";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 import { Icon, type IconName } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
@@ -22,17 +23,16 @@ import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { calendarTouchHref, isCalendarTouch } from "../calendar/domain/touch";
 import { useSpectraMotion } from "../motion";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { useFollowAi } from "../collaboration/follow-ai";
 import { useTreeActions } from "../organization/tree-client";
 import { useConvex } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
-import { setWorkSpeeds } from "../collaboration/work-speed";
 import { IslandComposer, type ComposerHandle, type ComposerSend } from "./composer";
 import { useQuietIslandEngine } from "./engine";
 import { forgetThread, placeThread, useArrangement } from "./arrange";
 import { arrangeTabs, dropTab, isPendingTab, islandStatus, pendingRunTab, statusLight, stepTab, type IslandSide, type IslandTab } from "./island-model";
 import { IslandRail, RAIL_DONE, RailGhost, useRailSeat, type RailHandlers } from "./island-rail";
 import { boxOf, morphShape } from "./shape-morph";
+import { WatchPill } from "../components/watch-button";
 import { NOTICE_COLOUR } from "./notice";
 import { AnsweredCard, QuestionCard } from "./question-card";
 import { forgetAnswered, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
@@ -51,6 +51,7 @@ import { useFlip, useTabDrag } from "./use-tab-drag";
 import { isHomePath, threadHref } from "../chat/home-routes";
 import { usePathname } from "next/navigation";
 import { reach } from "../onboarding/first-run";
+import { setupScene, useSetupScene } from "../onboarding/setup-scene";
 
 
 /*
@@ -110,12 +111,6 @@ function stageHalf() {
   return root ? root.getBoundingClientRect().width / 2 : window.innerWidth / 2;
 }
 
-/** The same words, whatever the case, spacing or end punctuation. */
-function sameWords(typed: string, asked: string) {
-  const plain = (words: string) => words.toLowerCase().replace(/[‘’]/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
-  return plain(typed) === plain(asked);
-}
-
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 const within = (promise: Promise<unknown>, ms: number) => Promise.race([promise, new Promise((resolve) => window.setTimeout(resolve, ms))]);
 
@@ -130,8 +125,6 @@ export function Island() {
   const islandMarks = useIslandMarks();
   const router = useSpectraRouter();
   const { preferences, update } = useSpectraPreferences();
-  const followingAi = useFollowAi().following;
-  setWorkSpeeds({ speed: "fast", followSpeed: "fast", following: followingAi });
   const motion = useSpectraMotion();
 
   const live = engine?.liveExchange ?? null;
@@ -146,7 +139,10 @@ export function Island() {
         ? tab.runId === live.runId
         : (live.threadId ? tab.threadId === live.threadId : tab.run.createdAt >= live.startedAt - 3_000) && ["queued", "running"].includes(tab.run.status) && tab.run.createdAt >= live.startedAt - 3_000;
     if (serverTabs.some(here)) return serverTabs;
-    return [...serverTabs, pendingRunTab(live)];
+    const pending = pendingRunTab(live);
+    // Going on in a thread there is already: its tab keeps its name.
+    const same = live.threadId ? serverTabs.find((tab) => tab.threadId === live.threadId) : undefined;
+    return [...serverTabs, same ? { ...pending, thread: same.thread } : pending];
   }, [live, serverTabs]);
   const liveRunId = live?.runId;
   useEffect(() => {
@@ -163,7 +159,9 @@ export function Island() {
   const atHome = isHomePath(usePathname() ?? "");
   // A thread filling a phone keeps the field up as its reply bar.
   const replying = phone && scene === "thread";
-  const wake = atHome || replying ? "prism" : preferences.ai.islandWake;
+  // In Setup it rests as it is being shown to, and its threads never leave it (onboarding/setup-scene.ts).
+  const setup = useSetupScene();
+  const wake = setup.on && setup.stage ? setup.wake ?? preferences.ai.islandWake : atHome || replying ? "prism" : preferences.ai.islandWake;
   const restShape: Shape | null = hidden || phoneRest || wake !== "prism" ? null : "composer";
   // Folded into Spectra's icon, as it always is on a phone: the bar unrolls out of it and back (island-seal.tsx).
   const sealed = phoneRest || (wake === "icon" && !hidden);
@@ -295,28 +293,6 @@ export function Island() {
     setLastSent(sent);
     if (!bindsThread) setReplyTo((current) => (current === null || current === "new" ? sent : current));
   }, [allTabs, bindsThread, live]);
-
-  /* ------------------------------------------------------------ Setup's first message */
-
-  // Setup hands the island the words to send first: only those go, and Setup
-  // hears how its thread does (sent, answered, opened) to teach the tabs.
-  const [guide, setGuide] = useState<{ text: string; sending?: boolean; before?: string; runId?: string } | null>(null);
-  useEffect(() => spectraBus.on("island.guide", ({ text }) => setGuide(text ? { text } : null)), []);
-  const guideAccepts = useMemo(() => (guide && !guide.sending && !guide.runId ? (words: string) => {
-    if (sameWords(words, guide.text)) return true;
-    spectraBus.emit("island.guided", { phase: "refused" });
-    return false;
-  } : undefined), [guide]);
-  useEffect(() => {
-    if (!guide?.sending || guide.runId || !lastSent?.runId || lastSent.runId === guide.before) return;
-    setGuide({ ...guide, runId: lastSent.runId });
-    spectraBus.emit("island.guided", { phase: "sent", runId: lastSent.runId });
-  }, [guide, lastSent]);
-  const guideTab = guide?.runId ? allTabs.find((tab) => tab.runId === guide.runId) : undefined;
-  const guideAnswered = Boolean(guideTab && guideTab.status !== "working");
-  useEffect(() => {
-    if (guideAnswered && guide?.runId) spectraBus.emit("island.guided", { phase: "answered", runId: guide.runId });
-  }, [guideAnswered, guide?.runId]);
 
   /* ------------------------------------------------------------ shapes */
 
@@ -597,7 +573,14 @@ export function Island() {
   const currentView = useRef(view);
   currentView.current = view;
   const [viewShown, setViewShown] = useState(false);
-  const viewTab = view ? allTabs.find((tab) => tab.runId === view.runId) ?? null : null;
+  // A thread has one tab, its newest run's: written in while its card is open, the card goes on with it.
+  const viewThread = useRef<string | null>(null);
+  const viewTab = view ? allTabs.find((tab) => tab.runId === view.runId) ?? allTabs.find((tab) => tab.threadId === viewThread.current) ?? null : null;
+  viewThread.current = viewTab?.threadId ?? (view ? viewThread.current : null);
+  const viewNow = viewTab?.runId;
+  useEffect(() => {
+    if (viewNow && !isPendingTab(viewNow)) setView((current) => (current && current.runId !== viewNow ? { ...current, runId: viewNow } : current));
+  }, [viewNow]);
   const viewOpen = Boolean(viewTab);
   // It finished under the user's eyes, in a card they pressed open: a card only shown while pointing leaves it unread.
   const viewFinished = view?.pinned && viewTab && !viewTab.seen && viewTab.status !== "working" && viewTab.status !== "needs" ? viewTab.runId : null;
@@ -626,12 +609,6 @@ export function Island() {
     // Forms once per opening; switching tabs slides the open card instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewOpen]);
-
-  // Setup's first thread opened from its tab: the lesson is learnt.
-  const guideOpened = Boolean(guide?.runId && viewShown && view?.runId === guide.runId);
-  useEffect(() => {
-    if (guideOpened && guide?.runId) spectraBus.emit("island.guided", { phase: "opened", runId: guide.runId });
-  }, [guideOpened, guide?.runId]);
 
   const closeView = useCallback(() => {
     // It folds back into its tab, and the field lets go of the thread it was turned to.
@@ -733,14 +710,17 @@ export function Island() {
   }, [foldReplyPeek, replyPeek]);
 
   const openOnArrival = useRef(false);
+  const openThreadRef = useRef<(runId: string, threadId: string, title: string) => void>(() => {});
   useEffect(() => {
     if (!openOnArrival.current || !live?.runId || !allTabs.some((tab) => tab.runId === live.runId)) return;
     openOnArrival.current = false;
     // Only the island keeps a thread open after sending: a thread already full size on the page, or beside it, stays as it is.
     const threadId = live.threadId ?? allTabs.find((tab) => tab.runId === live.runId)?.threadId;
     if (bindsThread || (threadId && (slot?.focus?.threadId === threadId || spectraBus.getQuery("side.thread")?.threadId === threadId))) return;
-    openView(live.runId, true);
-  }, [allTabs, bindsThread, live?.runId, live?.threadId, openView, slot?.focus?.threadId]);
+    // Where pressing a tab puts a thread is where sending opens it: beside the page, or as its card.
+    if (threadId && preferences.ai.islandTabOpens !== "card" && !setup.on) openThreadRef.current(live.runId, threadId, live.prompt.split("\n")[0]);
+    else openView(live.runId, true);
+  }, [allTabs, bindsThread, live?.prompt, live?.runId, live?.threadId, openView, preferences.ai.islandTabOpens, setup.on, slot?.focus?.threadId]);
 
   useEffect(() => {
     openRunRef.current = (runId) => {
@@ -779,13 +759,15 @@ export function Island() {
   const openThread = useCallback(
     (runId: string, threadId: string, title: string) => {
       markSeen(runId);
-      if (slot?.openThread) slot.openThread(runId, threadId, title);
+      if (setup.on) openView(runId, true);
+      else if (slot?.openThread) slot.openThread(runId, threadId, title);
       // The Side opens it where the page has one; where none answers, its own page does.
       else if (!spectraBus.command("run.openConversation", { runId, threadId }))
         router.push(threadHref(threadId));
     },
-    [markSeen, router, slot],
+    [markSeen, openView, router, setup.on, slot],
   );
+  openThreadRef.current = openThread;
 
   const dismiss = useCallback(
     async (runId: string) => {
@@ -993,7 +975,6 @@ export function Island() {
     (message: ComposerSend) => {
       if (!engine) return;
       sentAt.current = performance.now();
-      setGuide((current) => (current && !current.runId ? { ...current, sending: true, before: lastSent?.runId } : current));
       reach("first_island_message");
       // Answered, a thread brought to the rail stays there.
       if (focus?.threadId === brought.current) brought.current = null;
@@ -1036,12 +1017,11 @@ export function Island() {
             awaitsThread.current = null;
             setStarting(false);
           }
-          setGuide((current) => (current?.sending && !current.runId ? { text: current.text } : current));
         }
         return accepted;
       });
     },
-    [allTabs, engine, focus, lastSent?.runId, live?.id, islandHome, preferences.ai.openConversationAfterSend, receive, slot],
+    [allTabs, engine, focus, live?.id, islandHome, preferences.ai.openConversationAfterSend, receive, slot],
   );
 
   /* ------------------------------------------------------------ keyboard */
@@ -1067,7 +1047,8 @@ export function Island() {
             return latestSend.current({ text: prefill.text, references: prefill.references ?? [], attachments: [], wordsRect: null, lineCount: 1 });
           }
           // Work handed over without words (picked work to ask about) comes in as references, under an empty field.
-          if (prefill?.text || prefill?.references?.length) composerRef.current?.prefill(prefill.text ?? "", prefill.references);
+          // Setup's demonstration, left halfway, takes its words back out.
+          if (prefill?.text || prefill?.references?.length || (prefill?.text === "" && setupScene().on)) composerRef.current?.prefill(prefill.text ?? "", prefill.references);
         });
       }, 0);
     },
@@ -1175,7 +1156,7 @@ export function Island() {
   // and not on a phone, where it would bring the keyboard up over the thread.
   const homeArrival = useRef(false);
   useEffect(() => {
-    if (!atHome || phone) {
+    if (!atHome || phone || setup.on) {
       homeArrival.current = false;
       return;
     }
@@ -1188,7 +1169,7 @@ export function Island() {
       composerRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [atHome, composerVisible, phone]);
+  }, [atHome, composerVisible, phone, setup.on]);
   // Opened to write in: it takes the keyboard on the commit that makes it usable (no longer inert).
   useEffect(() => {
     if (!composerVisible || !focusOnShow.current) return;
@@ -1208,9 +1189,7 @@ export function Island() {
   const liveCaption = workingUnseen && live?.runId === workingUnseen.runId ? live.steps.at(-1)?.title : undefined;
   // The tab's title as it is now: a reply's first words stand in until the thread is named.
   const focusTitle = focus ? focusedTab?.title ?? focus.title : "";
-  const placeholder = guide && !guide.sending && !guide.runId
-    ? `Type: ${guide.text}`
-    : workingUnseen
+  const placeholder = workingUnseen
     ? workingLine(liveCaption ?? workingUnseen.caption)
     : focus
       // On a phone the thread is all there is on screen, so it needs no name.
@@ -1268,7 +1247,7 @@ export function Island() {
       return;
     }
     // By default a press puts the thread beside the page; its card only shows while pointing.
-    if (preferences.ai.islandTabOpens !== "card") {
+    if (preferences.ai.islandTabOpens !== "card" && !setup.on) {
       window.clearTimeout(viewTimer.current);
       if (view) setView(null);
       setReplyTo(null);
@@ -1457,6 +1436,7 @@ export function Island() {
       <IslandLight level={lightLevel} writing={writing} running={lightRunning} />
       {/* The island's paper while it changes shape (shape-morph.ts). */}
       <div ref={frameRef} aria-hidden className="island-morph" />
+      <WatchPill />
 
       {justAnswered ? (
         <div className="pointer-events-auto">
@@ -1516,11 +1496,11 @@ export function Island() {
             engine={engine}
             visible={viewShown}
             offset={0}
-            onOpenSide={() => {
+            onOpenSide={setup.on ? undefined : () => {
               closeView();
               openThread(viewTab.runId, viewTab.threadId, viewTab.title);
             }}
-            onOpenPage={() => {
+            onOpenPage={setup.on ? undefined : () => {
               closeView();
               markSeen(viewTab.runId);
               router.push(threadHref(viewTab.threadId));
@@ -1531,7 +1511,7 @@ export function Island() {
             }}
             onMinimise={closeView}
             onRemove={() => void dismiss(viewTab.runId)}
-            onDelete={() => void deleteChat(viewTab)}
+            onDelete={setup.on ? undefined : () => void deleteChat(viewTab)}
           />
         </div>
       ) : null}
@@ -1645,19 +1625,18 @@ export function Island() {
             unread={unread}
             onStop={engine ? () => void engine.stop() : undefined}
             onSend={send}
-            accepts={guideAccepts}
             onCancel={() => {
               if (view) closeView();
               if (restRef.current === "composer") (document.activeElement as HTMLElement | null)?.blur();
               else void go(restRef.current);
             }}
           />
-          <IslandLap key={lap} lap={lap} />
+          <IslandLap key={lap + setup.lap} lap={lap + setup.lap} />
         </div>
       </div>
 
       {/* The tab being dragged, lifted off the rail. */}
-      {tabDrag.ghost ? createPortal(<RailGhost ghost={tabDrag.ghost} tab={allTabs.find((tab) => tab.runId === tabDrag.ghost?.runId)} ghostRef={tabDrag.ghostRef} />, document.body) : null}
+      {tabDrag.ghost ? createPortal(<RailGhost ghost={tabDrag.ghost} tab={allTabs.find((tab) => tab.runId === tabDrag.ghost?.runId)} ghostRef={tabDrag.ghostRef} />, layerRoot()) : null}
 
       {/* A tab's context menu. */}
       <DropdownMenu open={Boolean(menu)} onOpenChange={(open) => !open && setMenu(null)} modal={false}>
@@ -1808,7 +1787,7 @@ function MenuGlyph({ name }: { name: IconName }) {
 
 /** Spectra's icon doesn't open under a dialog or a menu. */
 function sealWaits() {
-  return dialogOpen() || menuOpen();
+  return setupScene().held || dialogOpen() || menuOpen();
 }
 
 /** A dialog is open over the page: nothing rises over it. */

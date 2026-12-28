@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { layerContainer } from "./layer-root";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useBackCloses } from "@/features/spectra/shell/phone";
 import { cn } from "@/lib/utils";
@@ -42,7 +43,7 @@ export function BottomSheet({
   const returnTo = React.useRef<HTMLElement | null>(null);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
+      <DialogPrimitive.Portal container={layerContainer()}>
         <DialogPrimitive.Overlay className={cn("spectra-veil fixed inset-0 bg-[var(--bg-overlay)]", LAYER_CLASS[layer])} />
         <DialogPrimitive.Content
           ref={drag}

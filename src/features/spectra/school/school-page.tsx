@@ -15,6 +15,7 @@ import { readIdentity } from "../administration/identity";
 import { ArtifactStatusControl } from "../components/artifact-status-control";
 import { syncSpectraManageBac } from "../data/api";
 import { useAuthedArgs } from "../data/use-authed-args";
+import { useLastAnswer } from "../data/use-last-answer";
 import { useLifeLanding } from "../life/use-life";
 import { ClassDetails, ClassesSection } from "./school-classes";
 import { useOpenSchoolTask } from "./open-school-task";
@@ -95,9 +96,9 @@ export function SchoolPage() {
   const [notice, setNotice] = useState<string>();
   const [admin, setAdmin] = useState(false);
   const router = useRouter();
-  const preferences = useQuery(api.school.preferences, useAuthedArgs({}));
+  const preferences = useLastAnswer("school-preferences", useQuery(api.school.preferences, useAuthedArgs({})));
   const status = useQuery(api.school.syncStatus, useAuthedArgs({}));
-  const current = useQuery(api.school.tasks, useAuthedArgs({ view: "current" as const }));
+  const current = useLastAnswer("school-tasks", useQuery(api.school.tasks, useAuthedArgs({ view: "current" as const })));
   const busy = asked !== null || status?.running === true;
 
   useEffect(() => {

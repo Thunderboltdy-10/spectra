@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { layerContainer } from "./layer-root";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
@@ -86,7 +87,7 @@ const SelectContent = React.forwardRef<
   ) => {
     const layer = useFloatingLayer(explicitLayer);
     return (
-      <SelectPrimitive.Portal>
+      <SelectPrimitive.Portal container={layerContainer()}>
         <SelectPrimitive.Content
           ref={ref}
           position={position}

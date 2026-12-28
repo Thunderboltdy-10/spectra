@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { IconName } from "@/components/icons";
 import { SuggestionRow } from "@/features/spectra/components/suggestion-row";
+import { WhenReady } from "@/features/spectra/showcase/showcase-provider";
 import type { SpectraArtifact } from "@/features/spectra/data/api";
 import { InlineStudio } from "../../kit/inline-studio";
 import { islandField } from "../../kit/landing-island";
@@ -107,7 +108,7 @@ function Top({ page, made, onPage, onMade, heard, world }: { page: Page; made: b
   // The deck is there before it is needed, out of sight.
   useEffect(() => {
     if (made && deck) return;
-    const timer = window.setTimeout(() => lay(calm() ? told(WORKS.cards) : NEW_DECK), made ? 0 : 900);
+    const timer = window.setTimeout(() => lay(calm() ? told(WORKS.cards) : NEW_DECK), made ? 0 : 120);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new one is laid when the old one is put away, not when it is written in
   }, [lay, made]);
@@ -123,16 +124,16 @@ function Top({ page, made, onPage, onMade, heard, world }: { page: Page; made: b
     const spectra = hand(PEOPLE.spectra, stop.signal);
     acting.current = { key: reply.key, stop, spectra };
     const field = islandField();
-    await pause(260);
+    await pause(60);
     if (field && !stop.signal.aborted) await spectra.show(field, [0.12, 0.4]);
     if (stop.signal.aborted) return;
     if (reply.key === "how-cards") {
       spectra.say("Reading");
       for (const part of [...(notesRef.current?.querySelectorAll<HTMLElement>(".ProseMirror :is(h2, h3)") ?? [])].slice(0, 3)) {
-        await spectra.move(part, { aim: [0.24, 0.6], ms: 480 });
+        await spectra.move(part, { aim: [0.24, 0.6], ms: 340 });
         if (stop.signal.aborted) return;
         flash({ el: part, rx: 300, ry: 80, strength: 0.6, hues: [4.4, 6], hold: 380 });
-        await pause(190);
+        await pause(90);
       }
       return;
     }
@@ -146,9 +147,9 @@ function Top({ page, made, onPage, onMade, heard, world }: { page: Page; made: b
     const width = roomRef.current.offsetWidth;
     for (let ahead = 1; ahead <= 4; ahead += 1) {
       const spot = spotOf(calendarRef.current, TODAY + (ahead + (free ? 16.5 : 12) / 24) * DAY);
-      if (spot && spot[0] < width) await spectra.move(spot, { ms: 420, overshoot: false });
+      if (spot && spot[0] < width) await spectra.move(spot, { ms: 300, overshoot: false });
       if (stop.signal.aborted) return;
-      await pause(120);
+      await pause(60);
     }
   };
 
@@ -233,7 +234,7 @@ function Top({ page, made, onPage, onMade, heard, world }: { page: Page; made: b
     threshold: 0.3,
     open: async ({ wait, still }) => {
       if (still) onMade(true);
-      await wait(1500);
+      await wait(250);
     },
     round: async (beat) => {
       const { wait, signal, round } = beat;
@@ -246,11 +247,11 @@ function Top({ page, made, onPage, onMade, heard, world }: { page: Page; made: b
       reset();
       setAt(index);
       onPage(ASKS[index]!.page);
-      await wait(900);
+      await wait(round ? 420 : 60);
       if (theirs.now()) return;
       const answer = await guide.ask(ASKS[index]!.text, { from: rowOf(index), signal });
       if (!answer) return wait(5000);
-      await wait(6400);
+      await wait(4600);
       if (theirs.now()) return;
       setAt(null);
       await guide.clear();
@@ -279,17 +280,19 @@ function Top({ page, made, onPage, onMade, heard, world }: { page: Page; made: b
       </ul>
       <div ref={roomRef} className="hw-top">
         <Window at="library" width={1080} height={880} shortest={600} label="Spectra">
-          <div ref={notesRef} className="hw-top-page" data-open={page === "notes" || undefined} inert={page !== "notes"}>
-            <InlineStudio work={WORKS.notes} instanceKey="how-top-notes" label="Biology SL" className="sp-studio" />
-            <div className="hw-top-beside" data-open={made || undefined} inert={!made}>
-              {face}
+          <WhenReady>
+            <div ref={notesRef} className="hw-top-page" data-open={page === "notes" || undefined} inert={page !== "notes"}>
+              <InlineStudio work={WORKS.notes} instanceKey="how-top-notes" label="Biology SL" className="sp-studio" />
+              <div className="hw-top-beside" data-open={made || undefined} inert={!made}>
+                {face}
+              </div>
             </div>
-          </div>
-          <div ref={calendarRef} className="hw-top-page sp-calendar" data-open={page === "calendar" || undefined} inert={page !== "calendar"}>
-            {page === "calendar" ? <CalendarApplication startAt={TODAY} still /> : null}
-          </div>
+            <div ref={calendarRef} className="hw-top-page sp-calendar" data-open={page === "calendar" || undefined} inert={page !== "calendar"}>
+              {page === "calendar" ? <CalendarApplication startAt={TODAY} still /> : null}
+            </div>
+          </WhenReady>
         </Window>
-        <Isle />
+        <WhenReady><Isle /></WhenReady>
         {layer}
       </div>
     </section>

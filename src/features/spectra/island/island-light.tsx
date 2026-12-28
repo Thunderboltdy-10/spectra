@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { layerRoot } from "@/components/ui/layer-root";
 
 /**
  * The island's light: a soft violet glow rising from under the island, as if
@@ -88,6 +89,8 @@ export function IslandLight({ level, writing, running }: { level: IslandLightLev
   const layer = useRef<HTMLDivElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const alive = useAlive(`${level}:${writing}`);
+  // Kept once finished, the swell makes the browser build the page's layers again on every frame.
+  const [swelling, setSwelling] = useState(true);
   useLayoutEffect(() => setSlot(document.getElementById("spectra-light-slot")), []);
 
   // The light comes from under the island's middle.
@@ -138,7 +141,7 @@ export function IslandLight({ level, writing, running }: { level: IslandLightLev
         <div className="island-light-glow" data-light="lobe-a" />
         <div className="island-light-glow" data-light="lobe-b" />
         <div className="island-light-glow" data-light="lobe-c" />
-        <div className="island-light-swell" />
+        {swelling ? <div className="island-light-swell" onAnimationEnd={() => setSwelling(false)} /> : null}
         {/* While Spectra works: a tide under the light, slowly turning between blue, violet and orchid. */}
         <div className="island-light-tide">
           <div className="island-light-current" data-current="blue" />
@@ -147,7 +150,7 @@ export function IslandLight({ level, writing, running }: { level: IslandLightLev
         </div>
       </div>
     </div>,
-    slot ?? document.body,
+    slot ?? layerRoot(),
   );
 }
 

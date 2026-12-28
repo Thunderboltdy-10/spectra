@@ -331,16 +331,15 @@
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-lg);
-  background: var(--bg-elevated);
   font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
   outline: none;
   transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard);
+    background-color var(--motion-fast) var(--ease-standard);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
 }
 
 .mail-new > svg {
@@ -348,7 +347,6 @@
 }
 
 .mail-new:hover {
-  border-color: var(--border-strong, var(--border-default));
   background: color-mix(in oklab, var(--bg-hover) 70%, var(--bg-elevated));
 }
 

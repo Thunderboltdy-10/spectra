@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import { useConvex } from "convex/react";
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api } from "../../../../convex/_generated/api";
@@ -204,7 +205,7 @@ function NoteRow({
   const from = ink === "passport" ? `From ${topic.origin || "another AI"}` : ink === "you" ? "Yours" : null;
   const meta = [where, from].filter(Boolean).join(", ");
   return (
-    <li id={`note-${topic.slug}`} className="passport-note" data-load={load} data-ink={ink} data-open={open || undefined}>
+    <li id={`note-${topic.slug}`} {...objectAttrs("memory", topic.slug)} className="passport-note" data-load={load} data-ink={ink} data-open={open || undefined}>
       <button type="button" className="passport-note-open" aria-expanded={open} onClick={onToggle}>
         <span aria-hidden className="passport-bullet" />
         <span className="passport-note-text">

@@ -330,5 +330,4 @@ export const WORKS = {
   essay: work("work-essay", "document", "Frankenstein: ambition essay", "english", ESSAY_CONTENT, stamp(-3, 19)),
 } satisfies Record<string, StoryWork>;
 
-export type WorkKey = keyof typeof WORKS;
 export const ALL_WORKS: StoryWork[] = Object.values(WORKS);

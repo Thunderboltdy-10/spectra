@@ -3,6 +3,7 @@ import { workTypeMeta } from "../components/artifact-card";
 import { presentWork } from "../artifacts/presentation";
 import type { ArtifactCardView } from "../components/artifact-card";
 import type { TreeNode } from "./tree-client";
+import { UNDATED } from "../../../../shared/work-edit";
 
 /**
  * What a row looks like and what it is called. Work types keep the identity they
@@ -103,6 +104,8 @@ let dayMonth: Intl.DateTimeFormat | undefined;
 
 /** "3 minutes ago", "Tuesday", "12 Mar" — short enough for a 90px column. */
 export function relativeTime(timestamp: number, now: number) {
+  // Brought in with no date of its own: none is made up.
+  if (timestamp <= UNDATED) return "";
   const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
   if (seconds < 60) return "Just now";
   const minutes = Math.round(seconds / 60);

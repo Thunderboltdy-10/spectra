@@ -319,16 +319,109 @@ export function usedIn(accounts: AccountOverview[], computers: ComputerSource[],
   ];
 }
 
-export type Corner = { cos: number; sin: number; face: "left" | "right" | "middle" };
+/** Which column of the map a node stands in. */
+export type Face = "left" | "right";
 
 /**
- * Where the i-th of n nodes sits around the prism: corners of a regular
- * polygon, from the left, clockwise over the top. Which way its card faces
- * follows the corner: towards the prism from either side, centred above or below.
+ * The two columns beside the prism: computers on the left, accounts on the
+ * right, the school wherever there is room. When one side is much longer, its
+ * last ones cross over, so the map stays low and close to the prism.
  */
-export function polygonCorner(index: number, count: number): Corner {
-  const angle = Math.PI + (index * 2 * Math.PI) / Math.max(1, count);
-  const cos = Math.round(Math.cos(angle) * 1000) / 1000;
-  const sin = Math.round(Math.sin(angle) * 1000) / 1000;
-  return { cos, sin, face: cos < -0.3 ? "left" : cos > 0.3 ? "right" : "middle" };
+export function mapSides<T extends { side: MapNode["side"] }>(nodes: readonly T[]): Record<Face, T[]> {
+  const left = nodes.filter((node) => node.side === "left");
+  const right = nodes.filter((node) => node.side === "right");
+  const loose = nodes.filter((node) => node.side === "bottom");
+  // An empty side still holds the place that offers to fill it.
+  const size = (side: T[]) => Math.max(1, side.length);
+  for (const node of loose) (size(left) <= size(right) ? left : right).push(node);
+  while (right.length > size(left) + 1) left.push(right.pop()!);
+  while (left.length > size(right) + 1) right.push(left.pop()!);
+  return { left, right };
+}
+
+/** How far the i-th of n in a column tucks in towards the prism: the ends more, so a column follows it round. */
+export function tuckOf(index: number, count: number) {
+  if (count < 3) return 0;
+  const from = Math.abs((2 * index) / (count - 1) - 1);
+  return Math.round(from * from * 44);
+}
+
+export type Place = { x: number; y: number };
+/** A node's box on the map where it stands by itself, and the middle and half width of its mark, where its line leaves from. */
+export type Spot = { left: number; top: number; width: number; height: number; markX: number; markY: number; reach: number };
+
+const AIR = 8;
+const hits = (a: Spot, at: Place, b: Spot, to: Place) =>
+  a.left + at.x < b.left + to.x + b.width + AIR &&
+  b.left + to.x < a.left + at.x + a.width + AIR &&
+  a.top + at.y < b.top + to.y + b.height + AIR &&
+  b.top + to.y < a.top + at.y + a.height + AIR;
+const HOME: Place = { x: 0, y: 0 };
+
+/** Where every node ends up: one that was put where another now stands, or off the map, goes back to its own place. */
+export function settlePlaces(spots: Readonly<Record<string, Spot>>, asked: Readonly<Record<string, Place>>, size: { w: number; h: number }) {
+  const ids = Object.keys(spots);
+  const places: Record<string, Place> = {};
+  for (const id of ids) {
+    const at = asked[id];
+    const spot = spots[id]!;
+    if (!at || (!at.x && !at.y)) continue;
+    const inside = spot.left + at.x >= -1 && spot.top + at.y >= -1 && spot.left + at.x + spot.width <= size.w + 1 && spot.top + at.y + spot.height <= size.h + 1;
+    if (inside) places[id] = at;
+  }
+  for (;;) {
+    const clash = Object.keys(places).findLast((id) => ids.some((other) => other !== id && hits(spots[id]!, places[id]!, spots[other]!, places[other] ?? HOME)));
+    if (!clash) return places;
+    delete places[clash];
+  }
+}
+
+/** The closest free place to where a node was let go; null when there is none near. */
+export function freePlace(id: string, at: Place, spots: Readonly<Record<string, Spot>>, places: Readonly<Record<string, Place>>, size: { w: number; h: number }): Place | null {
+  const spot = spots[id];
+  if (!spot) return at;
+  const free = (to: Place) =>
+    spot.left + to.x >= 0 && spot.top + to.y >= 0 && spot.left + to.x + spot.width <= size.w && spot.top + to.y + spot.height <= size.h &&
+    !Object.keys(spots).some((other) => other !== id && hits(spot, to, spots[other]!, places[other] ?? HOME));
+  if (free(at)) return at;
+  for (let far = 12; far <= 360; far += 12)
+    for (let turn = 0; turn < 24; turn += 1) {
+      const to = { x: Math.round(at.x + Math.cos((turn * Math.PI) / 12) * far), y: Math.round(at.y + Math.sin((turn * Math.PI) / 12) * far) };
+      if (free(to)) return to;
+    }
+  return null;
+}
+
+type Point = readonly [number, number];
+export type Curve = readonly [Point, Point, Point, Point];
+
+/** The line from the prism to a node's mark. It leaves the prism on the side the node is on, and meets the mark on the side facing the prism. */
+export function curveTo(spot: Spot, at: Place, centre: { x: number; y: number; reach: number }): Curve {
+  const x = spot.markX + at.x;
+  const y = spot.markY + at.y;
+  const dx = x - centre.x;
+  const dy = y - centre.y;
+  // Right above or below it: the line runs up or down instead of across.
+  if (Math.abs(dy) > centre.reach && Math.abs(dy) > Math.abs(dx) * 1.1) {
+    const way = Math.sign(dy);
+    const start: Point = [centre.x, centre.y + way * centre.reach];
+    const end: Point = [x, y - way * (spot.reach + 2)];
+    const middle = (start[1] + end[1]) / 2;
+    return [start, [start[0], middle], [end[0], middle], end];
+  }
+  const way = dx < 0 ? -1 : 1;
+  // Each leaves from its own point of the prism's edge, so lines fan out instead of piling on one spot.
+  const angle = Math.max(-0.9, Math.min(0.9, dy / 260));
+  const start: Point = [centre.x + way * Math.cos(angle) * centre.reach, centre.y + Math.sin(angle) * centre.reach];
+  const end: Point = [x - way * (spot.reach + 2), y];
+  const bend = (end[0] - start[0]) * 0.5;
+  return [start, [start[0] + bend, start[1]], [end[0] - bend, end[1]], end];
+}
+
+const round = (value: number) => Math.round(value * 10) / 10;
+export const pathOf = ([a, b, c, d]: Curve) => `M ${a.map(round).join(" ")} C ${b.map(round).join(" ")}, ${c.map(round).join(" ")}, ${d.map(round).join(" ")}`;
+export function pointOn([a, b, c, d]: Curve, t: number) {
+  const u = 1 - t;
+  const at = (axis: 0 | 1) => round(u * u * u * a[axis] + 3 * u * u * t * b[axis] + 3 * u * t * t * c[axis] + t * t * t * d[axis]);
+  return { x: at(0), y: at(1) };
 }

@@ -72,7 +72,7 @@ const HUB_UNCONFIGURED_WAIT: Duration = Duration::from_secs(60 * 10);
 mod cli_update;
 pub use cli_update::run_cli_updates;
 
-fn relay_root() -> Option<PathBuf> {
+pub(crate) fn relay_root() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(base).join(crate::edition::FOLDER))
 }
@@ -248,22 +248,6 @@ fn open_setup(program: &str, action: SetupAction) -> &'static str {
     }
 }
 
-/// Whether Codex or Claude Code is on this computer, as a run would find it.
-pub fn cli_installed(program: &str) -> bool {
-    matches!(program, "codex" | "claude") && resolve_program(program).is_absolute()
-}
-
-/// The desktop app's first run, before anyone has signed in: a terminal that
-/// logs in to the CLI, installing it first when it isn't here yet. "opened",
-/// "failed" or "unsupported", as for the page's own setup.
-pub fn open_first_setup(program: &str) -> &'static str {
-    if !matches!(program, "codex" | "claude") {
-        return "unsupported";
-    }
-    let action = if cli_installed(program) { SetupAction::Login } else { SetupAction::Install };
-    open_setup(program, action)
-}
-
 /// Runs the official installer with no window. It is left to finish on its own:
 /// the CLI showing up where `resolve_program` looks is the sign it is done.
 fn install_quietly(script: &str) -> bool {
@@ -387,7 +371,7 @@ fn claude_desktop_cli() -> Option<PathBuf> {
 
 /// The person's PATH as it is now: Bridge's own copy is from when it started,
 /// so on Windows the saved user and machine PATH are read again each time.
-fn current_path_dirs() -> Vec<PathBuf> {
+pub(crate) fn current_path_dirs() -> Vec<PathBuf> {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
     #[cfg(windows)]
@@ -444,7 +428,7 @@ fn program_files(program: &str) -> Vec<String> {
 /// The CLI on the PATH as it is now, else where an installer or package manager
 /// puts it, else Claude Desktop's own (for `claude`), else its bare name (which
 /// then reports "not-installed").
-fn resolve_program(program: &str) -> PathBuf {
+pub(crate) fn resolve_program(program: &str) -> PathBuf {
     if program == "codex" {
         if let Some(newest) = newest_codex() {
             return newest;
@@ -453,6 +437,11 @@ fn resolve_program(program: &str) -> PathBuf {
     resolve_in(program, &current_path_dirs(), &installed_dirs(program))
         .or_else(|| if program == "claude" { claude_desktop_cli() } else { None })
         .unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// Another program on the PATH as it is now, such as git.
+pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
+    resolve_in(program, &current_path_dirs(), &[])
 }
 
 /// How long a pick of the newest Codex stands before the copies are asked again.
@@ -578,7 +567,7 @@ fn executable(provider: &str) -> Option<&'static str> {
 }
 
 /// A model name is one short word: an alias or an id, never a flag.
-fn model_name_allowed(model: &str) -> bool {
+pub(crate) fn model_name_allowed(model: &str) -> bool {
     let bytes = model.as_bytes();
     (1..=64).contains(&bytes.len())
         && bytes[0].is_ascii_alphanumeric()
@@ -1203,10 +1192,10 @@ pub fn live_sessions() -> usize {
     LIVE_SESSIONS.load(Ordering::Acquire)
 }
 
-struct LiveSession;
+pub(crate) struct LiveSession;
 
 impl LiveSession {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         LIVE_SESSIONS.fetch_add(1, Ordering::AcqRel);
         Self
     }

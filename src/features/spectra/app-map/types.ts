@@ -48,14 +48,8 @@ export type AppAction = {
 /** A short Q and A for the help panel (08); `show` names actions "Show me" performs. */
 export type AppHelp = { question: string; answer: string; show?: readonly string[] };
 
-/** `kinds` shows folder, workspace and work side by side. `key` is a new name for an intro worth showing again after it changed. */
-export type AppIntro = { picture: string; lines: readonly [string] | readonly [string, string]; show?: readonly string[]; kinds?: boolean; key?: string };
-
-/**
- * An open hint on a key button (08, "Hints"). `inline` hints are drawn by
- * their own control (the Add sheet's Sync and Copy), not by the hint layer.
- */
-export type AppHint = { command: string; text: string; inline?: boolean };
+/** What the help panel opens with; `kinds` shows folder, workspace and work side by side. */
+export type AppIntro = { picture: string; lines: readonly [string] | readonly [string, string]; kinds?: boolean };
 
 /**
  * A tip for something new on screen, wherever it is (08, "Tips"). It points at
@@ -115,7 +109,6 @@ export type PageManifest = {
   objects?: readonly string[];
   intro?: AppIntro;
   help?: readonly AppHelp[];
-  hints?: readonly AppHint[];
   /** How to use the page well, and what to avoid. */
   aiNotes?: readonly string[];
   since: AppChange;

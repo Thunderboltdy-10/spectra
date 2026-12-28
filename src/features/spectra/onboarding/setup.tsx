@@ -1,819 +1,552 @@
 "use client";
 
-import { IslandMark } from "@/components/ui/island-marks";
-import { useDesktop } from "../desktop/desktop";
-import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { useMutation } from "convex/react";
-import { useQuery } from "@/features/spectra/data/use-kept-query";
-import { useSchoolOnboardingStatus } from "../data/shared-queries";
-import { api } from "../../../../convex/_generated/api";
-import { Icon, type IconName } from "@/components/icons";
-import { Button } from "@/components/ui/button";
-import { PrismLoader } from "@/components/spectra-prism-optic";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { usePathname } from "next/navigation";
+import { useClerk, useUser } from "@clerk/nextjs";
+import { useMutation } from "convex/react";
 import { FeedbackButton } from "@/components/layout/feedback-button";
-import { ClassShelfChoice, type ClassShelfAnswer } from "../components/class-shelf-onboarding";
-import { useSpectraPreferences } from "../settings/preference-store";
-import { useSpectraRouter } from "../hooks/use-spectra-router";
-import { HOME_PATH } from "../chat/home-routes";
-import { spectraBus } from "../events";
-import { SAFARI_BRIDGE_REASON, useBridgeAvailability } from "../bridge/availability";
-import { sealedBrowser } from "../devices/this-mac";
-import { bridgeDownloadUrl, bridgePlatform, setBridgeRemovedHere, type BridgePlatform } from "../bridge/client";
-import { NETWORK_PERMISSION_FIX, useNetworkPermission } from "../bridge/network-permission";
-import { PairingPanel } from "../devices/pairing-panel";
-import { devicePairing } from "../devices/pairing";
-import { BridgeInstallSteps } from "../devices/bridge-install-steps";
-import { RECOMMENDED, WorkHomeChoice, type Computers } from "../devices/work-home-choice";
-import { humanizePublicFailure } from "../bridge/humanize";
-import { toast } from "@/components/ui/toast";
+import { SpectraMark } from "@/components/spectra-mark";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { layerRoot } from "@/components/ui/layer-root";
+import { api } from "../../../../convex/_generated/api";
+import { useBridgeAvailability } from "../bridge/availability";
+import { bridgePlatform, type BridgePlatform } from "../bridge/client";
 import { useDeviceState, type WorkStorage } from "../bridge/device-works";
-import { SubscriptionSetup } from "../ai/provider-setup";
-import { useAgentRuntime } from "../ai/use-agent-runtime";
-import { openConnectSheet } from "../connections/connect-sheet-store";
-import { ABILITY_LOOK, abilityWord } from "../connections/model";
-import type { Ability, CloudProvider } from "../connectors/cloud-links";
-import { life } from "../life/life";
-import { useIslandShowcase } from "../island/phone-rest";
-import { BridgeFlow } from "./bridge-flow";
-import { Kinds } from "./kinds";
-import { finishSetupHere } from "./setup-state";
-import { firstMessage, reach } from "./first-run";
+import { humanizePublicFailure } from "../bridge/humanize";
+import { pageOf } from "../components/page-sides";
+import { useSchoolOnboardingStatus } from "../data/shared-queries";
+import { devicePairing } from "../devices/pairing";
+import { PairingPanel } from "../devices/pairing-panel";
+import { spectraBus } from "../events";
+import { clearHighlight, highlight } from "../highlight/highlight";
+import { holdNavigation } from "../hooks/navigation-hold";
+import { useSpectraRouter } from "../hooks/use-spectra-router";
+import { somethingNew } from "../proposals/look-ahead";
+import { useSpectraPreferences } from "../settings/preference-store";
+import { usePhone } from "../shell/phone";
+import { gainsOf, reach } from "./first-run";
 import { useFirstRunStatus } from "./first-run-mount";
-import { showMeAfter } from "./show-me";
-import { useAssistantAddress } from "../connections/assistant-connection";
-import type { PassportApp } from "../../../../shared/passport/prompts";
-import { AiYouUse, type PlanWay } from "./ai-you-use";
+import { tourAdd } from "./add-tour";
+import { practiceRead, startPractice } from "./practice-world";
+import { AnswerGroup, BriefTime, DesktopApp, NewWorkspaces, Options, YourAccounts, YourClasses } from "./setup-answers";
+import { DesktopFolders, DesktopHello, DesktopPlans, DesktopReady } from "./desktop-setup";
+import { SetupFinish, useSetupGathering } from "./setup-finish";
+import { OtherAi, forgetTold } from "./setup-memory";
+import { WorkPicture, WorkspacePicture } from "./setup-picture";
+import { SETUP_OPENS, setSetupScene, setupScene } from "./setup-scene";
+import { BRIEF_TIMES, DESKTOP_COMING, DESKTOP_ON, NO_BRIEF, PICTURE, SETUP_PLACES, namesOf, resumeStep, setupOptions, setupReplies, setupSays, setupSteps, type SetupAnswer, type SetupAnswers, type SetupContext, type SetupFlow, type SetupStepId } from "./setup-script";
+import { SetupStage } from "./setup-stage";
+import { finishDesktopSetup, finishSetupHere, keepSetupProgress, readSetupProgress } from "./setup-state";
+import { SaidByYou, SpokenReply, ThreadScroll, useReadOut } from "./setup-thread";
+import { sendLater, withinReach } from "./setup-unsent";
 
 /*
- * Setup (08): a few short screens on the first day, each with one picture
- * and one choice, every one skippable: Welcome, The AI you use, Classes (with a school),
- * Your accounts, Your Library, Spectra for desktop (Windows and Mac), Try Spectra. Done is
- * Home itself, with the Finish setup card holding whatever was left. Every
- * screen has Finish later; Setup never blocks the app, and it carries on
- * where it was, on any computer.
+ * Setup (08). Spectra says hello over the whole window, on its own background,
+ * and brings the island out (setup-stage.tsx); then it goes to each place it
+ * talks about, beside the real page, lights what it means and asks one thing;
+ * then it has the window once more while everything comes in
+ * (setup-finish.tsx), and gives way to Home. Every answer changes something
+ * real. While it runs the app goes only where Setup goes, and what is on the
+ * page can be used. It carries on where it was after a reload, and nothing
+ * that fails can hold it up.
  */
 
-type StepId = "welcome" | "assistants" | "classes" | "accounts" | "library" | "desktop" | "try";
+const noSubscription = () => () => {};
+const usePlatform = (): BridgePlatform | null => useSyncExternalStore(noSubscription, () => bridgePlatform(), () => null);
 
-const STEP_NAME: Record<StepId, string> = {
-  welcome: "Welcome",
-  assistants: "The AI you use",
-  classes: "Classes",
-  accounts: "Your accounts",
-  library: "Your Library",
-  desktop: "Spectra for desktop",
-  try: "Try Spectra",
-};
-
-/** The spectrum the progress line fills with, a hue for each step done. */
-const STEP_HUES = ["--hue-red", "--hue-orange", "--hue-yellow", "--hue-green", "--hue-blue", "--hue-violet", "--hue-red"];
-
-const noop = () => () => {};
-/** The platform after mount: the server cannot tell which computer this is. */
-function usePlatform(): BridgePlatform | null {
-  return useSyncExternalStore(noop, () => bridgePlatform(), () => null);
+/** How long an answer's reply is left to be read, and longer where it points at something. */
+const READ_MS = 1_100;
+const LOOK_MS = 2_000;
+/** New workspaces are seen arriving in the Library before Setup goes on, unless they take longer than this. */
+const LAND_MS = 9_000;
+const coversShown = () => document.querySelectorAll('[aria-labelledby="shelf-workspaces"] .workspace-cover').length;
+async function workspacesLand() {
+  const until = Date.now() + LAND_MS;
+  let shown = coversShown();
+  // General is always there. Once the others have stopped coming: they may arrive one after another.
+  for (let still = 0; Date.now() < until && !(shown > 1 && still >= 3); ) {
+    await new Promise((resolve) => window.setTimeout(resolve, 200));
+    const now = coversShown();
+    still = now === shown ? still + 1 : 0;
+    shown = now;
+    // The Library is on another view, or not drawn: there is nothing to see arriving.
+    if (!shown && Date.now() > until - LAND_MS + 2_000) return;
+  }
 }
+/** A page that hasn't opened by then doesn't keep the thread waiting. */
+const ARRIVE_MS = 3_500;
+/** Workspaces take the inks in turn, so no two look alike. */
+const INKS = ["blue", "green", "orange", "violet", "red", "yellow"] as const;
 
-const STEP_ORDER: readonly StepId[] = ["welcome", "assistants", "classes", "accounts", "library", "desktop", "try"];
-/** Steps saved by the Setup before this one, resumed at the screen that now holds them. */
-const OLDER_STEP: Record<string, StepId> = {
-  passport: "desktop",
-  bridge: "desktop",
-  storage: "desktop",
-  subscriptions: "desktop",
-  embeds: "try",
-  island: "try",
-  syncs: "try",
-};
-
-export function savedStepIndex(steps: readonly StepId[], saved: string) {
-  const id = (OLDER_STEP[saved] ?? saved) as StepId;
-  const exact = steps.indexOf(id);
-  if (exact >= 0) return exact;
-  const rank = STEP_ORDER.indexOf(id);
-  if (rank < 0) return 0;
-  const later = steps.findIndex((step) => STEP_ORDER.indexOf(step) > rank);
-  return later >= 0 ? later : Math.max(0, steps.length - 1);
-}
-
-const PLAN_FIRST = "spectra.setup.plan-first.v1";
-
-export function Setup() {
-  const router = useSpectraRouter();
-  const { preferences, update, saveError } = useSpectraPreferences();
-  const school = useSchoolOnboardingStatus();
-  const availability = useBridgeAvailability();
+export function Setup({ flow }: { flow: SetupFlow }) {
   const platform = usePlatform();
-  const phase = school?.phase;
-  const schoolConnected = phase !== undefined && phase !== "no_school" && phase !== "awaiting_connection";
-  // Joined once during Setup, the computer stays joined here: a moment of
-  // re-checking must not pull the screen out from under the person.
-  const [bridgeSeen, setBridgeSeen] = useState(false);
+  const school = useSchoolOnboardingStatus();
+  const { preferences, accountReady } = useSpectraPreferences();
+  // Without a connection the school's answer never comes: Setup begins without it.
+  const [waited, setWaited] = useState(false);
   useEffect(() => {
-    if (availability === "ready") setBridgeSeen(true);
-  }, [availability]);
-  const bridgeHere = availability === "ready" || bridgeSeen;
+    const timer = window.setTimeout(() => setWaited(true), 4_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  // Spectra's background is all there is until then; the shell keeps the app out of sight.
+  if (platform === null || !accountReady || (flow === "account" && school === undefined && !waited)) return null;
+  return <SetupRun flow={flow} platform={platform} phase={school?.phase} saved={preferences.integrations.setupStep} />;
+}
 
-  const assistantAddress = useAssistantAddress();
-  // Asked to use their own plan: Spectra for desktop comes next instead of near the end, a reload included.
-  const [planFirst, setPlanFirst] = useState(() => window.localStorage.getItem(PLAN_FIRST) === "1");
-  const steps = useMemo(() => {
-    const list: StepId[] = ["welcome"];
-    list.push("assistants");
-    // Chromebooks, iPads and phones: Spectra for desktop is for Windows and Mac.
-    const desktop = platform !== null && platform !== "other";
-    if (desktop && planFirst) list.push("desktop");
-    if (schoolConnected) list.push("classes");
-    list.push("accounts");
-    list.push("library");
-    if (desktop && !planFirst) list.push("desktop");
-    list.push("try");
-    return list;
-  }, [planFirst, platform, schoolConnected]);
+type Stage = "saying" | "asking" | "answering" | "replying";
 
-  // Once this person moves a step here, that step is the one shown: an older
-  // answer echoing back never sends them back. A save that fails after the
-  // move lets go at once, so they see what the account kept.
-  const [held, setHeld] = useState<{ step: StepId; error: string | null } | null>(null);
-  const stored = preferences.integrations.setupStep;
-  const hold = (step: StepId) => setHeld({ step, error: saveError ?? null });
-  const index = savedStepIndex(steps, held && held.error === (saveError ?? null) ? held.step : stored);
-  const step = steps[index]!;
+function SetupRun({ flow, platform, phase, saved }: { flow: SetupFlow; platform: BridgePlatform; phase: string | undefined; /** The step the account had it at, as it opens. */ saved: string }) {
+  const router = useSpectraRouter();
+  const pathname = usePathname() ?? "/home";
+  const phone = usePhone();
+  const { user } = useUser();
+  const { signOut } = useClerk();
+  const { preferences, update, saveError } = useSpectraPreferences();
+  const choose = useMutation(api.deviceWorks.choose);
+  const offer = useMutation(api.proposals.offer);
+  const accept = useMutation(api.proposals.answer);
+  const { storeId } = useDeviceState();
+  const gained = useFirstRunStatus();
+  const bridge = useBridgeAvailability();
 
-  /** Home, with the Finish setup card; `then` is a Show me waiting there (Upload's Add). */
-  const finish = (choice: Partial<ClassShelfAnswer> = {}, then?: { path: string; command: string }) => {
-    finishSetupHere();
-    window.localStorage.removeItem(PLAN_FIRST);
-    update("integrations", { ...choice, setupStatus: "done", setupStep: "" });
-    reach("setup_finished");
-    spectraBus.emit("workspace.refreshRequested", {});
-    if (then) {
-      showMeAfter(then.path, then.command);
-      router.push(then.path);
-    } else router.push(HOME_PATH);
+  const desktop = platform !== "other";
+  const onlineOnly = /CrOS/i.test(navigator.userAgent);
+  const [{ step, answers }, setAt] = useState<{ step: SetupStepId; answers: SetupAnswers }>(() => {
+    const kept = readSetupProgress(flow);
+    const answered = kept?.answers ?? (flow === "desktop" ? { desktop: { value: DESKTOP_ON, label: "It's on" } } : {});
+    return { step: resumeStep(setupSteps({ flow, desktop, onlineOnly, phone, answers: answered }), kept?.step ?? (flow === "account" ? saved : "")), answers: answered };
+  });
+  const steps = useMemo(() => setupSteps({ flow, desktop, onlineOnly, phone, answers }), [answers, desktop, flow, onlineOnly, phone]);
+  const hasSchool = phase !== undefined && phase !== "no_school" && phase !== "awaiting_connection";
+  const context: SetupContext = {
+    // One letter is an initial, not what anyone is called.
+    name: user?.firstName && user.firstName.length > 1 ? user.firstName : null,
+    school: hasSchool,
+    phone,
+    desktop,
+    onlineOnly,
+    computer: platform === "macos" ? "Mac" : "computer",
+    joined: bridge === "ready",
+    answers,
   };
-  const [uploadAfter, setUploadAfter] = useState(false);
-  const landing = uploadAfter ? { path: "/library", command: "library.import" } : undefined;
-  const advance = (choice: Partial<ClassShelfAnswer> = {}) => {
-    const after = steps[index + 1];
-    if (!after) return finish(choice, landing);
-    hold(after);
-    return update("integrations", { ...choice, setupStep: after });
-  };
-  const next = () => advance();
-  const setUpDesktop = () => {
-    window.localStorage.setItem(PLAN_FIRST, "1");
-    setPlanFirst(true);
-    hold("desktop");
-    update("integrations", { setupStep: "desktop" });
-  };
-  const back = index > 0 ? () => {
-    const to = steps[index - 1]!;
-    hold(to);
-    update("integrations", { setupStep: to });
-  } : undefined;
-  const later = () => finish({}, landing);
 
+  const [stage, setStage] = useState<Stage>("saying");
+  /** The answer being saved, shown as said at once. */
+  const [given, setGiven] = useState<SetupAnswer | null>(null);
+  const [reply, setReply] = useState<{ text: string; light?: string } | null>(null);
+  const [problem, setProblem] = useState<{ text: string; answer: SetupAnswer } | null>(null);
+  /** The time Home's example shows while one is being picked. */
+  const [morning, setMorning] = useState<string>(BRIEF_TIMES[0]);
+  const index = Math.max(0, steps.indexOf(step));
+  const place = SETUP_PLACES[step];
+  const beside = place !== null;
+  // Reads everything there is as soon as it is here, long before the end is reached.
+  const gathering = useSetupGathering(answers, flow === "account" && steps.indexOf("ai") >= 0 && index > steps.indexOf("ai"), step === "finish");
+
+  /* ------------------------------------------- the app under Setup */
+
+  useLayoutEffect(() => {
+    if (!setupScene().on) setSetupScene(SETUP_OPENS);
+    setSetupScene(
+      place
+        ? { stage: false, page: true, island: true, wake: null, held: false, morning: step === "brief" ? morning : null, library: place.path !== "/library" ? null : step === "work" || step === "ai" ? "works" : "top", rehearsal: step === "add" }
+        : { stage: true, page: false, morning: null, library: null, rehearsal: false },
+    );
+  }, [morning, place, step]);
+  useEffect(() => () => setSetupScene(null), []);
+  // What is sent while Setup has the app is practice: no real thread can begin and lead away.
+  useEffect(() => startPractice(), []);
+  useEffect(() => {
+    if (beside) practiceRead();
+  }, [beside]);
+  useEffect(() => clearHighlight, []);
   // Whatever was focused in the app behind stays behind.
   useEffect(() => {
     (document.activeElement as HTMLElement | null)?.blur?.();
   }, []);
 
-  if (school === undefined || platform === null)
-    return <section className="spectra-setup" aria-busy="true" aria-label="Setting up Spectra"><IslandMark kind="hidden" /></section>;
+  /* --------------------------------------------------- where it is */
 
-  return (
-    <section className="spectra-setup" data-step={step} role="dialog" aria-modal={step !== "try" || undefined} aria-labelledby="setup-heading">
-      {step !== "try" ? <IslandMark kind="hidden" /> : null}
-      <div className="spectra-setup-sheet">
-        <header className="spectra-setup-progress">
-          <div className="spectra-setup-count">
-            <span>
-              Setting up Spectra
-              <span className="spectra-setup-of">
-                {index + 1} of {steps.length}
-              </span>
-            </span>
-            <button type="button" className="spectra-setup-later" onClick={later}>
-              Finish later
-            </button>
-          </div>
-          <ol className="spectra-setup-line" aria-label="Steps">
-            {steps.map((id, at) => (
-              <li
-                key={id}
-                data-state={at < index ? "done" : at === index ? "now" : "ahead"}
-                style={{ "--setup-hue": `var(${STEP_HUES[at % STEP_HUES.length]})` } as CSSProperties}
-                aria-current={at === index ? "step" : undefined}
-              >
-                <span className="sr-only">
-                  {STEP_NAME[id]}
-                  {at < index ? ", done" : ""}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </header>
-        {saveError ? <p role="alert">{saveError}</p> : null}
-        <div className="spectra-setup-body" key={step}>
-          {step === "welcome" ? (
-            <WelcomeStep onDone={next} />
-          ) : step === "assistants" ? (
-            <AssistantsStep address={assistantAddress} plan={platform === "other" ? null : { ready: bridgeHere, onSetUp: setUpDesktop }} onDone={next} onBack={back} />
-          ) : step === "classes" ? (
-            <ClassesStep phase={phase} onDone={advance} onBack={back} />
-          ) : step === "accounts" ? (
-            <AccountsStep onDone={next} onBack={back} upload={uploadAfter} onUpload={setUploadAfter} />
-          ) : step === "library" ? (
-            <LibraryStep onDone={next} onBack={back} />
-          ) : step === "desktop" ? (
-            <DesktopStep platform={platform} ready={bridgeHere} plan={planFirst} onDone={next} onBack={back} />
-          ) : (
-            <TryStep school={schoolConnected} onDone={next} onBack={back} />
-          )}
-        </div>
-        <footer className="spectra-setup-feedback">
-          <FeedbackButton collapsed={false} />
-          <span>Something not right? Tell us.</span>
-        </footer>
-      </div>
-    </section>
-  );
-}
-
-function StepFrame({
-  title,
-  about,
-  picture,
-  children,
-  actions,
-}: {
-  title: string;
-  about: ReactNode;
-  picture?: ReactNode;
-  children?: ReactNode;
-  actions?: ReactNode;
-}) {
-  return (
-    <>
-      {picture ? <div className="spectra-setup-picture">{picture}</div> : null}
-      <h1 id="setup-heading" className="spectra-setup-heading">
-        {title}
-      </h1>
-      <p className="spectra-setup-about">{about}</p>
-      {children ? <div className="spectra-setup-content">{children}</div> : null}
-      {actions ? <div className="spectra-setup-actions">{actions}</div> : null}
-    </>
-  );
-}
-
-function Actions({ onBack, children }: { onBack?: () => void; children: ReactNode }) {
-  return (
-    <>
-      {onBack ? (
-        <Button variant="ghost" onClick={onBack}>
-          Back
-        </Button>
-      ) : (
-        <span />
-      )}
-      <span className="flex flex-wrap items-center justify-end gap-2">{children}</span>
-    </>
-  );
-}
-
-/* ── Welcome ─────────────────────────────────────────────────────────── */
-
-/** Where the light goes once through the prism: a ray per thing Spectra holds. */
-const RAYS: readonly { glyph: IconName; hue: string; y: number }[] = [
-  { glyph: "folder", hue: "--hue-red", y: 22 },
-  { glyph: "calendar", hue: "--hue-yellow", y: 58 },
-  { glyph: "mail", hue: "--hue-green", y: 94 },
-  { glyph: "agent", hue: "--hue-violet", y: 130 },
-];
-
-/** A beam of white light, through the prism, out as the app's colours, each landing on what it is. */
-function PrismPicture() {
-  return (
-    <div className="setup-prism" aria-hidden>
-      <svg viewBox="0 0 360 152" width="360" height="152">
-        <line className="setup-prism-beam" x1="0" y1="80" x2="112" y2="80" />
-        {RAYS.map((ray, at) => (
-          <path
-            key={ray.glyph}
-            className="setup-prism-ray"
-            d={`M168 80 C 210 80, 236 ${ray.y}, 300 ${ray.y}`}
-            style={{ "--ray": `var(${ray.hue})`, "--ray-i": at } as CSSProperties}
-            pathLength={100}
-          />
-        ))}
-      </svg>
-      {/* The app's own prism, the one on the rail and the island, turning once as the light goes through. */}
-      <span className="setup-prism-body">
-        <PrismLoader size={72} optics="dormant" interactive />
-      </span>
-      {RAYS.map((ray, at) => (
-        <span key={ray.glyph} className="setup-prism-end" style={{ "--ray": `var(${ray.hue})`, "--ray-i": at, top: `${ray.y - 14}px` } as CSSProperties}>
-          <Icon name={ray.glyph} size={16} />
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function WelcomeStep({ onDone }: { onDone: () => void }) {
-  return (
-    <StepFrame
-      picture={<PrismPicture />}
-      title="Welcome to Spectra"
-      about="Your files, calendar, mail and an AI that knows them, in one place. This takes about two minutes, and you can skip any of it."
-      actions={
-        <Actions>
-          <Button variant="primary" onClick={onDone}>
-            Start
-          </Button>
-        </Actions>
-      }
-    />
-  );
-}
-
-/* ── The AI you use ──────────────────────────────────────────────── */
-
-function AssistantsStep({ address, plan, onDone, onBack }: { address: string | null; plan: PlanWay | null; onDone: () => void; onBack?: () => void }) {
-  const [picked, setPicked] = useState<PassportApp | null>(null);
-  return (
-    <StepFrame
-      title="Do you already use an AI?"
-      about="Spectra works together with it. Pick yours to see how. You can do any of this later too, in Connections and your Passport."
-      actions={
-        <Actions onBack={onBack}>
-          <Button variant={picked ? "primary" : "ghost"} onClick={onDone}>
-            {picked ? "Continue" : "Skip"}
-          </Button>
-        </Actions>
-      }
-    >
-      <AiYouUse address={address} plan={plan} picked={picked} onPick={setPicked} />
-    </StepFrame>
-  );
-}
-
-/* ── Classes ─────────────────────────────────────────────────────────── */
-
-function ClassesStep({ phase, onDone, onBack }: { phase: string | undefined; onDone: (choice?: ClassShelfAnswer) => void; onBack?: () => void }) {
-  const listing = phase === "loading_classes";
-  return (
-    <StepFrame
-      title="Choose this year's classes"
-      about="Each class you keep becomes a workspace in your Library, and its tasks and deadlines come in from ManageBac."
-      actions={
-        listing ? (
-          <Actions onBack={onBack}>
-            <Button variant="ghost" onClick={() => onDone()}>
-              Choose later
-            </Button>
-          </Actions>
-        ) : onBack ? (
-          <Actions onBack={onBack}>{null}</Actions>
-        ) : undefined
-      }
-    >
-      {listing ? (
-        <p className="spectra-setup-waiting" role="status">
-          <span aria-hidden className="spectra-setup-pulse" />
-          Finding your classes in ManageBac. This takes a moment the first time.
-        </p>
-      ) : (
-        <ClassShelfChoice active saveChoice={false} selectionConfirmed={phase === "ready" || phase === "syncing"} onCompleted={onDone} />
-      )}
-    </StepFrame>
-  );
-}
-
-/* ── Your accounts ───────────────────────────────────────────────────── */
-
-const ACCOUNT_TILES: readonly { provider: CloudProvider; name: string; glyph: IconName; brings: readonly Ability[] }[] = [
-  { provider: "google", name: "Google", glyph: "google", brings: ["files", "calendar", "mail", "tasks"] },
-  { provider: "microsoft", name: "Microsoft", glyph: "microsoft", brings: ["files", "calendar", "mail", "tasks"] },
-  { provider: "notion", name: "Notion", glyph: "notion", brings: ["files"] },
-];
-
-/** Ticked in setup: what most people want on day one. Mail waits until Mail is opened. */
-const SETUP_TICKS: readonly Ability[] = ["files", "calendar", "tasks"];
-
-type Connected = { provider: CloudProvider; state: string };
-
-function AccountsStep({ onDone, onBack, upload, onUpload }: { onDone: () => void; onBack?: () => void; upload: boolean; onUpload: (on: boolean) => void }) {
-  const mine = useQuery(api.cloudConnections.mine, {}) as Connected[] | undefined;
-  const connected = new Set((Array.isArray(mine) ? mine : []).filter((account) => account.state === "active").map((account) => account.provider));
-  const any = connected.size > 0 || upload;
-  return (
-    <StepFrame
-      title="Bring in your accounts"
-      about="Spectra works with what's already in them. Connect any you use, or none. You can connect these any time in Connections."
-      actions={
-        <Actions onBack={onBack}>
-          <Button variant={any ? "primary" : "ghost"} onClick={onDone}>
-            {any ? "Continue" : "Skip"}
-          </Button>
-        </Actions>
-      }
-    >
-      <ul className="setup-accounts">
-        {ACCOUNT_TILES.map((tile, at) => {
-          const on = connected.has(tile.provider);
-          return (
-            <li key={tile.provider} style={{ "--tile-i": at } as CSSProperties}>
-              <button
-                type="button"
-                className="setup-account"
-                data-on={on || undefined}
-                onClick={() => openConnectSheet({ provider: tile.provider, ticked: SETUP_TICKS })}
-                aria-label={on ? `${tile.name}, connected. Connect another ${tile.name} account` : `Connect ${tile.name}`}
-              >
-                <span className="setup-account-glyph" aria-hidden>
-                  <Icon name={tile.glyph} size={26} />
-                  <span className="setup-account-check">
-                    <Icon name="check" size={12} />
-                  </span>
-                </span>
-                <span className="setup-account-name">{tile.name}</span>
-                <span className="setup-account-chips" aria-hidden>
-                  {tile.brings.map((ability) => (
-                    <span key={ability} className="setup-account-chip">
-                      <Icon name={ABILITY_LOOK[ability].glyph} size={12} />
-                      {abilityWord(tile.provider, ability)}
-                    </span>
-                  ))}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-        <li style={{ "--tile-i": ACCOUNT_TILES.length } as CSSProperties}>
-          <button type="button" className="setup-account" data-on={upload || undefined} aria-pressed={upload} onClick={() => onUpload(!upload)}>
-            <span className="setup-account-glyph" aria-hidden>
-              <Icon name="upload" size={24} />
-              <span className="setup-account-check">
-                <Icon name="check" size={12} />
-              </span>
-            </span>
-            <span className="setup-account-name">Upload</span>
-            <span className="setup-account-chips">
-              <span className="setup-account-chip">{upload ? "Opens when you finish" : "Files from any device"}</span>
-            </span>
-          </button>
-        </li>
-      </ul>
-    </StepFrame>
-  );
-}
-
-/* ── What your AI knows ─────────────────────────────────────────────── */
-
-/* ── Your Library ────────────────────────────────────────────────────── */
-
-function LibraryStep({ onDone, onBack }: { onDone: () => void; onBack?: () => void }) {
-  return (
-    <StepFrame
-      title="Everything goes in your Library"
-      about="Three things keep it in order. You can start without any of them."
-      actions={
-        <Actions onBack={onBack}>
-          <Button variant="primary" onClick={onDone}>
-            Next
-          </Button>
-        </Actions>
-      }
-    >
-      <Kinds />
-    </StepFrame>
-  );
-}
-
-/* ── Spectra for desktop ─────────────────────────────────────────────── */
-
-const DESKTOP_GAINS: readonly { glyph: IconName; words: string }[] = [
-  { glyph: "folder", words: "Folders on this computer, kept in sync" },
-  { glyph: "word", words: "Word, Excel and PowerPoint files" },
-  { glyph: "agent", words: "Your own AI subscriptions" },
-];
-
-function DesktopStep({ platform, ready, plan, onDone, onBack }: { platform: BridgePlatform; ready: boolean; /** They came here to use their own AI plan. */ plan: boolean; onDone: () => void; onBack?: () => void }) {
-  const pairing = devicePairing();
-  const pairingState = useSyncExternalStore(pairing.subscribe, pairing.get, pairing.get);
-  const requestPairing = useMutation(api.bridge.requestPairing);
-  const permission = useNetworkPermission();
-  const connecting = pairingState.phase !== "idle" && pairingState.phase !== "paired";
-  const computer = platform === "macos" ? "Mac" : "computer";
-  const desktop = useDesktop();
-  // Safari can't reach the app at all: setting it up here would wait forever.
-  const [safari, setSafari] = useState(false);
-  useEffect(() => setSafari(sealedBrowser()), []);
-
-  const connect = () => {
-    setBridgeRemovedHere(false);
-    void pairing.start(requestPairing);
-  };
-  // Paired: the store settles back to idle for the next time.
-  useEffect(() => {
-    if (pairingState.phase !== "paired") return;
-    const settle = window.setTimeout(() => pairing.reset(), 600);
-    return () => window.clearTimeout(settle);
-  }, [pairing, pairingState.phase]);
-
-  if (ready) return <DesktopPaired computer={computer} plan={plan} onDone={onDone} onBack={onBack} />;
-
-  return (
-    <StepFrame
-      picture={<BridgeFlow computer={computer} />}
-      title={`Put Spectra for desktop on this ${computer}`}
-      about="It lets Spectra work with what's on your computer, and only what you allow."
-      actions={
-        <Actions onBack={onBack}>
-          <Button variant="ghost" onClick={() => {
-            pairing.cancel();
-            onDone();
-          }}>
-            Later
-          </Button>
-          {connecting ? null : safari ? (
-            <Button asChild variant="primary">
-              <a href={bridgeDownloadUrl(platform) ?? "#"} rel="noopener">
-                Download for Mac
-              </a>
-            </Button>
-          ) : (
-            <Button variant="primary" onClick={connect}>
-              {desktop ? "Connect" : "Download"}
-            </Button>
-          )}
-        </Actions>
-      }
-    >
-      <ul className="setup-gains">
-        {DESKTOP_GAINS.map((gain, at) => (
-          <li key={gain.glyph} style={{ "--tile-i": at } as CSSProperties}>
-            <Icon name={gain.glyph} size={18} />
-            {gain.words}
-          </li>
-        ))}
-      </ul>
-      {connecting ? (
-        <>
-          <p className="spectra-setup-waiting" role="status">
-            <span aria-hidden className="spectra-setup-pulse" />
-            Waiting for Spectra for desktop…
-          </p>
-          <PairingPanel state={pairingState} onCancel={() => pairing.cancel()} onRetry={connect} />
-        </>
-      ) : desktop ? null : safari ? (
-        <div className="spectra-setup-note">
-          <p>{SAFARI_BRIDGE_REASON}</p>
-          <BridgeInstallSteps platform={platform} />
-        </div>
-      ) : null}
-      {permission === "denied" ? (
-        <p className="device-problem mt-3" role="alert">
-          Your browser is blocking Spectra from reaching Spectra for desktop. {NETWORK_PERMISSION_FIX}
-        </p>
-      ) : null}
-    </StepFrame>
-  );
-}
-
-/** Paired: the computer's card, where new artifacts are kept, and the AI subscription offer when one is found. */
-function DesktopPaired({ computer, plan, onDone, onBack }: { computer: string; plan: boolean; onDone: () => void; onBack?: () => void }) {
-  const choose = useMutation(api.deviceWorks.choose);
-  const sayComputers = useMutation(api.deviceWorks.sayComputers);
-  const { storeId } = useDeviceState();
-  const settings = useQuery(api.deviceWorks.settings, storeId ? { storeId } : {}) as
-    | { storage?: WorkStorage | null; computers?: Computers | null }
-    | null
-    | undefined;
-  const stored = settings?.storage ?? null;
-  // How many computers decides what is recommended: a backup for one, online for several.
-  const [computers, setComputers] = useState<Computers | null>(null);
-  const said = computers ?? settings?.computers ?? null;
-  const [pick, setPick] = useState<WorkStorage | null>(null);
-  const shown: WorkStorage = pick ?? stored ?? RECOMMENDED[said ?? "one"];
-  const [saving, setSaving] = useState(false);
-  // Offered whether or not Codex or Claude Code is on this computer yet: the rows install what's missing.
-  const { status } = useAgentRuntime();
-  const found = (["codex", "claude"] as const).some((runtime) => status?.[runtime]?.state === "ready" || status?.[runtime]?.state === "signed-out");
-  const [offer, setOffer] = useState<"asked" | "using" | "declined">(plan ? "using" : "asked");
-
-  const save = () => {
-    const answer = computers && computers !== settings?.computers ? sayComputers({ computers }) : null;
-    if (shown === stored) return void Promise.resolve(answer).finally(onDone);
-    setSaving(true);
-    void Promise.all([answer, choose({ storage: shown, ...(storeId ? { storeId } : {}) })])
-      .then(onDone)
-      .catch((error) => toast.error(humanizePublicFailure(error)))
-      .finally(() => setSaving(false));
-  };
-
-  return (
-    <StepFrame
-      title={`Spectra for desktop is on this ${computer}`}
-      about="Folders you pick here stay in sync with your Library, and Spectra can open files on this computer."
-      actions={
-        <Actions onBack={onBack}>
-          <Button variant="primary" disabled={saving || settings === undefined || !said} onClick={save}>
-            {saving ? "Saving…" : "Continue"}
-          </Button>
-        </Actions>
-      }
-    >
-      <p className="spectra-setup-done setup-paired" role="status">
-        <span className="setup-paired-glyph" aria-hidden>
-          <Icon name="devices" size={20} />
-        </span>
-        This {computer} is connected
-        <span aria-hidden className="spectra-setup-check" />
-      </p>
-      <div className="setup-sub">
-        <p className="setup-sub-title" id="setup-computers">
-          How many computers do you use Spectra on?
-        </p>
-        <span className="flex gap-2" role="radiogroup" aria-labelledby="setup-computers">
-          {(["one", "several"] as const).map((answer) => (
-            <Button
-              key={answer}
-              size="sm"
-              variant={said === answer ? "primary" : "secondary"}
-              role="radio"
-              aria-checked={said === answer}
-              onClick={() => {
-                setComputers(answer);
-                // A new answer brings its own recommendation, unless a choice is already kept.
-                setPick(null);
-              }}
-            >
-              {answer === "one" ? `Just this ${computer}` : "Several"}
-            </Button>
-          ))}
-        </span>
-      </div>
-      {said ? (
-        <div className="setup-sub">
-          <p className="setup-sub-title">Where new artifacts are kept</p>
-          <WorkHomeChoice compact value={shown} onValue={setPick} computers={said} />
-        </div>
-      ) : null}
-      {offer !== "declined" ? (
-        <div className="setup-sub setup-offer">
-          <p className="setup-sub-title">Use your own AI subscription</p>
-          <p className="setup-sub-line">
-            {found ? "Spectra can use your Claude or ChatGPT plan on this computer." : "Have a Claude or ChatGPT plan? Spectra sets up what it needs on this computer and uses it."}
-          </p>
-          {offer === "using" ? (
-            <div className="spectra-setup-card">
-              <SubscriptionSetup compact />
-            </div>
-          ) : (
-            <span className="flex gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setOffer("using")}>
-                Use it
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setOffer("declined")}>
-                Not now
-              </Button>
-            </span>
-          )}
-        </div>
-      ) : null}
-    </StepFrame>
-  );
-}
-
-/* ── Try Spectra ─────────────────────────────────────────────────────── */
-
-/** The first message, made from what was added (first-run.ts). */
-function useFirstMessage(school: boolean) {
-  const status = useFirstRunStatus();
-  const mine = useQuery(api.cloudConnections.mine, {}) as { state: string; abilities?: Partial<Record<Ability, string>> }[] | undefined;
-  const accounts = (Array.isArray(mine) ? mine : []).filter((account) => account.state === "active");
-  const has = (ability: Ability) => accounts.some((account) => account.abilities?.[ability] === "on");
-  return firstMessage({ school, leader: Boolean(status?.leads), files: has("files"), calendar: has("calendar"), className: status?.leads?.title ?? null });
-}
-
-/** Spectra's light rises once from the real island below when this step opens. */
-function useIslandLight() {
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const composer = document.querySelector("[data-island-composer]");
-      if (!composer) return;
-      const box = composer.getBoundingClientRect();
-      life.pulse(box.left + box.width / 2, box.top + box.height / 2, 0.6, "spectrum");
-    }, 560);
-    return () => window.clearTimeout(timer);
-  }, []);
-}
-
-/**
- * Where to look, drawn over Setup on the real island: a ring around its field
- * while the words are to be typed, then a fall of light onto the new tab above
- * it. Lined up with wherever the island and the tab are.
- */
-function IslandBeam({ phase, runId }: { phase: Guided; runId: string | null }) {
-  const [at, setAt] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
-  const typing = phase === "type" || phase === "refused";
-  useEffect(() => {
-    if (phase === "opened") return;
-    let frame = 0;
-    const place = () => {
-      const target = typing
-        ? document.querySelector("[data-island-composer]")
-        : runId
-          ? document.querySelector(`[data-island-tab][data-run-id="${CSS.escape(runId)}"]`)
-          : null;
-      if (!target) return setAt(null);
-      const box = target.getBoundingClientRect();
-      setAt({ left: box.left, top: box.top, width: box.width, height: box.height });
-    };
-    const soon = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(place);
-    };
-    soon();
-    // The island and its tabs settle after they move: look again a little later, and while it works.
-    const again = window.setInterval(soon, 700);
-    window.addEventListener("resize", soon);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.clearInterval(again);
-      window.removeEventListener("resize", soon);
-    };
-  }, [phase, runId, typing]);
-  if (!at || phase === "opened") return null;
-  return createPortal(
-    typing ? (
-      <span className="setup-try-ring" style={{ left: at.left - 5, top: at.top - 5, width: at.width + 10, height: at.height + 10 }} aria-hidden />
-    ) : (
-      <span className="setup-try-beam" style={{ left: at.left + at.width / 2, top: at.top - 64 }} aria-hidden />
-    ),
-    document.body,
-  );
-}
-
-type Guided = "type" | "refused" | "sent" | "answered" | "opened";
-
-const TRY_WORDS: Record<Guided, { title: string; about: string }> = {
-  type: { title: "Meet the island", about: "It sits at the bottom of every page. Type this into it, then press Enter." },
-  refused: { title: "Meet the island", about: "Type it just as it's written here, then press Enter." },
-  sent: { title: "It became a tab", about: "Each message gets a tab above the island and keeps working there, even if you go to another page." },
-  answered: { title: "The answer is ready", about: "Press the tab above the island to read it." },
-  opened: { title: "That's all there is to it", about: "Press a tab to open it, press anywhere else to put it away. Ctrl J opens the island from any page." },
-};
-
-function TryStep({ school, onDone, onBack }: { school: boolean; onDone: () => void; onBack?: () => void }) {
-  const message = useFirstMessage(school);
-  const [phase, setPhase] = useState<Guided>("type");
-  const [runId, setRunId] = useState<string | null>(null);
-  useIslandShowcase();
-  useIslandLight();
-  // The island takes only these words while this step is open, and says how its thread does.
-  useEffect(() => {
-    spectraBus.emit("island.guide", { text: message });
-    spectraBus.emit("island.compose", {});
-    return () => spectraBus.emit("island.guide", { text: null });
-  }, [message]);
-  useEffect(
+  const [nudge, setNudge] = useState(0);
+  // Only the page Setup is on can be used: links and commands to others are refused.
+  useLayoutEffect(
     () =>
-      spectraBus.on("island.guided", ({ phase: next, runId: guided }) => {
-        if (guided) setRunId(guided);
-        setPhase((current) => {
-          const rank: Guided[] = ["type", "refused", "sent", "answered", "opened"];
-          return rank.indexOf(next) > rank.indexOf(current) ? next : current;
-        });
+      holdNavigation({
+        allows: (to) => (step === "finish" || step === "ready" ? pageOf(to) === "home" && !to.startsWith("/chat") : place ? pageOf(to) === pageOf(place.path) && !/^\/(workspace|library)\/./.test(to) : false),
+        refused: () => setNudge((count) => count + 1),
       }),
-    [],
+    [place, step],
   );
-  const words = TRY_WORDS[phase];
-  const typing = phase === "type" || phase === "refused";
-  return (
-    <StepFrame
-      title={words.title}
-      about={words.about}
-      actions={
-        <Actions onBack={typing ? onBack : undefined}>
-          <Button variant={phase === "opened" ? "primary" : "ghost"} onClick={onDone}>
-            {typing ? "Skip" : "Finish setup"}
-          </Button>
-        </Actions>
+  // Each step goes to its place once; after that, the browser's Back is the only way to stray, and it is brought back.
+  const went = useRef<string | null>(null);
+  const here = !place || pageOf(pathname) === pageOf(place.path);
+  useEffect(() => {
+    if (!place) return;
+    const go = () => {
+      if (went.current === step && here) return;
+      if (pathname !== place.path && router.push(place.path) === false) return;
+      went.current = step;
+    };
+    go();
+    window.addEventListener("online", go);
+    return () => window.removeEventListener("online", go);
+  }, [here, pathname, place, router, step]);
+
+  // It starts to speak once the page is there, or after a moment when it can't open.
+  const [late, setLate] = useState<SetupStepId | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLate(step), ARRIVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [step]);
+  const arrived = !place || pathname === place.path || late === step || (stage !== "saying" && here);
+
+  /* -------------------------------------------------- moving along */
+
+  const moveTo = useCallback((next: SetupStepId, kept: SetupAnswers) => {
+    setAt({ step: next, answers: kept });
+    setGiven(null);
+    setReply(null);
+    setProblem(null);
+    setStage("saying");
+  }, []);
+  const nextOf = (kept: SetupAnswers) => {
+    const all = setupSteps({ flow, desktop, onlineOnly, phone, answers: kept });
+    return all[all.indexOf(step) + 1] ?? all.at(-1)!;
+  };
+  const keep = (next: SetupStepId, kept: SetupAnswers) => {
+    keepSetupProgress({ flow, step: next, answers: kept });
+    if (flow === "account") update("integrations", { setupStep: next });
+  };
+
+  /** The question gone back to, until its place is lit again. */
+  const returned = useRef<SetupStepId | null>(null);
+  const back = () => {
+    const before = steps[index - 1];
+    if (!before) return;
+    clearHighlight();
+    const kept = { ...answers };
+    delete kept[before];
+    keep(before, kept);
+    moveTo(before, kept);
+    // Its words are on screen already, so it can be answered again at once; one that isn't there is said first.
+    if (!answers[before] || !SETUP_PLACES[before]) return;
+    returned.current = before;
+    setStage("asking");
+  };
+  useEffect(() => {
+    if (returned.current !== step || !place?.light || pathname !== place.path) return;
+    returned.current = null;
+    void highlight(place.light);
+  }, [pathname, place, step]);
+
+  // Spectra for desktop, downloaded a while ago, has started: the question it was waiting for can be asked.
+  useEffect(() => {
+    if (answers.desktop?.value !== DESKTOP_COMING || bridge !== "ready") return;
+    const kept = { ...answers, desktop: { value: DESKTOP_ON, label: "It's on" } };
+    keepSetupProgress({ flow, step, answers: kept });
+    setAt((now) => ({ ...now, answers: kept }));
+    if (step === "storage" && stage !== "replying") setStage("saying");
+  }, [answers, bridge, flow, stage, step]);
+
+  /** Makes the answer true. What it gives back is what is kept. */
+  const apply = useCallback(
+    async (id: SetupStepId, answer: SetupAnswer): Promise<SetupAnswer> => {
+      const { value } = answer;
+      switch (id) {
+        case "brief":
+          update("notifications", value === NO_BRIEF ? { dailyBrief: false } : { dailyBrief: true, dailyBriefTime: value });
+          return answer;
+        case "library": {
+          const names = hasSchool ? [] : namesOf(value);
+          if (!names.length) return answer;
+          // One go for all of them, and one that is there already is used: trying again never makes two.
+          const { proposalId } = await withinReach(offer({ make: names.map((name, at) => ({ kind: "workspace" as const, name, color: INKS[at % INKS.length]! })) }), "refuse");
+          if (proposalId) await withinReach(accept({ proposalId, accept: true }), "refuse");
+          spectraBus.emit("workspaces.changed", {});
+          return answer;
+        }
+        case "storage": {
+          if (value === "later") return answer;
+          const storage = value as WorkStorage;
+          await sendLater({ storage, ...(storeId ? { storeId } : {}) }, () => choose({ storage, ...(storeId ? { storeId } : {}) }));
+          update("integrations", { desktopSetup: "done" });
+          return answer;
+        }
+        default:
+          return answer;
       }
-    >
-      <div className="setup-try" data-phase={phase} aria-live="polite">
-        {typing ? (
-          <p className="setup-try-words" data-refused={phase === "refused" || undefined}>
-            {message}
-          </p>
-        ) : null}
-      </div>
-      <IslandBeam phase={phase} runId={runId} />
-    </StepFrame>
+    },
+    [accept, choose, hasSchool, offer, storeId, update],
+  );
+
+  const settle = (answer: SetupAnswer) => {
+    const kept = { ...answers, [step]: answer };
+    const next = nextOf(kept);
+    keep(next, kept);
+    setGiven(answer);
+    const said = setupReplies(step, answer.value, { ...context, answers: kept });
+    setReply(said);
+    if (said) setStage("replying");
+    else window.setTimeout(() => moveTo(next, kept), 420);
+  };
+
+  const answer = async (picked: SetupAnswer) => {
+    if (stage !== "asking") return;
+    // It has just joined: now where work is kept can be asked, on the same page.
+    if (step === "storage" && picked.value === DESKTOP_ON) {
+      const kept = { ...answers, desktop: picked };
+      keepSetupProgress({ flow, step, answers: kept });
+      return moveTo("storage", kept);
+    }
+    clearHighlight();
+    setProblem(null);
+    setGiven(picked);
+    setStage("answering");
+    try {
+      settle(await apply(step, picked));
+    } catch (error) {
+      setGiven(null);
+      setProblem({ text: humanizePublicFailure(error), answer: picked });
+      setStage("asking");
+    }
+  };
+
+  /** Something that keeps failing never keeps anyone here: the answer stands, and the setting is where it was. */
+  const carryOn = () => {
+    if (!problem) return;
+    setProblem(null);
+    settle(step === "library" ? { value: "", label: problem.answer.label } : problem.answer);
+  };
+
+  /** From the stage: nothing is said back, the next step says enough. */
+  const onward = (answer: SetupAnswer) => {
+    const kept = { ...answers, [step]: answer };
+    const next = nextOf(kept);
+    keep(next, kept);
+    moveTo(next, kept);
+  };
+
+  /** Home is ready: Setup gives way to it. */
+  const leave = () => {
+    if (flow === "desktop") {
+      update("integrations", { desktopSetup: "done" });
+      return finishDesktopSetup();
+    }
+    reach("setup_finished");
+    update("integrations", {
+      setupStatus: "done",
+      setupStep: "",
+      newForYouSeen: [...new Set([...preferences.integrations.newForYouSeen, ...(gained ? gainsOf(gained) : [])])].slice(-32),
+      hintsDone: [...new Set([...preferences.integrations.hintsDone, "work.search", "work.create", "library.import", "conversation.send"])].slice(-32),
+    });
+    finishSetupHere();
+    forgetTold();
+    spectraBus.emit("workspace.refreshRequested", {});
+    // Folders and calendars go on coming in: they are looked through once they have.
+    if (answers.accounts?.value) window.setTimeout(() => somethingNew("connection"), 0);
+  };
+
+  const said = () => {
+    if (stage === "saying") {
+      setStage("asking");
+      if (place?.light && here) void highlight(place.light);
+      return;
+    }
+    if (stage !== "replying") return;
+    if (reply?.light && here) void highlight(reply.light);
+    const kept = { ...answers, [step]: given! };
+    const next = nextOf(kept);
+    const go = (after: number) => window.setTimeout(() => moveTo(next, kept), after);
+    if (step === "library" && given!.value) void workspacesLand().then(() => go(LOOK_MS));
+    else go(reply?.light ? LOOK_MS : READ_MS);
+  };
+
+  // The Add sheet is shown by using it, until the person does.
+  const showing = step === "add" && stage === "asking";
+  useEffect(() => {
+    if (!showing) return;
+    const stop = new AbortController();
+    const theirs = (event: Event) => {
+      if (event.isTrusted && event.target instanceof Element && event.target.closest(".add-sheet")) stop.abort("theirs");
+    };
+    for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, theirs, true);
+    void tourAdd(stop.signal);
+    return () => {
+      for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, theirs, true);
+      stop.abort("left");
+    };
+  }, [showing]);
+
+  const saveAgain = () => {
+    if (answers.brief) void apply("brief", answers.brief);
+    if (flow === "account") update("integrations", { setupStep: step });
+  };
+
+  /* -------------------------------------------------------- drawing */
+
+  const [room, setRoom] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setRoom(document.querySelector<HTMLElement>("[data-shell-sheet]")), []);
+  const pairing = devicePairing();
+  const joining = useSyncExternalStore(pairing.subscribe, pairing.get, pairing.get);
+  const options = setupOptions(step);
+  const busy = stage === "answering" ? (given?.value ?? "") : null;
+  const asking = stage === "asking" || stage === "answering";
+  const problems = (
+    <>
+      {saveError ? (
+        <div className="setup-problem" role="alert">
+          <p>{saveError}</p>
+          <Button variant="secondary" size="sm" onClick={saveAgain}>
+            Save again
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+
+  return (
+    <>
+      {beside && room ? createPortal(<div className="setup-room" aria-hidden />, room) : null}
+      {createPortal(
+        <section className="setup" data-place={beside ? "beside" : "stage"} data-step={step} role="complementary" aria-label="Setting up Spectra">
+          <header className="setup-head">
+            {index > 0 && step !== "finish" && step !== "ready" ? <IconButton icon="arrowLeft" label="Back to the last question" disabled={stage === "answering" || stage === "replying"} onClick={back} /> : null}
+            <SpectraMark size={18} />
+            <span className="setup-head-name">Setting up</span>
+            <span className="setup-head-line" role="progressbar" aria-label="Setup" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={index + 1} style={{ "--done": (index + 1) / steps.length } as CSSProperties} />
+            <FeedbackButton collapsed />
+          </header>
+          {step === "hello" || step === "island" ? (
+            <SetupStage
+              step={step}
+              name={context.name}
+              account={user?.primaryEmailAddress?.emailAddress ?? null}
+              phone={phone}
+              again={step === "island"}
+              onSignOut={() => void signOut({ redirectUrl: "/sign-in" })}
+              onGo={() => onward({ value: "ok", label: "Let's go" })}
+              onIsland={onward}
+            />
+          ) : step === "computer" ? (
+            <DesktopHello computer={context.computer} onGo={() => onward({ value: "ok", label: "Let's go" })} />
+          ) : step === "ready" ? (
+            <DesktopReady onHome={() => router.push("/home")} onDone={leave} />
+          ) : step === "finish" ? (
+            <SetupFinish gathering={gathering} answers={answers} name={context.name} onHome={() => router.push("/home")} onDone={leave} />
+          ) : (
+            <ThreadScroll>
+              {steps.slice(0, index + 1).map((id) => {
+                const now = id === step;
+                const answered = now ? given : answers[id];
+                // The stage's own steps aren't part of the thread; carried on from another computer, only what is asked now is known here.
+                if (!SETUP_PLACES[id] || (!now && !answered)) return null;
+                return (
+                  <Turn
+                    key={id === "storage" ? `${id}:${answers.desktop?.value}` : id}
+                    id={id}
+                    context={context}
+                    live={now}
+                    ready={!now || arrived}
+                    stage={now ? stage : null}
+                    answered={answered ?? null}
+                    reply={now ? reply : setupReplies(id, answered!.value, context)}
+                    onSaid={said}
+                  />
+                );
+              })}
+              {asking ? (
+                <AnswerGroup key={`${step}:${step === "storage" ? answers.desktop?.value : ""}`}>
+                  {step === "storage" && answers.desktop?.value !== DESKTOP_ON ? (
+                    <DesktopApp late context={context} platform={platform} onAnswer={(picked) => void answer(picked)} />
+                  ) : options ? (
+                    <Options options={options} busy={busy} onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "brief" ? (
+                    <BriefTime busy={busy} onLook={setMorning} onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "library" ? (
+                    hasSchool ? (
+                      <YourClasses
+                        phase={phase}
+                        onChosen={(choice, make) => {
+                          if (choice) update("integrations", choice);
+                          const count = choice?.classShelfRecordIds.length ?? 0;
+                          void answer({ value: count ? "classes" : "", label: count === 1 ? "One class" : count ? `${count} classes` : "None for now", make });
+                        }}
+                      />
+                    ) : (
+                      <NewWorkspaces busy={busy !== null} onAnswer={(picked) => void answer(picked)} />
+                    )
+                  ) : step === "ai" ? (
+                    <OtherAi onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "folders" ? (
+                    <DesktopFolders onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "plans" ? (
+                    <DesktopPlans onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "accounts" ? (
+                    <YourAccounts onAnswer={(picked) => void answer(picked)} />
+                  ) : step === "desktop" ? (
+                    <DesktopApp context={context} platform={platform} onAnswer={(picked) => void answer(picked)} />
+                  ) : null}
+                  {problem ? (
+                    <div className="setup-problem" role="alert">
+                      <p>{problem.text}</p>
+                      <span>
+                        <Button variant="secondary" size="sm" onClick={() => void answer(problem.answer)}>
+                          Try again
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={carryOn}>
+                          Carry on
+                        </Button>
+                      </span>
+                    </div>
+                  ) : null}
+                </AnswerGroup>
+              ) : null}
+              {/* Started on another step: what it asks to confirm is shown wherever they are. */}
+              {joining.phase === "confirming" && step !== "desktop" && step !== "storage" ? <PairingPanel state={joining} onCancel={() => pairing.cancel()} onRetry={() => undefined} /> : null}
+              {problems}
+            </ThreadScroll>
+          )}
+          {nudge ? (
+            <p key={nudge} className="setup-nudge" role="status">
+              That&apos;s yours as soon as we&apos;re done here.
+            </p>
+          ) : null}
+        </section>,
+        layerRoot(),
+      )}
+    </>
+  );
+}
+
+const PICTURES: Partial<Record<SetupStepId, () => React.ReactNode>> = { library: WorkspacePicture, work: WorkPicture };
+
+/** One question, its answer, and what Spectra said back. The words are settled when it is first asked. */
+function Turn({ id, context, live, ready, stage, answered, reply, onSaid }: { id: SetupStepId; context: SetupContext; live: boolean; ready: boolean; stage: Stage | null; answered: SetupAnswer | null; reply: { text: string } | null; onSaid: () => void }) {
+  const [text] = useState(() => setupSays(id, context));
+  const parts = text.split(PICTURE).map((part) => part.trim());
+  const Picture = PICTURES[id];
+  const words = useReadOut(text.replace(PICTURE, ""));
+  const [spoken] = useState(live);
+  // The picture comes once the words before it are said; the rest follows it.
+  const [shown, setShown] = useState(!spoken || parts.length === 1);
+  return (
+    <article className="setup-turn">
+      <SpokenReply text={parts[0]!} live={spoken} ready={ready} onSaid={parts.length === 1 ? onSaid : () => setShown(true)} />
+      {parts.length > 1 && shown ? (
+        <>
+          {Picture ? <Picture /> : null}
+          <SpokenReply text={parts[1]!} live={spoken} onSaid={onSaid} />
+        </>
+      ) : null}
+      {stage === "asking" ? (
+        <p className="sr-only" role="status">
+          {words}
+        </p>
+      ) : null}
+      {answered ? <SaidByYou>{answered.label}</SaidByYou> : null}
+      {reply ? <SpokenReply text={reply.text} live={live} onSaid={onSaid} /> : null}
+    </article>
   );
 }

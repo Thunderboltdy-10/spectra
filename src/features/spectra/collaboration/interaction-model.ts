@@ -237,6 +237,8 @@ export type InteractionState = {
   speculation?: Speculation | null;
   /** Short human-readable explanation, e.g. "Replacing the summary". */
   note?: string;
+  /** The toolbar button being pressed for what is selected, by its name. */
+  press?: string;
   /** Regions this actor currently owns, for lock/queue affordances. */
   heldRegionIds?: string[];
   at: number;
@@ -912,6 +914,7 @@ export function readInteractionState(
     ...(typeof record.note === "string" && record.note
       ? { note: record.note.slice(0, 160) }
       : {}),
+    ...(typeof record.press === "string" && record.press ? { press: record.press.slice(0, 80) } : {}),
     ...(heldRegionIds?.length ? { heldRegionIds } : {}),
     at,
   };

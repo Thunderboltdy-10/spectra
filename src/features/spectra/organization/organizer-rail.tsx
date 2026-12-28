@@ -511,7 +511,14 @@ function useScrollCue<T extends HTMLElement>() {
       if (value) element.dataset.more = value;
       else delete element.dataset.more;
     };
-    mark();
+    // Measured with the frame it is about to draw, never in the middle of building the page: its first look comes from the resize observer.
+    let frame = 0;
+    const soon = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        mark();
+      });
+    };
     const scrolled = () => {
       if (!owed) scrolledTo = element.scrollTop;
       mark();
@@ -521,9 +528,10 @@ function useScrollCue<T extends HTMLElement>() {
     element.addEventListener("wheel", taken, { passive: true });
     const resize = new ResizeObserver(mark);
     resize.observe(element);
-    const mutation = new MutationObserver(mark);
+    const mutation = new MutationObserver(soon);
     mutation.observe(element, { childList: true, subtree: true });
     return () => {
+      cancelAnimationFrame(frame);
       element.removeEventListener("scroll", scrolled);
       element.removeEventListener("wheel", taken);
       resize.disconnect();

@@ -8,9 +8,10 @@ import { query } from "./functions";
 // Linking marks the work (`cloudBound`); that write must run the artifact triggers.
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
-import { BINDINGS_PER_WORK, FILES_OFF, OFFLINE_ERRORS, PUSH_IDLE_MS, connectionOpensAt, cutWithLastCopy, flagBinding, hasBase, removeBinding } from "./cloudSyncShared";
+import { noteHere } from "./awayShared";
+import { BINDINGS_PER_WORK, FILES_OFF, OFFLINE_ERRORS, PUSH_IDLE_MS, cutWithLastCopy, flagBinding, hasBase, removeBinding, scanWanted } from "./cloudSyncShared";
 import { LAST_COPY_WAIT_MS, ensureChannel } from "./cloudSync";
-import { countLink } from "./sourceMountsShared";
+import { countLink, lookThroughAll } from "./sourceMountsShared";
 import { trashNode } from "./orgTreeShared";
 import { PROVIDER_NAME, ability as abilityValue, abilityStates, connectorProvider, defaultNickname, isConnectionColour, nextColour, offeredAbilities } from "./connectionsShared";
 import { dropConnectionLayers } from "./calendarLayers";
@@ -67,7 +68,8 @@ function publicConnection(connection: Doc<"cloudConnections">) {
     state: connection.state,
     errorCode: connection.errorCode,
     /** Past its daily budget: automatic syncs carry on at this time. */
-    waitingUntil: connectionOpensAt(connection, Date.now()) > Date.now() ? connectionOpensAt(connection, Date.now()) : undefined,
+    /** Heavy use this week: automatic syncs are taking turns until then. */
+    waitingUntil: (connection.paceAt ?? 0) > Date.now() ? connection.paceAt : undefined,
     createdAt: connection.createdAt,
   };
 }
@@ -438,7 +440,54 @@ export const syncConnection = mutation({
       await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
       sent += 1;
     }
-    return { sent };
+    // New files too, and the change list for what is past the page above.
+    const looking = await lookThroughAll(ctx, connection);
+    await scanNow(ctx, connection, at);
+    return { sent, looking };
+  },
+});
+
+/** Reads a drive's change list now. Notion has none: it says each change itself. */
+async function scanNow(ctx: MutationCtx, connection: Doc<"cloudConnections">, at: number) {
+  if (connection.provider === "notion") return false;
+  await ctx.db.patch(connection._id, { changesDueAt: at, updatedAt: at });
+  await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
+  return true;
+}
+
+/** Spectra opened: a drive read this recently is up to date; one whose pushes arrive needs asking far less. */
+const CATCH_UP_GAP_MS = 5 * 60_000;
+const CATCH_UP_WATCHED_GAP_MS = 60 * 60_000;
+
+/**
+ * Spectra was opened or come back to (connectors/source-walks.tsx): each drive
+ * is asked once what changed since it was last read, so a push that never came,
+ * or a watch that lapsed while Spectra was closed, still shows up. One small
+ * call per drive that needs it, and the watch is made again.
+ */
+export const catchUp = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return { asked: 0 };
+    const account = await ctx.db.get(actor.accountId);
+    // Back after days away: what rested starts again before the first ping is weighed.
+    if (account) await noteHere(ctx, account, Date.now());
+    const connections = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(CONNECTIONS_LISTED);
+    const at = Date.now();
+    let asked = 0;
+    for (const connection of connections) {
+      if (connection.provider === "notion" || connection.state !== "active" || connection.errorCode === "DISCONNECTING" || abilityStates(connection).files !== "on") continue;
+      const watched = (connection.channelExpiresAt ?? 0) > at;
+      if (at - (connection.changesScannedAt ?? 0) < (watched ? CATCH_UP_WATCHED_GAP_MS : CATCH_UP_GAP_MS)) continue;
+      if (connection.changesDueAt && connection.changesDueAt > at - CATCH_UP_GAP_MS) continue;
+      if (!(await scanWanted(ctx, connection, at))) continue;
+      if (at - connection.lastUsedAt > CATCH_UP_WATCHED_GAP_MS) await ctx.db.patch(connection._id, { lastUsedAt: at });
+      if (!watched) await ensureChannel(ctx, connection);
+      await scanNow(ctx, connection, at);
+      asked += 1;
+    }
+    return { asked };
   },
 });
 

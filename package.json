@@ -107,6 +107,7 @@
     "@radix-ui/react-tabs": "^1.1.13",
     "@tavily/core": "^0.7.2",
     "@tiptap/core": "^3.29.1",
+    "@tiptap/extension-bubble-menu": "^3.21.0",
     "@tiptap/extension-character-count": "^3.21.0",
     "@tiptap/extension-collaboration": "^3.29.2",
     "@tiptap/extension-color": "^3.21.0",

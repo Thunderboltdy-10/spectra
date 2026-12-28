@@ -14,6 +14,8 @@ export function proposalLine({ places, work, renames, needs, why, title, setUp }
   if (made) return { icon: made.kind === "workspace" ? "layers" : "folder", does: `New ${made.kind}: ${made.name}`, about };
   if (work) return { icon: "work", does: `New work: ${work.title}`, about };
   const moving = places.flatMap((place) => place.items);
+  // Several places at once: what it does is sort them.
+  if (places.filter((place) => place.items.length).length > 1) return { icon: "folderTree", does: `Sort ${count(moving.length)} in your Library`, about };
   if (moving.length) return { icon: "folder", does: `Move ${moving.length === 1 ? moving[0]!.title : count(moving.length)} to ${title}`, about };
   const [first] = renames;
   return { icon: "edit", does: renames.length === 1 ? `Rename ${first!.from} to ${first!.name}` : `Rename ${count(renames.length)}`, about };

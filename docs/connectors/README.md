@@ -67,7 +67,12 @@ unlinked work pays nothing), then its bindings get a `push` flag. The same rules
 
 - 5 s coalescing (rapid edits write the row once), 15 s quiet before a send.
 - A send clears only the generation it saw, so an edit during a send runs again.
-- A budget per binding: 30 sends an hour, 240 a day. Past it the binding waits for the window, it never drops.
+- A pace per binding: past 30 sends an hour or 240 a day its syncs come 2 to 15 minutes apart; they never stop.
+- A synced OneDrive or Drive folder is walked by the server (job `walk`, `src/lib/connectors/walk-job.ts`), six files at
+  a time, each in the Library as soon as it is in, with no Spectra open. The provider's change list says when a file or
+  folder appears, or a PDF or picture changes, and only its folder is looked through (`followSourceChanges`). Opening
+  Spectra also asks each drive once (`cloudConnections.catchUp`). An open Spectra takes a round itself only when the
+  server hasn't. Under Drive's per-file permission Google may not list files added later in Drive itself.
 - Retries back off (30 s, 2 min, 10 min, 1 h, 6 h), then the binding parks with its error. Any new change, opening the
   work, or "Sync now" sends it again.
 

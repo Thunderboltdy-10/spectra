@@ -54,7 +54,7 @@ describe("what syncs through an account", () => {
     expect(seen.sources.find((row) => row.sourceMountId === parent.sourceMountId)).toMatchObject({ parentMountId: null, place: null, state: "synced" });
   });
 
-  it("a parent synced after its child takes the child's folder in, where the person keeps it, with no second copy", async () => {
+  it("a parent synced after its child takes the child's folder inside it, with no second copy", async () => {
     const w = await seed();
     const child = (await w.begin("HIST1234!202", "History"))!;
     const unit = (await w.me.mutation(api.sourceMounts.folderFor, { sourceMountId: child.sourceMountId, externalId: "UNIT1234!303", title: "Unit 1", parentExternalId: "HIST1234!202" }))!;
@@ -65,7 +65,7 @@ describe("what syncs through an account", () => {
     const deeper = (await w.me.mutation(api.sourceMounts.folderFor, { sourceMountId: parent.sourceMountId, externalId: "UNIT1234!303", title: "Unit 1", parentExternalId: "HIST1234!202" }))!;
     expect(deeper.nodeId).toBe(unit.nodeId);
     const historyNode = (await w.t.run((ctx) => ctx.db.get(child.rootNodeId as Id<"orgNodes">)))!;
-    expect(historyNode.parentId).not.toBe(parent.rootNodeId);
+    expect(historyNode.parentId).toBe(parent.rootNodeId);
     expect((await w.details())!.sources.find((row) => row.sourceMountId === child.sourceMountId)?.parentMountId).toBe(parent.sourceMountId);
   });
 

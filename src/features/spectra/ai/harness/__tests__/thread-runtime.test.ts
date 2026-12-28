@@ -3,7 +3,7 @@ import { handoffImages, HANDOFF_IMAGES, preferencesForOrigin, preferencesForThre
 import { runtimeMarks } from "@/features/spectra/ai/thread-runtime-marks";
 
 const account: RunPreferences = {
-  permissions: { mode: "ask" } as unknown as RunPreferences["permissions"],
+  permissions: { mode: "ask" } as unknown as RunPreferences["permissions"], prepareWork: true,
   runtime: { provider: "spectra", reasoning: "medium", then: ["claude", "spectra"], models: { claude: "opus", codex: "gpt-5" } },
 };
 

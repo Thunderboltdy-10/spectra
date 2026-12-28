@@ -1,3 +1,4 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- Native PowerPoint fixture colors, not UI styles. */
 import { writeFileSync } from "node:fs";
 import { DRAWINGML_NAMESPACE, PML_NAMESPACE, Presentation } from "@ariadng/office/pptx";
 import { parseXml, serializeNode, type XmlElement } from "@ariadng/office/xml";

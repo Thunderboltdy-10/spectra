@@ -53,9 +53,7 @@ export function IslandRail({
   dragging,
   tabRefs,
   dividerRef,
-  bottom,
   follows,
-  maxWidth,
   handlers,
   waiting,
   onKeyDown,
@@ -79,11 +77,8 @@ export function IslandRail({
   dragging: string | null;
   tabRefs: RefObject<Map<string, HTMLButtonElement>>;
   dividerRef: RefObject<HTMLSpanElement | null>;
-  /** Where the bar's top edge is, from the bottom of the island. */
-  bottom: number;
   /** The bar only grew (a new line): the rail moves with it at once instead of gliding after it. */
   follows?: boolean;
-  maxWidth: number;
   handlers: RailHandlers;
   /** Questions put aside, by thread: the tab counts them until they are answered. */
   waiting: ReadonlyMap<string, number>;
@@ -151,7 +146,8 @@ export function IslandRail({
       onKeyDown={onKeyDown}
       // Three threads across, all three readable: a third of the room between the ends
       // once the gaps between tabs (and, where they run on, the end fade) are set aside.
-      style={{ bottom, maxWidth, "--rail-tab-min": `${Math.max(76, Math.floor((maxWidth - 80 - (rests ? 32 : 0) - (onReadAll ? 32 : 0) - RAIL_DIVIDER - (fits ? 0 : RAIL_FADE) - 4 * RAIL_GAP) / RAIL_ACROSS))}px` } as CSSProperties}
+      // Where it stands and how much room it has (--rail-seat, --rail-room) come from the bar itself (useRailSeat).
+      style={{ "--rail-tab-min": `max(76px, calc((var(--rail-room, 0px) - ${80 + (rests ? 32 : 0) + (onReadAll ? 32 : 0) + RAIL_DIVIDER + (fits ? 0 : RAIL_FADE) + 4 * RAIL_GAP}px) / ${RAIL_ACROSS}))` } as CSSProperties}
       className="island-rail"
     >
       {/* New thread and every thread hold the two ends; the threads in hand run between them. */}
@@ -432,34 +428,34 @@ export function RailGhost({ ghost, tab, ghostRef }: { ghost: TabGhostRect; tab: 
   );
 }
 
-export type RailSeat = { height: number; width: number; radius: number };
-
 /**
  * Where the rail stands: on the top edge of the island's shape, within its
- * straight part. It follows the shape as it changes and grows.
+ * straight part. It follows the shape as it changes and grows: its height and
+ * room are written straight onto `band`, so a bar changing width frame by
+ * frame draws nothing in React; only a new shape, or a new line, does.
  */
-export function useRailSeat(shape: string | null, find: () => HTMLElement | null | undefined) {
-  const [seat, setSeat] = useState<(RailSeat & { shape: string; follows: boolean }) | null>(null);
+export function useRailSeat(shape: string | null, find: () => HTMLElement | null | undefined, band: RefObject<HTMLElement | null>) {
+  const [seat, setSeat] = useState<{ shape: string; follows: boolean; height: number } | null>(null);
+  const seen = useRef<typeof seat>(null);
   useLayoutEffect(() => {
     const element = shape ? find() : null;
     if (!shape || !element || typeof ResizeObserver === "undefined") return;
     // Delivered after layout and before paint, and drawn in that same frame, so the rail is never behind its shape.
     // The same shape growing (a new line in the field) is followed at once; only a change of shape glides.
     const observer = new ResizeObserver(() => {
-      const radius = parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0;
-      flushSync(() =>
-        setSeat((before) => ({
-          shape,
-          follows: before?.shape === shape,
-          height: element.offsetHeight,
-          width: element.offsetWidth,
-          radius: Math.min(radius, element.offsetHeight / 2),
-        })),
-      );
+      const height = element.offsetHeight;
+      const radius = Math.min(parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, height / 2);
+      band.current?.style.setProperty("--rail-room", `${element.offsetWidth - 2 * radius}px`);
+      // The band keeps 16px under the bar; the rail's box ends a pixel inside its top edge.
+      band.current?.style.setProperty("--rail-seat", `${16 + height - 1}px`);
+      const before = seen.current;
+      if (before?.shape === shape && before.height === height && before.follows) return;
+      seen.current = { shape, height, follows: before?.shape === shape };
+      flushSync(() => setSeat(seen.current));
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [find, shape]);
+  }, [band, find, shape]);
   return seat?.shape === shape ? seat : null;
 }
 

@@ -218,7 +218,7 @@ describe("Devices page", () => {
     const lanes = screen.getByLabelText("Still to sync");
     expect(within(lanes).getByLabelText("2 files on the way to this computer")).toBeTruthy();
     expect(within(lanes).getByLabelText("1 file on the way to Spectra")).toBeTruthy();
-    expect(within(lanes).getByLabelText("1 file in both places, open in Spectra to combine")).toBeTruthy();
+    expect(within(lanes).getByLabelText("1 file in both places, open in Spectra to resolve")).toBeTruthy();
   });
 
   it("keeps the page when the backlog can't be read", () => {

@@ -6,6 +6,8 @@ import { internalAction, internalMutation } from "./functions";
 import { APP_UNAVAILABLE, derivedKey, hostRefusedDelay, postSigned } from "./executionScheduler";
 import { isSyncableNativeFormat, nativeFormatFamily } from "../shared/native-formats";
 import { retryAfterFailure } from "./manualSyncs";
+import { budgetOpensAt as paceOpensAt } from "./cloudSyncShared";
+import type { Pace } from "../shared/sync-protocol";
 
 /*
  * The server outbox keeps a Word, Excel or PowerPoint file, or a OneNote page, and its Spectra
@@ -62,7 +64,9 @@ const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 /** A change needs at most a take-in and a write; a few edits an hour fit easily. */
 export const OUTBOX_SENDS_PER_HOUR = 8;
-export const OUTBOX_SENDS_PER_DAY = 24;
+export const OUTBOX_SENDS_PER_DAY = 40;
+/** Past those a file still goes out, only less often: a fault can't loop, and a long day's writing never waits for tomorrow. */
+export const OUTBOX_PACE: Pace = { hour: OUTBOX_SENDS_PER_HOUR, day: OUTBOX_SENDS_PER_DAY, gapsMs: [5 * 60_000, 15 * 60_000, 30 * 60_000] };
 /** Formats whose lens can run with no tab open. Every Office family member (a
  * .docm or .xlsm is as much Word or Excel as a .docx), never Spectra's own package. */
 function outboxCarries(nativeFormat: string | undefined) {
@@ -174,12 +178,8 @@ async function settle(ctx: Pick<MutationCtx, "db">, row: Doc<"nativeOutbox">, pa
   });
 }
 
-/** When this row may send next, by its budget, or now. */
-function budgetOpensAt(row: Doc<"nativeOutbox">, now: number) {
-  if (row.dayAt !== undefined && now - row.dayAt < DAY_MS && (row.daySends ?? 0) >= OUTBOX_SENDS_PER_DAY) return row.dayAt + DAY_MS;
-  if (row.hourAt !== undefined && now - row.hourAt < HOUR_MS && (row.hourSends ?? 0) >= OUTBOX_SENDS_PER_HOUR) return row.hourAt + HOUR_MS;
-  return now;
-}
+/** When this row may send next by itself: now, or a little after its last one once it has sent a lot. */
+const budgetOpensAt = (row: Doc<"nativeOutbox">, now: number) => paceOpensAt(row, now, OUTBOX_PACE);
 
 function spend(row: Doc<"nativeOutbox">, now: number) {
   const newHour = row.hourAt === undefined || now - row.hourAt >= HOUR_MS;
@@ -231,7 +231,7 @@ export async function sendNow(ctx: OutboxCtx, workId: Id<"spectraArtifacts">) {
   if (!row || row.state === "sending") return;
   const now = Date.now();
   // Asked for: both sides are looked at again even if nothing seems to have changed.
-  const dueAt = budgetOpensAt(row, now);
+  const dueAt = now;
   await ctx.db.patch(row._id, {
     // Not a change, and not one of the automatic tries: the count stays where it was.
     attempts: before?.attempts ?? 0,
@@ -359,7 +359,7 @@ export const claim = internalMutation({
       await ctx.db.delete(row._id);
       return { state: "dropped" as const };
     }
-    const opensAt = budgetOpensAt(row, now);
+    const opensAt = row.manual ? now : budgetOpensAt(row, now);
     if (opensAt > now) {
       await wait(ctx, row, opensAt, { reconcile, materialize });
       return { state: "limited" as const };

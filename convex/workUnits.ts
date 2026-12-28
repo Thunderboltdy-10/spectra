@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { evaluateArtifactAccessForActorWithSummary } from "./authorityShared";
 import { artifactSummaryFor } from "./orgTreeShared";
 import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
+import { suggestedCounts } from "./suggestedEdits";
 import { workArrangement, workUnitEdit, workUnitFields, workUnitRole, type workUnitLink, type workUnitNext } from "./workUnitSchema";
 
 /*
@@ -45,11 +46,13 @@ type Actor = Awaited<ReturnType<typeof requireSpectraActor>>;
 
 /** Reads each linked work once, however many units name it, and never its body: the list stays live while people write. */
 function linkedWorks(ctx: QueryCtx | MutationCtx, actor: Actor) {
+  let counts: ReturnType<typeof suggestedCounts> | undefined;
   const read = async (artifactId: Id<"spectraArtifacts">) => {
     const summary = await artifactSummaryFor(ctx, artifactId);
     if (!summary) return null;
     const access = await evaluateArtifactAccessForActorWithSummary(ctx, actor, artifactId, undefined, summary);
     if (!access.allowed || !access.capabilities.includes("read") || access.loaded.resource.status !== "active") return null;
+    const suggested = (await (counts ??= suggestedCounts(ctx, actor.accountId))).get(artifactId);
     const { nativeFormat } = (summary.projection ?? {}) as { nativeFormat?: string };
     return {
       artifactId,
@@ -59,6 +62,8 @@ function linkedWorks(ctx: QueryCtx | MutationCtx, actor: Actor) {
       ...(nativeFormat ? { nativeFormat } : {}),
       canEdit: access.capabilities.includes("modify"),
       updatedAt: summary.updatedAt,
+      /** Changes Spectra suggests in it, waiting for this person. */
+      ...(suggested ? { suggested } : {}),
     };
   };
   const works = new Map<Id<"spectraArtifacts">, ReturnType<typeof read>>();

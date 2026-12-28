@@ -1,4 +1,5 @@
 import { MEMORY_CAPS, applyMemoryText, memorySlug, type MemoryChange, type MemoryChangeResult } from "../../../../../shared/memory-files";
+import type { SuggestedChange } from "../../../../../shared/suggested-edits";
 import type { ArtifactTypeKey } from "../../artifacts/types";
 import type { AgentBenchState } from "./agent-bench";
 import type { AgentCompilationState } from "./agent-compilation";
@@ -160,6 +161,13 @@ export class MemoryBackend implements HarnessBackend {
     if (input.title) current.title = input.title;
     current.revisions += 1;
     current.updatedAt = Date.now();
+  }
+
+  /** Changes waiting in each artifact. */
+  readonly suggested = new Map<string, SuggestedChange[]>();
+  async suggestEdits(input: { id: string; changes: SuggestedChange[] }) {
+    this.suggested.set(input.id, [...(this.suggested.get(input.id) ?? []), ...input.changes]);
+    return { offered: input.changes.length, left: 0 };
   }
 
   async listLibrary(input: { query?: string; type?: string; limit: number }): Promise<LibraryItem[]> {

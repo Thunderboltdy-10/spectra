@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { readSpellingList } from "../../../../scripts/spelling/lists.mjs";
 import { useWordList } from "../writing/spelling";
 import { takeDictionary } from "../writing/proofing/dictionaries";
-import { findAll, type ProofFinding, type ProofingOptions } from "./proofing";
+import { findAll, sameFindings, type ProofFinding, type ProofingOptions } from "./proofing";
 
 const schema = new Schema({
   nodes: { doc: { content: "paragraph+" }, paragraph: { content: "text*" }, text: {} },
@@ -25,6 +25,13 @@ describe("findAll", () => {
     expect(words(after.findings)).toEqual(["sucessful"]);
     // Going back into a word already marked does not unmark it.
     expect(words(findAll(doc, options, after.findings, 1 + "The experiment was suc".length).findings)).toEqual(["sucessful"]);
+  });
+
+  it("draws marks again only when a pass found something else", () => {
+    const first = findAll(page("The experiment was sucessful"), options).findings;
+    expect(sameFindings(findAll(page("The experiment was sucessful"), options).findings, first)).toBe(true);
+    expect(sameFindings(findAll(page("Then the experiment was sucessful"), options).findings, first)).toBe(false);
+    expect(sameFindings([], first)).toBe(false);
   });
 
   it("reads a short line in the document's language, not the writer's", () => {

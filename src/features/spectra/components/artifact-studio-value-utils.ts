@@ -102,13 +102,30 @@ export function rememberLocalSyncKey(
   }
 }
 
-/** Scoped to one editor; only immutable React snapshots may be used as keys. */
+/**
+ * Scoped to one editor; only immutable React snapshots may be used as keys.
+ * The draft, its baseline and what arrives usually share one content object on
+ * opening, so the content is written out once per object, not once per snapshot.
+ */
 export function createReconciliationSnapshotKey() {
   const keys = new WeakMap<ReconciliationSnapshot, string>();
+  const contents = new WeakMap<object, string>();
+  const write = (snapshot: ReconciliationSnapshot) => {
+    const { content } = snapshot;
+    const around = reconciliationSnapshotKey({ ...snapshot, content: null });
+    if (!content || typeof content !== "object" || !around.endsWith('"content":null}'))
+      return reconciliationSnapshotKey(snapshot);
+    let written = contents.get(content);
+    if (written === undefined) {
+      written = JSON.stringify(content);
+      contents.set(content, written);
+    }
+    return `${around.slice(0, -"null}".length)}${written}}`;
+  };
   return (snapshot: ReconciliationSnapshot) => {
     let key = keys.get(snapshot);
     if (key === undefined) {
-      key = reconciliationSnapshotKey(snapshot);
+      key = write(snapshot);
       keys.set(snapshot, key);
     }
     return key;
@@ -270,7 +287,7 @@ export function studioContentLooksHollow(content: unknown) {
       if (!sheet || typeof sheet !== "object" || Array.isArray(sheet))
         return false;
       const cells = asStudioRecord((sheet as Record<string, unknown>).cells);
-      return Object.values(cells).some((cell) => {
+      const written = (cell: unknown) => {
         if (cell == null) return false;
         if (typeof cell === "string" || typeof cell === "number")
           return String(cell).trim().length > 0;
@@ -278,7 +295,10 @@ export function studioContentLooksHollow(content: unknown) {
         const row = cell as Record<string, unknown>;
         const value = row.value ?? row.input ?? row.text ?? row.formula;
         return value != null && String(value).trim().length > 0;
-      });
+      };
+      // The first written cell settles it: a large sheet is not read whole.
+      for (const address in cells) if (written(cells[address])) return true;
+      return false;
     });
   }
 

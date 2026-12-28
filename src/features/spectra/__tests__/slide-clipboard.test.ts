@@ -1,3 +1,4 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- Native PowerPoint fixture colors, not UI styles. */
 import { describe, expect, it } from "vitest";
 import { apartFromFile, carriedObjects, clipboardOf, copiesFor, fillCells, pastedCells, pickedObjects } from "../presentation/clipboard";
 import { placeOnSlide, type PresentationObject, type PresentationSlide, type PresentationTableCell } from "../presentation/model";

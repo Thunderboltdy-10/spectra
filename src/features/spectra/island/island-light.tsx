@@ -64,6 +64,20 @@ export function useIslandWriting(level: IslandLightLevel) {
   return { writing, lap };
 }
 
+/** How long the light keeps drifting after something happened to it. */
+const ALIVE_MS = 9000;
+
+/** True for a while after `moment` changes, and at first. */
+function useAlive(moment: string) {
+  const [alive, setAlive] = useState(true);
+  useEffect(() => {
+    setAlive(true);
+    const timer = window.setTimeout(() => setAlive(false), ALIVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [moment]);
+  return alive;
+}
+
 /**
  * The glow at the foot of the page. It sits under the page's content (the
  * shell's light slot), so cards, the week and the island stand over it and it
@@ -73,6 +87,7 @@ export function IslandLight({ level, writing, running }: { level: IslandLightLev
   const [x, setX] = useState<number | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const alive = useAlive(`${level}:${writing}`);
   useLayoutEffect(() => setSlot(document.getElementById("spectra-light-slot")), []);
 
   // The light comes from under the island's middle.
@@ -111,6 +126,7 @@ export function IslandLight({ level, writing, running }: { level: IslandLightLev
       data-level={level}
       data-writing={(writing && level !== "off" && !running) || undefined}
       data-running={(running && level !== "off") || undefined}
+      data-alive={alive || undefined}
       data-placed={x !== null || undefined}
       data-slotted={slot ? "" : undefined}
       style={style}
@@ -135,6 +151,34 @@ export function IslandLight({ level, writing, running }: { level: IslandLightLev
   );
 }
 
+const LAP_MS = 2300;
+const SPARK_GAP_MS = 26;
+
+/**
+ * Once round a rounded rectangle, clockwise from the middle of its left edge:
+ * where a light is, and how far along. Corners are walked in short straight steps.
+ */
+export function lapPath(width: number, height: number, radius: number) {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  const points: Array<[number, number]> = [[0, height / 2]];
+  const corner = (cx: number, cy: number, from: number) => {
+    for (let step = 0; step <= 5; step += 1) {
+      const angle = from + (step / 5) * (Math.PI / 2);
+      points.push([cx + r * Math.cos(angle), cy + r * Math.sin(angle)]);
+    }
+  };
+  corner(r, r, Math.PI);
+  corner(width - r, r, -Math.PI / 2);
+  corner(width - r, height - r, 0);
+  corner(r, height - r, Math.PI / 2);
+  points.push([0, height / 2]);
+  const along = [0];
+  for (let index = 1; index < points.length; index += 1)
+    along.push(along[index - 1] + Math.hypot(points[index][0] - points[index - 1][0], points[index][1] - points[index - 1][1]));
+  const total = along.at(-1) || 1;
+  return points.map(([x, y], index) => ({ x, y, offset: along[index] / total }));
+}
+
 /**
  * One lap of light round the island's edge: it sets off from beside
  * Spectra's icon, runs the whole way round with a fading tail, then leaves
@@ -143,29 +187,43 @@ export function IslandLight({ level, writing, running }: { level: IslandLightLev
  */
 export function IslandLap({ lap }: { lap: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const [from, setFrom] = useState<number | null>(null);
 
+  // The lights move by transform alone, so the lap keeps its pace while the page under it is busy.
   useLayoutEffect(() => {
     const element = box.current;
     if (!lap || !element) return;
-    // The path runs clockwise from the top left; the icon sits at the middle of the left edge.
     const { width, height } = element.getBoundingClientRect();
-    const perimeter = 2 * (width + height);
-    setFrom(perimeter ? ((perimeter - height / 2) / perimeter) * 100 : 98);
+    if (!width || !height) return;
+    const path = lapPath(width, height, parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0);
+    const running = Array.from(element.querySelectorAll<HTMLElement>(".island-lap-spark")).flatMap((spark) => {
+      if (typeof spark.animate !== "function") return [];
+      const order = Number(spark.dataset.spark);
+      const glow = Boolean(spark.closest(".island-lap-glow"));
+      const half = (glow ? 46 : 84) / 2;
+      const alpha = glow ? 0.2 : 0.78 - order * 0.095;
+      const timing = { duration: LAP_MS, delay: order * SPARK_GAP_MS, fill: "both" as const };
+      return [
+        spark.animate(
+          path.map(({ x, y, offset }) => ({ transform: `translate(${x - half}px, ${y - half}px)`, offset })),
+          { ...timing, easing: "cubic-bezier(0.55, 0.05, 0.25, 1)" },
+        ),
+        spark.animate([{ opacity: 0 }, { opacity: alpha, offset: 0.1 }, { opacity: alpha, offset: 0.86 }, { opacity: 0 }], timing),
+      ];
+    });
+    return () => running.forEach((animation) => animation.cancel());
   }, [lap]);
 
   if (!lap) return null;
-  const style = (from === null ? undefined : { "--lap-from": `${from}%` }) as CSSProperties | undefined;
   return (
-    <div ref={box} aria-hidden className="island-lap" data-ready={from !== null || undefined} data-phase={lap % 2 ? "a" : "b"} style={style}>
+    <div ref={box} aria-hidden className="island-lap" data-ready data-phase={lap % 2 ? "a" : "b"}>
       {/* The streak, seen only along the edge; its glow, a little wider and softer, off it. */}
       <div className="island-lap-edge">
         {SPARKS.map((index) => (
-          <span key={index} className="island-lap-spark" style={{ "--spark": index } as CSSProperties} />
+          <span key={index} className="island-lap-spark" data-spark={index} />
         ))}
       </div>
       <div className="island-lap-glow">
-        <span className="island-lap-spark" style={{ "--spark": 0 } as CSSProperties} />
+        <span className="island-lap-spark" data-spark={0} />
       </div>
     </div>
   );

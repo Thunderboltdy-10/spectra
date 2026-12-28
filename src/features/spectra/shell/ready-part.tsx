@@ -66,6 +66,17 @@ export function usePartHere(part: { prepare: () => Promise<boolean> }, wanted: b
   return here;
 }
 
+/** Runs readings one after another, each once the page is free: together they would hold a slow device still for half a second. */
+export async function readInSteps(steps: ReadonlyArray<() => Promise<unknown>>) {
+  for (const step of steps) {
+    await step().catch(() => undefined);
+    await new Promise<void>((resolve) => {
+      if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => resolve(), { timeout: 1_000 });
+      else setTimeout(resolve, 60);
+    });
+  }
+}
+
 /** Once the page has settled, reads what a person is likely to open next. Not on a connection that is short or saved. */
 export function whenSettled(prepare: () => void) {
   const { saveData } = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection ?? {};

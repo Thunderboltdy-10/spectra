@@ -255,9 +255,9 @@ export function buildQueue(input: QueueInput): HubQueue {
       push({
         id: `conflict:${file.workId}`, track: `file:${file.workId}`, column: "needs", way: "both", grantId, ink,
         title: baseName(file.path) || name, reason: "Edited in both",
-        detail: `${baseName(file.path) || name} was edited on ${where?.device.isThisComputer ? "this computer" : (where?.device.name ?? "a computer")} and in Spectra since they last matched. Nothing is lost: open it in Spectra to keep both sets of changes.`,
+        detail: `${baseName(file.path) || name} was edited on ${where?.device.isThisComputer ? "this computer" : (where?.device.name ?? "a computer")} and in Spectra since they last matched. Nothing is lost: open it in Spectra to choose what to keep.`,
         computer: where?.device.name,
-        actions: [{ label: "Combine", primary: true, run: { kind: "open", href: workHref(file.workId) } }],
+        actions: [{ label: "Resolve", primary: true, run: { kind: "open", href: workHref(file.workId) } }],
       });
     for (const file of files.problem)
       push({

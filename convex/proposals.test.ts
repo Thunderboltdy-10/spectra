@@ -286,3 +286,40 @@ describe("the first setup from ChatGPT or Claude", () => {
     expect(await (await connect("Claude")).state()).toBe("due");
   });
 });
+
+describe("sorting what is loose", () => {
+  it("offers each thing its place in one card, and only again when something came in", async () => {
+    const { t, ids, ana, parentOf } = await setup();
+    await ana.mutation(api.spectraWorkspaces.create, { title: "Physics HL" });
+    const physics = await t.run(async (ctx) => (await ctx.db.query("orgNodes").collect()).find((node) => node.name === "Physics HL")!._id);
+    const { nodeId: french } = await ana.mutation(api.orgTree.createFolder, { name: "French B", parentId: null });
+    const add = (title: string, createdAt = Date.now()) => t.run(async (ctx) => {
+      const { _id: _node, _creationTime: _made, ...like } = (await ctx.db.get(ids.waves.nodeId))!;
+      return ctx.db.insert("orgNodes", { ...like, name: title, sourceId: undefined, createdAt, orderKey: `b${title}` });
+    });
+    const lab = await add("Physics lab 3");
+    const oral = await add("French oral");
+    await ana.action(api.proposals.look, {});
+    const [card] = await ana.query(api.proposals.pending, {});
+    expect(card).toMatchObject({ title: "where they belong", why: "These are loose in your Library. Here is where each belongs." });
+    expect(card!.places.map((place) => [place.name, place.items.map((item) => item.title)]).sort()).toEqual([["French B", ["French oral"]], ["Physics HL", ["Physics lab 3"]]]);
+    expect(card!.at).toEqual(expect.arrayContaining([physics, french, null]));
+
+    await ana.mutation(api.proposals.answer, { proposalId: card!.proposalId, accept: true });
+    expect([await parentOf(lab), await parentOf(oral)]).toEqual([physics, french]);
+    // Nothing came in since it was last asked: nothing is looked at.
+    const since = Date.now();
+    await t.run(async (ctx) => { for (const row of await ctx.db.query("proposals").collect()) await ctx.db.patch(row._id, { createdAt: row.createdAt - 4 * 3_600_000 }); });
+    expect((await ana.query(internal.proposals.lookPrepare, { since }))?.loose).toEqual([]);
+    await add("Physics IA", since + 1);
+    expect((await ana.query(internal.proposals.lookPrepare, { since }))?.loose.map((item) => item.name)).toContain("Physics IA");
+  });
+
+  it("never fills a workspace that shows new things to others, and leaves one stray thing alone", async () => {
+    const { t, ana } = await setup();
+    await ana.mutation(api.spectraWorkspaces.create, { title: "Biology" });
+    await t.run(async (ctx) => { for (const row of await ctx.db.query("spectraWorkspaces").collect()) if (row.title === "Biology") await ctx.db.patch(row._id, { shareNewWork: true }); });
+    expect((await ana.query(internal.placement.shelves, {})).map((shelf) => shelf.name)).not.toContain("Biology");
+    expect(await ana.action(api.proposals.look, {})).toEqual({ offered: false });
+  });
+});

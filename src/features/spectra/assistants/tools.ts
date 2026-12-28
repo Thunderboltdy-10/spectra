@@ -71,7 +71,7 @@ export const DIRECT_TOOLS: readonly Direct[] = [
     name: "edit_artifact",
     title: "Change something in Spectra",
     description:
-      "Change an artifact with a list of operations, saved straight into the live copy. For slides, spreadsheets, boards, flashcards, quizzes, tasks and code, and for larger changes to a document; add_to_document and edit_document are better for one passage. load_skill for the type lists its operations. Read the artifact first, and open it with open_artifact if it isn't open in this chat.",
+      "Change an artifact with a list of operations, saved straight into the live copy. For slides, spreadsheets, boards, flashcards, quizzes, tasks and code, and for larger changes to a document; add_to_document and edit_document are better for one passage. load_skill for the type lists its operations. Read the artifact first, and open it with open_artifact if it isn't open in this chat. suggest: true leaves the artifact as it is and puts the changes in it for the user to accept or decline: for when they want suggestions rather than the change made.",
     allows: CHANGES,
     says: { operations: 'Each is {"op": "...", ...fields}, as load_skill lists them for this type.' },
     doing: "Editing in Spectra",

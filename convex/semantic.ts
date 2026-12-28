@@ -262,7 +262,7 @@ function degradedFor(embedded: QueryEmbeddingResult | null): SemanticDegradedRea
 }
 
 /** Vector search over the viewer's partitions, one call per filter group, best score per row. */
-async function vectorHits(ctx: ActionCtx, table: "semanticChunks" | "semanticItems", vector: number[], version: string, keys: string[],
+export async function vectorHits(ctx: ActionCtx, table: "semanticChunks" | "semanticItems", vector: number[], version: string, keys: string[],
   limit: number) {
   const search = (terms: VectorTerm[]) => table === "semanticChunks"
     ? ctx.vectorSearch("semanticChunks", "by_embedding", { vector, limit,

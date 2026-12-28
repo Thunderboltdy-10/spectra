@@ -654,6 +654,7 @@ function AgentSwitch({
           // Every other agent opens to the side, the way Model does, so the menu keeps its height.
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
+              <Icon name="agents" size={14} />
               <span className="flex-1">{shownAgents.length ? "Other agents" : "Agents"}</span>
               <span className="text-micro text-[var(--text-tertiary)]">{foldedAgents.length}</span>
             </DropdownMenuSubTrigger>
@@ -751,6 +752,7 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
                             void (setupActionFor(entry?.state) === "install" ? installProvider(provider) : startProviderSetup(provider, setupActionFor(entry?.state)!))
                           }
                         >
+                          <Icon name={setupActionFor(entry?.state) === "install" ? "download" : "signIn"} size={14} />
                           {setupActionFor(entry?.state) === "install" ? `Install ${PROVIDER_LABEL[provider]}` : "Log in"}
                         </DropdownMenuItem>
                       ) : null}

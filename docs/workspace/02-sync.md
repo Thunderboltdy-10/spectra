@@ -7,15 +7,16 @@ source** (in Explorer or Finder, in Drive, OneDrive or Notion, by the person or 
 
 ## What the person sees
 
-Adding something asks one question: **Sync** or **Copy**. Sync is the default wherever the source allows it, so most
-people press it without thinking.
+Adding and syncing are one place: **Add** in the Library opens the Add sheet, and its footer has two answers, each one
+press: **Copy** ("A separate copy in Spectra") or **Sync** ("Changes go both ways"). Sync is the main one wherever the
+source allows it. The place is chosen already, so most people tick things and press Sync.
 
 A **synced folder** behaves like OneDrive: it is one folder in two places. Add, rename, move or delete inside it on
 either side and the other side does the same. Deletes go to a trash on both sides. A **single synced file** keeps its
 content and name the same as the original, but moving it around the Library never moves the original, and removing it
 from Spectra leaves the original where it is. A **copy** is Spectra's own and has no link.
 
-It looks and behaves the same for every source: the same Add sheet, the same Sync and Copy, the same six states, the
+It looks and behaves the same for every source: the same Add sheet, the same Copy and Sync, the same six states, the
 same Sync settings and the same questions, whether the folder is on a computer, in Drive, in OneDrive or in Notion.
 Where a source truly can't do something (Notion databases aren't synced; a file shared with the person as view-only
 can't be edited), that one difference is said in plain words at the moment it matters, never as a different set of
@@ -143,6 +144,38 @@ never shows an error.
 
 Older desktop versions report their capabilities as today; the web offers only what they support (the Bridge skill's
 rule). A source that can't fit the interface gets a written exception in this file, never special code in a page.
+
+## Before you add
+
+Nobody has to know which order to sync things in. A folder can come from a computer first and from OneDrive later, or
+the other way round; a folder can be added before or after the one around it. It always ends the same: one Library
+folder for what two synced folders share, one work for each file, one side writing it. The Add sheet says what will
+happen while things are ticked, above the footer, and says nothing when there is nothing to say
+(`shared/add-plan.ts` has every sentence, `convex/addPlan.ts` works it out, only reading):
+
+| What is ticked | What it says | What Sync does |
+| --- | --- | --- |
+| Already here and in step | It is already here, and what it came with | Leaves it; Sync rests when that is all of it, and Copy still makes a separate one |
+| The folder a computer already syncs | The two become one folder | Joins that source (below) |
+| Inside a folder that syncs another way | It is part of that folder and stays there | Uses the Library folder it already is |
+| Around folders that are here | Which move inside it, and which stay where the person put them | Brings the rest in around them |
+
+It never holds a button back: a slow or missing answer only means nothing is said, since the sync settles all of this
+itself. OneDrive is asked where the ticked folders are and, by name, whether a computer's folder is inside them
+(`mode: "plan"` in `microsoft/link`): at most 12 picks and 6 names. No model is used. A folder on a computer has no
+name until its picker closes, so with OneDrive connected the sheet says that the same folder is recognised either way.
+
+**Folders inside folders** (`convex/nestedSources.ts`). A source inside another carries `partOf`. It is found by place
+keys: a OneDrive mount keeps the digests of every folder above it (`aboveKeys`), and each folder a walk makes keeps its
+own (`syncedFolders.placeKey`, `driveKey`). A folder loose at the top of the Library moves to its place in the bigger
+one; one the person put somewhere stays. `findSameFile` and `sameFileOnline` look through the whole family, and one
+side writes each file: online, unless the person chose the computer.
+
+**Where it goes** (`shared/placement.ts`, `convex/placement.ts`). Opened inside a folder, there. From the top of the
+Library, each thing goes where it belongs: a folder or workspace its own words name, then the folders it comes from,
+then the company it keeps (most of what is nearest in meaning shares a place). Several things can go to several
+places. What nothing says goes to the place last chosen for that source, else the Library. The person's own choice
+wins for all of them. One embedding per name, no model.
 
 ## Sources and routes
 
@@ -440,24 +473,26 @@ devices open it while the computer is off.
 
 ## Budgets and breakers
 
-Budgets only ever slow **automatic** work. Anything the person does themselves (opening, saving, Sync now, adding)
+Budgets only ever slow **automatic** work, and nothing stops until tomorrow: past a point syncs come further apart,
+so someone can bring everything in on their first days and only a loop or weeks of heavy use is felt. Anything the person does themselves (opening, saving, Sync now, adding)
 is never held by a budget. Past a budget, automatic work waits (the Waiting state, with when it carries on) and the
 cost canary (06) is told. The superadmin can change every number for everyone, a school or a person (09).
 
 | Layer | Default | Past it |
 | --- | --- | --- |
-| One link | 30 automatic syncs an hour, 240 a day (as today) | Waiting until the window opens |
-| One connection | 2,000 automatic syncs a day | Waiting, with the reason on the connection |
-| One person | 5,000 automatic syncs a day | Waiting |
-| One computer | 2 GB of newer versions uploaded a day; first copies don't count | Waiting until tomorrow; the person can lift it for today |
-| Provider spacing | Notion 340 ms between calls (about 3 a second), Google 120 ms, Microsoft 100 ms; every Retry-After is honoured | Calls queue |
+| One link | 30 automatic syncs an hour, 240 a day | 2, then 5, then 15 minutes apart (`LINK_PACE`) |
+| One person | 25,000 automatic syncs in seven days | The account's files take turns, 2, 10, then 60 seconds apart (`personGapMs`, `cloudConnections.paceAt`) |
+| One Office file kept on a computer | 40 automatic sends a day | 5, 15, then 30 minutes apart (`OUTBOX_PACE`) |
+| One computer | 2 GB of newer versions in a day **and** 15 GB in seven days; first copies don't count | Waiting; the person can send the rest at once |
+| Tries by hand | 40 an hour for a cloud account, less for heavier ones (`MANUAL_SYNC_CAPS`), coming back one by one | "You can try again in …" |
+| Provider spacing | Notion 340 ms between calls (about 3 a second), Google and Microsoft 25 ms. A 429 doubles the gap and answers ease it back (`src/lib/connectors/pace.ts`); a wait of up to 15 s is sat out, a longer one rests the job without counting as a failure | Calls queue |
 | Retries | 30 s, 2 min, 10 min, 1 h, 6 h | Then Needs you (or No access for lost access) |
 | Flap breaker | A link that changes back and forth more than 10 times in 10 minutes with nobody typing | Paused, with "This kept changing on both sides" and Resume |
 | A failing save to a computer | 3 tries for a reason other than Office holding the file | Stopped, in Needs you with what the computer said, Try again and Open Connections; the edit stays in Spectra |
 
-Built (Phase 3): every row above except Microsoft's spacing, which comes with OneDrive in Phase 4. Cloud links count their own, their connection's and their person's syncs
-(`cloudBindings`, `cloudConnections.daySends`, `connectorDailySends`); Sync now, a restore, a delete's last read and a
-cut's last copy never wait. The computer's bytes are counted in `bridgeDailyCalls.uploadBytes` (first copies in `newFileBytes`, stopped only at 200 GB a day); past 2 GB new uploads
+Built: every row above. Cloud links count their own and their person's syncs
+(`cloudBindings`, `connectorDailySends`); Sync now, a restore, a delete's last read and a
+cut's last copy never wait. The computer's bytes are counted in `bridgeDailyCalls.uploadBytes` (first copies in `newFileBytes`, stopped only at 200 GB a day); past both limits new uploads
 wait and the computer card shows "Send the rest today", which is Sync now. Sync now is also Resume for a paused link.
 
 ## Idle content leaves the database

@@ -1,5 +1,6 @@
 "use client";
 
+import { Icon } from "@/components/icons";
 import { HelpButton, PageIntro } from "../onboarding/page-guide";
 import { NewForYou } from "../onboarding/first-run-cards";
 import { HiddenTypesProvider, onlyType, useHiddenTypesChoice, useHiddenTypesSetting, useShowThreadsChoice } from "./hidden-types";
@@ -40,7 +41,6 @@ import { cn } from "@/lib/utils";
 import { useNow } from "@/hooks/use-now";
 import { presentSync, replicaHasNativeLock } from "../bridge/status";
 import { useProductOnline } from "../bridge/use-product-online";
-import { LibrarySyncStrip } from "../bridge/library-sync-strip";
 import { FolderIssuesProvider, useLibraryBridge } from "../bridge/folder-issues";
 import { ArtifactComposer } from "./artifact-composer";
 import { cueFromPresentation, type SyncCue, type SyncSource } from "@/features/spectra/sync/states";
@@ -119,6 +119,7 @@ import { Button } from "@/components/ui/button";
 import { beginCreation, sendInto } from "../life/use-life";
 import { ClassShelf, classWorkspaceIdentity, isClassWorkspace } from "./class-shelf";
 import { nameFolder } from "./new-folder";
+import { useWorkspaceFrom } from "./make-workspace";
 import { LibraryShelf, orderedPlaces, useComingUp } from "./library-shelf";
 import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { FolderShelf } from "./folder-shelf";
@@ -491,7 +492,7 @@ function LibraryOrganizerBody({
   const setNodeColor = useMutation(api.orgTree.setColor);
   const seenReturned = useMutation(api.orgTree.seenReturned);
   const keepInSpectra = useMutation(api.sourceMounts.keepInSpectra);
-  const makeWorkspace = useMutation(api.spectraWorkspaces.fromFolder);
+  const workspaceFrom = useWorkspaceFrom();
   const transfer = useWorkspaceTransfer();
   // The workspaces a menu can send things to, read only while a menu is open.
   const topPlaces = useTreeContainers(null, Boolean(menu?.nodeIds.length));
@@ -1068,6 +1069,7 @@ function LibraryOrganizerBody({
       if (works.length) void workUnits.add(unit, works);
       else toast.message("A work holds artifacts, not folders or threads.");
     },
+    onWorkspace: (nodeIds) => void workspaceFrom(nodeIds),
     onTray: (nodeIds) => void addToTray(nodeIds.flatMap((id) => (nodesById.has(id) ? (trayItemOf(nodesById.get(id)!) ?? []) : []))),
   });
 
@@ -1668,7 +1670,6 @@ function LibraryOrganizerBody({
           />
         </div>
       </header>
-      <LibrarySyncStrip />
       <AddSheet
         request={adding}
         onClose={() => setAdding(null)}
@@ -2066,14 +2067,7 @@ function LibraryOrganizerBody({
             })
           }
           onEditWorkspace={onEditWorkspace}
-          onMakeWorkspace={(node) =>
-            void run(`${node.name} is still a folder. Try again.`, async () => {
-              await makeWorkspace({ nodeId: node.nodeId as Id<"orgNodes"> });
-              toast.success(`${node.name} is now a workspace. Add people or a course from its settings.`, {
-                action: { label: "Open", onClick: () => navigate({ kind: "folder", nodeId: node.nodeId }) },
-              });
-            })
-          }
+          onMakeWorkspace={(nodes) => void workspaceFrom(nodes.map((node) => node.nodeId))}
           onReveal={(node) => {
             setTerm("");
             navigate({ kind: "folder", nodeId: node.parentId });
@@ -2286,7 +2280,7 @@ function NodeMenu({
   onSyncSettings?: (node: TreeNode) => void;
   onManageSource?: (sourceKey: string) => void;
   onKeepInSpectra?: (node: TreeNode) => void;
-  onMakeWorkspace?: (node: TreeNode) => void;
+  onMakeWorkspace: (nodes: TreeNode[]) => void;
   onEditWorkspace?: (workspaceId: string) => void;
 }) {
   const single = nodes.length === 1 ? nodes[0] : null;
@@ -2342,7 +2336,7 @@ function NodeMenu({
       case "keep-in-spectra":
         return single?.from?.startsWith("cloud:") && onKeepInSpectra ? { glyph: Lock, label: item.label, run: () => onKeepInSpectra(single) } : null;
       case "make-workspace":
-        return single?.kind === "folder" && onMakeWorkspace ? { glyph: Columns3, label: item.label, run: () => onMakeWorkspace(single) } : null;
+        return sendable ? { glyph: Columns3, label: type === "folder" && single ? item.label : "Put in a new workspace", run: () => onMakeWorkspace(nodes) } : null;
       case "tray":
         return !nodes.some(trayItemOf)
           ? null
@@ -2401,6 +2395,7 @@ function NodeMenu({
           <DropdownMenuSubContent className="max-h-[320px] w-[220px] overflow-y-auto">
             {destinations.map((to) => (
               <DropdownMenuItem key={to.nodeId ?? "home"} disabled={isHere(to)} onSelect={() => send(to)}>
+                <Icon name={to.nodeId ? "folder" : "library"} size={14} />
                 <span className="truncate">{to.name}</span>
                 {isHere(to) ? <span className="ml-auto text-micro text-[var(--text-tertiary)]">Here</span> : null}
               </DropdownMenuItem>
@@ -2568,6 +2563,8 @@ function DragProxy({
       <span className="text-[var(--text-tertiary)]">
         {drag.target?.type === "beside"
           ? "side by side"
+          : drag.target?.type === "workspace"
+          ? "make it a workspace"
           : drag.mode === "reference"
           ? "reference"
           : allowed

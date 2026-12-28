@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { followAiActor, useFollowAi } from "../collaboration/follow-ai";
 import { ThreadConversation } from "../components/conversation-part";
 import { spectraBus } from "../events";
-import type { SpectraRunEngine } from "./engine";
+import { useIslandExchange, type SpectraRunEngine } from "./engine";
 import type { IslandTab } from "./island-model";
 
 /*
@@ -131,7 +131,7 @@ export const ThreadView = forwardRef<
     onPointerLeave?: () => void;
   }
 >(function ThreadView({ tab, engine, visible, offset, onOpenSide, onOpenPage, onReply, onMinimise, onRemove, onDelete, onPointerEnter, onPointerLeave }, ref) {
-  const live = engine?.liveExchange?.runId === tab.runId ? engine.liveExchange : null;
+  const live = useIslandExchange((exchange) => exchange.runId === tab.runId);
   const { size, startResize, reset } = useCardSize();
   const moving = tab.status === "working" || tab.state === "needs_input";
   const caption = live?.steps.at(-1)?.title.replace(/\*/g, "") ?? (live?.content?.trim() ? "Writing the answer" : tab.caption);

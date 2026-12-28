@@ -83,8 +83,10 @@ export function drawnDocumentChart(chart: DocumentChart): DrawnChart {
       x: series.values.map((_, point) => (scatter ? xs[point] ?? null : point)),
       y: [...series.values],
       errorBars: series.errors?.length && chart.type !== "pie"
+        // eslint-disable-next-line spectra/no-raw-hex-in-styles -- a colour Word stores in the file
         ? [{ direction: "y" as const, type: "both" as const, color: "#404040", plus: (point: number) => series.errors![point] ?? 0, minus: (point: number) => series.errors![point] ?? 0 }]
         : [],
+      // eslint-disable-next-line spectra/no-raw-hex-in-styles -- a colour Word stores in the file
       trendlines: chart.trendline && chart.type !== "pie" ? [{ kind: "linear" as const, order: 2, period: 2, color: "#595959", equation: true }] : [],
     })),
   };

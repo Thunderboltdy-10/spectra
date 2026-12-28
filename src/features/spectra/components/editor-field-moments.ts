@@ -230,7 +230,8 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       if (!force && now - rememberedAt < 250) return;
       rememberedAt = now;
       for (const element of root.querySelectorAll(FIELD_OBJECTS)) {
-        if (!inContent(element)) continue;
+        // A thumbnail off the rail is not laid out; asking where its parts are would lay out each one.
+        if (element.checkVisibility?.({ contentVisibilityAuto: true }) === false || !inContent(element)) continue;
         const rect = rectOf(element);
         if (!visible(rect)) continue;
         const previous = lastPlace.get(element);

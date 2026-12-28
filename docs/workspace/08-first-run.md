@@ -110,7 +110,7 @@ A card on Home with a progress ring and only the items that apply:
 
 | Item | Done when | Opens |
 | --- | --- | --- |
-| Add your first files | Anything was added with Sync or Copy | The Add sheet |
+| Add your first files | Anything was added, in sync or as a copy | The Add sheet |
 | Make something | The first artifact is made | The Library's New |
 | Install Spectra for desktop | A computer is paired (Windows and macOS only). Stays until done | The download |
 | Try the island | The first message from the island | The island, with a suggestion |

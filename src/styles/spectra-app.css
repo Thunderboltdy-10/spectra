@@ -11649,6 +11649,92 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
    Shown only when the user actually tried to type into a held control.
    It states the reason once and leaves; it is not a persistent banner. */
 
+/* Edits Spectra suggests in the open artifact: how many wait, and a way through them. */
+.suggested-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  z-index: calc(var(--z-dropdown) + 9);
+  width: max-content;
+  max-width: min(440px, calc(100% - 28px));
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(-50%);
+  animation: suggested-bar-in 260ms var(--ease-standard) both;
+}
+@keyframes suggested-bar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+.suggested-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 14px;
+}
+.suggested-bar-count {
+  margin-right: auto;
+  padding-right: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.suggested-bar-steps {
+  display: inline-flex;
+  margin-right: 4px;
+}
+.suggested-bar-one {
+  padding: 12px 14px 4px;
+  animation: suggested-bar-one-in 180ms var(--ease-standard) both;
+}
+@keyframes suggested-bar-one-in {
+  from {
+    opacity: 0;
+  }
+}
+.suggested-bar-where {
+  margin: 0 0 6px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.suggested-bar-where > span {
+  margin-left: 8px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.suggested-bar-words {
+  max-height: 200px;
+  margin: 0;
+  overflow-y: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.suggested-bar-words ins {
+  margin: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--success) 15%, transparent);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.suggested-bar-words del {
+  color: var(--text-tertiary);
+  text-decoration-color: color-mix(in oklab, var(--danger) 60%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .suggested-bar,
+  .suggested-bar-one {
+    animation: none;
+  }
+}
+
 .spectra-held-notice {
   position: absolute;
   right: 14px;
@@ -12548,6 +12634,25 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   overflow-wrap: anywhere;
 }
 
+/* Every menu's marks, the Library's way: one size, one quiet grey, red where
+   the row is. A place's own colours (Word, OneDrive) stay. */
+:where([role="menu"]) [role^="menuitem"]:not([aria-label], [data-menu-heading]) > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+:where([role="menu"]) [role^="menuitem"] > svg[class*="--text-secondary"] {
+  color: var(--text-tertiary);
+}
+@layer base {
+  :where([role="menu"] [role^="menuitem"]) > svg {
+    color: var(--text-tertiary);
+  }
+  :where([role="menu"]) [role^="menuitem"][class*="--danger)"] > svg {
+    color: inherit;
+  }
+}
+
 /* The status popover reads as one of Spectra's slips: paper, a display-face
    title with its glyph, the facts as quiet rows (what, then when), and its
    actions as the underlined words used across the app. */
@@ -12641,6 +12746,9 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 }
 
 .spectra-status-actions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
   padding: 7px 8px;
   border-radius: 8px;
@@ -12652,6 +12760,11 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     color var(--motion-fast) var(--ease-standard);
+}
+
+.spectra-status-actions button > svg {
+  flex: none;
+  color: var(--text-tertiary);
 }
 
 .spectra-status-actions button:hover {
@@ -14831,6 +14944,9 @@ button.work-origin:hover {
   padding-left: 14px;
 }
 .conflict-choices button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-height: 28px;
   padding: 0 10px;
   border: 1px solid var(--border-default);

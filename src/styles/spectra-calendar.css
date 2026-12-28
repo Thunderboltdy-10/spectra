@@ -832,7 +832,7 @@
 }
 
 .cal-sheet .spectra-calendar-now::before {
-  animation: cal-now-breathe 2.8s var(--ease-standard) infinite;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent-coral) 22%, transparent);
 }
 
 .cal-sheet .spectra-calendar-block {
@@ -1669,16 +1669,6 @@
 @keyframes cal-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@keyframes cal-now-breathe {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent-coral) 45%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent-coral) 0%, transparent);
   }
 }
 

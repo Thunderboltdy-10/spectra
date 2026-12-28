@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { evaluateAccessForActor } from "./authorityShared";
+import { accountAway } from "./awayShared";
 import {
   getActorForAccountId,
   getAuthenticatedActor,
@@ -615,19 +616,24 @@ export const deliver = internalMutation({
       return { delivered: false };
     }
     const now = Date.now();
-    await ctx.db.patch(row._id, {
-      status: "delivered",
-      scheduledFunctionId: undefined,
-      deliveredAt: now,
-      updatedAt: now,
-    });
+    // Nobody is there to read it, or the lesson has begun (Spectra was down): it isn't said, and
+    // the next one is set from now on, so coming back never finds a pile of old ones.
+    const silent = now >= (row.occurrenceStart ?? Infinity) || (await accountAway(ctx, row.recipientAccountId, now));
+    if (silent) await ctx.db.delete(row._id);
+    else
+      await ctx.db.patch(row._id, {
+        status: "delivered",
+        scheduledFunctionId: undefined,
+        deliveredAt: now,
+        updatedAt: now,
+      });
     const nextStart = nextOccurrence(
       row.eventStart,
       row.recurrence,
       row.reminderMinutes,
-      row.scheduledFor + 1,
+      Math.max(row.scheduledFor + 1, now),
     );
-    if (nextStart === undefined) return { delivered: true };
+    if (nextStart === undefined) return { delivered: !silent };
     const scheduledFor = nextStart - row.reminderMinutes * MINUTE;
     const idempotencyKey =
       `${row.artifactId}:${row.recipientAccountId}:${row.eventId}:${row.reminderKey}:${nextStart}`.slice(
@@ -667,7 +673,7 @@ export const deliver = internalMutation({
       );
       await ctx.db.patch(deliveryId, { scheduledFunctionId });
     }
-    return { delivered: true };
+    return { delivered: !silent };
   },
 });
 

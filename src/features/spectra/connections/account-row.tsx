@@ -176,7 +176,7 @@ export function AccountSettings({ account, onGone }: { account: AccountOverview;
             onClick={() => {
               setSyncing(true);
               void syncConnection({ connectionId: account._id as never })
-                .then((result) => toast.success(result.sent ? `Syncing ${plural(result.sent, "file")} now.` : "Everything is already on its way."))
+                .then((result) => toast.success(result.sent ? `Syncing ${plural(result.sent, "file")} now${result.looking ? ", and looking for new ones" : ""}.` : result.looking ? "Looking for new files now." : "Everything is already on its way."))
                 .catch((error) => toast.error(plainFailure(error), { action: { label: "Sign in again", onClick: () => reconnect(account.provider, account._id) } }))
                 .finally(() => setSyncing(false));
             }}

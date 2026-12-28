@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { assertPlatformRunning } from "./platformControls";
 import { assertRunAdmission } from "./spectraRuns";
 import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
+import { noteHere } from "./awayShared";
 import { artifactWriteReceipt } from "./spectraArtifactWriteScope";
 import { SPECTRA_RUN_LEASE_DURATION_MS } from "../src/features/spectra/ai/run-lease";
 
@@ -95,6 +96,9 @@ export const refresh = mutation({
     const now = Date.now();
     if (args.generation === grant.refreshGeneration) {
       await ctx.db.patch(grant._id, { refreshGeneration: grant.refreshGeneration + 1, refreshedAt: now, expiresAt: now + GRANT_MS });
+      // Using Spectra from ChatGPT or Claude is being here too.
+      const account = await ctx.db.get(grant.ownerAccountId);
+      if (account) await noteHere(ctx, account, now);
       return { ok: true as const, generation: grant.refreshGeneration + 1, scopes: grant.scopes };
     }
     if (args.generation === grant.refreshGeneration - 1 && now - (grant.refreshedAt ?? 0) < REFRESH_GRACE_MS)

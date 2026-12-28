@@ -26,6 +26,8 @@ export type HarnessSession = {
   created: Map<string, string>;
   /** A student, whose own quizzes are for answering rather than for handing out. */
   learner?: boolean;
+  /** Edits wait in the artifact as suggestions: the person's setting. */
+  suggestEdits?: boolean;
   /** What each course's guide has already given this run, by part. */
   courses: Map<string, { given: Map<string, number>; reads: number }>;
   /** The agent changed its notes itself, so they need no second look after the run. */
@@ -46,6 +48,7 @@ export function createSession(input: {
   agents?: Array<{ id: string; title: string }>;
   places?: Array<{ id: string }>;
   learner?: boolean;
+  suggestEdits?: boolean;
   passport?: { app: string };
   now?: () => number;
   app?: AppIndexPerson;
@@ -62,6 +65,7 @@ export function createSession(input: {
     webSearches: 0,
     ...(input.places ? { places: input.places } : {}),
     ...(input.learner ? { learner: true } : {}),
+    ...(input.suggestEdits ? { suggestEdits: true } : {}),
     ...(input.app ? { app: input.app } : {}),
     ...(input.passport ? { passport: { app: input.passport.app, brought: 0 } } : {}),
     created: new Map(),

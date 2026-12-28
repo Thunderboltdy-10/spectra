@@ -1,3 +1,4 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- Native workbook fixture colors, not UI styles. */
 import { writeFileSync } from "node:fs";
 import { Workbook } from "@ariadng/office/xlsx";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";

@@ -61,6 +61,10 @@ const aiSchema = z.object({
   // Set only by the user: Settings, or "Always allow" on a Change approval (07, "Permissions").
   permissionAskFirst: z.array(z.enum(PERMISSION_AREAS)).max(PERMISSION_AREAS.length).default([]),
   permissionReadOff: z.array(z.enum(PERMISSION_AREAS)).max(PERMISSION_AREAS.length).default([]),
+  /** Every edit waits in the artifact as a suggestion, asked for or not (docs/ai/HARNESS.md, "Suggested edits"). */
+  suggestEdits: z.boolean().default(false),
+  /** Spectra works ahead on a work by itself, as suggestions waiting in its artifact. */
+  prepareWork: z.boolean().default(true),
 });
 
 const writingSchema = z.object({

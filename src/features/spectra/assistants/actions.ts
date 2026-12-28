@@ -88,7 +88,7 @@ export function toolsFor(input: StepCaller & { runId?: string; executionId?: str
     ...(input.permissions ? { permissions: input.permissions } : {}),
     ...(input.toolOperations ? { toolOperations: input.toolOperations } : {}),
   });
-  const session = createSession({ backend, prompt: "", ...(input.places ? { places: input.places } : {}) });
+  const session = createSession({ backend, prompt: "", ...(input.permissions?.suggestEdits ? { suggestEdits: true } : {}), ...(input.places ? { places: input.places } : {}) });
   for (const { id, title, type } of input.named ?? []) rememberTitle(session, id, title, type);
   return new Map(buildHarnessTools(session).map((tool) => [tool.name, tool]));
 }

@@ -375,6 +375,8 @@ const ACCOUNT_TABLES: TableStep[] = [
   // What they are finishing, and the outside assistants they let in.
   drain((ctx, id, n) => ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("proposals").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("suggestedEdits").withIndex("by_owner", (q) => q.eq("ownerAccountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("suggestedEditSets").withIndex("by_owner_waiting", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("assistantEdits").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("assistantGrants").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
   // Calendar and reminders.

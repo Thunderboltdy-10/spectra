@@ -28,6 +28,9 @@ import {
 
 export const NATIVE_WORK_LIVE_META_MAP = "spectra:work-v2:live-meta";
 const SNAPSHOT_PROJECTION_DELAY_MS = 120;
+/** How much longer than its last reading a work is left alone, and at most how long. */
+const SNAPSHOT_REST_FACTOR = 12;
+const SNAPSHOT_REST_MAX_MS = 900;
 const EMPTY: ArtifactLiveModelSnapshot = {
   initialized: false,
   validity: "uninitialized",
@@ -107,6 +110,7 @@ export class NativeArtifactYjsModel {
   private regionsById = new Map<string, SemanticRegion>();
   private destroyed = false;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastProjectionMs = 0;
   private readonly scheduleRefresh: () => void;
 
   constructor(
@@ -127,12 +131,14 @@ export class NativeArtifactYjsModel {
     // editor work on every keystroke and put JSON allocation on the input path.
     // Metadata/semantic consumers can tolerate a short coalescing window, so a
     // burst of updates now pays for one projection after the input task yields.
+    // A long work rests in proportion to what its last projection took on this
+    // device, so reading it back never takes more than a small part of the time.
     this.scheduleRefresh = () => {
       if (this.destroyed || this.refreshTimer !== null) return;
       this.refreshTimer = setTimeout(() => {
         this.refreshTimer = null;
         this.rebuildSnapshot();
-      }, SNAPSHOT_PROJECTION_DELAY_MS);
+      }, Math.min(SNAPSHOT_REST_MAX_MS, Math.max(SNAPSHOT_PROJECTION_DELAY_MS, this.lastProjectionMs * SNAPSHOT_REST_FACTOR)));
     };
     transport.document.on("update", this.scheduleRefresh);
     this.rebuildSnapshot();
@@ -176,10 +182,16 @@ export class NativeArtifactYjsModel {
   }
 
   private rebuildSnapshot() {
+    const started = performance.now();
+    this.projectSnapshot();
+    this.lastProjectionMs = performance.now() - started;
+    this.emit();
+  }
+
+  private projectSnapshot() {
     if (workMeta(this.transport.document).get("initialized") !== true) {
       this.snapshot = EMPTY;
       this.regionsById.clear();
-      this.emit();
       return;
     }
     try {
@@ -228,7 +240,6 @@ export class NativeArtifactYjsModel {
             : "Native artifact state is invalid.",
       };
     }
-    this.emit();
   }
 
   private rebuildSnapshotImmediately() {

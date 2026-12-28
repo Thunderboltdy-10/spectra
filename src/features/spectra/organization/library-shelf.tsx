@@ -29,6 +29,7 @@ import { relativeTime, workspaceInk } from "./node-identity";
 import { groupByWhen } from "./shelf-model";
 import { ShelfNotes } from "./shelf-notes";
 import { useShelfGather } from "./shelf-gather";
+import { WORKSPACE_DROP } from "./make-workspace";
 import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { isPlaceNode, useTreeQuickView, useWorkspaceTallies, type TreeNode, nodeObjectAttrs } from "./tree-client";
@@ -104,6 +105,8 @@ function WorkspaceTile({ node, identity, tally, now, onOpen, onMenu, hold }: {
       {...shelfPick.attrs}
       data-picked={shelfPick.selected || undefined}
       aria-pressed={shelfPick.selected || undefined}
+      data-drop-node={node.nodeId}
+      data-drop-kind="container"
       data-shelf-place={node.nodeId}
       data-shelf-name={node.name}
       data-life-launch
@@ -206,7 +209,7 @@ export function LibraryShelf({
   if (loading || (!only && recent.status === "LoadingFirstPage")) return <LibraryShelfSkeleton />;
 
   const workspaceTiles = (
-    <div ref={(node) => void (tileOrder.containerRef.current = node)} className="school-tiles">
+    <div ref={(node) => void (tileOrder.containerRef.current = node)} className="school-tiles" {...WORKSPACE_DROP}>
       {shownPlaces.map(({ node, identity }) => (
         <WorkspaceTile
           key={node.nodeId}

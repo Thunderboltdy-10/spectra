@@ -42,6 +42,31 @@
   gap: 22px;
 }
 
+/* Several places that are there already: a row each, the place a label the height of what goes in it. */
+.proposal-places:has(> [data-label]) { gap: 14px; }
+.proposal-place[data-label] { grid-template-columns: 184px minmax(0, 1fr); }
+.proposal-place[data-label] .workspace-cover {
+  height: 34px;
+  justify-content: center;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+}
+.proposal-place[data-label] .workspace-cover-name { font-size: 16px; }
+.proposal-place[data-label] .workspace-cover-foot { display: none; }
+.proposal-shelf {
+  display: flex;
+  height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--folder-kraft) 15%, var(--card-paper));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--folder-kraft) 34%, var(--card-border));
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 500;
+}
+
 /* A place, and beside it what goes in it. */
 .proposal-place {
   display: grid;
@@ -59,6 +84,7 @@
 .proposal-inside .proposal-place { grid-template-columns: 184px minmax(0, 1fr); }
 @container (max-width: 520px) {
   .proposal-place,
+  .proposal-place[data-label],
   .proposal-inside .proposal-place { grid-template-columns: minmax(0, 1fr); }
   .proposal-place-head { max-width: 280px; }
   .proposal-place .proposal-inside .proposal-place { padding-left: 18px; }

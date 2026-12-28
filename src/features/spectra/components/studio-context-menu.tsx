@@ -226,8 +226,9 @@ export function ContextMenuGroups({
                       disabled={tool.disabled}
                       title={tool.hint}
                       onSelect={() => onPick(tool)}
-                      className="h-8 flex-1 justify-center rounded-control px-2 py-0 text-caption"
+                      className="h-8 flex-1 justify-center gap-1.5 rounded-control px-2 py-0 text-caption"
                     >
+                      {ToolIcon ? <ToolIcon aria-hidden /> : null}
                       {tool.label}
                     </DropdownMenuItem>
                   );
@@ -239,8 +240,8 @@ export function ContextMenuGroups({
               const body = (
                 <>
                   {icons ? (
-                    <span className="grid size-4 shrink-0 place-items-center text-[var(--text-secondary)]">
-                      {ItemIcon ? <ItemIcon className="size-[15px]" /> : null}
+                    <span className={cn("grid size-4 shrink-0 place-items-center", !item.danger && "text-[var(--text-tertiary)]")}>
+                      {ItemIcon ? <ItemIcon className="size-3.5" /> : null}
                     </span>
                   ) : null}
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>

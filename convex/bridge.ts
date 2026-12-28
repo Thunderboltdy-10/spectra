@@ -559,11 +559,16 @@ export const syncedNodes = query({
       if (!mount) return null;
       if (!relativePath) {
         const root = !mount.selectedFile && mount.rootOrgNodeId ? await ctx.db.get(mount.rootOrgNodeId) : null;
-        return root && root.deletedAt === undefined ? { grantId, relativePath, nodeId: root._id, name: root.name } : null;
+        if (!root || root.deletedAt !== undefined) return null;
+        // The folder an account already brought in, or another computer: this one joined it.
+        const shared = (await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", root._id)).first())
+          ?? (await ctx.db.query("syncedFolders").withIndex("by_node", (q) => q.eq("nodeId", root._id)).first())
+          ?? mounts.find((other) => other._id !== mount._id && other.rootOrgNodeId === root._id);
+        return { grantId, relativePath, nodeId: root._id, name: root.name, loose: !root.parentId, ...(shared ? { shared: true as const } : {}) };
       }
       const node = (await placedFile(ctx, mount, relativePath)) ?? (await placedFolder(ctx, mount, relativePath));
       return node
-        ? { grantId, relativePath, nodeId: node._id, name: node.name, kind: node.kind, ...(node.kind === "work" && node.sourceId ? { workId: node.sourceId } : {}) }
+        ? { grantId, relativePath, nodeId: node._id, name: node.name, kind: node.kind, loose: !node.parentId, ...(node.kind === "work" && node.sourceId ? { workId: node.sourceId } : {}) }
         : null;
     }));
   },

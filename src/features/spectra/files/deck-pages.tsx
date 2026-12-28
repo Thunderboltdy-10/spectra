@@ -116,6 +116,7 @@ export async function deckPictures(deck: PresentationContent, assets: SpectraArt
   const { domToCanvas } = await import("modern-screenshot");
   await withSlides(deck, assets, artifacts, async (pages) => {
     for (const [index, page] of ([...pages.children] as HTMLElement[]).entries())
+      // eslint-disable-next-line spectra/no-raw-hex-in-styles -- the paper of a printed page, in any theme
       await each({ canvas: await domToCanvas(page, { scale, width: WIDTH, height: slidePageHeight(deck), backgroundColor: "#ffffff" }), words: wordsOn(page) }, index);
   });
 }

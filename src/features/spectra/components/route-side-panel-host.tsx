@@ -3,7 +3,7 @@
 import { ArtifactStudio } from "./artifact-studio-part";
 import { usePathname } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@/components/ui/toast";
 import { showRetryToast } from "@/components/ui/retry-toast";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -33,7 +33,7 @@ import { presentArtifact } from "../artifacts/presentation";
 import { launchFrom, useLifeLanding } from "../life/use-life";
 import { threadName } from "../threads/threads-model";
 import { LiveThreadPanel } from "./live-thread-panel";
-import { useIslandEngine } from "../island/engine";
+import { useIslandExchange } from "../island/engine";
 import { rememberFullViewOrigin, requestFullView } from "./full-view-origin";
 import { createLatestStudioLoad } from "./latest-studio-load";
 import { expectLanding } from "../anchors/open-anchor";
@@ -74,6 +74,22 @@ const THREAD_SIDE_PREFIXES = ["/library", "/workspace"];
 
 type ConversationTarget = string | SpectraCommands["run.openConversation"];
 
+/** A thread beside the page streams as the island's own card does; only its panel is redrawn for each word. */
+function StreamingThreadPanel(props: Omit<ComponentProps<typeof LiveThreadPanel>, "liveExchange">) {
+  const liveExchange = useIslandExchange((exchange) => exchange.threadId === props.threadId);
+  return <LiveThreadPanel {...props} liveExchange={liveExchange} />;
+}
+
+/** Runs once the page is drawn and the browser has a moment, within a second and a half; returns how to call it off. */
+function whenPageIsUp(run: () => void) {
+  if (typeof window.requestIdleCallback !== "function") {
+    const timer = window.setTimeout(run, 200);
+    return () => window.clearTimeout(timer);
+  }
+  const handle = window.requestIdleCallback(run, { timeout: 1_500 });
+  return () => window.cancelIdleCallback(handle);
+}
+
 export function RouteSidePanelHost() {
   const pathname = usePathname();
   // Going about inside one page (its tabs, its sections) leaves its Side alone.
@@ -85,8 +101,6 @@ export function RouteSidePanelHost() {
   // A phone shows one thing at a time: what would open beside opens as its own page.
   const phone = usePhone();
   const tucked = usePanes((state) => state.sideTucked) || phone;
-  // What Spectra is writing now, so a thread beside streams as the island's own card does.
-  const liveExchange = useIslandEngine()?.engine.liveExchange ?? null;
   const [work, setWork] = useState<SpectraArtifact | null>(null);
   /* Side's tabs (01, "Panes and tabs") are kept with Main's, per device: the
      one in front shows, and threads stay mounted so each keeps its scroll and its
@@ -120,8 +134,11 @@ export function RouteSidePanelHost() {
   const studio = useArtifactStudioState("spectra.route.studio", artifacts);
   const { openSplit, closeStudio, activateTab, setDirty } = studio;
 
+  const stopRestore = useRef<(() => void) | null>(null);
   const openWork = useCallback(
     async (workId: string, restoring = false) => {
+      // Something chosen now goes before the one that was waiting to open again.
+      stopRestore.current?.();
       const result = await workLoad.load(workId);
       if (!result) return;
       // An agent has a page of its own (who it is beside Try it), so it opens
@@ -203,9 +220,16 @@ export function RouteSidePanelHost() {
     const panes = usePanes.getState();
     // The one in front beside another page may not be one of this page's: the last of its own is, then.
     const kept = frontBeside(panes) ?? tabsBeside(panes.side).at(-1);
-    if (carried || kept?.kind === "artifact") void loadWork(carried ?? kept!.ref, undefined, true);
+    if (carried) void loadWork(carried, undefined, true);
+    // One kept from before waits for the page itself: opening a long artifact first would hold up the whole app.
+    else if (kept?.kind === "artifact")
+      stopRestore.current = whenPageIsUp(() => {
+        const now = usePanes.getState();
+        if ((frontBeside(now) ?? tabsBeside(now.side).at(-1))?.id === kept.id) void loadWork(kept.ref, undefined, true);
+      });
     else if (kept) panes.activate("side", kept.id);
     return () => {
+      stopRestore.current?.();
       setSideHostReady(false);
       workLoad.cancel();
       threadLoad.cancel();
@@ -411,11 +435,10 @@ export function RouteSidePanelHost() {
         const shown = showsThread && tab.id === activeTab?.id;
         return (
           <div key={tab.ref} ref={shown ? threadSlot : undefined} data-side-slot="thread" hidden={!shown} className="flex h-full min-w-0 max-w-full shrink-0 [&[hidden]]:hidden">
-            <LiveThreadPanel
+            <StreamingThreadPanel
               tabbed
               threadId={tab.ref}
               title={tab.title}
-              liveExchange={liveExchange?.threadId === tab.ref ? liveExchange : null}
               width={threadWidth}
               onWidthChange={setThreadWidth}
               onClose={() => closeThread(tab.id)}

@@ -646,6 +646,21 @@ calling a second model. If the assistant can only display its own answer, label 
    yesterday's placeholder. Never copy a wider brief into a narrower host. Continue cards still work
    with the brief turned off. See the [private scheduling experiment](../MCP.md#prove-a-host-task-can-write-back).
 
+## What Spectra prepares
+
+Once a day, with the morning brief, Spectra may read the one work most worth it and suggest a few edits in its artifact
+(`suggested/prepare.ts`). They wait there as suggestions ([HARNESS.md](../ai/HARNESS.md), "Suggested edits"): nothing is
+changed. The work then offers "Look at 3 suggestions in *Physics IA*" among its ways on.
+
+- **Which work.** The soonest due, or the last worked on; touched in the last five days or due within ten; changed since
+  Spectra last looked; with nothing waiting in it already. Often there is none, and then nothing runs.
+- **What it costs.** One call at low effort, counted in the person's month. It stops with everything else after three
+  days away, and nothing missed is caught up on.
+- **What it may suggest.** Mistakes put right, unclear sentences made clear in the person's own words, structure the next
+  step asks for, and notes on what is missing against the criteria. Never their argument, analysis or conclusion, and
+  never a source or number that isn't there.
+- **Turning it off.** Settings › Spectra AI › Edits, "Look ahead at your work".
+
 ## Delivery and tests
 
 This proposal spans the app and both connectors. Keep the existing app available throughout. Follow

@@ -1,5 +1,6 @@
 "use client";
 
+import { BookmarkPlus, ClipboardPaste, Copy, ListChecks, Scissors, X } from "@/components/icons/glyph-icons";
 import { useEffect, useRef, useState } from "react";
 import { arrangeMenu, FloatingMenu, type StudioMenuGroup } from "../components/studio-context-menu";
 import { useSpectraPreferences } from "../settings/preference-store";
@@ -367,7 +368,7 @@ export function FieldProofing() {
           [
             {
               key: "proof-ignore",
-              label: "Ignore",
+              label: "Ignore", icon: X,
               onSelect: () => {
                 ignoredHere.add(mark.word.toLowerCase());
                 check();
@@ -375,7 +376,7 @@ export function FieldProofing() {
             },
             {
               key: "proof-add",
-              label: "Add to dictionary",
+              label: "Add to dictionary", icon: BookmarkPlus,
               onSelect: () => {
                 ignoreWord(mark.word.toLowerCase());
                 forgetChecked();
@@ -386,12 +387,12 @@ export function FieldProofing() {
         );
       }
       groups.push([
-        { key: "cut", kind: "tool", label: "Cut", hint: "Ctrl X", disabled: !selected, onSelect: () => void document.execCommand("cut") },
-        { key: "copy", kind: "tool", label: "Copy", hint: "Ctrl C", disabled: !selected, onSelect: () => void document.execCommand("copy") },
+        { key: "cut", kind: "tool", label: "Cut", icon: Scissors, hint: "Ctrl X", disabled: !selected, onSelect: () => void document.execCommand("cut") },
+        { key: "copy", kind: "tool", label: "Copy", icon: Copy, hint: "Ctrl C", disabled: !selected, onSelect: () => void document.execCommand("copy") },
         {
           key: "paste",
           kind: "tool",
-          label: "Paste",
+          label: "Paste", icon: ClipboardPaste,
           hint: "Ctrl V",
           onSelect: () =>
             void navigator.clipboard
@@ -400,7 +401,7 @@ export function FieldProofing() {
               .catch(() => undefined),
         },
       ]);
-      groups.push([{ key: "select-all", label: "Select all", hint: "Ctrl A", onSelect: () => field.select() }]);
+      groups.push([{ key: "select-all", label: "Select all", icon: ListChecks, hint: "Ctrl A", onSelect: () => field.select() }]);
       setMenu({ at: { x: event.clientX, y: event.clientY }, groups: arrangeMenu(groups), field, range });
     };
 

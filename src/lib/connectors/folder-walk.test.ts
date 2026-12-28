@@ -132,10 +132,10 @@ describe("walking a folder", () => {
     const { port, brought } = drive({ root: many, later: [file("x", "X.docx")] });
     const state = startWalk("root", "node-root");
     state.queue.push({ id: "later", depth: 1 });
-    const round = await walkRound(state, port, new Set(), { ms: 60_000, files: 10_000 });
+    const round = await walkRound(state, port, new Set(), { ms: 600_000, files: 20_000 });
     expect(brought).toHaveLength(WALK_MAX_FILES);
     expect(round.more).toBe(false);
-    expect(leftOutNote(state.left)).toBe("Stopped at 2,000 files; 5 more files stayed where they are.");
+    expect(leftOutNote(state.left)).toBe("Stopped at 10,000 files; 5 more files stayed where they are.");
   });
 
   it("goes no deeper than the limit", async () => {
@@ -154,6 +154,78 @@ describe("walking a folder", () => {
     const state = startWalk("root", "node-root");
     await walkRound(state, port, new Set(), ROUND);
     expect(brought.map((entry) => entry.id)).toEqual(["keep"]);
+  });
+});
+
+describe("several files at once", () => {
+  const slow = (tree: Record<string, WalkChild[]>) => {
+    const held = drive(tree);
+    let going = 0;
+    let most = 0;
+    const bring = held.port.bring;
+    held.port.bring = async (child, as, parentNodeId) => {
+      going += 1;
+      most = Math.max(most, going);
+      await new Promise((resolve) => setTimeout(resolve, child.id.endsWith("0") ? 12 : 2));
+      going -= 1;
+      if (child.name.startsWith("limit")) throw new Error("RATE_LIMITED:60");
+      await bring(child, as, parentNodeId);
+    };
+    return { ...held, most: () => most };
+  };
+
+  it("brings files in side by side, makes each folder once, and brings nothing twice", async () => {
+    const files = Array.from({ length: 20 }, (_, index) => file(`f${index}`, `Doc ${String(index).padStart(2, "0")}.docx`));
+    const held = slow({ root: [dir("sub")], sub: [dir("deep"), ...files], deep: [file("d1", "D.pdf"), file("d2", "E.pdf")] });
+    const state = startWalk("root", "node-root");
+    const round = await walkRound(state, held.port, new Set(), { ...ROUND, lanes: 4 });
+    expect(round).toEqual({ added: 22, failed: 0, more: false });
+    expect(held.most()).toBe(4);
+    expect(held.made.map((folder) => folder.id)).toEqual(["sub", "deep"]);
+    expect(new Set(held.brought.map((entry) => entry.id)).size).toBe(22);
+  });
+
+  it("a round the drive stopped goes on without bringing what came in again", async () => {
+    const files = Array.from({ length: 10 }, (_, index) => file(`f${index}`, index === 3 ? "limit 3.docx" : `doc ${index}.docx`)).sort((a, b) => a.name.localeCompare(b.name, "en"));
+    const held = slow({ root: [...files, file("zip", "a.zip")] });
+    const state = startWalk("root", "node-root");
+    await expect(walkRound(state, held.port, new Set(), { ...ROUND, lanes: 4 })).rejects.toThrow("RATE_LIMITED");
+    const again = walkStateOf(JSON.stringify(state))!;
+    held.port.bring = async (child, as, parentNodeId) => void held.brought.push({ id: child.id, as, parentNodeId });
+    await walkRound(again, held.port, new Set(), { ...ROUND, lanes: 4 });
+    expect(held.brought.map((entry) => entry.id).sort()).toEqual(files.map((entry) => entry.id).sort());
+    expect(again.taken).toBe(10);
+    expect(again.left.other).toBe(1);
+  });
+
+  it("stores where it is while it goes, and stops when its owner says so", async () => {
+    const files = Array.from({ length: 12 }, (_, index) => file(`f${index}`, `Doc ${String(index).padStart(2, "0")}.docx`));
+    const held = slow({ root: files });
+    const kept: string[] = [];
+    const state = startWalk("root", "node-root");
+    const round = await walkRound(state, held.port, new Set(), {
+      ...ROUND, lanes: 3, saveEvery: 0, onProgress: async (at) => {
+        kept.push(JSON.stringify(at));
+        return kept.length < 6;
+      },
+    });
+    expect(round.more).toBe(true);
+    // Whatever was stored last brings in the rest and nothing twice, past what came in while it was stored.
+    const stored = walkStateOf(kept.at(-1))!;
+    const before = new Set(held.brought.map((entry) => entry.id));
+    await walkRound(stored, held.port, before, { ...ROUND, lanes: 3 });
+    expect(held.brought.map((entry) => entry.id).sort()).toEqual(files.map((entry) => entry.id).sort());
+  });
+
+  it("passes over a folder inside that is gone by the time it is opened", async () => {
+    const held = drive({ root: [dir("lost"), file("keep", "Keep.docx")] });
+    const list = held.port.list;
+    held.port.list = async (id) => {
+      if (id === "lost") throw new Error("REMOTE_GONE: The OneDrive file was deleted.");
+      return list(id);
+    };
+    const round = await walkRound(startWalk("root", "node-root"), held.port, new Set(), { ...ROUND, lanes: 4 });
+    expect(round).toEqual({ added: 1, failed: 0, more: false });
   });
 });
 

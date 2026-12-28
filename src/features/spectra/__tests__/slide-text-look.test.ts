@@ -1,3 +1,4 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- Native PowerPoint fixture colors, not UI styles. */
 import { describe, expect, it } from "vitest";
 import { boxAlignment, boxList, boxSays, listBox, restyleBox } from "../presentation/text-look";
 import type { PresentationObject, PresentationParagraph } from "../presentation/model";

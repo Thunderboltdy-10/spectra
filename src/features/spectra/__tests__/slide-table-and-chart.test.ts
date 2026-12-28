@@ -1,3 +1,4 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- Native PowerPoint fixture colors, not UI styles. */
 import { describe, expect, it } from "vitest";
 import { chartGrid, gridChart, wholeTable } from "../presentation/chart-grid";
 import { changeTable, emptyCellLook, tableArrangement, withCellParagraphs } from "../presentation/table";

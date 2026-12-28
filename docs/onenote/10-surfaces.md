@@ -113,7 +113,7 @@ its own sentence. Add a unit test that every `errorCode` in 03 §4.3 has copy.
 
 ## 4. Library
 
-`docs/design/LIBRARY.md`, `organization/library-organizer.tsx`, `bridge/library-sync-strip.tsx`,
+`docs/design/LIBRARY.md`, `organization/library-organizer.tsx`,
 `bridge/resource-surface.tsx`, `components/work-card.tsx`.
 
 - A linked notebook is a folder tree: notebook → section groups → sections → boards. A linked

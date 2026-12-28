@@ -182,7 +182,7 @@ automatic connection.
 ### Calendar links
 
 Pasting an .ics or webcal link adds a read-only calendar layer (school sports fixtures, a club's calendar). Spectra
-fetches it every 6 hours, only while the person has used Spectra in the last 7 days.
+fetches it every 6 hours, only while the person is around (06, rule 23).
 
 ### Flashcards from Quizlet or Anki
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { ClipboardPaste, Layers, Scissors } from "@/components/icons/glyph-icons";
 import { AiTextReveal } from "../editor/ai-reveal";
 import { runIsLiveFor } from "../collaboration/run-ledger";
 import { GhostLines } from "@/components/ui/skeleton";
@@ -20,6 +21,7 @@ import {
   StudioMenuRegistry,
   useStudioContextMenu,
   type StudioMenuGroup,
+  useLatest,
 } from "./studio-context-menu";
 import { WorkConversations, WorkDetails } from "./work-companion";
 import { WorkOrigin } from "./work-origin";
@@ -244,6 +246,8 @@ import {
 } from "./ai-region-path";
 import { useArtifactNativeSync } from "./artifact-native-sync";
 import type { InPlaceConflict, WordConflictChoice } from "../editor/word-conflict-decoration";
+import { SuggestedBar } from "../suggested/suggested-bar";
+import { useSuggestedEdits } from "../suggested/use-suggested-edits";
 import {
   nativeOfficeDraftPending,
   writeStudioDirty,
@@ -1513,6 +1517,8 @@ const SHELL_HISTORY_TYPES = new Set([
 ]);
 /** A removed button leaves focus on <body>; undo belongs to the last studio used. */
 let lastInteractedStudioSurface: HTMLElement | null = null;
+
+const ignoreChange = () => undefined;
 
 export function documentJsonFromContent(
   content: unknown,
@@ -4532,6 +4538,12 @@ function ArtifactStudioEditor({
     },
     [live.transport],
   );
+  const editedPlaceRef = useRef<{ from: { content: unknown }; tell: (from: unknown) => void } | null>(null);
+  const editedPlaceTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (editedPlaceTimerRef.current !== null) window.clearTimeout(editedPlaceTimerRef.current);
+    editedPlaceTimerRef.current = null;
+  }, []);
   const presenceFrameRef = useRef<number | null>(null);
   const pendingCursorRef = useRef<{
     x: number;
@@ -4556,9 +4568,9 @@ function ArtifactStudioEditor({
     // A slide has its own for its objects, unless words are selected.
     if (selection || (canWriteHere && !target.closest("[data-studio-clipboard]")))
       groups.push([
-        ...(canWriteHere ? [{ key: "cut", kind: "tool" as const, label: "Cut", hint: "Ctrl X", disabled: !selection, onSelect: () => void editorVerb("cut") }] : []),
-        { key: "copy", kind: "tool" as const, label: "Copy", hint: "Ctrl C", disabled: !selection, onSelect: () => void navigator.clipboard?.writeText(selection) },
-        ...(canWriteHere ? [{ key: "paste", kind: "tool" as const, label: "Paste", hint: "Ctrl V", onSelect: () => void pasteAtCaret(editor) }] : []),
+        ...(canWriteHere ? [{ key: "cut", kind: "tool" as const, label: "Cut", icon: Scissors, hint: "Ctrl X", disabled: !selection, onSelect: () => void editorVerb("cut") }] : []),
+        { key: "copy", kind: "tool" as const, label: "Copy", icon: Copy, hint: "Ctrl C", disabled: !selection, onSelect: () => void navigator.clipboard?.writeText(selection) },
+        ...(canWriteHere ? [{ key: "paste", kind: "tool" as const, label: "Paste", icon: ClipboardPaste, hint: "Ctrl V", onSelect: () => void pasteAtCaret(editor) }] : []),
       ]);
     if (href) {
       groups.push([
@@ -4569,7 +4581,7 @@ function ArtifactStudioEditor({
           onSelect: () => undefined,
           items: [
             { key: "link-open", label: "Open link", icon: ExternalLink, onSelect: () => window.open(href, "_blank", "noopener,noreferrer") },
-            { key: "link-copy", label: "Copy link address", onSelect: () => void navigator.clipboard?.writeText(href) },
+            { key: "link-copy", label: "Copy link address", icon: Copy, onSelect: () => void navigator.clipboard?.writeText(href) },
           ],
         },
       ]);
@@ -4601,7 +4613,7 @@ function ArtifactStudioEditor({
             label: "Insert",
             icon: Plus,
             onSelect: () => undefined,
-            items: [{ key: "reference", label: "Artifact embed", onSelect: () => setReferencePicker({ at: { x, y } }) }],
+            items: [{ key: "reference", label: "Artifact embed", icon: Layers, onSelect: () => setReferencePicker({ at: { x, y } }) }],
           }]
         : []),
       {
@@ -4639,7 +4651,7 @@ function ArtifactStudioEditor({
      and the buttons in it, where they are. */
   // Clashes with the file are compared over the page, the way a version is.
   const [conflictStageOpen, setConflictStageOpen] = useState(false);
-  const [conflictBusy, setConflictBusy] = useState<"spectra" | "word" | null>(null);
+  const [conflictBusy, setConflictBusy] = useState<"spectra" | "word" | "parts" | null>(null);
   const showConflicts = nativeConflict?.previews?.length ? conflictStageOpen : false;
   const [stageTop, setStageTop] = useState(0);
   useLayoutEffect(() => {
@@ -5271,11 +5283,14 @@ function ArtifactStudioEditor({
       if (!nativeFallbackEditedRef.current) nativeFallbackSeedRef.current = previousContent;
       nativeFallbackEditedRef.current = true;
     }
-    if (isArtifactTypeKey(artifact.blueprintKey)) {
+    // Where the edit landed is for the others to see, and finding it reads the
+    // whole artifact twice: once for a run of keys, a moment after the first.
+    editedPlaceRef.current = { from: editedPlaceRef.current?.from ?? { content: previousContent }, tell: (from) => {
+      if (!isArtifactTypeKey(artifact.blueprintKey)) return;
       try {
         const regions = changedArtifactRegionIds(
           artifact.blueprintKey,
-          content,
+          from,
           next,
         );
         setActivePresence(regions[0] ?? "artifact:structure", {
@@ -5292,9 +5307,24 @@ function ArtifactStudioEditor({
       } catch {
         setActivePresence("artifact:structure", { mode: "typing" });
       }
-    }
+    } };
+    editedPlaceTimerRef.current ??= window.setTimeout(() => {
+      const edited = editedPlaceRef.current;
+      editedPlaceRef.current = null;
+      editedPlaceTimerRef.current = null;
+      edited?.tell(edited.from.content);
+    }, 120);
     setContent(next);
   }
+
+  const suggested = useSuggestedEdits({
+    artifactId: artifact._id,
+    type: artifact.blueprintKey,
+    on: !instanceKey && !readOnly,
+    settled: live.modelSnapshot.initialized,
+    content: editorContent,
+    onContent: editorChange,
+  });
 
   async function save() {
     if (readOnly || syncBusy) return false;
@@ -5640,6 +5670,14 @@ function ArtifactStudioEditor({
         settled?.();
       });
   };
+  /** Every part's own choice, from the comparison's Resolve. */
+  const resolveByPart = (regions: Record<string, WordConflictChoice>) => {
+    setConflictBusy("parts");
+    void reconcileNativeRevision({ regions })
+      .then(() => setConflictStageOpen(false))
+      .catch(conflictFailed)
+      .finally(() => setConflictBusy(null));
+  };
   // This computer's copy names the folder; another computer's copy of the
   // same synced folder (OneDrive) comes second.
   const statusLocalReplica =
@@ -5766,9 +5804,9 @@ function ArtifactStudioEditor({
           "put-back": !readOnly,
           "keep-spectra": Boolean(nativeConflict) && !readOnly,
           "keep-office": Boolean(nativeConflict) && !readOnly,
-          compare: historyIsMine || Boolean(nativeConflict?.previews?.length),
+          resolve: Boolean(nativeConflict?.previews?.length) || live.recovery.state === "review_required",
+          compare: historyIsMine,
           history: historyIsMine,
-          "review-draft": true,
           "open-in-office": Boolean(statusLocalFile) && nativeOfficeDocument,
           "show-in-folder": Boolean(statusLocalFile),
         },
@@ -5828,8 +5866,9 @@ function ArtifactStudioEditor({
       setPaneKind("history");
       return;
     }
-    if (kind === "review-draft") {
-      setLocalDraftsArtifactId(artifact._id);
+    if (kind === "resolve") {
+      if (nativeConflict?.previews?.length) setConflictStageOpen(true);
+      else setLocalDraftsArtifactId(artifact._id);
       return;
     }
     if (kind === "open-in-office" || kind === "show-in-folder") {
@@ -5845,17 +5884,7 @@ function ArtifactStudioEditor({
       return;
     }
     if (kind === "compare") {
-      if (allConflictsInPlace) {
-        const open = inPlaceConflicts.find((conflict) => !conflict.chosen) ?? inPlaceConflicts[0];
-        const slip = Array.from(document.querySelectorAll<HTMLElement>(".spectra-word-conflict"))
-          .find((element) => element.dataset.regionId === open?.regionId);
-        slip?.scrollIntoView({ block: "center", behavior: "smooth" });
-        slip?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-      } else if (nativeConflict?.previews?.length) {
-        setConflictStageOpen((open) => !open);
-      } else {
-        setPaneKind("history");
-      }
+      setPaneKind("history");
       return;
     }
     if (kind === "keep-spectra" || kind === "keep-office") {
@@ -5967,6 +5996,9 @@ function ArtifactStudioEditor({
       }) ?? [],
     [replicaTruth?.replicas],
   );
+  // Kept the same across renders, so the document is not drawn again with the studio around it.
+  const saveBeforeExportRef = useLatest(async () => !dirty || save());
+  const saveBeforeExport = useCallback(() => saveBeforeExportRef.current(), [saveBeforeExportRef]);
   const studioContract = useStudioContractValue({
     artifactId: artifact._id,
     type: contractType,
@@ -6438,8 +6470,8 @@ function ArtifactStudioEditor({
                   content={documentPerformanceContent ?? editorContent}
                   contentIsProvisional={streamingSource !== "local" || remoteSpeculation.size > 0}
                   speculation={showingDocumentPerformance ? arrivalsOnly(speculativeBlockTexts) : pacedSpeculativeBlockTexts}
-                  onChange={showingDocumentPerformance ? () => undefined : editorChange}
-                  onBeforeNativeExport={async () => !dirty || save()}
+                  onChange={showingDocumentPerformance ? ignoreChange : editorChange}
+                  onBeforeNativeExport={saveBeforeExport}
                   aiChangedPaths={highlightPaths}
                   readOnly={readOnly || showingDocumentPerformance}
                   nativeReadOnlyRegionIds={nativeReadOnlyRegionIds}
@@ -6455,6 +6487,7 @@ function ArtifactStudioEditor({
                   header={null}
                   mode={contentMode}
                   wordConflicts={showingDocumentPerformance ? undefined : wordConflicts}
+                  suggestions={showingDocumentPerformance ? undefined : suggested.document}
                 />
               ) : null}
               {artifact.blueprintKey === "flashcard_deck" ? (
@@ -6596,6 +6629,7 @@ function ArtifactStudioEditor({
           <span>{heldNotice.message}</span>
         </div>
       ) : null}
+      {previewVersion ? null : <SuggestedBar edits={suggested} />}
       {exporting ? (
         <ExportDialog
           works={[{ artifactId: artifact._id, title: artifact.title, kind: artifact.blueprintKey }]}
@@ -6720,7 +6754,7 @@ function ArtifactStudioEditor({
           previews={nativeConflict.previews}
           application={nativeOfficeApplication}
           chosen={chosenRegions}
-          {...(conflictsByPart && !readOnly ? { onChoose: chooseConflict } : {})}
+          {...(conflictsByPart && !readOnly ? { onResolve: resolveByPart } : {})}
           {...(readOnly ? {} : { onUseAll: (side: "spectra" | "word") => keepForAllConflicts(side) })}
           busy={conflictBusy}
           fills={pane.stageFills}

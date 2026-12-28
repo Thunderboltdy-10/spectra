@@ -1,6 +1,7 @@
 import "server-only";
 
 import { connectorGateway } from "../gateway";
+import { WAIT_HERE_MS, pacer } from "../pace";
 import { openTokens, sealTokens, type ConnectorTokens, type TokenEnvelope } from "../crypto";
 
 /*
@@ -15,8 +16,11 @@ import { openTokens, sealTokens, type ConnectorTokens, type TokenEnvelope } from
 
 const AUTHORITY = "https://login.microsoftonline.com/common/oauth2/v2.0";
 export const GRAPH = "https://graph.microsoft.com/v1.0";
-const SPACING_MS = 100;
+/** The usual gap between calls; a busy account slows it by itself (pace.ts). */
+const SPACING_MS = 25;
 const TIMEOUT_MS = 25_000;
+/** A file's bytes: a long video-heavy deck takes longer than an answer. */
+const DOWNLOAD_TIMEOUT_MS = 120_000;
 const REFRESH_AHEAD_MS = 5 * 60_000;
 
 /** Always asked: who the account is, and staying signed in. */
@@ -89,11 +93,15 @@ export function oneDrivePlaceKey(folder: Pick<DriveItem, "name" | "parentReferen
 
 /** A folder's path below its drive's top, lower case, ending in its own name. */
 function pathBelowTop(folder: Pick<DriveItem, "name" | "parentReference">) {
+  return namesBelowTop(folder)?.map((part) => part.toLowerCase()) ?? null;
+}
+
+function namesBelowTop(folder: Pick<DriveItem, "name" | "parentReference">) {
   const path = folder.parentReference?.path;
   if (typeof path !== "string") return null;
   const below = path.split("root:")[1];
   if (below === undefined) return null;
-  return [...decoded(below).split("/"), folder.name].map((part) => part.trim().toLowerCase()).filter(Boolean);
+  return [...decoded(below).split("/"), folder.name].map((part) => part.trim()).filter(Boolean);
 }
 
 function decoded(value: string) {
@@ -146,15 +154,32 @@ export function oneDriveKeys(
   return { ...(placeKey ? { placeKey } : {}), ...(driveKey ? { driveKey } : {}) };
 }
 
-const lastCall = new Map<string, number>();
+/** One folder above another in its drive, with the names from it down to that one. */
+export type FolderAbove = { placeKey?: string; driveKey?: string; rest: string[] };
 
-async function spaced(key: string) {
-  const now = Date.now();
-  const at = Math.max(now, (lastCall.get(key) ?? 0) + SPACING_MS);
-  lastCall.set(key, at);
-  if (lastCall.size > 2_000) lastCall.delete(lastCall.keys().next().value!);
-  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+/**
+ * The folders above an item in its drive, nearest first, each with its place
+ * keys (convex/nestedSources.ts): whether something synced another way is
+ * around it. The drive's own top is left out: a computer never syncs that.
+ */
+export function oneDriveAbove(
+  item: Pick<DriveItem, "name" | "parentReference">,
+  drive: { id?: string; driveType?: string; webUrl?: string } | undefined,
+  digest: (value: string) => string,
+): FolderAbove[] {
+  const names = namesBelowTop(item);
+  if (!names) return [];
+  const parent = item.parentReference!;
+  const above: FolderAbove[] = [];
+  for (let depth = names.length - 1; depth > 0 && above.length < 20; depth -= 1) {
+    const at = { name: names[depth - 1]!, parentReference: { ...parent, path: `/drive/root:/${names.slice(0, depth - 1).map(encodeURIComponent).join("/")}` } };
+    const keys = oneDriveKeys(at, drive, digest);
+    if (keys.placeKey || keys.driveKey) above.push({ ...keys, rest: names.slice(depth) });
+  }
+  return above;
 }
+
+const pace = pacer(SPACING_MS);
 
 export function microsoftCredentials() {
   const id = process.env.MICROSOFT_CLIENT_ID?.trim();
@@ -255,8 +280,14 @@ type RequestOptions = { body?: BodyInit; contentType?: string; headers?: Record<
 export function graphClient(connection: MicrosoftConnection) {
   let tokens: ConnectorTokens = openTokens(connection.token, connection.accountId, "microsoft");
   let refreshedOnce = false;
+  let refreshing: Promise<void> | null = null;
 
-  async function refresh() {
+  /** Several files come in at once: they share one refresh. */
+  const refresh = () => (refreshing ??= refreshNow().finally(() => {
+    refreshing = null;
+  }));
+
+  async function refreshNow() {
     if (!tokens.refreshToken) {
       await connectorGateway("token", { connectionId: connection._id, revoked: "MICROSOFT_NO_REFRESH" }).catch(() => undefined);
       throw new Error("CONNECTION_REVOKED: Microsoft no longer accepts this connection. Connect again.");
@@ -282,7 +313,7 @@ export function graphClient(connection: MicrosoftConnection) {
   async function request<T>(method: Method, path: string, json?: unknown, options: RequestOptions = {}): Promise<T> {
     const url = path.startsWith("https://") ? path : `${GRAPH}${path}`;
     for (let attempt = 0; ; attempt += 1) {
-      await spaced(connection._id);
+      await pace.turn(connection._id);
       const token = await accessToken();
       let response: Response;
       try {
@@ -295,22 +326,29 @@ export function graphClient(connection: MicrosoftConnection) {
             ...options.headers,
           },
           ...(json !== undefined ? { body: JSON.stringify(json) } : options.body !== undefined ? { body: options.body } : {}),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(options.raw ? DOWNLOAD_TIMEOUT_MS : TIMEOUT_MS),
         });
       } catch (error) {
         if (method === "GET" && attempt < 2) continue;
         throw error;
       }
       if (response.ok) {
+        pace.eased(connection._id);
         if (options.raw) return response as T;
         return (response.status === 204 ? {} : await response.json().catch(() => ({}))) as T;
       }
       const detail = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
       const code = detail.error?.code ?? String(response.status);
       if (response.status === 429 || response.status === 503 && response.headers.get("retry-after")) {
-        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || 60));
+        // Its own wait, or a longer one each time when it names none.
+        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || (attempt < 3 ? 2 ** (attempt + 1) : 60)));
+        pace.slowed(connection._id, wait * 1_000 <= WAIT_HERE_MS ? wait * 1_000 : 0);
+        // A short wait is sat out here: the rest of an import goes on, a little slower.
+        if (wait * 1_000 <= WAIT_HERE_MS && attempt < 4) continue;
         throw new Error(`RATE_LIMITED:${wait}`);
       }
+      // Another call refreshed the token while this one was out.
+      if (response.status === 401 && token !== tokens.accessToken && attempt < 4) continue;
       if (response.status === 401 && !refreshedOnce) {
         refreshedOnce = true;
         await refresh();
@@ -339,12 +377,15 @@ export function graphClient(connection: MicrosoftConnection) {
     /** Folders and files in the person's drive whose name matches, as OneDrive's own search finds them. */
     searchItems: async (term: string) =>
       (await request<{ value?: DriveItem[] }>("GET", `/me/drive/root/search(q='${encodeURIComponent(term.replace(/'/g, "''"))}')?$select=${ITEM_FIELDS}&$top=50`)).value ?? [],
+    /** The same, inside one folder. */
+    searchInside: async (folderId: string, term: string) =>
+      (await request<{ value?: DriveItem[] }>("GET", `${item(folderId)}/search(q='${encodeURIComponent(term.replace(/'/g, "''"))}')?$select=${ITEM_FIELDS}&$top=25`)).value ?? [],
     /** The person's own drive: what names it (oneDriveIdentity). */
     drive: () => request<{ id: string; driveType?: string; webUrl?: string }>("GET", "/me/drive?$select=id,driveType,webUrl"),
     children: async (itemId: string, limit = 200) =>
       (await request<{ value?: DriveItem[] }>("GET", `${item(itemId)}/children?$select=${ITEM_FIELDS}&$top=${Math.min(limit, 200)}`)).value ?? [],
     /** Everything a folder holds, page after page, up to `max` (a folder walk, folder-walk.ts). */
-    allChildren: async (itemId: string, max = 5_000) => {
+    allChildren: async (itemId: string, max = 10_000) => {
       const found: DriveItem[] = [];
       let next: string | null = `${item(itemId)}/children?$select=${ITEM_FIELDS}&$top=200`;
       while (next && found.length < max) {

@@ -20,6 +20,7 @@ const ALL_ACTIONS = {
   retry: true,
   "sign-in": true,
   reconnect: true,
+  resolve: true,
   "keep-spectra": true,
   "keep-office": true,
   compare: true,
@@ -158,19 +159,19 @@ describe("the status control's states", () => {
   it("counts the paragraphs that need a choice when each one is shown in place", () => {
     const one = status({ replicas: [LOCAL] }, { nativeConflict: true, conflictParagraphs: 1, officeApplication: "Word" });
     expect(one.words).toBe("1 paragraph needs a choice");
-    expect(one.sentence).toContain("shown where it is");
+    expect(one.sentence).toContain("with Resolve");
     expect(status({ replicas: [LOCAL] }, { nativeConflict: true, conflictParagraphs: 3, officeApplication: "Word" }).words)
       .toBe("3 paragraphs need a choice");
   });
 
-  it("shows Two versions in the problem hue, with comparing first and one whole version under it", () => {
+  it("shows Two versions in the problem hue, with Resolve first", () => {
     const versions = status({ replicas: [LOCAL] }, { nativeConflict: true, officeApplication: "Word" });
     expect(versions.state).toBe("versions");
     expect(versions.glyph).toBe("versions");
     expect(versions.hue).toBe("var(--danger)");
     expect(versions.words).toBe("Two versions");
     expect(versions.actions.slice(0, 3).map((action) => action.label)).toEqual([
-      "Compare",
+      "Resolve",
       "Use Spectra's version",
       "Use Word's version",
     ]);

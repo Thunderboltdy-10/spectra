@@ -7,7 +7,7 @@ import { api } from "../../../../convex/_generated/api";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useShowcaseTime } from "../showcase/showcase-time";
-import { nextDay, zonedDay, zonedInstant, type BriefSettled, type BriefSuggestion } from "./daily-brief";
+import { nextDay, zonedDay, zonedInstant, type BriefSettled, type BriefSuggestion, type WeekGoal, type WeekReview } from "./daily-brief";
 
 /*
  * The morning brief for Home. The reader's wake-up time is kept as a schedule,
@@ -23,7 +23,10 @@ const RETRY_AFTER_MS = 15 * 60_000;
 /** How long Home says it is writing before it stops promising a brief and offers to plan instead. */
 const WRITING_AT_MOST_MS = 45_000;
 
-export type BriefState =
+/** The Sunday review as Home shows it, with the goals taken on so far. */
+export type ShownReview = Omit<WeekReview, "goals"> & { goals: (WeekGoal & { taken?: boolean })[] };
+
+type DayBrief =
   | { status: "off" | "waiting" | "failed" | "quiet" }
   | { status: "writing"; wakeTime: string }
   | {
@@ -32,14 +35,15 @@ export type BriefState =
       wakeTime: string;
       recap: string;
       ahead?: string;
-      /** Mondays: last week, shown as Your week. */
-      week?: string;
       suggestions: BriefSuggestion[];
       /** Deadlines memory says are done or not theirs: Home stops counting them. */
       settled?: BriefSettled[];
       /** The last day's brief, shown while today's is written. */
       earlier?: boolean;
     };
+
+/** The day's brief and, from Sunday through Monday, the review of the week, whatever state the brief is in. */
+export type BriefState = DayBrief & { review?: ShownReview };
 
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
@@ -99,7 +103,7 @@ export function useDailyBrief(now: number | null): BriefState {
     return () => window.clearTimeout(timer);
   }, [day, writing]);
 
-  return useMemo((): BriefState => {
+  const brief = useMemo((): DayBrief => {
     if (!on) return { status: "off" };
     if (row === undefined || !day) return { status: "waiting" };
     if (showcase && row?.state !== "ready") return { status: "off" };
@@ -111,7 +115,6 @@ export function useDailyBrief(now: number | null): BriefState {
         wakeTime,
         recap: row.recap ?? "",
         ...(row.ahead ? { ahead: row.ahead } : {}),
-        ...(row.week ? { week: row.week } : {}),
         suggestions: row.suggestions as BriefSuggestion[],
         ...(row.settled?.length ? { settled: row.settled } : {}),
       };
@@ -131,4 +134,6 @@ export function useDailyBrief(now: number | null): BriefState {
     if (row?.state === "failed" || gaveUp === day) return { status: "quiet" };
     return { status: "writing", wakeTime };
   }, [due, day, gaveUp, on, row, showcase, wakeTime]);
+  const review = on ? row?.review : undefined;
+  return useMemo(() => (review ? { ...brief, review } : brief), [brief, review]);
 }

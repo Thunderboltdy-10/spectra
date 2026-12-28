@@ -158,7 +158,7 @@ export function VersionChoice({
             {busy === "export" ? "Preparing…" : "Download what’s written here"}
           </Button>
           <Button size="sm" variant="primary" disabled={Boolean(busy) || !anchor || !previews.length} onClick={() => void save()}>
-            {busy === "save" ? "Saving…" : previews.length > 1 ? "Keep these" : "Keep this version"}
+            {busy === "save" ? "Resolving…" : "Resolve"}
           </Button>
         </div>
       </DialogContent>

@@ -24,8 +24,14 @@ A question ([MCP.md](../MCP.md#questions-people-answer-in-place)) is none of the
 - Asked for its view ("my Library is messy, what would you do?"), it draws the change instead of writing a table or a folder tree.
 - **Told to, it does the thing.** "Make a folder for these" makes the folder. A proposal is never a way to ask
   permission, and nothing here adds an approval to anything.
-- Without a conversation, Spectra also looks once in a while for artifacts that read as one piece of work, and keeps at most one
-  of those waiting.
+- Without a conversation, Spectra also looks by itself, asking no model:
+  - **One piece of work.** Once a day: a document worked on lately with at least two more things about the same matter.
+  - **Sorting.** Every few hours at most, and only when something came in: where what lies loose at the top of the Library
+    or in General belongs. First by its own name, then by what it is about: most of what is closest in meaning already
+    shares a place (`shared/placement.ts`, the same rules the Add sheet uses). One card can send things to several places,
+    and make a workspace for three or more things of a subject that has none. A folder is only sorted while it is new.
+  - One of each can wait at a time. It only looks while the person is in Spectra, never fills a workspace that shows new
+    things to others, and never puts what syncs one way inside a folder that syncs another.
 
 ## The first time in ChatGPT or Claude
 
@@ -64,8 +70,10 @@ is used there, it offers to set Spectra up. One yes draws a card with everything
 
 - The place as it would be, with a dashed edge, what goes in it and where each thing comes from. New folders sit inside the
   workspace they would be in. Resting on Accept fills it in.
+- Sorting into several places that exist already draws a row each: the place as a label, and what would go in it.
 - Press an item to leave it out, or write another name over the suggested one, before accepting.
-- The first is drawn whole. Others are one line that says what it would do: "New folder: Labs".
+- The first is drawn whole. Others are one line that says what it would do: "New folder: Labs", "Sort 6 items in your
+  Library".
 - An answer leaves one line behind with **Open** and **Undo**. The same proposal shows everywhere at once, and answering it in one
   place settles it in the others.
 - In words works too: "yes, do that" accepts it.

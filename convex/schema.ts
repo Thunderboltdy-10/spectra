@@ -4,8 +4,9 @@ import { vUiObservation, vUiObserverInterests } from "./spectraUiObservationSche
 import { providerProjectionIntent, providerProjectionReceipt } from "./managebacProjectionContract";
 import { EMBEDDING_DIMENSIONS } from "./embeddingDimensions";
 import { vMeteredCost, vTokenKinds } from "./aiCostSchema";
-import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
+import { briefSettledValidator, briefSuggestionValidator, weekReviewFields } from "./dailyBriefSchema";
 import { vProposalApplied, vProposalStep } from "./proposalSchema";
+import { suggestedChange, suggestedSource } from "./suggestedEditSchema";
 import { workArrangement, workUnitFields } from "./workUnitSchema";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
@@ -117,8 +118,10 @@ export default defineSchema({
     recap: v.optional(v.string()),
     /** What matters next; the part of the brief that's always there. */
     ahead: v.optional(v.string()),
-    /** Mondays: last week in a few sentences, shown as Your week. */
+    /** Written on Mondays until December 2026; the review took its place. */
     week: v.optional(v.string()),
+    /** Kept from Sunday through Monday, across the claim between them; `closedAt` once they put it away. */
+    review: v.optional(v.object({ ...weekReviewFields, closedAt: v.optional(v.number()) })),
     suggestions: v.optional(v.array(briefSuggestionValidator)),
     /** What memory says is done or not theirs, from the lists the brief read. */
     settled: v.optional(briefSettledValidator),
@@ -161,6 +164,34 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_owner_updated", ["ownerAccountId", "updatedAt"]),
+
+  /** One person's suggested edits in one artifact: how many wait, and when Spectra last worked ahead there. */
+  suggestedEditSets: defineTable({
+    ownerAccountId: v.id("accounts"),
+    schoolId: v.id("schools"),
+    artifactId: v.id("spectraArtifacts"),
+    waiting: v.number(),
+    why: v.optional(v.string()),
+    source: suggestedSource,
+    preparedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_artifact_owner", ["artifactId", "ownerAccountId"])
+    .index("by_owner_waiting", ["ownerAccountId", "waiting"]),
+
+  /** A change waiting in an artifact for its person to accept or decline. */
+  suggestedEdits: defineTable({
+    setId: v.id("suggestedEditSets"),
+    ownerAccountId: v.id("accounts"),
+    artifactId: v.id("spectraArtifacts"),
+    ...suggestedChange,
+    order: v.number(),
+    status: v.union(v.literal("waiting"), v.literal("accepted"), v.literal("declined")),
+    createdAt: v.number(),
+  })
+    .index("by_set_status", ["setId", "status"])
+    .index("by_artifact", ["artifactId"])
+    .index("by_owner", ["ownerAccountId"]),
 
   /** Something Spectra would make or tidy. Nothing changes until the person accepts it. */
   proposals: defineTable({
@@ -3735,7 +3766,9 @@ export default defineSchema({
     scopes: v.optional(v.array(v.string())),
     /** Notion's bot for this connection: its own edits come back as webhooks and are dropped. */
     botId: v.optional(v.string()),
-    /** Automatic syncs through this connection in the current day window (docs/workspace/02-sync.md, "Budgets and breakers"). */
+    /** The last place taken in the line automatic syncs wait in after heavy use (docs/workspace/02-sync.md, "Budgets and breakers"). */
+    paceAt: v.optional(v.number()),
+    /** Unused since that line replaced the daily budget. */
     dayAt: v.optional(v.number()),
     daySends: v.optional(v.number()),
     token: v.object({
@@ -4100,6 +4133,8 @@ export default defineSchema({
       updatedAt: v.number(),
       /** A look for new files (sourceMountsShared.ts, "New files"): quiet, said only when something came. */
       rescan: v.optional(v.boolean()),
+      /** The files the folder held when its first round began: the count while it goes on is these and what came in since. */
+      from: v.optional(v.number()),
     })),
     /** Looks for new files in a row that found nothing: each doubles the wait before the next. */
     quietScans: v.optional(v.number()),
@@ -4113,6 +4148,8 @@ export default defineSchema({
     placeKey: v.optional(v.string()),
     /** The same with the drive itself in it (microsoft/api.ts `oneDriveDriveKey`). */
     driveKey: v.optional(v.string()),
+    /** The keys of every folder above it in its drive, both kinds: a folder synced around it later is recognised (nestedSources.ts). */
+    aboveKeys: v.optional(v.array(v.string())),
     /** A folder brought in before place keys: when Microsoft was last asked where it is, and when it answered (sourcePlaces.ts). */
     placeAskedAt: v.optional(v.number()),
     placeAnsweredAt: v.optional(v.number()),
@@ -4148,6 +4185,12 @@ export default defineSchema({
      * share one, where `placeKey` can't tell two personal drives apart.
      */
     driveKey: v.optional(v.string()),
+    /**
+     * The source whose folder this one's lies inside, in the same drive, when
+     * the two are synced different ways (a computer's folder inside one synced
+     * online, or the other way round): their files are one set (nestedSources.ts).
+     */
+    partOf: v.optional(v.id("sources")),
     /** Which kind of route saves changes back while both are there: online first, a computer when online can't. */
     writer: v.union(v.literal("online"), v.literal("computer")),
     /** Set when the person chose the writer; absent, Spectra keeps to its rule. */
@@ -4161,6 +4204,7 @@ export default defineSchema({
     .index("by_account", ["accountId"])
     .index("by_account_place", ["accountId", "placeKey"])
     .index("by_account_drive", ["accountId", "driveKey"])
+    .index("by_part_of", ["partOf"])
     .index("by_root_node", ["rootNodeId"]),
 
   /**
@@ -4209,10 +4253,15 @@ export default defineSchema({
     externalId: v.string(),
     /** Titles from the top, "/"-joined: what Details shows as its place at the source. */
     path: v.string(),
+    /** Where it is in its drive, as on a source: a computer's folder at the same place shares its Library folder. */
+    placeKey: v.optional(v.string()),
+    driveKey: v.optional(v.string()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_mount_external", ["sourceMountId", "externalId"])
+    .index("by_account_place", ["accountId", "placeKey"])
+    .index("by_account_drive", ["accountId", "driveKey"])
     .index("by_node", ["nodeId"])
     .index("by_account", ["accountId"]),
 
@@ -4313,6 +4362,7 @@ export default defineSchema({
   manualSyncs: defineTable({
     accountId: v.id("accounts"),
     kind: v.string(),
+    /** When `count` was worked out: it falls by itself as time passes. */
     windowAt: v.number(),
     count: v.number(),
     /** The last try counted. */

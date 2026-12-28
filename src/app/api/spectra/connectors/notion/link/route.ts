@@ -3,7 +3,7 @@ import { withRouteErrorHandling } from "@/lib/route-handler";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { documentBlocksFromJson } from "@/features/spectra/lenses/document-projection";
 import { regionsToDocument } from "@/lib/connectors/document-lens";
-import { notionPageTitle, type NotionPage } from "@/lib/connectors/notion/api";
+import { notionPageTitle, type NotionBlock, type NotionPage } from "@/lib/connectors/notion/api";
 import { notionPalette } from "@/lib/connectors/notion/lens";
 import { ownNotionConnection } from "@/lib/connectors/notion/owned";
 import { mediaUrl, remoteError, seedNotionLink } from "@/lib/connectors/notion/sync";
@@ -46,8 +46,10 @@ type TreeItem = { pageId: string; title: string; container: string; nodeId: stri
 
 /** One request brings in about this much of a tree; the client asks again for the rest. */
 const TREE_BUDGET_MS = 70_000;
-const TREE_PAGES_PER_REQUEST = 40;
-const TREE_QUEUE_MAX = 2_000;
+const TREE_PAGES_PER_REQUEST = 100;
+const TREE_QUEUE_MAX = 10_000;
+/** Pages at once: Notion answers about three calls a second, and most of a page's time is Spectra's own. */
+const TREE_LANES = 4;
 
 /** This one page can't be read, now or later: the rest of the tree goes on without it. */
 const unreadable = (error: unknown) => error instanceof Error && /^(REMOTE_GONE|REMOTE_FORBIDDEN|WORK_TOO_LARGE)/.test(error.message);
@@ -82,12 +84,14 @@ export async function POST(request: NextRequest) {
     const { connection, client } = await ownNotionConnection(body.connectionId);
 
     /** One page in, as a document in `parentNodeId`: linked (part of `sourceMountId` when given), or a plain copy. */
-    const importPage = async (pageId: string, options: { copy: boolean; parentNodeId?: string; sourceMountId?: string }) => {
+    const importPage = async (pageId: string, options: { copy: boolean; parentNodeId?: string; sourceMountId?: string; blocks?: NotionBlock[] }) => {
       const { reuse } = options.copy ? { reuse: null } : await priorLink({ connectionId: connection._id, externalId: pageId });
       if (reuse) return { workId: reuse.workId, bindingId: reuse.bindingId, reused: true };
-      const page = await client.page(pageId).catch(remoteError);
+      const [page, regions] = await Promise.all([
+        client.page(pageId).catch(remoteError),
+        readRegions(client, pageId, { mediaUrl: mediaUrl(connection._id) }, options.blocks).catch(remoteError),
+      ]);
       if (page.in_trash || page.archived) throw new Error("REMOTE_GONE: That Notion page is in the trash.");
-      const regions = await readRegions(client, pageId, { mediaUrl: mediaUrl(connection._id) }).catch(remoteError);
       const title = notionPageTitle(page) || "Untitled";
       const doc = regionsToDocument(regions, notionPalette);
       const created = await createImportedArtifact({
@@ -184,14 +188,14 @@ export async function POST(request: NextRequest) {
       let folders = 0;
       const startOnly = body.start === true && !queueOf(body.queue);
       let done = 0;
-      // What came in this round is kept: the next one starts at the page that
+      // What came in this round is kept: the next one starts at the pages that
       // stopped it, and only a round that got nowhere is a failure (it waits).
+      let stopped: unknown;
       const stopAt = (item: TreeItem, error: unknown) => {
-        if (!done) throw error;
+        stopped ??= error;
         queue!.unshift(item);
       };
-      while (!startOnly && queue.length && Date.now() - started < TREE_BUDGET_MS && added < TREE_PAGES_PER_REQUEST) {
-        const item = queue.shift()!;
+      const bringOne = async (item: TreeItem) => {
         let blocks: Awaited<ReturnType<typeof client.children>>;
         try {
           blocks = await client.children(item.pageId).catch(remoteError);
@@ -199,10 +203,10 @@ export async function POST(request: NextRequest) {
           if (unreadable(error)) {
             skipped += 1;
             done += 1;
-            continue;
+            return;
           }
           stopAt(item, error);
-          break;
+          return;
         }
         const kids = blocks
           .filter((block) => block.type === "child_page")
@@ -217,30 +221,49 @@ export async function POST(request: NextRequest) {
               sourceMountId, externalId: item.pageId, title: item.title, parentExternalId: item.container,
             });
           // A folder the person deleted in Spectra stays deleted, with what was in it.
-          if (!folder.nodeId) continue;
+          if (!folder.nodeId) {
+            done += 1;
+            return;
+          }
           if (folder.nodeId !== item.nodeId) folders += 1;
           home = folder.nodeId;
           container = item.pageId;
         }
         if (!linked.has(item.pageId)) {
           try {
-            await importPage(item.pageId, { copy, parentNodeId: home, ...(sourceMountId ? { sourceMountId } : {}) });
+            await importPage(item.pageId, { copy, parentNodeId: home, blocks, ...(sourceMountId ? { sourceMountId } : {}) });
             linked.add(item.pageId);
             added += 1;
           } catch (error) {
             if (refusesAll(error)) {
               // Its folder is made by now: `root` says so.
               stopAt({ ...item, nodeId: home, container, root: true }, error);
-              break;
+              return;
             }
             // One page that can't come in never stops the rest.
             skipped += 1;
           }
         }
         done += 1;
-        for (const kid of kids) queue.push({ pageId: kid.pageId, title: kid.title, container, nodeId: home, root: false });
-        if (queue.length > TREE_QUEUE_MAX) queue.length = TREE_QUEUE_MAX;
+        for (const kid of kids) queue!.push({ pageId: kid.pageId, title: kid.title, container, nodeId: home, root: false });
+        if (queue!.length > TREE_QUEUE_MAX) queue!.length = TREE_QUEUE_MAX;
+      };
+      const coming = new Set<Promise<void>>();
+      let broken: unknown;
+      const going = () => !startOnly && stopped === undefined && broken === undefined && Date.now() - started < TREE_BUDGET_MS && added + coming.size < TREE_PAGES_PER_REQUEST;
+      while (going() || coming.size) {
+        if (going() && queue.length && coming.size < TREE_LANES) {
+          const run: Promise<void> = bringOne(queue.shift()!).catch((error: unknown) => {
+            broken ??= error;
+          }).finally(() => coming.delete(run));
+          coming.add(run);
+          continue;
+        }
+        if (!coming.size) break;
+        await Promise.race(coming);
       }
+      if (broken !== undefined) throw broken;
+      if (stopped !== undefined && !done) throw stopped;
       if (!queue.length && sourceMountId)
         await convexMutation("sourceMounts:finishScan", { sourceMountId, seenAt: started });
       return NextResponse.json({

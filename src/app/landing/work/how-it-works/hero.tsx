@@ -1,3 +1,4 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- The landing draws its own colours, the same in any theme. */
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";

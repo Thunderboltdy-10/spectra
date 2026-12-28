@@ -2,7 +2,7 @@
 
 import { SKIP_QUESTION } from "../../../../shared/questions";
 import { noteHomeThread } from "../components/page-sides";
-import { ArtifactStudio, prepareStudio } from "../components/artifact-studio-part";
+import { ArtifactStudio, readStudioAhead } from "../components/artifact-studio-part";
 import { leaveBeside } from "../panes/pane-drop";
 import { usePanes } from "../panes/pane-store";
 import { rememberFullViewOrigin, requestFullView } from "../components/full-view-origin";
@@ -126,7 +126,7 @@ function replaceHomeAddress(href: string) {
 }
 
 export function ChatShell() {
-  useEffect(() => whenSettled(() => void prepareStudio()), []);
+  useEffect(() => whenSettled(() => void readStudioAhead()), []);
   const router = useRouter();
   const searchParams = useSearchParams();
   const { preferences, replace: replacePreferences } = useSpectraPreferences();

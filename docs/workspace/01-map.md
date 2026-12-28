@@ -189,9 +189,10 @@ Two buttons, wherever things can be made or brought in.
     "Flashcards from Quizlet or Anki", and "Connect another" at the bottom.
   - Right: a browser for the chosen source with folders, multi-select, search, and "Recent" first. Folders show how
     many files they hold. Things already in the Library show where they are ("In Biology") and can't be added twice.
-  - Footer: what is ticked and where it goes, "3 files, 1 folder → Biology ▾", and two buttons, **Copy** and
-    **Sync** (Sync is the main one). The first few times, each button has one quiet line under it: "Changes go both
-    ways" and "A separate copy in Spectra".
+  - Above the footer, only when there is something to say: what adding this will do (02, "Before you add").
+  - Footer: what is ticked and where it goes, "3 files, 1 folder → Biology ▾", with the place chosen already, and two
+    buttons, **Copy** or **Sync** (Sync is the main one). Each is one press, with one quiet line under it: "A separate
+    copy in Spectra" and "Changes go both ways".
   - Where only a copy is possible (uploads from a browser, Quizlet, Anki, CSV, email attachments), the footer has one
     button, **Add**, and no question.
   - Where the source only lets the person read (a teacher's view-only file), Sync brings changes in and the artifact
@@ -200,7 +201,8 @@ Two buttons, wherever things can be made or brought in.
 
 ### The placement footer
 One component for every "where does this go" moment: the Add sheet, Save attachment (Mail), Save to Library,
-Duplicate, Move to, Send to. It shows the full path, remembers the last place per source, and opens the same place
+Duplicate, Move to, Send to. It shows the full path, starts on the place things belong (02) or the last one chosen for
+the source, and opens the same place
 picker as Move to.
 
 ### Object menus
@@ -398,7 +400,7 @@ Long press opens object menus.
 | Back restores scroll, open folders, selection and filters per history entry | Moving around must never lose the person's place | None expected |
 | Account menu holds only Profile, Settings, Theme, Help, Sign out | SHELL.md; one home per thing | None expected |
 | Synced shows no glyph, and syncs under 2 seconds show nothing | Principle 4: sync you don't notice | None expected |
-| Add ends with Sync or Copy and asks nothing else | Principle 3 | None expected |
+| Add ends with Copy or Sync, with the place chosen already | Principle 3 | None expected |
 | "Connected" is the sidebar word for sources; "place" stays the word for folders and workspaces | The code and LIBRARY.md already use place | Testing showing people miss the section |
 | One menu per object type, defined in the App Map | Every action on a thing is on that thing | None expected |
 | The Library index is cached on the device and refreshed by changes only | Principle 6; bandwidth | None expected |
@@ -409,7 +411,7 @@ Long press opens object menus.
 - Every row of the "One home per thing" table is true in the product; `check:app-map` reports no setting with two
   homes.
 - New and Add replace today's long New menu; the Add sheet adds many files and folders from every source with
-  structure kept, and asks only Sync or Copy.
+  structure kept, and asks only Copy or Sync, with the place chosen already.
 - Back from a folder, a sub-page or another rail page returns to the same scroll position and open state, in a
   Playwright test for each rail page.
 - A second visit to the Library shows its index before any network answer, and the reconnect query reads only changed

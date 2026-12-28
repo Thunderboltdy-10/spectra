@@ -23,6 +23,16 @@ describe("editor-scoped immutable snapshot keys", () => {
     expect(toJSON).not.toHaveBeenCalled();
   });
 
+  it("writes content shared by several snapshots out once", () => {
+    const toJSON = vi.fn(() => ({ cells: { A1: 1 } }));
+    const content = { toJSON };
+    const keyFor = createReconciliationSnapshotKey();
+    const draft = { title: "Lab", summary: "", tagDraft: "", content };
+    expect(keyFor(draft)).toBe(keyFor({ ...draft }));
+    expect(keyFor({ ...draft, title: "Renamed" })).not.toBe(keyFor(draft));
+    expect(toJSON).toHaveBeenCalledTimes(1);
+  });
+
   it("does not reuse older content, metadata or provenance for shorter/empty authoritative replacements", () => {
     const keyFor = createReconciliationSnapshotKey();
     const original = Object.freeze({ title: "Paper", summary: "", tagDraft: "", content: { text: "A longer paragraph" } });

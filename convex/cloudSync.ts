@@ -15,17 +15,20 @@ import { buildArtifactTextIndex } from "./spectraShared";
 import { syncSourceNodes } from "./orgTreeShared";
 import { platformStopped } from "./platformControls";
 import { noteSourceDelete, sourceDeleteUndone } from "./sourceDeletes";
-import { noteNewAtSource, removeMountsForConnection } from "./sourceMountsShared";
+import { followSourceChanges, lookThroughAll, noteNewAtSource, removeMountsForConnection, type SourceChange } from "./sourceMountsShared";
 import { raiseNeedsYou } from "./needsYou";
 import { blobStoreConfig } from "./blobStore";
 import { blobAddress, blobReadExpiry } from "../shared/blob-signing";
-import { addConnectorSend, connectorSendsToday } from "./costCanary";
+import { addConnectorSend, connectorSendsThisWeek } from "./costCanary";
+import { personGapMs } from "../shared/sync-protocol";
 import { retryAfterFailure } from "./manualSyncs";
 import { dropConnectionLayers } from "./calendarLayers";
+import { accountAway } from "./awayShared";
+import { AWAY_AFTER_MS } from "../shared/away";
 import {
-  BINDINGS_PER_WORK, DAY_MS, PERSON_SENDS_PER_DAY, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
+  BINDINGS_PER_WORK, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, LATE_MS, LATE_SPREAD_MS, RETURN_PULLS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
   REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor, nextScanDelay,
-  SCAN_RETRY_MS, scanWanted, stickyPark, FILES_OFF, LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, connectionOpensAt, flapping, forgetBase, hasBase, removeBinding, spendConnection, turned, spend, type SyncCtx,
+  SCAN_RETRY_MS, scanWanted, stickyPark, FILES_OFF, LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, flapping, forgetBase, hasBase, removeBinding, turned, spend, type SyncCtx,
 } from "./cloudSyncShared";
 
 /*
@@ -154,9 +157,6 @@ async function cutAfterLastCopy(ctx: SyncCtx & Pick<MutationCtx, "storage">, row
   if (!left) await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId: row.connectionId });
 }
 
-function nextUtcDay(at: number) {
-  return (Math.floor(at / DAY_MS) + 1) * DAY_MS;
-}
 
 /** A short-lived address the app reads the snapshot from. */
 async function baseReadUrl(ctx: QueryCtx, binding: Doc<"cloudBindings">) {
@@ -216,15 +216,22 @@ export const claim = internalMutation({
       await wait(ctx, row, at + STOPPED_RETRY_MS);
       return { state: "stopped" as const };
     }
-    // Budgets only slow automatic work: Sync now, a restore, a delete's or a cut's last read never wait.
+    // Overdue because Spectra was down: everyone's turn came at once, so each takes a place in the next while.
+    if (!manual && row.state === "waiting" && at - row.dueAt > LATE_MS) {
+      await wait(ctx, row, at + Math.floor(Math.random() * LATE_SPREAD_MS));
+      return { state: "late" as const };
+    }
+    // Heavy use only spreads automatic work out: Sync now, a new file's first sync, a restore,
+    // a delete's or a cut's last read never wait. A row that waited its turn goes when it comes.
     const automatic = !manual && row.lastError !== FINAL_PULL && row.lastError !== UNTRASH && row.lastError !== LAST_COPY;
-    if (automatic) {
-      const sentToday = await connectorSendsToday(ctx, row.accountId, at);
-      const opensAt = Math.max(
-        budgetOpensAt(row, at),
-        connectionOpensAt(connection, at),
-        sentToday >= PERSON_SENDS_PER_DAY ? nextUtcDay(at) : at,
-      );
+    if (automatic && row.lastError !== SYNC_BUDGET) {
+      let opensAt = budgetOpensAt(row, at);
+      const gap = personGapMs(await connectorSendsThisWeek(ctx, row.accountId, at));
+      if (gap) {
+        // Each waiting file takes the next place in the line, so nothing starves.
+        opensAt = Math.max(opensAt, Math.max(at, connection.paceAt ?? 0) + gap);
+        await ctx.db.patch(connection._id, { paceAt: opensAt });
+      }
       if (opensAt > at) {
         await wait(ctx, row, opensAt, { lastError: SYNC_BUDGET });
         return { state: "limited" as const };
@@ -236,7 +243,7 @@ export const claim = internalMutation({
     });
     await addConnectorSend(ctx, row.accountId, at);
     const quiet = at - connection.lastUsedAt > HOUR_MS;
-    if (automatic || quiet) await ctx.db.patch(connection._id, { ...(automatic ? spendConnection(connection, at) : {}), ...(quiet ? { lastUsedAt: at } : {}) });
+    if (quiet) await ctx.db.patch(connection._id, { lastUsedAt: at });
     // Used again after a quiet spell: a Google channel that lapsed meanwhile comes back.
     if (quiet) await ensureChannel(ctx, connection);
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "binding", bindingId: row._id, generation: row.generation, provider: row.provider } });
@@ -269,6 +276,11 @@ const job = v.union(
   }),
   // Where a OneDrive folder brought in before place keys is in its drive (convex/sourcePlaces.ts).
   v.object({ kind: v.literal("place"), sourceMountId: v.id("sourceMounts"), connectionId: v.id("cloudConnections"), itemId: v.string(), provider: v.literal("microsoft") }),
+  // The next round of a synced folder's walk, run as the person whose folder it is (sourceMountsShared.ts `sendWalk`).
+  v.object({
+    kind: v.literal("walk"), sourceMountId: v.id("sourceMounts"), connectionId: v.id("cloudConnections"),
+    provider: connectorProvider, clerkId: v.string(),
+  }),
   v.object({
     kind: v.literal("revoke"),
     provider: connectorProvider,
@@ -318,6 +330,11 @@ export const send = internalAction({
         ok: outcome.ok,
         error: outcome.ok ? undefined : outcome.error,
       });
+    } else if (work.kind === "walk") {
+      // Done, or another page is on it, or the round failed and waits: the folder's row says when it goes on.
+      // Signed out everywhere: the server can't act for them, so the next Spectra opened goes on.
+      if (outcome.ok ? outcome.state !== "done" : !/no active session/.test(outcome.error))
+        await ctx.runMutation(internal.sourceMounts.walkOn, { sourceMountId: work.sourceMountId, ...(outcome.ok ? {} : { lost: true }) });
     } else if (!outcome.ok) {
       console.warn(`[connectors] ${work.kind} failed: ${outcome.error}`);
       if (work.kind === "changes") await ctx.runMutation(internal.cloudSync.scanFailed, { connectionId: work.connectionId, code: outcome.error.slice(0, 200) });
@@ -539,6 +556,8 @@ export const commit = internalMutation({
     externalUrl: v.optional(v.string()),
     note: v.optional(v.string()),
     seed: v.optional(v.boolean()),
+    /** A seed whose work doesn't hold what the file does yet: its first sync goes at once. */
+    pull: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.bindingId);
@@ -641,7 +660,9 @@ export const commit = internalMutation({
       ...(args.change ? turned(row, "pull", at) : args.pushedVersion !== undefined ? turned(row, "push", at) : {}),
       syncedAt: at,
       updatedAt: at,
+      ...(args.seed && args.pull ? { state: "waiting" as const, pull: true, generation: row.generation + 1, changedAt: 0, dueAt: at, lastError: undefined } : {}),
     });
+    if (args.seed && args.pull) await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: row._id, manual: true });
     return { status: "committed" as const, versionId };
   },
 });
@@ -727,6 +748,8 @@ export async function applyNotionEvent(ctx: MutationCtx, args: NotionEvent) {
   for (const binding of bindings) {
     const connection = await ctx.db.get(binding.connectionId);
     if (!connection || connection.externalId !== args.workspaceId) continue;
+    // Someone away: opening the page asks Notion once whether it moved.
+    if (args.type !== "page.deleted" && args.type !== "page.undeleted" && (await accountAway(ctx, connection.accountId, Date.now()))) continue;
     const ours = args.authors.length > 0 && args.authors.every((author) => author.type === "bot" && author.id === connection.botId);
     if (ours) continue;
     if (args.type === "page.deleted") {
@@ -755,6 +778,7 @@ export const googlePing = internalMutation({
     const connection = await ctx.db.query("cloudConnections").withIndex("by_channel", (q) => q.eq("channelId", args.channelId)).unique();
     if (!connection || String(connection._id) !== args.token || connection.state !== "active") return { status: "unknown" as const };
     if (args.state === "sync") return { status: "ready" as const };
+    if (await accountAway(ctx, connection.accountId, Date.now())) return { status: "away" as const };
     // Held: opening a work or Sync now catches up once the stop lifts.
     if (await platformStopped(ctx, "background")) return { status: "stopped" as const };
     const at = Date.now();
@@ -789,7 +813,10 @@ export const scanFailed = internalMutation({
     });
     if (wait !== undefined)
       await ctx.scheduler.runAfter(wait, internal.cloudSync.send, { job: { kind: "changes", connectionId, provider: connection.provider } });
-    if (forgotten) await ctx.scheduler.runAfter(0, internal.cloudSync.checkLinks, { connectionId });
+    if (forgotten) {
+      if (!returned(connection, at)) await ctx.scheduler.runAfter(0, internal.cloudSync.checkLinks, { connectionId });
+      await lookThroughAll(ctx, connection);
+    }
   },
 });
 
@@ -804,23 +831,37 @@ export const checkLinks = internalMutation({
   },
 });
 
+/** Nobody was here since the last scan: only the first of what changed is read now, the rest when it is opened. */
+const returned = (connection: Pick<Doc<"cloudConnections">, "changesScannedAt">, at: number) => connection.changesScannedAt !== undefined && at - connection.changesScannedAt > AWAY_AFTER_MS;
+
 /** What a scan found: the bound files that changed, minus our own writes. */
 export const flagChanges = internalMutation({
   args: {
     connectionId: v.id("cloudConnections"),
     pageToken: v.string(),
-    changes: v.array(v.object({ fileId: v.string(), version: v.optional(v.string()), removed: v.optional(v.boolean()), trashed: v.optional(v.boolean()) })),
+    changes: v.array(v.object({
+      fileId: v.string(), version: v.optional(v.string()), removed: v.optional(v.boolean()), trashed: v.optional(v.boolean()),
+      /** The folder it is in, for something Spectra would bring in: a new one is looked for there. */
+      parentId: v.optional(v.string()),
+      /** What its bytes are now, where `version` says more than that (Drive's moves with a rename). */
+      mark: v.optional(v.string()),
+    })),
   },
   handler: async (ctx, args) => {
     const connection = await ctx.db.get(args.connectionId);
     if (!connection) return { flagged: 0 };
+    const most = returned(connection, Date.now()) ? RETURN_PULLS : Infinity;
     await ctx.db.patch(connection._id, { changesPageToken: args.pageToken, changesDueAt: undefined, changesScannedAt: Date.now(), changesFailures: undefined, updatedAt: Date.now() });
     let flagged = 0;
+    const unlinked: SourceChange[] = [];
     for (const item of args.changes.slice(0, 500)) {
       const binding = await ctx.db.query("cloudBindings")
         .withIndex("by_connection_external", (q) => q.eq("connectionId", connection._id).eq("externalId", item.fileId))
         .unique();
-      if (!binding) continue;
+      if (!binding) {
+        if (item.parentId && !item.removed && !item.trashed) unlinked.push(item);
+        continue;
+      }
       if (item.removed) {
         if (binding.state !== "sending") await park(ctx, binding, "REMOTE_GONE");
         continue;
@@ -835,10 +876,13 @@ export const flagChanges = internalMutation({
         continue;
       }
       if (item.version && (item.version === binding.pushedVersion || item.version === binding.remoteVersion)) continue;
+      if (flagged >= most) continue;
       await flagBinding(ctx, binding, "pull", { trigger: "watch" });
       flagged += 1;
     }
-    return { flagged };
+    // New files and folders inside a synced folder come in at once, with no Spectra open.
+    const looking = await followSourceChanges(ctx, connection, unlinked);
+    return { flagged, looking };
   },
 });
 
@@ -901,9 +945,9 @@ export const sweep = internalMutation({
 });
 
 /**
- * Daily: renews Google channels that end soon for connections used this
- * week (an idle connection's channel just lapses, and opening a work checks
- * once), and removes links to pages gone for good.
+ * Daily: renews Google channels that end soon for people who are
+ * around (the channel of someone away just lapses, and opening Spectra makes
+ * it again), and removes links to pages gone for good.
  */
 export const daily = internalMutation({
   // `at`: the run's own time, so every page reads the same range (a cursor is only good for the range it came from).
@@ -922,7 +966,7 @@ export const daily = internalMutation({
       .paginate({ numItems: 200, cursor: cursor ?? null });
     let renewed = 0;
     for (const connection of page.page) {
-      if (connection.state !== "active" || at - connection.lastUsedAt > CHANNEL_USED_WITHIN_MS) continue;
+      if (connection.state !== "active" || (await accountAway(ctx, connection.accountId, at))) continue;
       // Channels in the channels table are renewed every 6 hours by providerChannels.renew.
       if (await ctx.db.query("providerChannels").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first()) continue;
       const bound = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first();

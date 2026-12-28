@@ -47,17 +47,19 @@ describe("tries by hand", () => {
     expect(retryAfterFailure(delays, 3, true)).toBeNull();
   });
 
-  it("the count starts over once the hour is past", () => {
-    expect(nextManualCount(null, 1_000)).toEqual({ windowAt: 1_000, count: 1 });
-    expect(nextManualCount({ windowAt: 1_000, count: 4 }, 2_000)).toEqual({ windowAt: 1_000, count: 5 });
-    expect(nextManualCount({ windowAt: 1_000, count: 4 }, 1_000 + MANUAL_SYNC_WINDOW_MS)).toEqual({ windowAt: 1_000 + MANUAL_SYNC_WINDOW_MS, count: 1 });
+  it("tries come back one by one, not all at the hour's end", () => {
+    expect(nextManualCount(null, 1_000, 6)).toEqual({ windowAt: 1_000, count: 1 });
+    expect(nextManualCount({ windowAt: 1_000, count: 4 }, 1_000, 6)).toEqual({ windowAt: 1_000, count: 5 });
+    // Ten minutes give one of six an hour back.
+    expect(nextManualCount({ windowAt: 0, count: 6 }, MANUAL_SYNC_WINDOW_MS / 6, 6)).toEqual({ windowAt: MANUAL_SYNC_WINDOW_MS / 6, count: 6 });
+    expect(nextManualCount({ windowAt: 0, count: 4 }, MANUAL_SYNC_WINDOW_MS, 6).count).toBe(1);
   });
 
   it("each kind of sync has its own cap: OneNote running out leaves ManageBac alone", async () => {
     const t = make();
     const { accountId } = await seed(t);
     for (let i = 0; i < MANUAL_SYNC_CAPS.onenote; i += 1) await t.run((ctx) => spendManualSync(ctx, accountId, "onenote"));
-    await expect(t.run((ctx) => spendManualSync(ctx, accountId, "onenote"))).rejects.toThrow(/^MANUAL_SYNC_LIMIT: OneNote was synced by hand 5 times this hour\. You can try again in 60 minutes/);
+    await expect(t.run((ctx) => spendManualSync(ctx, accountId, "onenote"))).rejects.toThrow(/^MANUAL_SYNC_LIMIT: OneNote was synced by hand many times just now\. You can try again in 5 minutes/);
     await expect(t.run((ctx) => spendManualSync(ctx, accountId, "managebac"))).resolves.toBe(MANUAL_SYNC_CAPS.managebac - 1);
     later(MANUAL_SYNC_WINDOW_MS);
     await expect(t.run((ctx) => spendManualSync(ctx, accountId, "onenote"))).resolves.toBe(MANUAL_SYNC_CAPS.onenote - 1);

@@ -8,9 +8,11 @@ import { defaultNickname } from "./connectionsShared";
 import { retireOnlineRoute } from "./sourceRoutes";
 import { askPlace } from "./sourcePlaces";
 import { findPrimaryNode } from "./orgTreeShared";
+import { sendWalk } from "./sourceMountsShared";
+import { freshWalk } from "./sourceWalkState";
 import { internal } from "./_generated/api";
 import {
-  FORMER_ROUTE_MS, attachComputerRoute, findSameFile, freshWalk, routesOf, sourceRoot, writerOf, type SourceRoutes,
+  FORMER_ROUTE_MS, attachComputerRoute, findSameFile, routesOf, sourceRoot, writerOf, type SourceRoutes,
 } from "./sourcesShared";
 
 /*
@@ -289,6 +291,7 @@ export const switchBack = mutation({
       updatedAt: at,
     });
     await ctx.db.patch(source._id, { writer: "online", writerNote: "switched", writerChangedAt: at, updatedAt: at });
+    await sendWalk(ctx, mount);
     return { sourceMountId: mount._id };
   },
 });

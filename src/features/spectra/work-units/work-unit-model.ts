@@ -111,6 +111,9 @@ export function waysOn(unit: WorkUnitRead, daysLeft: number | null): WorkWay[] {
   const ways: WorkWay[] = [];
   if (unit.next) ways.push({ key: "next", kind: "next", title: unit.next.text, why: unit.next.why, type: typeOf(unit.next.artifactId), action: "Continue" });
   else if (lead) ways.push({ key: "next", kind: "next", title: `Carry on with ${lead.title}`, type: lead.type, action: "Continue" });
+  const ready = unit.links.find((link) => link.suggested);
+  if (ready?.suggested)
+    ways.push({ key: "suggested", kind: "open", artifactId: String(ready.artifactId), title: `Look at ${ready.suggested.waiting} ${ready.suggested.waiting === 1 ? "suggestion" : "suggestions"} in ${ready.title}`, why: ready.suggested.why ?? (ready.suggested.prepared ? "Spectra read it while you were away." : undefined), type: ready.type, action: "Open" });
   for (const option of unit.options) ways.push({ key: `option:${option.text}`, kind: "option", text: option.text, title: option.text, why: option.why, type: typeOf(option.artifactId), action: "Do this" });
   if (unit.openQuestions[0])
     ways.push({ key: "question", kind: "ask", title: unit.openQuestions[0], why: "Still open. Think it through with Spectra.", type: "thread_reference", action: "Ask", prompt: `Help me settle this for "${unit.title}": ${unit.openQuestions[0]}` });

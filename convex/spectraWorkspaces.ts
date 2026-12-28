@@ -20,6 +20,8 @@ import { normalizeWorkspaceView } from "../shared/workspace-view";
 import { isWorkspaceMotif } from "../shared/workspace-motifs";
 import { readMotifSoon } from "./workspaceMotifs";
 import { workspacePage } from "./catalogPages";
+import { moveOwnNodes, removeEmptyFolder } from "./orgTree";
+import { suggestFolderName } from "../shared/folder-name";
 import {
   createFolderNode,
   sourceFolderName,
@@ -38,6 +40,7 @@ import {
   stampSubtreeContext,
   syncSourceNodes,
   typeKeyFor,
+  workspaceContextForParent,
   workspaceContextNodes,
 } from "./orgTreeShared";
 
@@ -293,43 +296,121 @@ export const fromFolder = mutation({
     const node = await requireOwnNode(ctx, args.nodeId, actor._id);
     if (node.kind !== "folder" || node.deletedAt !== undefined)
       throw new Error("NOT_A_FOLDER: Only a folder in your Library can become a workspace.");
-    if (node.bridgeFolder)
-      throw new Error("SYNCED_FOLDER: A folder from your computer stays a folder.");
-    const mounted =
-      (await ctx.db.query("bridgeMounts").withIndex("by_root_org_node", (q) => q.eq("rootOrgNodeId", node._id)).first()) ??
-      (await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", node._id)).first()) ??
-      (await ctx.db.query("syncedFolders").withIndex("by_node", (q) => q.eq("nodeId", node._id)).first());
-    if (mounted)
+    if (await isSyncedFolder(ctx, node))
       throw new Error("SYNCED_FOLDER: A synced folder stays a folder. Stop syncing it first.");
-    const now = Date.now();
-    const workspaceId = await ctx.db.insert("spectraWorkspaces", {
-      ownerAccountId: actor._id,
-      schoolId: actor.schoolId,
-      title: node.name.trim() || "Untitled workspace",
-      icon: "Sparkles",
-      color: node.color?.trim() || "var(--ink-violet)",
-      status: "active",
-      defaultView: "library",
-      createdAt: now,
-      updatedAt: now,
-      lastActivityAt: now,
-    });
-    await ctx.db.patch(node._id, {
-      kind: "workspace",
-      sourceId: workspaceId,
-      typeKey: typeKeyFor("workspace"),
-      updatedAt: now,
-    });
-    const converted = (await ctx.db.get(node._id))!;
-    await stampSubtreeContext(ctx, converted, workspaceId);
-    await readMotifSoon(ctx, workspaceId);
-    await incrementOperationalCounter(ctx, {
-      schoolId: actor.schoolId,
-      category: "workspace_created",
-      dimension: "manual",
-      occurredAt: now,
-    });
-    return workspaceId;
+    return turnFolder(ctx, actor, node);
+  },
+});
+
+/** A folder kept in step with an account or a computer, or one inside it. */
+async function isSyncedFolder(ctx: MutationCtx, node: Doc<"orgNodes">) {
+  if (node.bridgeFolder) return true;
+  const rows = await Promise.all([
+    ctx.db.query("bridgeMounts").withIndex("by_root_org_node", (q) => q.eq("rootOrgNodeId", node._id)).first(),
+    ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", node._id)).first(),
+    ctx.db.query("syncedFolders").withIndex("by_node", (q) => q.eq("nodeId", node._id)).first(),
+  ]);
+  return rows.some(Boolean);
+}
+
+async function turnFolder(ctx: MutationCtx, actor: Awaited<ReturnType<typeof requireSpectraActor>>, node: Doc<"orgNodes">) {
+  const now = Date.now();
+  const workspaceId = await ctx.db.insert("spectraWorkspaces", {
+    ownerAccountId: actor._id,
+    schoolId: actor.schoolId,
+    title: node.name.trim() || "Untitled workspace",
+    icon: "Sparkles",
+    color: node.color?.trim() || "var(--ink-violet)",
+    status: "active",
+    defaultView: "library",
+    createdAt: now,
+    updatedAt: now,
+    lastActivityAt: now,
+  });
+  await ctx.db.patch(node._id, {
+    kind: "workspace",
+    sourceId: workspaceId,
+    typeKey: typeKeyFor("workspace"),
+    updatedAt: now,
+  });
+  const converted = (await ctx.db.get(node._id))!;
+  await stampSubtreeContext(ctx, converted, workspaceId);
+  await readMotifSoon(ctx, workspaceId);
+  await incrementOperationalCounter(ctx, {
+    schoolId: actor.schoolId,
+    category: "workspace_created",
+    dimension: "manual",
+    occurredAt: now,
+  });
+  return workspaceId;
+}
+
+const vPrevious = v.array(v.object({ nodeId: v.id("orgNodes"), parentId: v.union(v.id("orgNodes"), v.null()) }));
+
+/**
+ * What was dragged or picked becomes a workspace. One plain folder turns into
+ * it where it is; anything else (artifacts, several things, a folder synced
+ * from an account or a computer) goes into a new one, named after it.
+ */
+export const fromNodes = mutation({
+  args: { nodeIds: v.array(v.id("orgNodes")) },
+  returns: v.object({ workspaceId: v.id("spectraWorkspaces"), nodeId: v.id("orgNodes"), name: v.string(), converted: v.boolean(), previous: vPrevious }),
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const nodeIds = [...new Set(args.nodeIds)];
+    if (!nodeIds.length) throw new Error("Choose something to make a workspace from.");
+    if (nodeIds.length > 200) throw new Error("Put at most 200 items in a workspace at a time.");
+    const nodes: Doc<"orgNodes">[] = [];
+    for (const nodeId of nodeIds) nodes.push(await requireOwnNode(ctx, nodeId, actor._id));
+    if (nodes.some((node) => node.deletedAt !== undefined)) throw new Error("Something chosen is in the Trash.");
+    if (nodes.some((node) => node.kind === "workspace")) throw new Error(nodes.length === 1 ? "That is already a workspace." : "One of these is already a workspace.");
+    const only = nodes.length === 1 ? nodes[0]! : null;
+    if (only?.kind === "folder" && !(await isSyncedFolder(ctx, only))) {
+      const workspaceId = await turnFolder(ctx, actor, only);
+      return { workspaceId, nodeId: only._id, name: only.name, converted: true, previous: [] };
+    }
+    const workspaceId = await makeWorkspace(ctx, { title: only?.name ?? suggestFolderName(nodes.map((node) => node.name)) });
+    const node = (await findPrimaryNode(ctx, actor._id, "workspace", workspaceId))!;
+    const { previous } = await moveOwnNodes(ctx, actor._id, { nodeIds, parentId: node._id });
+    return { workspaceId, nodeId: node._id, name: node.name, converted: false, previous };
+  },
+});
+
+/** How long after it was made a workspace can be unmade with Undo. */
+const UNDO_WORKSPACE_MS = 5 * 60_000;
+
+/** Undo of `fromNodes`: the folder is a folder again, or everything goes back where it stood and the empty workspace goes. */
+export const undoFromNodes = mutation({
+  args: { workspaceId: v.id("spectraWorkspaces"), nodeId: v.id("orgNodes"), converted: v.boolean(), previous: vPrevious },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const node = await requireOwnNode(ctx, args.nodeId, actor._id);
+    const workspace = await ctx.db.get(args.workspaceId);
+    if (!workspace || workspace.ownerAccountId !== actor._id || node.kind !== "workspace" || node.sourceId !== workspace._id)
+      throw new Error("That is not a workspace of yours.");
+    const [invited, linked] = await Promise.all([
+      ctx.db.query("shareInvitations").withIndex("by_resource", (q) => q.eq("resourceType", "workspace").eq("resourceId", workspace._id)).first(),
+      ctx.db.query("spectraThreads").withIndex("by_workspace", (q) => q.eq("workspaceId", workspace._id)).first(),
+    ]);
+    if (Date.now() - workspace.createdAt > UNDO_WORKSPACE_MS || workspace.isClass || invited || linked)
+      throw new Error("This workspace is already in use, so it stays.");
+    for (const { nodeId, parentId } of args.previous.slice(0, 200)) {
+      const moved = await ctx.db.get(nodeId);
+      // Moved or thrown away since: it stays where the person put it.
+      if (!moved || moved.accountId !== actor._id || moved.deletedAt !== undefined || moved.parentId !== node._id) continue;
+      await moveOwnNodes(ctx, actor._id, { nodeIds: [nodeId], parentId });
+    }
+    const parent = node.parentId ? await ctx.db.get(node.parentId) : null;
+    const context = parent ? workspaceContextForParent(parent) : undefined;
+    // An empty one made for what was moved goes; anything put in it since keeps it, as a folder.
+    const kept = args.converted || (await listChildNodes(ctx, actor._id, node._id)).length > 0;
+    await ctx.db.patch(node._id, { kind: "folder", sourceId: undefined, typeKey: typeKeyFor("folder"), workspaceContextId: context, updatedAt: Date.now() });
+    const folder = (await ctx.db.get(node._id))!;
+    if (kept) await stampSubtreeContext(ctx, folder, context);
+    else await removeEmptyFolder(ctx, actor._id, folder);
+    await ctx.db.delete(workspace._id);
+    return null;
   },
 });
 

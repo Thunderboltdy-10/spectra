@@ -121,7 +121,7 @@ describe("Sync now for an account", () => {
     const world = await seed(setup());
     await linked(world, "Essay", "doc-00000001");
     await linked(world, "Lab", "doc-00000002");
-    expect(await world.me.mutation(api.cloudConnections.syncConnection, { connectionId: world.connectionId })).toEqual({ sent: 2 });
+    expect(await world.me.mutation(api.cloudConnections.syncConnection, { connectionId: world.connectionId })).toEqual({ sent: 2, looking: 0 });
     const rows = await setupRows(world);
     expect(rows.every((row) => row.state === "waiting" && row.pull && row.push)).toBe(true);
   });
@@ -284,10 +284,13 @@ describe("push channels", () => {
     expect((await t.run((ctx) => ctx.db.query("providerChannels").collect())).map((row) => row.ability)).toEqual(["files"]);
   });
 
-  it("lets an idle connection's channel lapse without renewing it", async () => {
+  it("lets the channels of someone who is away lapse without renewing them", async () => {
     const t = setup();
     const world = await seed(t);
-    await t.run((ctx) => ctx.db.patch(world.connectionId, { lastUsedAt: Date.now() - 10 * DAY }));
+    await t.run(async (ctx) => {
+      const { accountId } = (await ctx.db.get(world.connectionId))!;
+      await ctx.db.patch(accountId, { lastSeenAt: Date.now() - 4 * DAY });
+    });
     await t.mutation(internal.providerChannels.store, { connectionId: world.connectionId, ability: "files", resource: "drive", channelId: "idle", expiresAt: Date.now() + DAY / 2 });
     expect(await t.mutation(internal.providerChannels.renew, {})).toMatchObject({ renewed: 0 });
   });

@@ -28,7 +28,7 @@ import { useConvex } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { setWorkSpeeds } from "../collaboration/work-speed";
 import { IslandComposer, type ComposerHandle, type ComposerSend } from "./composer";
-import { useIslandEngine } from "./engine";
+import { useQuietIslandEngine } from "./engine";
 import { forgetThread, placeThread, useArrangement } from "./arrange";
 import { arrangeTabs, dropTab, isPendingTab, islandStatus, pendingRunTab, statusLight, stepTab, type IslandSide, type IslandTab } from "./island-model";
 import { IslandRail, RAIL_DONE, RailGhost, useRailSeat, type RailHandlers } from "./island-rail";
@@ -124,7 +124,8 @@ function menuOpen() {
 }
 
 export function Island() {
-  const slot = useIslandEngine();
+  // Not redrawn for each word of an answer: what shows those words reads them itself.
+  const slot = useQuietIslandEngine();
   const engine = slot?.engine ?? null;
   const islandMarks = useIslandMarks();
   const router = useSpectraRouter();
@@ -1220,7 +1221,7 @@ export function Island() {
   /* ------------------------------------------------------------ rail */
 
   const findShown = useCallback(() => elementOf(shownRef.current), [elementOf]);
-  const seat = useRailSeat(shown, findShown);
+  const seat = useRailSeat(shown, findShown, bandRef);
   const raised = Boolean(seat) && (composerVisible || reaching);
   // The field open with the hand away: only threads in play that want attention stand (working, asking, a
   // problem, unread); the rest rise when the island is hovered or has the keyboard.
@@ -1577,9 +1578,7 @@ export function Island() {
             dragging={tabDrag.dragging}
             tabRefs={tabRefs}
             dividerRef={dividerRef}
-            bottom={16 + seat.height - 1}
             follows={seat.follows}
-            maxWidth={seat.width - 2 * seat.radius}
             handlers={railHandlers}
             waiting={waitingByThread}
             onKeyDown={onRailKey}

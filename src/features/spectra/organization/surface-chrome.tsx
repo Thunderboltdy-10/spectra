@@ -2,7 +2,7 @@
 
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { SearchField } from "@/components/ui/search-field";
-import { Loader2, Plus, SlidersHorizontal, X, ArrowDownUp, Upload, MoreHorizontal, CheckSquare, LayoutGrid } from "@/components/icons/glyph-icons";
+import { Loader2, Plus, SlidersHorizontal, X, ArrowDownUp, Upload, MoreHorizontal, CheckSquare, LayoutGrid, ArrowUp, ArrowDown } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -239,7 +239,8 @@ const SORT_LABELS: Record<ListOrder, string> = {
 
 /**
  * Bring things in (docs/workspace/01-map.md, New and Add): New makes, Add
- * brings in. It opens the Add sheet; its arrow lifts on hover.
+ * brings in, as a copy or in sync. It opens the Add sheet, which asks which;
+ * its arrow lifts on hover.
  */
 export type BlueprintChoiceKey = ArtifactTypeKey;
 
@@ -248,6 +249,7 @@ export function SurfaceAddButton({ disabled, importing, onAdd }: { disabled?: bo
     <button
       type="button"
       className={cn(controlClass, "surface-add font-semibold text-[var(--text-primary)]")}
+      title="Add or sync files and folders"
       disabled={disabled}
       aria-busy={importing || undefined}
       onClick={onAdd}
@@ -481,6 +483,7 @@ export function SurfaceMoreMenu<View extends string>({
                     onDirectionChange(direction === "asc" ? "desc" : "asc");
                   }}
                 >
+                  {direction === "asc" ? <ArrowUp /> : <ArrowDown />}
                   {direction === "asc" ? "Ascending" : "Descending"}
                 </DropdownMenuItem>
               </>

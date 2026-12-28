@@ -1,4 +1,5 @@
 import type { HarnessMessage } from "../ai/harness/types";
+import { reviewedWeek } from "../../../../shared/week-review";
 
 /*
  * The morning brief (docs/product/HOME.md, "The morning brief"): what's coming
@@ -69,16 +70,19 @@ export type BriefContext = {
   memory?: string;
   /** Email kept in Spectra from the last few days, newest first; ids are "mail:<id>". */
   mail?: BriefContextItem[];
-  /** On Mondays: last week, for Your week. */
+  /** On the day of a review (shared/week-review.ts): the week it looks back on. */
   week?: BriefWeek;
 };
 
-/** What last week held, Monday to Sunday, for the Monday brief's Your week. */
+/** What a week held, Monday to Sunday, for the Sunday review. */
 export type BriefWeek = {
   threads: BriefContextItem[];
   works: BriefContextItem[];
-  /** Deadlines and tasks that were due last week. */
+  /** Deadlines and tasks that were due that week. */
   due: BriefContextItem[];
+  /** Works (docs/product/WORK.md) finished that week, and those still going; ids are "unit:<id>". */
+  finished: BriefContextItem[];
+  going: BriefContextItem[];
   emailsReceived: number;
   emailsSent: number;
 };
@@ -119,20 +123,36 @@ export type BriefSuggestion = {
 /** A deadline from the lists the student told Spectra is done, cancelled or not theirs: Home stops counting it. */
 export type BriefSettled = { id: string; title: string };
 
+/** Something to reach next week, bigger than a day's suggestion. Taking it on makes it a work. */
+export type WeekGoal = {
+  title: string;
+  why: string;
+  /** "YYYY-MM-DD" in the student's time zone. */
+  dueDay?: string;
+  /** Where to begin. */
+  first?: string;
+  /** The artifacts it goes on from. */
+  uses?: string[];
+  /** The work it is: one already going, or the one made when it was taken on. */
+  workUnitId?: string;
+};
+
+/** The Sunday review: the week in a few sentences, what was made in it, and what the next one is for. */
+export type WeekReview = {
+  /** The Monday the reviewed week began. */
+  week: string;
+  done: string;
+  made: { id: string; title: string; type?: string }[];
+  goals: WeekGoal[];
+};
+
 export type DailyBrief = {
   recap: string;
   ahead?: string;
-  /** Mondays only: last week in a few sentences, in place of the morning's story. */
-  week?: string;
+  review?: WeekReview;
   suggestions: BriefSuggestion[];
   settled?: BriefSettled[];
 };
-
-/** Whether "YYYY-MM-DD" is a Monday. */
-export function isMonday(day: string) {
-  const [year, month, date] = day.split("-").map(Number);
-  return new Date(Date.UTC(year!, month! - 1, date!)).getUTCDay() === 1;
-}
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -212,16 +232,20 @@ export function briefMessages(context: BriefContext): HarnessMessage[] {
       role: "system",
       content: [
         "You write a student's morning brief in Spectra, their school workspace. They read it when they wake up.",
-        `Reply with JSON only: {"ahead": string, "recap": string,${context.week ? ' "week": string,' : ""} "suggestions": [suggestion], "settled": [id]}.`,
+        `Reply with JSON only: {"ahead": string, "recap": string,${context.week ? ' "review": {"done": string, "made": [id], "goals": [goal]},' : ""} "suggestions": [suggestion], "settled": [id]}.`,
         ...(context.week
           ? [
-              "week: it is Monday. Two to four warm, plain sentences on what they did last week, in the second person: what they worked on and made, the threads that mattered, what was due and got done, and the email they dealt with. Name real things from the lists, give credit where it is due, and end on what this week holds. Never invent anything; a quiet week is said kindly and briefly.",
+              "review: today closes a week and opens the next, so they look back once and choose what the next one is for.",
+              "review.done: two or three warm, plain sentences in the second person on what they got done in the week under review: what they finished, made and worked out, and what was due. Name real things from the lists and give credit for what was hard. Nothing about next week here, and no advice. Never invent anything, and never say something was handed in or finished unless the lists say so; a quiet week is said kindly in one sentence.",
+              "review.made: up to four ids from the artifacts made or changed in that week, the ones most worth being proud of first.",
+              'review.goals: two or three goals for next week, most important first. A goal is a result they can reach by the end of the week and be glad of, such as "Have a full first draft of the History essay", never a single sitting or a chore. Build them on real deadlines, on works still going and on what they said matters to them; when nothing is due, one that gets them ahead in a class. Each is {"title": under nine words, starting with a verb; "why": one short sentence naming the deadline or the reason; "dueDay": "YYYY-MM-DD", when the result is needed; "first": the first thing to do, under twelve words; "uses": up to four ids of artifacts it goes on from; "targetId": "unit:<id>" when it is a work still going, which it then picks up rather than starting another}.',
+              "suggestions, today only: at most three, and light. The review comes first; they are small ways to begin on a goal or to close something left open.",
             ]
           : []),
         "settled: the ids from the lists that what Spectra remembers says are done, handed in, cancelled or not theirs, so Home stops showing them as due. Empty when memory says nothing of the kind.",
         "ahead: one or two plain sentences on what matters next, in the second person: the nearest deadlines and tests with their days, and what to get ahead of. This is the heart of the brief, so always write it. On a quiet week, look further ahead or say what would be worth doing now while there's room.",
         "recap: one or two plain sentences about what they did yesterday, naming the threads and artifacts. If nothing happened yesterday, leave it empty. Never write that there is nothing to report.",
-        "suggestions: always four or five things to do, most useful first, whatever yesterday looked like. Do the artifact for the student where you can rather than only pointing at it. Always include at least one artifact to make or pick up (make or open) and at least one thing to ask Spectra (ask):",
+        "suggestions: four or five things to do unless told otherwise, most useful first, whatever yesterday looked like. Do the artifact for the student where you can rather than only pointing at it. Always include at least one artifact to make or pick up (make or open) and at least one thing to ask Spectra (ask):",
         "- When a deadline or test is coming, propose making the artifact that prepares for it (make), such as a quiz to revise or a document that plans the essay.",
         "- When something coming has no task to prepare it yet, draft that task with every detail (add): a dated, timed slot before the deadline, an estimate and the steps.",
         "- Point at a late task, or one due in the next three days, at most twice (task). Pick up a recent artifact only when it is unfinished (open).",
@@ -262,9 +286,11 @@ export function briefMessages(context: BriefContext): HarnessMessage[] {
 
 function weekSection(week: BriefWeek, timeZone: string) {
   return [
-    "Last week, for Your week:",
+    "The week under review:",
     section("Threads", week.threads, timeZone),
     section("Artifacts made or changed", week.works, timeZone),
+    section("Works finished", week.finished, timeZone),
+    section("Works still going", week.going, timeZone),
     section("Was due", week.due, timeZone),
     `Email: ${week.emailsReceived} received, ${week.emailsSent} sent from Spectra.`,
   ].join("\n");
@@ -294,6 +320,67 @@ function readTask(value: unknown): BriefTaskDraft | null {
     ...(minutes > 0 && minutes <= 600 ? { estimateMinutes: minutes } : {}),
     ...(steps.length ? { steps } : {}),
   };
+}
+
+/** How many of the day's suggestions stand under a review. */
+export const REVIEW_SUGGESTIONS = 3;
+const GOALS = 3;
+const MADE = 4;
+
+function readReview(value: unknown, context: BriefContext): WeekReview | undefined {
+  const plain = plainReview(context);
+  if (!context.week || !plain) return undefined;
+  const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const works = new Map([...context.week.works, ...context.recentWorks].map((item) => [item.id, item]));
+  const going = new Map(context.week.going.map((item) => [item.id, item]));
+  const ids = (list: unknown) => [...new Set(Array.isArray(list) ? list.filter((id): id is string => typeof id === "string" && works.has(id)) : [])];
+  const goals = (Array.isArray(raw.goals) ? raw.goals : []).flatMap((entry): WeekGoal[] => {
+    const goal = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+    const title = str(goal.title, 90);
+    if (!title) return [];
+    const first = str(goal.first, 140);
+    const uses = ids(goal.uses).slice(0, 4);
+    const target = typeof goal.targetId === "string" && going.has(goal.targetId) ? goal.targetId.slice("unit:".length) : undefined;
+    const dueDay = typeof goal.dueDay === "string" && DAY_PATTERN.test(goal.dueDay) && goal.dueDay >= context.day ? goal.dueDay : undefined;
+    return [{ title, why: str(goal.why, 200) ?? "", ...(dueDay ? { dueDay } : {}), ...(first ? { first } : {}), ...(uses.length ? { uses } : {}), ...(target ? { workUnitId: target } : {}) }];
+  });
+  const inWeek = new Set(context.week.works.map((item) => item.id));
+  const made = ids(raw.made).filter((id) => inWeek.has(id)).slice(0, MADE).map((id) => madeItem(works.get(id)!));
+  return {
+    week: plain.week,
+    done: str(raw.done, 700) ?? plain.done,
+    made: made.length ? made : plain.made,
+    goals: goals.length ? goals.slice(0, GOALS) : plain.goals,
+  };
+}
+
+const madeItem = (item: BriefContextItem) => ({ id: item.id, title: clip(item.title, BRIEF_LIMITS.title), ...(item.type ? { type: item.type } : {}) });
+
+const listed = (names: readonly string[]) => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** The review without the model: what the lists themselves say. */
+export function plainReview(context: BriefContext): WeekReview | undefined {
+  const week = reviewedWeek(context.day);
+  if (!week || !context.week) return undefined;
+  const { finished, works, going } = context.week;
+  const names = (items: readonly BriefContextItem[]) => listed(items.slice(0, 3).map((item) => clip(item.title, 60)));
+  const done = [
+    finished.length ? `You finished ${names(finished)}.` : "",
+    works.length ? `You worked on ${names(works)}.` : "",
+  ].filter(Boolean).join(" ") || "It was a quiet week, and that's fine.";
+  // What is due soonest, then what is still going.
+  const lastDay = nextDay(week, 14);
+  const goals: WeekGoal[] = context.due
+    .filter((item) => item.at !== undefined && zonedDay(item.at, context.timeZone) <= lastDay)
+    .slice(0, GOALS)
+    .map((item) => ({
+      title: `Get ${clip(item.title, 70)} ready`,
+      why: `It's on ${shortDay(item.at!, context.timeZone)}.`,
+      dueDay: zonedDay(item.at!, context.timeZone),
+    }));
+  for (const work of going.slice(0, Math.max(0, 2 - goals.length)))
+    goals.push({ title: `Move ${clip(work.title, 60)} on`, why: "You've already started it.", workUnitId: work.id.slice("unit:".length) });
+  return { week, done, made: works.slice(0, MADE).map(madeItem), goals };
 }
 
 /** The model's answer, kept only where it names things that exist. */
@@ -331,18 +418,18 @@ export function parseBrief(text: string, context: BriefContext): DailyBrief {
     return [];
   });
   if (!str(raw.ahead, 600) && !suggestions.length) throw new Error("The brief came back empty.");
-  const listed = new Map(
+  const onLists = new Map(
     [...context.today, ...context.due, ...context.later, ...context.late, ...context.open].map((item) => [item.id, item.title]),
   );
   const settled = [...new Set(Array.isArray(raw.settled) ? raw.settled.filter((id): id is string => typeof id === "string") : [])]
-    .flatMap((id) => (listed.has(id) ? [{ id, title: clip(listed.get(id)!, BRIEF_LIMITS.title) }] : []))
+    .flatMap((id) => (onLists.has(id) ? [{ id, title: clip(onLists.get(id)!, BRIEF_LIMITS.title) }] : []))
     .slice(0, BRIEF_LIMITS.items);
-  const week = context.week ? str(raw.week, 900) : undefined;
+  const review = readReview(raw.review, context);
   return {
     recap,
     ...(ahead ? { ahead } : {}),
-    ...(week ? { week } : {}),
-    suggestions: suggestions.slice(0, BRIEF_LIMITS.suggestions),
+    ...(review ? { review } : {}),
+    suggestions: suggestions.slice(0, review ? REVIEW_SUGGESTIONS : BRIEF_LIMITS.suggestions),
     ...(settled.length ? { settled } : {}),
   };
 }
@@ -405,5 +492,6 @@ export function plainBrief(context: BriefContext): DailyBrief {
     why: "See what's coming and when to do it.",
     prompt: "Look at what's coming up in my calendar and tasks, and plan the next two weeks with me.",
   });
-  return { recap: "", ahead, suggestions: moves.slice(0, BRIEF_LIMITS.suggestions) };
+  const review = plainReview(context);
+  return { recap: "", ahead, ...(review ? { review } : {}), suggestions: moves.slice(0, review ? REVIEW_SUGGESTIONS : BRIEF_LIMITS.suggestions) };
 }

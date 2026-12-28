@@ -84,7 +84,8 @@ export function ProposalCard({ proposal, onAnswered }: { proposal: ProposalRead;
       {roots.length ? (
         <div className="proposal-places">
           {roots.map((place) => (
-            <PlaceDrawing key={place.id} place={place} {...drawing} />
+            // Sorting into several places that are there already: each is a label, and the things are what is looked at.
+            <PlaceDrawing key={place.id} place={place} label={roots.length > 1 && !place.isNew && !place.waiting} {...drawing} />
           ))}
         </div>
       ) : null}
@@ -138,7 +139,7 @@ type Drawing = {
 };
 
 /** One place as it would look: itself, what goes in it, and the new places inside it. */
-function PlaceDrawing({ place, ...drawing }: { place: Place } & Drawing) {
+function PlaceDrawing({ place, label = false, ...drawing }: { place: Place; label?: boolean } & Drawing) {
   const { out, toggle, naming, places, placeOut } = drawing;
   const [all, setAll] = useState(false);
   const inside = places.filter((other) => other.into === place.id);
@@ -151,10 +152,15 @@ function PlaceDrawing({ place, ...drawing }: { place: Place } & Drawing) {
   const title = naming === place.id ? <NameField label={place.kind === "workspace" ? "Workspace name" : "Folder name"} value={drawing.name ?? place.name} onChange={drawing.setName} /> : place.name;
 
   return (
-    <div className="proposal-place" data-out={gone || undefined}>
+    <div className="proposal-place" data-label={label || undefined} data-out={gone || undefined}>
       <div className="proposal-place-head">
         {place.kind === "workspace" ? (
           <CoverDrawing place={place} title={title} name={naming === place.id ? (drawing.name ?? place.name) : place.name} meta={meta} />
+        ) : place.kind === "folder" && label ? (
+          <p className="proposal-shelf">
+            <Icon name="folder" size={16} style={place.color ? { color: place.color } : undefined} />
+            <span className="truncate">{place.name}</span>
+          </p>
         ) : place.kind === "folder" ? (
           <FolderDrawing place={place} title={title} meta={meta} items={kept} />
         ) : (

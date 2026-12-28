@@ -923,7 +923,7 @@ function MoreGroups({ groups }: { groups: ReadonlyArray<{ name: string; actions:
     return (
       <DropdownMenuSub key={group.name}>
         <DropdownMenuSubTrigger className={workbarMenuItemClass()}>
-          <span className="grid size-4 shrink-0 place-items-center text-[var(--text-secondary)]">
+          <span className="grid size-4 shrink-0 place-items-center text-[var(--text-tertiary)]">
             {Lead ? <Lead className="size-3.5" /> : null}
           </span>
           <span className="min-w-0 flex-1 truncate text-left">{only ? only.label : group.name}</span>

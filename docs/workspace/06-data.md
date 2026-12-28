@@ -147,6 +147,15 @@ Added in December 2026, from production's numbers:
 22. **The host refusing isn't a failed try.** When Vercel turns a call away before the app sees it (402, a paused
     deployment, a throttle), the work waits from 30 seconds up to an hour, keeps its tries and carries on by itself.
     One such refusal lasted from December 12 to 23.
+23. **Nobody there, nothing runs.** Three days without opening Spectra (`shared/away.ts`; using it from ChatGPT or
+    Claude counts as being there) and what runs for that person by itself rests: school syncs, the morning brief,
+    suggestions, calendar links, lesson reminders, and what Drive, OneDrive, Notion and mail push. Their watches lapse
+    and are made again on return. A computer with Bridge still sends the person's own edits.
+24. **Starting again is not catching up.** Coming back, or Spectra coming back after a stop, starts from now. A drive's
+    change list is read once and ten changed files come in; the rest are read as they are opened. New files in a synced
+    folder still appear, a folder at a time. Mail starts from its newest page. A morning more than three hours past
+    gets no brief, a lesson already begun no reminder, and links that all came due while Spectra was down take their
+    turns over the next half hour.
 
 ## The hot spots to fix first
 
@@ -224,7 +233,15 @@ the PDF. They count toward the person's storage.
   1,028 KB after, the Library 1,450 and 1,032, the Calendar 1,363 and 779, the other app pages 1,308 to 1,349 and 715
   to 875, the landing page 933 and 643, a shared public page 826 and 651, sign-in 467 and 388. Whatever only some
   pages or some people need is a part of its own (`shell/ready-part.tsx`): it is read once the page has settled, so it
-  is there before it is asked for and no page waits for it.
+  is there before it is asked for and no page waits for it. Several parts are read one at a time, each waiting for the
+  page to be idle (`readInSteps`), so reading ahead never freezes the page someone is already using.
+- **What opening a large artifact does** (production build, laptop slowed four times, December 27, 2026; how long the
+  page cannot answer, first opening and opening again): a board of 400 objects 2.4 and 3.1 s before, 0.9 and 0.5 s
+  after; 300 cards 1.4 and 0.9 s before, 0.8 and 0.3 s after; 60 slides 1.0 and 1.2 s before, 0.8 and 0.5 s after; 80
+  questions 1.0 and 0.5 s before, 0.7 and 0.2 s after. The rules behind it: a picture in the contents rail is laid
+  out only as it nears the screen, and nothing asks the browser for the place of something it has not laid out; the
+  content is written out for comparison once per version; changes that arrive together are applied as one; and a
+  picture at rest is still.
 
 ## What everything costs, measured
 
@@ -383,7 +400,7 @@ automation budget (02) that slows automatic work and never blocks what the perso
 | Storage per person | 5 GB (artifacts, files, snapshots, sent copies) | Hard for new bytes: when full, new synced files come in listed only (02); nothing is deleted, everything stays editable | Superadmin |
 | One file | 100 MB; larger files are listed, not brought in (02) | Fixed | Nobody |
 | Synced folder | 10,000 items (02) | Fixed | Nobody |
-| Uploads from one computer | 2 GB of newer versions a day; first copies don't count (02) | Budget | The person, for today |
+| Uploads from one computer | 2 GB of newer versions in a day and 15 GB in a week; first copies don't count (02) | Budget | The person, for today |
 | Connections | 20 (03) | Fixed | Nobody |
 | AI runs at once | 4 at once, 120 an hour (today) | Guard against runaway loops | Superadmin |
 | Automatic syncs | 02's budgets | Budget | Superadmin |

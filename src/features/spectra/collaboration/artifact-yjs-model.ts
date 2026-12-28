@@ -440,11 +440,11 @@ function changedBoardObjectIds(before: unknown, after: unknown): string[] | null
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const { nodes, edges, ...rest } = value as Record<string, unknown>;
     if (!Array.isArray(nodes) || !Array.isArray(edges)) return null;
-    const objects = new Map<string, { raw: string; named: string }>();
+    const objects = new Map<string, { raw: string; item: unknown }>();
     for (const item of [...nodes, ...edges]) {
       const id = item && typeof item === "object" ? (item as { id?: unknown }).id : undefined;
       if (typeof id !== "string" || !id || objects.has(id)) return null;
-      objects.set(id, { raw: JSON.stringify(item), named: objectSignature(item) });
+      objects.set(id, { raw: JSON.stringify(item), item });
     }
     return { rest: JSON.stringify(rest), objects };
   };
@@ -456,7 +456,7 @@ function changedBoardObjectIds(before: unknown, after: unknown): string[] | null
   for (const [id, signature] of next.objects) {
     const was = previous.objects.get(id);
     if (was?.raw === signature.raw) continue;
-    if (was?.named === signature.named) renamed = true;
+    if (was && objectSignature(was.item) === objectSignature(signature.item)) renamed = true;
     else changed.push(id);
   }
   for (const id of previous.objects.keys()) if (!next.objects.has(id)) changed.push(id);

@@ -1,15 +1,11 @@
-import { createImportedArtifact } from "@/lib/connectors/create-imported";
 import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { createHash } from "crypto";
-import { convexMutation, convexQuery } from "@/lib/convex-server";
-import { graphRemoteError, kindOfName, oneDriveIdentity, oneDriveKeys, type DriveItem } from "@/lib/connectors/microsoft/api";
-import { readOneDriveFile, seedMicrosoftLink } from "@/lib/connectors/microsoft/jobs";
+import { convexQuery } from "@/lib/convex-server";
+import { graphRemoteError, kindOfName, oneDriveAbove, oneDriveIdentity, oneDriveKeys, type DriveItem } from "@/lib/connectors/microsoft/api";
+import { bringInOneDrive, oneDrivePort } from "@/lib/connectors/microsoft/bring-in";
 import { ownMicrosoftConnection } from "@/lib/connectors/microsoft/owned";
-import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "@/lib/connectors/link-guard";
 import { continueFolderImport, recordWalkFailure, startFolderImport } from "@/lib/connectors/folder-import";
-import type { WalkPort } from "@/lib/connectors/folder-walk";
-import { importResource, mediaTypeFromName } from "@/lib/import-resource-server";
 
 /*
  * Bringing OneDrive files in (03, "Microsoft"). `import`: Word, Excel and
@@ -18,14 +14,15 @@ import { importResource, mediaTypeFromName } from "@/lib/import-resource-server"
  * a OneDrive folder comes in whole, sub-folders and PDFs and pictures
  * included, inside a Library folder that counts as a synced folder. Each link
  * starts from a base both sides agree on, and its first sync fills in what
- * only the kept file can show.
+ * only the kept file can show. `plan` brings nothing in: it says what adding
+ * the picked files and folders would come to (convex/addPlan.ts).
  */
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type Body = {
-  mode?: "import" | "folder" | "switch";
+  mode?: "import" | "folder" | "switch" | "plan";
   /** `switch`: the source to sync through this account, found in its OneDrive by name and place. */
   sourceId?: string; copy?: boolean; connectionId?: string; itemIds?: unknown; itemId?: string; parentNodeId?: string;
   /** The next round of a folder walk: a synced folder's, or a copy's carried walk. */
@@ -36,14 +33,9 @@ type Body = {
   force?: boolean;
 };
 
-/** What Spectra already has of a file (convex/sourcesShared.ts `findSameFile`). */
-type SameFile =
-  | { match: "link" | "computer" | "resource"; workId: string }
-  | { match: "elsewhere"; workId: string; title: string; placeName?: string }
-  | null;
-
-const sameFile = (args: Record<string, unknown>) =>
-  convexQuery<Record<string, unknown>, SameFile>("sources:sameFile", args).catch(() => null);
+/** Picks a plan reads at most, and how many folder names it looks for inside each. */
+const PLAN_ITEMS = 12;
+const PLAN_NAMES = 6;
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -51,8 +43,6 @@ const itemIdOf = (value: unknown) => {
   if (typeof value !== "string" || !/^[A-Za-z0-9!._-]{4,200}$/.test(value)) throw new Error("REMOTE_INVALID: Pick a OneDrive file.");
   return value;
 };
-
-const LABEL = { onedrive_docx: "Word document", onedrive_xlsx: "Excel workbook", onedrive_pptx: "PowerPoint deck" } as const;
 
 export async function POST(request: NextRequest) {
   return withRouteErrorHandling(async () => {
@@ -64,76 +54,6 @@ export async function POST(request: NextRequest) {
       throw error;
     });
 
-    /**
-     * One OneDrive file into Spectra. The same file already there (sources):
-     * in this source as a work that can take the link, it links to it, keeping
-     * its history and place; in this source through a computer, it stays with
-     * that route; elsewhere, a pick says so instead of bringing a second copy.
-     */
-    const bringIn = async (
-      file: DriveItem, parentNodeId: string | undefined, copy: boolean, sourceMountId?: string, options: { ask?: boolean } = {},
-    ): Promise<{ workId: string; bindingId?: string; reused?: boolean; matched?: boolean; throughComputer?: boolean; alreadyIn?: { title: string; place: string | null } }> => {
-      if (!copy) {
-        const { reuse } = await priorLink({ connectionId: connection._id, externalId: file.id });
-        if (reuse) return { workId: reuse.workId, bindingId: reuse.bindingId, reused: true };
-      }
-      const read = await readOneDriveFile(client, file);
-      if (!copy) {
-        const same = await sameFile({
-          provider: "microsoft", title: read.title, sha256: read.sha256, want: "work", blueprint: read.blueprintKey,
-          ...(sourceMountId ? { sourceMountId } : {}), ...(parentNodeId ? { parentNodeId } : {}),
-        });
-        if (same?.match === "link") {
-          const bindingId = await convexMutation<Record<string, unknown>, string>("cloudConnections:link", {
-            workId: same.workId, connectionId: connection._id, kind: read.kind, externalId: file.id,
-            externalTitle: file.name, ...(file.webUrl ? { externalUrl: file.webUrl } : {}),
-            ...(sourceMountId ? { sourceMountId } : {}), sha256: read.sha256, size: read.size,
-          });
-          try {
-            await seedMicrosoftLink({ bindingId, file, base: read.base, hash: read.hash, pull: true });
-          } catch (error) {
-            await unlink(bindingId);
-            throw error;
-          }
-          await convexMutation("cloudConnections:syncNow", { workId: same.workId }).catch(() => undefined);
-          return { workId: same.workId, bindingId, reused: true, matched: true };
-        }
-        if (same?.match === "computer") return { workId: same.workId, reused: true, throughComputer: true };
-        if (same?.match === "elsewhere" && options.ask) return { workId: same.workId, alreadyIn: { title: same.title, place: same.placeName ?? null } };
-      }
-      const created = await createImportedArtifact({
-        blueprintKey: read.blueprintKey,
-        title: read.title.slice(0, 300),
-        content: read.content,
-        tags: copy ? ["onedrive", "copied"] : ["onedrive"],
-        source: "manual",
-        contextSummary: copy ? `Copied from a ${LABEL[read.kind]} in OneDrive.` : `Synced with a ${LABEL[read.kind]} in OneDrive.`,
-        ...(parentNodeId ? { parentNodeId } : {}),
-      });
-      if (copy) return { workId: created.artifactId };
-      let bindingId: string;
-      try {
-        bindingId = await convexMutation<Record<string, unknown>, string>("cloudConnections:link", {
-          workId: created.artifactId, connectionId: connection._id, kind: read.kind, externalId: file.id,
-          externalTitle: file.name, ...(file.webUrl ? { externalUrl: file.webUrl } : {}),
-          ...(sourceMountId ? { sourceMountId } : {}), sha256: read.sha256, size: read.size,
-        });
-      } catch (error) {
-        await discardWork(created.artifactId);
-        const winner = alreadyLinked(error) ? await existingLink({ connectionId: connection._id, externalId: file.id }) : null;
-        if (winner) return { workId: winner.workId, bindingId: winner.bindingId, reused: true };
-        throw error;
-      }
-      try {
-        await seedMicrosoftLink({ bindingId, file, base: read.base, hash: read.hash, pull: true });
-      } catch (error) {
-        await unlink(bindingId);
-        await discardWork(created.artifactId);
-        throw error;
-      }
-      await convexMutation("cloudConnections:syncNow", { workId: created.artifactId }).catch(() => undefined);
-      return { workId: created.artifactId, bindingId };
-    };
     const parentNodeId = typeof body.parentNodeId === "string" && body.parentNodeId ? body.parentNodeId : undefined;
     const copy = body.copy === true || (body.mode === "folder" && !continuing && typeof body.walk === "string");
 
@@ -149,7 +69,7 @@ export async function POST(request: NextRequest) {
             skipped += 1;
             continue;
           }
-          const brought = await bringIn(file, parentNodeId, copy, undefined, { ask: body.force !== true });
+          const brought = await bringInOneDrive({ connection, client }, file, { parentNodeId, copy, ask: body.force !== true });
           if (brought.alreadyIn) already.push({ name: file.name, workId: brought.workId, ...brought.alreadyIn });
           else results.push(brought);
         } catch (error) {
@@ -160,6 +80,35 @@ export async function POST(request: NextRequest) {
       }
       // One pick answers as the other providers do: the work it became. What Spectra had already is listed, not brought twice.
       return NextResponse.json({ ok: true, added: results.length, skipped, works: results, workId: results[0]?.workId, reused: results[0]?.reused, already });
+    }
+
+    /*
+     * Before anything is added: where each pick is in its drive, and for a
+     * folder, which folders computers sync are somewhere inside it, asked of
+     * OneDrive by name. At most a handful of reads, side by side.
+     */
+    if (body.mode === "plan") {
+      const ids = (Array.isArray(body.itemIds) ? body.itemIds : []).slice(0, PLAN_ITEMS).map(itemIdOf);
+      const [drive, computers, picked] = await Promise.all([
+        client.drive().catch(() => undefined),
+        convexQuery<Record<string, unknown>, Array<{ name: string; placeKey?: string; driveKey?: string }>>("addPlan:computerFolders", {}),
+        Promise.all(ids.map((id) => client.item(id).catch(() => null))),
+      ]);
+      const names = [...new Map(computers.map((folder) => [folder.name.trim().toLowerCase(), folder.name.trim()])).values()].filter(Boolean).slice(0, PLAN_NAMES);
+      const found = picked.filter((item) => item !== null);
+      const items = await Promise.all(found.map(async (item) => {
+        const inside = !item.folder || !names.length ? [] : (await Promise.all(names.map(async (name) => {
+          const hits = await client.searchInside(item.id, name).catch(() => [] as DriveItem[]);
+          const folders = hits.filter((hit) => hit.folder && hit.id !== item.id && hit.name.trim().toLowerCase() === name.toLowerCase()).slice(0, 4);
+          // A search leaves out where each one is: that is asked for by id.
+          return Promise.all(folders.map(async (hit) => oneDriveKeys(hit.parentReference?.path ? hit : await client.item(hit.id).catch(() => hit), drive, digest)));
+        }))).flat().filter((keys) => keys.placeKey || keys.driveKey);
+        return {
+          externalId: item.id, name: item.name, folder: Boolean(item.folder),
+          ...(item.folder ? oneDriveKeys(item, drive, digest) : {}), above: oneDriveAbove(item, drive, digest), ...(inside.length ? { holds: inside } : {}),
+        };
+      }));
+      return NextResponse.json({ ok: true, items: await convexQuery("addPlan:look", { connectionId: connection._id, items }) });
     }
 
     /*
@@ -193,7 +142,7 @@ export async function POST(request: NextRequest) {
       if (!found) return NextResponse.json({ ok: true, found: false, title: place.title });
       const started = await startFolderImport({
         connectionId: connection._id, provider: "microsoft", folder: { id: found.id, name: found.name }, copy: false,
-        ...oneDriveKeys(found, drive, digest), joinSourceId: body.sourceId,
+        ...oneDriveKeys(found, drive, digest), above: oneDriveAbove(found, drive, digest), joinSourceId: body.sourceId,
       });
       return NextResponse.json({ ok: true, found: true, title: place.title, ...started });
     }
@@ -209,69 +158,16 @@ export async function POST(request: NextRequest) {
       if (sourceMountId || typeof body.walk === "string") {
         const round = await continueFolderImport({
           sourceMountId, walk: body.walk,
-          port: (): WalkPort => {
-            const seen = new Map<string, DriveItem>();
-            return {
-              list: async (id) => {
-                const { items } = await client.allChildren(id).catch(graphRemoteError);
-                return items.filter((item) => !item.deleted).map((item) => {
-                  seen.set(item.id, item);
-                  return { id: item.id, name: item.name, folder: Boolean(item.folder), size: item.size, mimeType: item.file?.mimeType };
-                });
-              },
-              isWork: (child) => Boolean(kindOfName(child.name)),
-              makeFolder: async (child, parentNodeId) => sourceMountId
-                ? (await convexMutation<Record<string, unknown>, { nodeId: string | null }>("sourceMounts:folderFor", {
-                  sourceMountId, externalId: child.id, title: child.name, parentExternalId: child.parentId,
-                })).nodeId
-                : (await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", { name: child.name.slice(0, 200), parentId: parentNodeId })).nodeId,
-              bring: async (child, as, parentNodeId) => {
-                const item = seen.get(child.id);
-                if (!item) throw new Error("REMOTE_GONE");
-                if (as === "work") {
-                  await bringIn(item, parentNodeId, copy, sourceMountId);
-                  return;
-                }
-                // A PDF or picture a source this route joined already has, by its name where it lands.
-                if (sourceMountId) {
-                  const same = await sameFile({
-                    provider: "microsoft", sourceMountId, parentNodeId, title: item.name.replace(/\.[^.]+$/, "").trim(), want: "resource",
-                  });
-                  if (same?.match === "resource") {
-                    await convexMutation("sourceMounts:rememberResource", {
-                      sourceMountId, externalId: item.id, workId: same.workId, ...(item.size !== undefined ? { size: item.size } : {}), ...(item.eTag ? { version: item.eTag } : {}),
-                    });
-                    return;
-                  }
-                }
-                const bytes = await client.download(item.id).catch(graphRemoteError);
-                const sha256 = createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
-                const remember = (workId: string) => convexMutation("sourceMounts:rememberResource", {
-                  sourceMountId, externalId: item.id, workId, sha256, size: bytes.byteLength, ...(item.eTag ? { version: item.eTag } : {}),
-                });
-                // Or by its bytes, wherever it was put in the source.
-                if (sourceMountId) {
-                  const same = await sameFile({ provider: "microsoft", sourceMountId, parentNodeId, title: item.name.replace(/\.[^.]+$/, "").trim(), want: "resource", sha256 });
-                  if (same?.match === "resource") {
-                    await remember(same.workId);
-                    return;
-                  }
-                }
-                const made = await importResource({
-                  name: item.name, bytes: Buffer.from(bytes), mimeType: item.file?.mimeType || mediaTypeFromName(item.name), parentNodeId,
-                });
-                if (sourceMountId) await remember(made.artifactId);
-              },
-            };
-          },
+          port: (marks) => oneDrivePort({ connection, client }, { copy, sourceMountId, marks }),
         });
         return NextResponse.json({ ok: true, ...round, sourceMountId: sourceMountId ?? null });
       }
       const folder = await client.item(itemIdOf(body.itemId)).catch(graphRemoteError);
       if (!folder.folder) throw new Error("REMOTE_INVALID: Pick a OneDrive folder.");
+      const drive = await client.drive().catch(() => undefined);
       const started = await startFolderImport({
         connectionId: connection._id, provider: "microsoft", folder: { id: folder.id, name: folder.name }, copy, parentNodeId,
-        ...oneDriveKeys(folder, await client.drive().catch(() => undefined), digest),
+        ...oneDriveKeys(folder, drive, digest), above: oneDriveAbove(folder, drive, digest),
         ...(typeof body.joinSourceId === "string" && body.joinSourceId ? { joinSourceId: body.joinSourceId } : {}),
       });
       return NextResponse.json({ ok: true, added: 0, ...started });

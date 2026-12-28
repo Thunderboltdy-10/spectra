@@ -7,7 +7,7 @@ measuring what everything costs per person. After that, each phase ships one vis
 ring:
 
 1. Spectra knows and can show every page; the AI writes inside artifacts at a steady pace.
-2. The Library: New and Add, Sync or Copy, pages you can come back to exactly, PDFs that open, Ctrl+K.
+2. The Library: New and Add, in sync or as a copy, pages you can come back to exactly, PDFs that open, Ctrl+K.
 3. Syncing that behaves like OneDrive, the same for every source, and never loses work.
 4. Connections, with Microsoft.
 5. Calendar with every calendar, and a timetable that knows the holidays.

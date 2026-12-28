@@ -37,6 +37,7 @@ export async function drawFigure(html: string) {
   const { default: sharp } = await import("sharp");
   const scale = Math.min(SHARPNESS, MOST_PIXELS / Math.max(figure.width, figure.height));
   const made = await sharp(Buffer.from(figure.svg), { density: 72 * scale, limitInputPixels: MOST_PIXELS * MOST_PIXELS })
+    // eslint-disable-next-line spectra/no-raw-hex-in-styles -- the paper of a picture made on the server: no CSS there
     .flatten({ background: "#ffffff" })
     .png({ compressionLevel: 9 })
     .toBuffer({ resolveWithObject: true })

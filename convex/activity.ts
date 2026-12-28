@@ -1,5 +1,4 @@
 import { v } from "convex/values";
-import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./functions";
 import { getActiveMembership, getAuthenticatedAccount, resolveActorContext, type IdentityCtx } from "./identityShared";
@@ -15,7 +14,7 @@ import {
   areaBit,
   summariseActivity,
 } from "../shared/activity";
-import { SCHOOL_SYNC_IDLE_AFTER_MS } from "../shared/school-sync-rest";
+import { noteHere } from "./awayShared";
 
 /*
  * Whether people are here. An open page that is being used says so every few
@@ -27,8 +26,6 @@ import { SCHOOL_SYNC_IDLE_AFTER_MS } from "../shared/school-sync-rest";
 const DAY_MS = 86_400_000;
 /** Two pages saying so together count once. */
 const BEAT_GAP_MS = 2 * 60_000;
-/** The account row is read by every open page, so it moves rarely. */
-const ACCOUNT_SEEN_EVERY_MS = 12 * 60 * 60_000;
 
 export const beat = mutation({
   args: { areas: v.number() },
@@ -44,12 +41,7 @@ export const beat = mutation({
       const next = beatActivity(row, args.areas, now);
       if (row.day === next.day && dayAreas(row.days[0] ?? 0) === dayAreas(next.days[0]!)) return null;
     }
-    if (now - (account.lastSeenAt ?? 0) > ACCOUNT_SEEN_EVERY_MS) {
-      await ctx.db.patch(account._id, { lastSeenAt: now });
-      // Back after a while away: school syncs that rested start again now.
-      if (now - (account.lastSeenAt ?? 0) > SCHOOL_SYNC_IDLE_AFTER_MS)
-        await ctx.scheduler.runAfter(0, internal.managebac.resumeRestedSyncs, { accountId: account._id });
-    }
+    await noteHere(ctx, account, now);
     if (!row) {
       const membership = await getActiveMembership(ctx, account._id);
       await ctx.db.insert("accountActivity", {

@@ -1,12 +1,14 @@
 "use client";
 
-import { memo, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
-import { ArrowLeft, Loader2, X } from "@/components/icons/glyph-icons";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ArrowLeft, Check, Loader2, X } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Icon } from "@/components/icons";
 import { IslandMark } from "@/components/ui/island-marks";
 import type { TextSpan } from "../collaboration/word-diff";
-import { compareConflictRuns, equationHtml, splitByChanges, type ConflictPiece, type ConflictRun } from "./conflict-runs";
+import { compareConflictRuns, equationHtml, fullerVersion, splitByChanges, type ConflictPiece, type ConflictRun } from "./conflict-runs";
 import type { VersionPart } from "./studio-note";
 
 /*
@@ -14,8 +16,9 @@ import type { VersionPart } from "./studio-note";
  * comparison is laid over the page and read in the document's own type, with
  * equations drawn as the editor draws them: each part shows Spectra's version
  * above the other app's, the words they don't share tinted. A choice is made
- * per part, or once for all of them; the page underneath is untouched until
- * the server has every choice.
+ * per part, or once for all of them, and can be changed until Resolve sends
+ * them together. Where one version holds everything the other does, it is
+ * chosen to start with. The page underneath is untouched until then.
  */
 
 export type ConflictStagePreview = {
@@ -72,29 +75,30 @@ function Pieces({ pieces, changed, side }: { pieces: readonly ConflictPiece[]; c
 
 const ConflictPart = memo(function ConflictPart({
   preview,
+  compared,
   index,
   application,
   choice,
+  suggested,
+  busy,
   onChoose,
 }: {
   preview: ConflictStagePreview;
+  compared: ReturnType<typeof compareConflictRuns>;
   index: number;
   application: string;
   choice?: VersionPart;
+  suggested?: VersionPart;
+  busy: boolean;
   onChoose?: (regionId: string, part: VersionPart) => void;
 }) {
-  const compared = useMemo(
-    () =>
-      compareConflictRuns(
-        { runs: preview.spectraBlock?.inlineContent, text: preview.spectraBlock?.text ?? preview.spectra ?? "" },
-        { runs: preview.externalBlock?.inlineContent, text: preview.externalBlock?.text ?? preview.external ?? "" },
-      ),
-    [preview],
-  );
   const missing = (text: string | null | undefined) => (text === "Deleted" ? "Deleted here" : "Empty");
   return (
     <li className="conflict-part" data-chosen={choice}>
-      <div className="conflict-part-label">Part {index + 1}</div>
+      <div className="conflict-part-label">
+        Part {index + 1}
+        {onChoose && suggested ? `, ${suggested === "spectra" ? "Spectra" : application} has everything the other does and more` : ""}
+      </div>
       <div className="conflict-version" data-side="spectra">
         <span className="conflict-version-name">Spectra</span>
         <p className="conflict-text">
@@ -116,8 +120,10 @@ const ConflictPart = memo(function ConflictPart({
               role="radio"
               aria-checked={choice === part}
               data-part={part}
+              disabled={busy}
               onClick={() => onChoose(preview.regionId, part)}
             >
+              {choice === part ? <Check aria-hidden className="size-3.5" /> : null}
               {part === "both" ? "Keep both" : part === "spectra" ? "Use Spectra's" : `Use ${application}'s`}
             </button>
           ))}
@@ -131,7 +137,7 @@ export function ConflictStage({
   previews,
   application,
   chosen,
-  onChoose,
+  onResolve,
   onUseAll,
   busy,
   fills,
@@ -142,10 +148,11 @@ export function ConflictStage({
   previews: readonly ConflictStagePreview[];
   application: string;
   chosen?: Readonly<Record<string, VersionPart>>;
-  /** Present when each part can be chosen on its own. */
-  onChoose?: (regionId: string, part: VersionPart) => void;
+  /** Present when each part can be chosen on its own: every part's choice, sent together. */
+  onResolve?: (regions: Record<string, VersionPart>) => void;
+  /** Where only the whole artifact can take one version or the other. */
   onUseAll?: (side: "spectra" | "word") => void;
-  busy: "spectra" | "word" | null;
+  busy: "spectra" | "word" | "parts" | null;
   /** So little room that this takes the whole work and offers the way back. */
   fills: boolean;
   style?: CSSProperties;
@@ -164,7 +171,22 @@ export function ConflictStage({
     stage.style.setProperty("--conflict-size", type.fontSize);
     stage.style.setProperty("--conflict-leading", type.lineHeight);
   }, [typeFrom]);
-  const done = previews.filter((preview) => chosen?.[preview.regionId]).length;
+  const parts = useMemo(
+    () =>
+      previews.map((preview) => {
+        const compared = compareConflictRuns(
+          { runs: preview.spectraBlock?.inlineContent, text: preview.spectraBlock?.text ?? preview.spectra ?? "" },
+          { runs: preview.externalBlock?.inlineContent, text: preview.externalBlock?.text ?? preview.external ?? "" },
+        );
+        return { preview, compared, suggested: fullerVersion(compared) };
+      }),
+    [previews],
+  );
+  const [picked, setPicked] = useState<Record<string, VersionPart>>({});
+  const choiceOf = ({ preview, suggested }: (typeof parts)[number]) => picked[preview.regionId] ?? chosen?.[preview.regionId] ?? suggested;
+  const choose = onResolve ? (regionId: string, part: VersionPart) => setPicked((current) => ({ ...current, [regionId]: part })) : undefined;
+  const chooseAll = (part: VersionPart) => setPicked(Object.fromEntries(previews.map((preview) => [preview.regionId, part])));
+  const done = parts.filter(choiceOf).length;
   const count = previews.length;
   return (
     <section ref={ref} className="version-stage conflict-stage" data-fills={fills || undefined} style={style} aria-label={`Changed in both ${application} and Spectra`}>
@@ -176,42 +198,75 @@ export function ConflictStage({
             {count === 1 ? `Changed here and in ${application}` : `${count} parts changed here and in ${application}`}
           </h2>
           <p className="truncate text-micro text-[var(--text-tertiary)]">
-            {onChoose && count > 1
-              ? `Nothing was overwritten. ${done} of ${count} chosen.`
-              : "Nothing was overwritten. Choose which to keep."}
+            {onResolve && count > 1
+              ? `Nothing was overwritten. Choose for each part, then Resolve. ${done} of ${count} chosen.`
+              : onResolve ? "Nothing was overwritten. Choose which to keep, then Resolve." : "Nothing was overwritten. Choose which to keep."}
           </p>
         </div>
-        {onUseAll && (count > 1 || !onChoose) ? (
+        {onResolve ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {count > 1 ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="secondary" size="sm" disabled={busy !== null}>
+                    For all
+                    <Icon name="chevronDown" size={12} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {(["spectra", "word", "both"] as const).map((part) => (
+                    <DropdownMenuItem key={part} onSelect={() => chooseAll(part)}>
+                      <Icon name={part === "both" ? "copy" : part === "spectra" ? "saved" : "computer"} size={14} className="text-[var(--text-tertiary)]" />
+                      {part === "both" ? "Keep both everywhere" : part === "spectra" ? "Use Spectra's" : `Use ${application}'s`}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={busy !== null || done < count}
+              onClick={() => onResolve(Object.fromEntries(parts.map((part) => [part.preview.regionId, choiceOf(part)!])))}
+            >
+              {busy !== null ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Resolve
+            </Button>
+          </div>
+        ) : onUseAll ? (
           <div className="flex shrink-0 items-center gap-1.5">
             <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => onUseAll("word")}>
               {busy === "word" ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              {count > 1 ? `All ${application}'s` : `Use ${application}'s`}
+              {`Use ${application}'s`}
             </Button>
             <Button variant="primary" size="sm" disabled={busy !== null} onClick={() => onUseAll("spectra")}>
               {busy === "spectra" ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              {count > 1 ? "All Spectra's" : "Use Spectra's"}
+              Use Spectra&apos;s
             </Button>
           </div>
         ) : null}
         {fills ? null : <IconButton icon={<X className="size-4" />} label="Close the comparison" onClick={onClose} size="compact" />}
       </header>
-      {onChoose && count > 1 ? (
+      {onResolve && count > 1 ? (
         <ol className="version-pips conflict-stage-pips" aria-label={`${done} of ${count} chosen`}>
-          {previews.map((preview) => (
-            <li key={preview.regionId} data-chosen={chosen?.[preview.regionId]} />
+          {parts.map((part) => (
+            <li key={part.preview.regionId} data-chosen={choiceOf(part)} />
           ))}
         </ol>
       ) : null}
       <div className="version-stage-body">
         <ol className="conflict-page">
-          {previews.map((preview, index) => (
+          {parts.map((part, index) => (
             <ConflictPart
-              key={preview.regionId}
-              preview={preview}
+              key={part.preview.regionId}
+              preview={part.preview}
+              compared={part.compared}
               index={index}
               application={application}
-              choice={chosen?.[preview.regionId]}
-              onChoose={onChoose}
+              choice={choiceOf(part)}
+              suggested={part.suggested}
+              busy={busy !== null}
+              onChoose={choose}
             />
           ))}
         </ol>

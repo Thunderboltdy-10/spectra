@@ -4,7 +4,7 @@ import { createSchoolRecordListReader } from "./schoolRecordSummaries";
 import { internal } from "./_generated/api";
 import { SYLLABUS_BUNDLE_VERSION } from "../shared/syllabus/catalog.generated";
 import { v } from "convex/values";
-import { SCHOOL_SYNC_IDLE_AFTER_MS } from "../shared/school-sync-rest";
+import { AWAY_AFTER_MS } from "../shared/away";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { writeAuditEvent } from "./auditShared";
@@ -2204,7 +2204,7 @@ async function claimStudentJob(
     // Nobody has been here for days: nothing is read for them until they return.
     if (trigger === "schedule") {
       const account = await ctx.db.get(state.accountId);
-      if (now - (account?.lastSeenAt ?? 0) > SCHOOL_SYNC_IDLE_AFTER_MS) {
+      if (now - (account?.lastSeenAt ?? 0) > AWAY_AFTER_MS) {
         await writeSyncState(ctx, scope, { state: "idle", dueAt: undefined, dueTrigger: undefined });
         continue;
       }

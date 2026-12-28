@@ -99,6 +99,19 @@ export function compareConflictRuns(
   };
 }
 
+/**
+ * The version to start from, when one plainly holds the other: it has every
+ * word the other has and more. Two that each say something of their own have
+ * no such answer, and the person chooses.
+ */
+export function fullerVersion(compared: ReturnType<typeof compareConflictRuns>): "spectra" | "word" | undefined {
+  const { spectra, external } = compared;
+  if (spectra.empty || external.empty) return undefined;
+  if (!external.changed.length && spectra.changed.length) return "spectra";
+  if (!spectra.changed.length && external.changed.length) return "word";
+  return undefined;
+}
+
 /** A piece's text cut where the changes start and end, each part saying whether it changed. */
 export function splitByChanges(piece: { start: number; end: number }, changed: readonly TextSpan[]) {
   const parts: Array<{ from: number; to: number; changed: boolean }> = [];

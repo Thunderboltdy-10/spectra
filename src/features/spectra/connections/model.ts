@@ -94,10 +94,6 @@ export function ago(at: number, now = Date.now()) {
   return `on ${new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
 }
 
-function at(time: number) {
-  return new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
 /** How one account's line looks. Order matters: the most pressing state wins. */
 export function accountLine(account: AccountOverview): LineState {
   if (account.state !== "active") return "no-access";
@@ -117,7 +113,7 @@ export function accountSentence(account: AccountOverview, now = Date.now()): str
     case "needs-you":
       return account.needsYou ? `${plural(account.needsYou, "file")} from ${name} need${account.needsYou === 1 ? "s" : ""} you.` : `Spectra couldn't reach ${name} last time.`;
     case "waiting":
-      return `${name} rests until ${at(account.waitingUntil!)}, then syncs again.`;
+      return `A lot has changed in ${name} this week, so its files are taking turns to sync.`;
     case "paused":
       return `Syncing with ${name} is paused.`;
     case "syncing":
@@ -137,7 +133,7 @@ export function accountStatus(account: AccountOverview, now = Date.now()): { tex
     case "needs-you":
       return account.needsYou ? { text: `${plural(account.needsYou, "file")} need${account.needsYou === 1 ? "s" : ""} you`, tone: "warn" } : { text: "Couldn't reach it", tone: "warn" };
     case "waiting":
-      return { text: `Resting until ${at(account.waitingUntil!)}`, tone: "quiet" };
+      return { text: "Taking turns to sync", tone: "busy" };
     case "paused":
       return { text: "Paused", tone: "quiet" };
     case "syncing":

@@ -700,10 +700,36 @@ export function intakeFor(item: Pick<SourceItem, "name" | "bytes" | "link" | "da
 
 // ---------------------------------------------------------------- Budgets and breakers
 
-export const CONNECTION_SYNCS_PER_DAY = 2_000;
+/*
+ * Nothing here stops a sync until tomorrow. Heavy use only spreads automatic
+ * work out, more the longer it lasts: a first day spent bringing everything in
+ * runs at full speed, and a fault that syncs for days on end slows to a trickle.
+ */
+
+/** A day past this is listed for the operator (convex/costCanary.ts). It holds nothing back. */
 export const PERSON_SYNCS_PER_DAY = 5_000;
+/** Automatic syncs one person may have in seven days before they are spread out. */
+export const PERSON_SYNCS_PER_WEEK = 25_000;
+
+/** The gap between a person's automatic syncs once their week is this full. First syncs of new files don't wait. */
+export function personGapMs(weekSends: number) {
+  const over = weekSends / PERSON_SYNCS_PER_WEEK;
+  return over < 1 ? 0 : over < 2 ? 2_000 : over < 4 ? 10_000 : 60_000;
+}
+
+/** One file's automatic syncs: past its hour or its day they come further apart. */
+export type Pace = { hour: number; day: number; gapsMs: readonly [hour: number, day: number, days: number] };
+
+export function paceGapMs(pace: Pace, hourSends: number, daySends: number) {
+  if (daySends >= pace.day * 2) return pace.gapsMs[2];
+  if (daySends >= pace.day) return pace.gapsMs[1];
+  return hourSends >= pace.hour ? pace.gapsMs[0] : 0;
+}
+
+/** Newer versions a computer sends in a day before the week is looked at, and in a week before the rest waits for tomorrow. */
 export const COMPUTER_UPLOAD_BYTES_PER_DAY = 2 * 1024 * 1024 * 1024;
-export const PROVIDER_SPACING_MS: Record<Exclude<SourceKind, "computer">, number> = { notion: 340, drive: 120, onedrive: 100 };
+export const COMPUTER_UPLOAD_BYTES_PER_WEEK = 15 * 1024 * 1024 * 1024;
+export const PROVIDER_SPACING_MS: Record<Exclude<SourceKind, "computer">, number> = { notion: 340, drive: 25, onedrive: 25 };
 
 /** A link that changes back and forth this often with nobody typing is paused. */
 export const FLAP_LIMIT = 10;

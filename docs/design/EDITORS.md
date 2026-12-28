@@ -104,6 +104,13 @@ primitives:
 **No editor may restyle these primitives locally.** A text box in a slide must not look like a different product from
 a paragraph in a document.
 
+## Long documents
+
+- While the live room is on its way, a document of 160 blocks or more draws its first 60 (`editor/first-screen.ts`). They stand in for it: nothing can be typed in them and they are never saved. After 900 ms without a room, the whole saved document is drawn.
+- The editor is built again when the room arrives. The reader stays at the same words (`editor/keep-place.ts`), and a click made meanwhile puts the caret where it landed.
+- `DocumentStudio` is memoised: hand it functions that stay the same across renders. A plugin added to an editor that is already up starts every other one again, so the format bar is part of it from the start.
+- Typing redraws nothing around the page at once. The bars and the count follow a few times a second, proofing and page breaks wait for a pause, and reading the document back for the rest of the app waits in proportion to how long it took.
+
 ## Embeds
 
 Embedding one artifact inside another must be easy, and the embed must be useful where it sits:

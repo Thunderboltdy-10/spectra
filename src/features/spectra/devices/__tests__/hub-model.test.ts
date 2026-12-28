@@ -125,7 +125,7 @@ describe("hub queue", () => {
     const queue = buildQueue(input({ files: [{ grantId: "grant_a", workId: "w9", path: "Plan.docx", direction: "conflict" }] }));
     expect(queue.needs).toHaveLength(1);
     expect(queue.needs[0]).toMatchObject({ way: "both", reason: "Edited in both" });
-    expect(queue.needs[0]!.actions[0]).toMatchObject({ label: "Combine", run: { kind: "open", href: "/library?artifactId=w9" } });
+    expect(queue.needs[0]!.actions[0]).toMatchObject({ label: "Resolve", run: { kind: "open", href: "/library?artifactId=w9" } });
   });
 });
 

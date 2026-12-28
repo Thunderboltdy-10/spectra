@@ -28,6 +28,8 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 const PX_PER = { mm: 96 / 25.4, cm: 96 / 2.54, in: 96, pt: 96 / 72, px: 1 } as const;
 /** Gaps closer than this to the ones in place are the same layout. */
 const SETTLED_PX = 1;
+/** How long the words rest before the breaks are checked again when no line was added or taken. */
+const QUIET_MS = 220;
 
 /** A CSS length such as `297mm`, in CSS pixels; 0 when it is not one. */
 export function lengthPx(value: string) {
@@ -493,6 +495,7 @@ export const PageFlow = Extension.create({
         view(view) {
           flowView = view;
           let frame = 0;
+          let quiet = 0;
           const measure = () => {
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(() => {
@@ -510,10 +513,15 @@ export const PageFlow = Extension.create({
           measure();
           return {
             update(next, previous) {
-              if (next.state.doc !== previous.doc) measure();
+              // Most keystrokes move no line to another sheet. One that adds or takes a line
+              // changes the page's height, which measures at once; the rest wait for a pause.
+              if (next.state.doc === previous.doc) return;
+              window.clearTimeout(quiet);
+              quiet = window.setTimeout(measure, QUIET_MS);
             },
             destroy() {
               cancelAnimationFrame(frame);
+              window.clearTimeout(quiet);
               resize.disconnect();
               view.dom.removeEventListener("load", measure, true);
               document.fonts?.removeEventListener?.("loadingdone", measure);

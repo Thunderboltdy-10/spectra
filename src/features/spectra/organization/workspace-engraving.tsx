@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { MOTIF_GROUPS, WORKSPACE_MOTIFS, motifOfName, type WorkspaceMotifKey } from "../../../../shared/workspace-motifs";
@@ -9,8 +9,8 @@ import { Engraving } from "./workspace-motif";
 
 /*
  * How a workspace is given its looks: its own cover, with its name written
- * straight on it, and every engraving to choose from. Left alone, the
- * engraving follows the name as it is typed.
+ * straight on it, and every engraving to choose from. One is always chosen:
+ * left alone, the one the name says, which follows the name as it is typed.
  */
 
 const ASK_AFTER_MS = 500;
@@ -62,7 +62,7 @@ export function CoverNameField({ value, onChange, color, motif, seed = NEW_SEED,
 }
 
 export function EngravingPicker({ value, automatic, color, seed = NEW_SEED, onChange }: {
-  /** The chosen one; null follows the name. */
+  /** The person's own choice; null while the name chooses. */
   value: WorkspaceMotifKey | null;
   /** What the name gets by itself. */
   automatic: WorkspaceMotifKey;
@@ -70,19 +70,44 @@ export function EngravingPicker({ value, automatic, color, seed = NEW_SEED, onCh
   seed?: string;
   onChange: (motif: WorkspaceMotifKey | null) => void;
 }) {
-  const tile = (key: WorkspaceMotifKey | null, motif: WorkspaceMotifKey, label: string) => (
-    <button key={key ?? "auto"} type="button" role="radio" aria-checked={value === key} title={label} aria-label={label} className="engraving-tile" onClick={() => onChange(key)}>
+  const chosen = value ?? automatic;
+  const picker = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
+  // The chosen one is in view, also when typing the name moves the choice; one just pressed already is.
+  useEffect(() => {
+    const box = picker.current;
+    const tile = box?.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (!box || !tile || pressed.current) {
+      pressed.current = false;
+      return;
+    }
+    const top = tile.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    box.scrollTop = top - (box.clientHeight - tile.offsetHeight) / 2;
+  }, [chosen]);
+  const tile = (motif: WorkspaceMotifKey, label: string) => (
+    <button
+      key={motif}
+      type="button"
+      role="radio"
+      aria-checked={chosen === motif}
+      title={label}
+      aria-label={label}
+      className="engraving-tile"
+      onClick={() => {
+        pressed.current = motif !== chosen;
+        // The name's own engraving picked again goes back to following the name.
+        onChange(motif === automatic ? null : motif);
+      }}
+    >
       <Engraving motif={motif} seed={seed} />
-      {key ? null : <span>From the name</span>}
     </button>
   );
   return (
-    <div role="radiogroup" aria-label="Engraving" className="engraving-picker" style={coverInk(color)}>
-      <div className="engraving-row">{tile(null, automatic, "From the name")}</div>
+    <div ref={picker} role="radiogroup" aria-label="Engraving" className="engraving-picker" style={coverInk(color)}>
       {MOTIF_GROUPS.map((group) => (
         <div key={group} role="group" aria-label={group}>
           <p className="engraving-group">{group}</p>
-          <div className="engraving-row">{WORKSPACE_MOTIFS.filter((motif) => motif.group === group).map((motif) => tile(motif.key, motif.key, motif.label))}</div>
+          <div className="engraving-row">{WORKSPACE_MOTIFS.filter((motif) => motif.group === group).map((motif) => tile(motif.key, motif.label))}</div>
         </div>
       ))}
     </div>

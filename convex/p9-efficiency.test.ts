@@ -269,7 +269,7 @@ describe("P9.I2 run projections and targeted recovery", () => {
         threadId,
         status: "running",
         phase: "reading",
-        userPrompt: "Summarize the workspace",
+        userPrompt: "Summarize the space",
         contextSnapshot: { heavy: "x".repeat(250_000) },
         executionId: "execution-1",
         eventSequence: 1,
@@ -308,7 +308,7 @@ describe("P9.I2 run projections and targeted recovery", () => {
       _id: fixture.runId,
       status: "running",
       traceDegraded: true,
-      userPrompt: "Summarize the workspace",
+      userPrompt: "Summarize the space",
     });
     const result = await t.withIdentity(identity).query(api.spectraRuns.listTabs, {
       limit: 10,

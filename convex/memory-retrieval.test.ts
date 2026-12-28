@@ -268,10 +268,10 @@ describe("memory source authority across retrieval and user projections", () => 
     }
   });
 
-  it("does not disclose private source previews through a shared workspace claim", async () => {
+  it("does not disclose private source previews through a shared space claim", async () => {
     const f = await fixture();
     const { claimId } = await f.author.mutation(api.memory.remember, {
-      proposition: "The research workspace uses concise source summaries.",
+      proposition: "The research space uses concise source summaries.",
       scope: "workspace", workspaceId: f.workspaceId, claimType: "workspace_convention",
     });
     await f.t.run(async (ctx) => {
@@ -380,7 +380,7 @@ describe("memory source authority across retrieval and user projections", () => 
     expect(await visibleMemory(f)).toEqual({ list: [], exported: [], context: [] });
   });
 
-  it("rechecks inherited artifact access after a workspace placement is removed", async () => {
+  it("rechecks inherited artifact access after a space placement is removed", async () => {
     const f = await fixture();
     const { claimId } = await derivedMemory(f);
     const nodeId = await f.t.run(async (ctx) => {
@@ -438,7 +438,7 @@ describe("memory source authority across retrieval and user projections", () => 
   ] as const)("cannot use $sourceType provenance to bypass shared-scope write authority", async ({ sourceType, error }) => {
     const f = await fixture();
     await expect(f.reader.mutation(api.memory.remember, {
-      proposition: "This heliostat claim must not be published to the workspace.",
+      proposition: "This heliostat claim must not be published to the space.",
       scope: "workspace", workspaceId: f.workspaceId, claimType: "declared_fact", sourceType,
     })).rejects.toThrow(error);
     expect((await f.reader.query(api.memory.listMine, {})).claims).toEqual([]);

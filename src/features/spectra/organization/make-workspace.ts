@@ -22,18 +22,18 @@ export function useWorkspaceFrom() {
   return async (nodeIds: readonly string[]) => {
     try {
       const { name, workspaceId, nodeId, converted, previous } = await make({ nodeIds: nodeIds as Id<"orgNodes">[] });
-      toast.success(converted ? `${name} is now a workspace.` : `Put in a new workspace, “${name}”.`, {
+      toast.success(converted ? `${name} is now a space.` : `Put in a new space, “${name}”.`, {
         action: {
           label: "Undo",
           onClick: () =>
             void undo({ workspaceId, nodeId, converted, previous })
               .then(() => toast.success(converted ? `${name} is a folder again.` : "Put back where they were."))
-              .catch((error) => toast.error(treeFailureMessage(error, "The workspace stays."))),
+              .catch((error) => toast.error(treeFailureMessage(error, "The space stays."))),
         },
       });
       return nodeId as string;
     } catch (error) {
-      toast.error(treeFailureMessage(error, "The workspace was not made."));
+      toast.error(treeFailureMessage(error, "The space was not made."));
       return null;
     }
   };

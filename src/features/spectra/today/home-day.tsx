@@ -50,7 +50,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean | "works" }) {
   const agenda = useMemo(() => withoutSettled(today.agenda, settled), [settled, today.agenda]);
   const units = useWorkUnits(!mockup || mockup === "works");
   const dated = useMemo(
-    () => inProgress(units ?? []).flatMap(({ title, dueDay }) => (dueDay ? [{ title, startAt: new Date(`${dueDay}T23:59`).getTime() }] : [])),
+    () => inProgress(units ?? []).flatMap(({ title, dueDay, dueTime }) => (dueDay ? [{ title, startAt: new Date(`${dueDay}T${dueTime ?? "23:59"}`).getTime() }] : [])),
     [units],
   );
   const tabs = useRunTabs();

@@ -162,12 +162,12 @@ export function ShareInherited({ access }: { access: ShareAccess }) {
     <section className="share-section share-fold" data-open={open || undefined}>
       <button type="button" className="share-fold-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
         <ChevronRight className="size-3.5" aria-hidden />
-        Through workspaces
+        Through spaces
         <span>{count === 1 ? "1 person" : `${count} people`}</span>
       </button>
       {open ? (
         <>
-          <p className="share-quiet">They can open this because a workspace that holds it is shared with them. Narrowing it here leaves the workspace as it is.</p>
+          <p className="share-quiet">They can open this because a space that holds it is shared with them. Narrowing it here leaves the space as it is.</p>
           <ul className="share-people">
             {access.inherited.map((entry) => (
               <InheritedPerson key={entry.account.accountId} entry={entry} access={access} />

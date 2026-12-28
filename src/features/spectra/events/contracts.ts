@@ -116,6 +116,10 @@ export type SpectraEvents = {
   "artifact.storageMoved": { artifactId: string };
   "workspace.refreshRequested": Record<string, never>;
   "threads.changed": Record<string, never>;
+  /** A work was started, renamed, finished or taken away: the lists of works read again. */
+  "works.changed": Record<string, never>;
+  /** Undo was pressed on a chat Spectra put in a work: it goes back where it was, under its own name. */
+  "work.chatMoved": { threadId: string; from: string | null; title: string };
   /** A thread got its generated name, which every place showing it can use at once. */
   "thread.named": { threadId: string; title: string };
   /** Something may have put work on the calendar or moved it (a finished run); an open calendar reads again. */

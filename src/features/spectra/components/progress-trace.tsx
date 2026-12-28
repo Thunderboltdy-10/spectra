@@ -57,7 +57,7 @@ export function workedDuration(milliseconds: number) {
 export function thinkingBlocks(text: string) {
   const blocks: Array<{ heading: boolean; text: string }> = [];
   // Headings can arrive with nothing between them: each still starts a block.
-  for (const raw of text.replace(/\*\*\s*\*\*/g, "\n\n").replace(/\*\*([^*\n]{2,100})\*\*\s*(?=\S)/g, "**$1**\n\n").split(/\n\s*\n/)) {
+  for (const raw of text.replace(/\*\*\s*\*\*/g, "\n\n").replace(/([.!?…])\*\*(?=[^*\n]{2,100}\*\*)/g, "$1\n\n**").replace(/\*\*([^*\n]{2,100})\*\*\s*(?=\S)/g, "**$1**\n\n").split(/\n\s*\n/)) {
     const block = raw.trim();
     if (!block) continue;
     const heading = /^\*\*([^*\n]{2,100})\*\*$/.exec(block)?.[1]?.trim();

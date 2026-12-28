@@ -61,6 +61,7 @@ import { useTilesReady } from "../components/use-tiles-ready";
 import { KeepAsWork } from "../work-units/keep-as-work";
 import { setAside, showOverview, useOpenWork, workInFront, workOpened, type OpenHow } from "../work-units/open-work";
 import { layoutOnScreen, layTilesOut, restoreSide, useKeepArrangement } from "../work-units/use-arrangement";
+import { useChatOfWork } from "../work-units/use-work-chat";
 import { useWorkUnitActions } from "../work-units/use-work-units";
 import { homeShown, useFinishes } from "../work-units/finish/finish-store";
 import { WorkFrame } from "../work-units/work-page";
@@ -71,6 +72,7 @@ import { revealPlace } from "../work/place";
 import { forgetBeside, leaveBeside, leaveSide, threadSeed } from "../panes/pane-drop";
 import { frontBeside } from "../panes/pane-model";
 import { BesideRail } from "../panes/beside-rail";
+import { BesidePlace, besideRoom } from "../panes/beside-place";
 import { SideTabRow } from "../panes/side-tab-row";
 import { useWorkBeside } from "../panes/use-work-beside";
 import { ChatBrowserPanel } from "../components/chat-browser-panel";
@@ -625,7 +627,7 @@ function Inspector({
                   value={selectedArtifact.isShared ? "Shared" : "Private"}
                 />
               </InspectorSection>
-              <InspectorSection title="Workspace placement">
+              <InspectorSection title="Space placement">
                 <div className="space-y-2">
                   {selectedPlacements.map((placement) => (
                     <div
@@ -637,7 +639,7 @@ function Inspector({
                   ))}
                   {selectedPlacements.length === 0 ? (
                     <div className="rounded-control border border-dashed border-[var(--border-default)] p-3 text-micro leading-5 text-[var(--text-secondary)]">
-                      This artifact is in General. Move it into a workspace when it
+                      This artifact is in General. Move it into a space when it
                       belongs with a project or subject.
                     </div>
                   ) : null}
@@ -670,7 +672,7 @@ function Inspector({
                 />
                 <Button variant="destructive" size="sm" onClick={onHide}>
                   <Trash2 className="h-4 w-4" />
-                  Remove from workspace
+                  Remove from space
                 </Button>
               </InspectorSection>
             </div>
@@ -886,7 +888,7 @@ export function SpectraShell({
   const patchItemSyncPolicies = useMutation(api.syncPolicy.patchItems);
   /* A deep link into a folder. Absent means the top of whatever is open. */
   const requestedNodeId = searchParams.get("nodeId");
-  const surfaceLabel = surface === "library" ? "Library" : "Workspace";
+  const surfaceLabel = surface === "library" ? "Library" : "Space";
   // Back from Notion's or Google's sign-in: say how it went.
   useEffect(() => {
     const session = readSharedWorkbenchSession(window.localStorage);
@@ -1213,7 +1215,7 @@ export function SpectraShell({
             setOverview(fallback);
             setOverviewLoadState({ status: "ready" });
             toast.message(
-              "That workspace could not be loaded. Opened workspace home instead.",
+              "That space could not be loaded. Here is your Library.",
             );
           } else if (!quiet) {
             setOverviewLoadState({ status: "error", message });
@@ -1284,11 +1286,11 @@ export function SpectraShell({
         setSelectedWorkspaceId(undefined);
         setSelection(null);
         const message = describeFailure(error, {
-          fallback: "Could not load workspace.",
+          fallback: "Could not load space.",
         }).message;
         toast.error(
-          message.includes("Workspace not found")
-            ? "That workspace is no longer available. Refreshed workspace home."
+          message.includes("Space not found")
+            ? "That space is no longer available."
             : message,
         );
         const fallback = await getSpectraOverview().catch(() => null);
@@ -1308,7 +1310,7 @@ export function SpectraShell({
       // Null is a load another one overtook, not a missing workspace.
       if (!requestedWorkspaceId || !next || next.workspace) return;
       router.replace("/library");
-      toast.message("That workspace is gone. Here is your Library.");
+      toast.message("That space is gone. Here is your Library.");
     });
   }, [loadOverview, requestedWorkspaceId, router]);
 
@@ -1507,7 +1509,7 @@ export function SpectraShell({
                 workspaceTitle:
                   live.workspaceTitle ??
                   artifact.placements?.[0]?.workspaceTitle ??
-                  "Workspace",
+                  "Space",
                 nodeId: live.nodeId,
                 pinned: live.pinned,
               },
@@ -1644,7 +1646,8 @@ export function SpectraShell({
     const row = workbenchRowRef.current;
     if (!row) return;
     const measure = () => {
-      const next = Math.round(row.getBoundingClientRect().width);
+      // What stands beside the page is part of the room they share.
+      const next = Math.round(row.getBoundingClientRect().width + besideRoom());
       setWorkbenchRowWidth((current) => (current === next ? current : next));
     };
     measure();
@@ -1925,7 +1928,7 @@ export function SpectraShell({
       input.click();
       return {
         status: "completed",
-        message: kind === "file" ? "Choose a file to import." : "Choose a workspace file to import.",
+        message: kind === "file" ? "Choose a file to import." : "Choose a space file to import.",
       } satisfies SpectraCommandOutcome;
     });
     return () => {
@@ -2788,7 +2791,7 @@ export function SpectraShell({
     const shareFromShell = () => {
       if (studio.activeArtifact) return;
       if (selectedWorkspaceId && workspaceHeader) openShare({ resourceType: "workspace", resourceId: workspaceHeader._id, title: workspaceHeader.title });
-      else toast.info("Open a workspace to share it with school members.");
+      else toast.info("Open a space to share it with school members.");
     };
     const removeOpenArtifact = spectraBus.handle("work.open", onOpenArtifact);
     const removeOpenConversation = spectraBus.handle(
@@ -3047,7 +3050,9 @@ export function SpectraShell({
     workInFront(unitInFront && unitLabel ? { id: unitInFront, title: unitLabel } : null);
     return () => workInFront(null);
   }, [unitInFront, unitLabel]);
-  const keepArrangement = useKeepArrangement(unitInFront, tileArtifactIds, composerThread);
+  // Its one chat is what the island writes in while the work is in front, whatever stands beside it.
+  const unitChat = useChatOfWork(unitInFront);
+  const keepArrangement = useKeepArrangement(unitInFront, tileArtifactIds, unitChat ? { id: unitChat.threadId, title: unitChat.title } : null);
 
   /** Works dragged from the Library onto the one open beside it: side by side, snapped to the side they were dropped on. */
   function tileBeside({ besideId, side, works }: { besideId: string; side: SnapSide; works: Array<{ id: string; title: string; type?: string }> }) {
@@ -3208,9 +3213,12 @@ export function SpectraShell({
     pushShellNav({ kind: "hub", hubTabId: tab.id });
     setMultiSelectMode(false);
     if (how === "overview") return;
-    if (!asItIs && (beside || typeof how === "object")) restoreSide(resume.side);
-    if (resume.thread && !composerThread) setComposerThread(resume.thread);
-    if (!resume.front || typeof how === "object") return;
+    const chat = isPhone() ? null : await convex.mutation(api.workChats.open, { workUnitId: unit.workUnitId }).catch(() => null);
+    if (!asItIs && (beside || typeof how === "object")) restoreSide(resume.side, chat ? String(chat.threadId) : undefined);
+    if (typeof how === "object") return;
+    // Its chat stands beside it; going on with it puts what comes next in front of that.
+    if (chat) setLiveThread({ id: String(chat.threadId), title: chat.title });
+    if (how === "chat" || !resume.front) return;
     // Its page, with what comes next beside it.
     if (beside) openFromWork(id, resume.front);
     if (resume.reveal) revealPlace(resume.reveal);
@@ -3490,7 +3498,7 @@ export function SpectraShell({
       if (entry.workspaceId) {
         setActiveHubDestination(
           workspaces.find((item) => item._id === entry.workspaceId)?.title ??
-            "Workspace",
+            "Space",
           entry.workspaceId,
         );
         setSelectedWorkspaceId(entry.workspaceId);
@@ -3558,7 +3566,7 @@ export function SpectraShell({
 
   /** Point a place tab at a workspace, or at the Library's top with none. */
   function retargetHubTab(tabId: string, workspaceId: string | undefined) {
-    const label = workspaceId ? (workspaces.find((item) => item._id === workspaceId)?.title ?? "Workspace") : LIBRARY_TAB_LABEL;
+    const label = workspaceId ? (workspaces.find((item) => item._id === workspaceId)?.title ?? "Space") : LIBRARY_TAB_LABEL;
     setHubTabs((tabs) => tabs.map((tab) => (tab.id === tabId ? { ...tab, label, workspaceId } : tab)));
   }
 
@@ -3573,7 +3581,7 @@ export function SpectraShell({
     const open = hubTabs.find((tab) => tab.workspaceId === workspaceId);
     const tabId = open?.id ?? current?.id;
     if (!tabId) {
-      const created = workspaceHubTab(workspaces.find((item) => item._id === workspaceId)?.title ?? "Workspace", workspaceId);
+      const created = workspaceHubTab(workspaces.find((item) => item._id === workspaceId)?.title ?? "Space", workspaceId);
       setHubTabs((tabs) => [...tabs, created]);
       return enterPlace(created.id, workspaceId, nodeId);
     }
@@ -3808,7 +3816,7 @@ export function SpectraShell({
         );
         if (resource) creation.land();
         toast.success(
-            selectedWorkspaceId ? `${titleHint} added to this workspace.` : `${titleHint} added to your Library.`,
+            selectedWorkspaceId ? `${titleHint} added to this space.` : `${titleHint} added to your Library.`,
             resource ? { action: { label: "Open", onClick: () => openArtifactPanel(resource) } } : undefined,
           );
         return imported.artifactId;
@@ -3868,7 +3876,7 @@ export function SpectraShell({
         else await loadOverview(selectedWorkspaceId, true);
         creation.land();
         if (!options.quiet)
-          toast.success(selectedWorkspaceId ? `${title} added to this workspace.` : `${title} added to your Library.`, {
+          toast.success(selectedWorkspaceId ? `${title} added to this space.` : `${title} added to your Library.`, {
             action: { label: "Open", onClick: () => openArtifactById(created.artifactId) },
           });
         return created.artifactId;
@@ -3929,11 +3937,11 @@ export function SpectraShell({
           .catch(() => toast.error("It was added, but couldn't be opened. Open it again from your Library."));
       if (completedImport.status === "awaiting_commit") {
         toast.warning(
-          `${title} is in ${selectedWorkspaceId ? "this workspace" : "your Library"}; its history is still being saved.`,
+          `${title} is in ${selectedWorkspaceId ? "this space" : "your Library"}; its history is still being saved.`,
         );
       } else if (!options.quiet) {
         toast.success(
-          selectedWorkspaceId ? `${title} added to this workspace.` : `${title} added to your Library.`,
+          selectedWorkspaceId ? `${title} added to this space.` : `${title} added to your Library.`,
           { action: { label: "Open", onClick: open } },
         );
       }
@@ -4087,7 +4095,7 @@ export function SpectraShell({
       await loadOverview(selectedWorkspaceId, true);
     } catch (error) {
       toast.error(
-        describeFailure(error, { fallback: "Could not create workspace." })
+        describeFailure(error, { fallback: "Could not create space." })
           .message,
       );
       throw error;
@@ -4098,7 +4106,7 @@ export function SpectraShell({
 
   async function importWorkspaceManifest(file: File) {
     if (file.size > 750_000) {
-      toast.error("Workspace manifests must be 750 KB or smaller.");
+      toast.error("Space manifests must be 750 KB or smaller.");
       return;
     }
     setBusyKey("workspace:import");
@@ -4134,7 +4142,7 @@ export function SpectraShell({
       const detail = result.report.skipped
         ? `${result.report.placed} placed; ${result.report.skipped} you cannot open were skipped.`
         : `${result.report.placed} artifact${result.report.placed === 1 ? "" : "s"} placed.`;
-      toast.success(`Workspace imported. ${detail}`, {
+      toast.success(`Space imported. ${detail}`, {
         description: [
           "Each piece links to the same artifact in Spectra, not a copy: edits show in both places.",
           ...result.report.warnings,
@@ -4146,7 +4154,7 @@ export function SpectraShell({
         (item) => item._id === result.workspaceId,
       );
       setActiveHubDestination(
-        imported?.title ?? "Imported workspace",
+        imported?.title ?? "Imported space",
         result.workspaceId,
       );
     } catch (error) {
@@ -4154,7 +4162,7 @@ export function SpectraShell({
         error instanceof SyntaxError
           ? "This file is not valid JSON and has been left unchanged."
           : describeFailure(error, {
-              fallback: "Could not import this workspace.",
+              fallback: "Could not import this space.",
             }).message,
       );
     } finally {
@@ -4193,7 +4201,7 @@ export function SpectraShell({
               : `${kind} items are not included.`,
         ),
       ];
-      toast.success("Workspace layout exported.", {
+      toast.success("Space layout exported.", {
         description: [
           "The file lists each artifact and its folder, and links back to it in Spectra. It holds no copies of the artifact.",
           ...notes,
@@ -4201,7 +4209,7 @@ export function SpectraShell({
       });
     } catch (error) {
       toast.error(
-        describeFailure(error, { fallback: "Could not export workspace." })
+        describeFailure(error, { fallback: "Could not export space." })
           .message,
       );
     } finally {
@@ -4242,7 +4250,7 @@ export function SpectraShell({
       await loadOverview(selectedWorkspaceId ?? undefined, true);
     } catch (error) {
       toast.error(
-        describeFailure(error, { fallback: "Could not update workspace." })
+        describeFailure(error, { fallback: "Could not update space." })
           .message,
       );
     } finally {
@@ -4263,7 +4271,7 @@ export function SpectraShell({
         confirmation: workspaceDeleteConfirmation,
       });
       toast.message(
-        "Workspace deletion started. Its contents are moving to General.",
+        "Space deletion started. Its contents are moving to General.",
       );
       setWorkspaceDeleteOpen(false);
       setWorkspaceDeleteConfirmation("");
@@ -4278,7 +4286,7 @@ export function SpectraShell({
       await loadOverview(undefined, true);
     } catch (error) {
       toast.error(
-        describeFailure(error, { fallback: "Could not delete workspace." })
+        describeFailure(error, { fallback: "Could not delete space." })
           .message,
       );
     } finally {
@@ -4321,11 +4329,12 @@ export function SpectraShell({
         focus: islandFocusId
           ? { threadId: islandFocusId, title: islandFocusTitle }
           : null,
+        writesIn: unitChat,
         startNewThread: () => islandHandlers.current.startNew(),
         openThread: (_runId: string, threadId: string, title: string) =>
           islandHandlers.current.open(threadId, title),
       }),
-      [islandFocusId, islandFocusTitle, runEngine],
+      [islandFocusId, islandFocusTitle, runEngine, unitChat],
     ),
   );
 
@@ -4381,6 +4390,7 @@ export function SpectraShell({
   /** The artifact open beside the page, or beside a work. */
   const besideStudio =
     workShown && studio.activeArtifact ? (
+      <BesidePlace over={paneOverlay.studio ?? false}>
       <BesideRail value={SECOND_ROW}>
       <ArtifactStudio
         key={studio.activeArtifact._id}
@@ -4396,6 +4406,7 @@ export function SpectraShell({
         panelWidth={paneWidths.studio ?? studioPanelWidth}
         panelOverlay={paneOverlay.studio ?? false}
         panelReserve={workbenchReserve}
+        panelRoom={workbenchRowWidth - (paneWidths.run ?? 0) - (paneWidths["chat-browser"] ?? 0)}
         sourceLabel={workspace?.title ?? surfaceLabel}
         onPanelWidthChange={(next) =>
           notePaneIntent("studio", Math.max(0, next - studioPaneRoom))
@@ -4412,6 +4423,7 @@ export function SpectraShell({
         compact={false}
       />
       </BesideRail>
+      </BesidePlace>
     ) : null;
 
   return (
@@ -4434,7 +4446,7 @@ export function SpectraShell({
         type="file"
         accept=".spectra-workspace.json,.json,application/json"
         className="sr-only"
-        aria-label="Import a Spectra workspace file"
+        aria-label="Import a Spectra space file"
         onChange={(event) => {
           const file = event.target.files?.[0];
           if (file) void importWorkspaceManifest(file);
@@ -4652,7 +4664,7 @@ export function SpectraShell({
                           }
                         />
                       ) : surfaceLoading || !scopeReady ? (
-                        <div className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <div className="spectra-space-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
                           <WorkspaceContentSkeleton
                             lead={placeNav}
                             shelf={surface === "library" && !requestedWorkspaceId && !currentLibraryNodeId}
@@ -4662,7 +4674,7 @@ export function SpectraShell({
                         /* One surface. The Library scoped to whatever is open owns
                        the location, the search, the filter, the create menu and
                        the rail (CANON D41). */
-                        <div className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <div className="spectra-space-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
                           <LibraryOrganizer
                             key={scopeNodeId ?? "root"}
                             scope={
@@ -4727,7 +4739,11 @@ export function SpectraShell({
                       />
                     ) : null}
                     {creatingBeside ? (
-                      <CreationPanel type={creatingType} width={paneWidths.studio ?? studioPanelWidth} overlay={paneOverlay.studio ?? false} />
+                      <BesidePlace over={paneOverlay.studio ?? false}>
+                        <BesideRail value={SECOND_ROW}>
+                          <CreationPanel type={creatingType} width={paneWidths.studio ?? studioPanelWidth} overlay={paneOverlay.studio ?? false} />
+                        </BesideRail>
+                      </BesidePlace>
                     ) : null}
                     {besideStudio}
                     {!workSetIsolated && tiledArtifacts.length > 0 ? (
@@ -4766,7 +4782,7 @@ export function SpectraShell({
                 width={paneWidths["chat-browser"] ?? chatBrowserWidth}
                 onWidthChange={(next) => notePaneIntent("chat-browser", next)}
                 overlay={paneOverlay["chat-browser"] ?? false}
-                title={chatBrowserScope === "artifact" ? "Threads about this artifact" : chatBrowserScope === "workspace" ? "Workspace threads" : "All threads"}
+                title={chatBrowserScope === "artifact" ? "Threads about this artifact" : chatBrowserScope === "workspace" ? "Space threads" : "All threads"}
                 onClose={() => setChatBrowserOpen(false)}
                 onOpenChat={(thread) => {
                   setChatBrowserOpen(false);

@@ -44,6 +44,7 @@ import { trayItemOf, trayKey } from "@/features/spectra/tray/tray-items";
 import { smartCompletionValue, type UiObservationFence } from "@/features/spectra/actions/protocol/semantic-action";
 import type { WorkUnitRead } from "../../../../../../convex/workUnits";
 import { answeredResult, proposedResult, type ProposalAnswered, type ProposalOfferAnswer } from "./proposals";
+import { WORK_CHAT_WAYS } from "@/features/spectra/ai/harness/prompt";
 import { WORK_NOTES, workLine, workRecord } from "./works";
 import { waitForSettingsAction } from "./ui-observation";
 import { describeDevicesForAi, type CloudOverview } from "@/features/spectra/devices/devices-model";
@@ -246,9 +247,17 @@ export async function executeApplicationCommand(
   }
   if (command === "change_works") {
     const result = await applyMutation<object, Record<string, unknown>>("workUnits:update", parsed);
+    if (parsed.action === "take_chat") {
+      const { work, from, title, role } = result as { work: { id: string; title: string } | null; from: string | null; title: string; role: string | null };
+      if (!work) return { ok: true, message: "This conversation is in that work already." };
+      onUiEvent?.({ key: "work_changed", payload: { workUnitId: work.id, action: "take_chat", title: work.title, threadId: result.threadId, from, threadTitle: title, changeId: `${executionId}:${operationId ?? "take_chat"}`, note: `Moved to ${work.title}` } });
+      return { ok: true, title: work.title, message: role === "main" ? `This conversation is that work's chat now. ${WORK_CHAT_WAYS}` : "This conversation is kept with that work, whose own chat can read it. Finish what was asked here." };
+    }
     const unit = (parsed.action === "start" ? result : result.unit) as WorkUnitRead | undefined;
     onUiEvent?.({ key: "work_changed", payload: { workUnitId: String(unit?.workUnitId ?? parsed.workId), action: String(parsed.action), ...(unit ? { title: unit.title } : {}), note: WORK_NOTES[String(parsed.action)] ?? "Changed a work" } });
-    return unit ? { ok: true, ...workRecord(unit) } : { ok: true, title: result.title, message: "Removed. The artifacts in it stay where they are." };
+    if (!unit) return { ok: true, title: result.title, message: "Removed. The artifacts in it stay where they are; it can be restored from Trash for 30 days, with its chat." };
+    const adopted = parsed.action === "start" && Boolean(unit.mainThreadId);
+    return { ok: true, ...workRecord(unit), ...(adopted ? { message: `This conversation is that work's chat now. ${WORK_CHAT_WAYS}` } : {}) };
   }
   if (command === "propose") {
     if (parsed.action === "offer") return proposedResult(await applyMutation<object, ProposalOfferAnswer>("proposals:offer", parsed));
@@ -445,7 +454,7 @@ export async function executeApplicationCommand(
           action,
           targetId: workspaceId,
           destinationId: destinationId ?? null,
-          note: `Created the workspace ${name}`,
+          note: `Created the space ${name}`,
         },
       });
       return { workspaceId, name };
@@ -822,8 +831,8 @@ export async function executeApplicationCommand(
       payload: {
         targetId: "managebac",
         note: parsed.action === "release"
-          ? `Released ${recordIds.length} class workspace${recordIds.length === 1 ? "" : "s"}`
-          : `Made workspaces for ${recordIds.length} class${recordIds.length === 1 ? "" : "es"}`,
+          ? `Released ${recordIds.length} class space${recordIds.length === 1 ? "" : "s"}`
+          : `Made spaces for ${recordIds.length} class${recordIds.length === 1 ? "" : "es"}`,
       },
     });
     return result;

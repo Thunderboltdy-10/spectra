@@ -21,7 +21,7 @@ import { useToday } from "./use-today";
  * page behind at once. Nothing on at all leaves the greeting and the island.
  */
 
-const KIND_LABEL: Record<HomeShortcut["kind"], string> = { page: "Page", workspace: "Workspace", folder: "Folder", work: "Work" };
+const KIND_LABEL: Record<HomeShortcut["kind"], string> = { page: "Page", workspace: "Space", folder: "Folder", work: "Work" };
 
 export function shortcutGlyph(shortcut: HomeShortcut): IconName {
   if (shortcut.glyph) return shortcut.glyph as IconName;
@@ -137,7 +137,7 @@ function HomeEditPanel() {
               })}
             </ul>
           ) : (
-            <p className="mt-1 text-caption leading-5 text-[var(--text-tertiary)]">Pin the pages, workspaces and folders you open most, one press from Home.</p>
+            <p className="mt-1 text-caption leading-5 text-[var(--text-tertiary)]">Pin the pages, spaces and folders you open most, one press from Home.</p>
           )}
           <button type="button" className="home-edit-add" onClick={() => setPicking(true)}>
             <Icon name="add" size={14} />
@@ -179,7 +179,7 @@ function ShortcutPicker({ chosen, onPick, onDone }: { chosen: readonly HomeShort
     }));
     const places: Candidate[] = containers.nodes.flatMap((node): Candidate[] => {
       if (node.kind === "workspace" && node.workspace && node.workspace.status !== "archived")
-        return [{ group: "Workspaces", kind: "workspace", id: node.workspace.workspaceId, title: node.workspace.title || node.name, href: workspaceHref(node.workspace.workspaceId), color: node.workspace.color }];
+        return [{ group: "Spaces", kind: "workspace", id: node.workspace.workspaceId, title: node.workspace.title || node.name, href: workspaceHref(node.workspace.workspaceId), color: node.workspace.color }];
       if (node.kind === "folder" && !node.tucked)
         return [{ group: "Folders", kind: "folder", id: node.nodeId, title: node.name, href: `/library?nodeId=${encodeURIComponent(node.nodeId)}`, color: node.color }];
       return [];
@@ -208,7 +208,7 @@ function ShortcutPicker({ chosen, onPick, onDone }: { chosen: readonly HomeShort
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Find a page, workspace, folder or work"
+          placeholder="Find a page, space, folder or work"
           aria-label="Find a shortcut"
           className="home-edit-search"
         />

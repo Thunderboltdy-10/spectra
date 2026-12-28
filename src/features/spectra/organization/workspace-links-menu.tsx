@@ -56,7 +56,7 @@ export function WorkspaceLinksMenu({ workspaceId, size = 32 }: { workspaceId: st
         toast.success("Its shared artifacts now show here.");
       } else if (action === "into") {
         await link({ workspaceId: id as Id<"spectraWorkspaces">, linkedWorkspaceId: workspaceId as Id<"spectraWorkspaces"> });
-        toast.success("Its shared artifacts show inside your workspace now.");
+        toast.success("Its shared artifacts show inside your space now.");
       }
     } catch (error) {
       toast.error(describeFailure(error, { fallback: "The link did not change." }).message);
@@ -65,7 +65,7 @@ export function WorkspaceLinksMenu({ workspaceId, size = 32 }: { workspaceId: st
 
   return (
     <OverflowMenu
-      label={links.own ? "Shared workspaces shown here" : "Where this shows"}
+      label={links.own ? "Shared spaces shown here" : "Where this shows"}
       icon="link"
       items={items}
       onSelect={(key) => void choose(key)}

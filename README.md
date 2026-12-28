@@ -1,6 +1,6 @@
 # Spectra
 
-Spectra is an AI-native school workspace. It is built with Next.js, Convex, Yjs real-time collaboration and a Rust desktop Bridge for native Office files.
+Spectra is an AI-native school space. It is built with Next.js, Convex, Yjs real-time collaboration and a Rust desktop Bridge for native Office files.
 
 [spectra.ink](https://spectra.ink)
 

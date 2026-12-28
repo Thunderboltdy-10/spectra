@@ -140,7 +140,7 @@
 .cn-both[data-left="spectra"] [data-side="spectra"], .cn-both[data-left="notion"] [data-side="notion"] { position: relative; z-index: 2; clip-path: polygon(-80px -80px, calc(var(--cut, 0%) + var(--lean)) -80px, calc(var(--cut, 0%) - var(--lean)) calc(100% + 80px), -80px calc(100% + 80px)); }
 .cn-both[data-left="notion"] [data-side="notion"] { position: absolute; }
 .cn-split { position: absolute; inset: -14px 0; z-index: 3; overflow: visible; pointer-events: none; translate: var(--cut, 0%); }
-.cn-split::before { position: absolute; top: 0; bottom: 0; left: -2px; width: 4px; border-radius: 4px; background: linear-gradient(#ffab6b, #e6789a 32%, #9176e8 64%, #4f9fe6); box-shadow: 0 0 26px 4px rgb(240 160 75 / 0.5); transform: skewX(calc(-1 * var(--slant, 6deg))); content: ""; }
+.cn-split::before { position: absolute; top: 0; bottom: 0; left: -2px; width: 4px; border-radius: 4px; background: linear-gradient(#ffab6b, #e6789a 32%, #9176e8 64%, #4f9fe6); box-shadow: 0 0 26px 4px rgb(240 160 75 / 0.5); transform: skewX(-6deg); content: ""; }
 .cn-grip { position: absolute; top: 58%; left: var(--cut, 0%); z-index: 4; display: grid; width: 92px; height: 92px; place-items: center; translate: -50% -50%; border-radius: 50%; background: #fffefb; box-shadow: 0 0 0 1px rgb(52 40 28 / 0.08), 0 20px 34px -16px rgb(52 40 28 / 0.6); cursor: ew-resize; touch-action: pan-y; }
 .cn-grip:focus-visible { outline: 3px solid var(--brand-primary); outline-offset: 3px; }
 .cn-split, .cn-grip { transition: opacity 0.3s ease; }

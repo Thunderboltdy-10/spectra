@@ -20,6 +20,8 @@ export type IslandEngine = {
   engine: SpectraRunEngine;
   /** The thread the page has in focus: the composer replies to it by default. */
   focus?: { threadId: string; title: string } | null;
+  /** With no thread open, what is typed goes here: the chat of the work on the page. */
+  writesIn?: { threadId: string; title: string } | null;
   /** The page's engine is already bound to the focused thread (the chat page). */
   bindsThread?: boolean;
   /** "New thread": the page lets go of its focused thread. */

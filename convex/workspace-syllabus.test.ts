@@ -96,7 +96,7 @@ async function seedGuide(t: ReturnType<typeof setupTest>) {
   });
 }
 
-describe("workspace syllabus", () => {
+describe("space syllabus", () => {
   it("files a matching class's syllabus, read-only, in a pinned Syllabus folder", async () => {
     const t = setupTest();
     const { workspaceId } = await seed(t, "Physics SL");

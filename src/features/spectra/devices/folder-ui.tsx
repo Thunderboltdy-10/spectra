@@ -137,7 +137,7 @@ export function FolderMenu({
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => window.setTimeout(() => setPlacing(true), 0)}>
                   <Icon name="layers" size={16} />
-                  Put in a workspace…
+                  Put in a space…
                 </DropdownMenuItem>
               </>
             ) : null}

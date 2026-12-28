@@ -7,7 +7,7 @@ const places = [
   { id: "ee", title: "Extended Essay" },
 ];
 
-describe("a new workspace that would repeat one already there", () => {
+describe("a new space that would repeat one already there", () => {
   it("is the same name, whatever its case or accents", () => {
     expect(sameWorkspace(places, "extended essay")?.id).toBe("ee");
   });

@@ -9,6 +9,7 @@ import { ThreadConversation } from "../components/conversation-part";
 import { spectraBus } from "../events";
 import { useIslandExchange, type SpectraRunEngine } from "./engine";
 import type { IslandTab } from "./island-model";
+import { doingNow } from "./working-line";
 
 /*
  * The thread view (ISLAND.md): hovering a tab raises its thread above the
@@ -165,7 +166,7 @@ export const ThreadView = forwardRef<
   const live = useIslandExchange((exchange) => exchange.runId === tab.runId);
   const { size, held, bodyRef, startResize, reset } = useCardSize(tab.threadId);
   const moving = tab.status === "working" || tab.state === "needs_input";
-  const caption = live?.steps.at(-1)?.title.replace(/\*/g, "") ?? (live?.content?.trim() ? "Writing the answer" : tab.caption);
+  const caption = doingNow(live?.steps.at(-1))?.replace(/\*/g, "") ?? (live?.content?.trim() ? "Writing the answer" : tab.caption);
 
   // Watching this run: Spectra takes the page wherever it works, until the person does something themselves.
   const { watching, label: watchLabel, toggle: toggleWatch } = useWatch(tab.runId);

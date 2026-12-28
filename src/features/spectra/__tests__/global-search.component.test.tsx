@@ -52,7 +52,7 @@ function renderSearch(onOpenWorkspace = vi.fn(), onOpenArtifact = vi.fn(), openI
 }
 
 async function openAndSearch(term: string) {
-  const trigger = screen.getByRole("button", { name: "Search artifacts and workspaces" });
+  const trigger = screen.getByRole("button", { name: "Search artifacts and spaces" });
   trigger.focus();
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: "Search Spectra" });
@@ -142,7 +142,7 @@ describe("GlobalSearch", () => {
     await openAndSearch("bio");
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Search artifacts and workspaces" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search artifacts and spaces" }));
     const dialog = await screen.findByRole("dialog", { name: "Search Spectra" });
     expect(dialog.querySelector("input")!.value).toBe("");
     expect(screen.queryByRole("button", { name: /Biology HL/ })).toBeNull();

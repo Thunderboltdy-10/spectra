@@ -774,7 +774,7 @@ function GroupsSurface({ operatorSessionId, busy, mutate, refreshKey, readOnly }
         open={open}
         onClose={() => setOpen(false)}
         title={editing ? editing.name : "New group"}
-        detail="Members get the group’s workspace. Leaders can also assign work and add or remove people."
+        detail="Members get the group’s space. Leaders can also assign work and add or remove people."
         footer={
           <>
             <AdminButton onClick={() => setOpen(false)}>Cancel</AdminButton>

@@ -143,7 +143,7 @@ export function useOrganizerDrag(context: DragContext) {
       // A cover standing in that room takes what is dropped on it, as any place does.
       if (under?.closest("[data-workspace-drop],[data-drop-kind='container']")?.hasAttribute("data-workspace-drop")) {
         return dragged.some((node) => node.kind === "workspace")
-          ? { target: null, reason: "Already a workspace." }
+          ? { target: null, reason: "Already a space." }
           : { target: { type: "workspace" }, reason: null };
       }
       /* The work open beside the Library takes works dropped on it as a

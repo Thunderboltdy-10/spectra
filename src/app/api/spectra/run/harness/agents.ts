@@ -180,6 +180,8 @@ export type ThreadSummary = {
   retainedAgentId?: string;
   retainedBuiltinAgent?: string;
   passport?: { kind: PassportKind; app: string };
+  /** What the conversation is in the work it belongs to. */
+  workRole?: "main" | "earlier" | "helper";
   needsTitle: boolean;
   allowedPermissionCategories: PermissionCategory[];
   /** The runtime the conversation keeps, once it has one. */
@@ -192,7 +194,7 @@ export type ThreadSummary = {
  */
 export async function readThreadSummary(actorClerkId: string, threadId: string | undefined): Promise<ThreadSummary | null> {
   if (!threadId) return null;
-  const summary = await query<unknown & object, { retainedAgentId?: unknown; retainedBuiltinAgent?: unknown; passport?: { kind?: unknown; app?: unknown }; needsTitle?: unknown; allowedPermissionCategories?: unknown; runtime?: { provider?: unknown; model?: unknown } } | null>(
+  const summary = await query<unknown & object, { retainedAgentId?: unknown; retainedBuiltinAgent?: unknown; passport?: { kind?: unknown; app?: unknown }; needsTitle?: unknown; workRole?: unknown; allowedPermissionCategories?: unknown; runtime?: { provider?: unknown; model?: unknown } } | null>(
     "spectraThreads:getSummary",
     { actorClerkId, threadId },
   ).catch(() => null);
@@ -203,6 +205,7 @@ export async function readThreadSummary(actorClerkId: string, threadId: string |
     ...(summary.passport && typeof summary.passport.app === "string" && typeof summary.passport.kind === "string"
       ? { passport: { kind: summary.passport.kind as PassportKind, app: summary.passport.app } }
       : {}),
+    ...(summary.workRole === "main" || summary.workRole === "earlier" || summary.workRole === "helper" ? { workRole: summary.workRole } : {}),
     needsTitle: summary.needsTitle === true,
     allowedPermissionCategories: Array.isArray(summary.allowedPermissionCategories)
       ? summary.allowedPermissionCategories.filter(isPermissionCategory)

@@ -1,11 +1,11 @@
-# 11 · Sharing, workspaces and assignments
+# 11 · Sharing, spaces and assignments
 
 ## What the person sees
 
 Anyone can share anything with anyone at their school: a classmate, a teacher, a class, a club. Sharing
 asks one question, like Add does: **Send a copy** (the default) or **Edit together**. A copy is theirs to keep and
 change; editing together means one artifact, the owner's, that everyone invited works in. Things people send arrive
-in **Shared with me**, and things sent to a class or group arrive in that workspace's overview under **Shared in
+in **Shared with me**, and things sent to a class or group arrive in that space's overview under **Shared in
 this class**. Nothing is filed into anyone's folders by itself.
 
 Nobody watches anyone. A teacher sees a student's work only when the student sends it or hands it in. **Assignments**
@@ -67,30 +67,30 @@ row in the Library shows the owner's avatar instead of a provider glyph.
 | A copy someone sent, not yet edited | Shared with me (a view of the snapshot) | The sender |
 | A copy they edited or added | Their Library | Them |
 | An artifact they edit together | The owner's Library; Shared with me for them | The owner |
-| A class or group share | "Shared in this class" in the workspace's overview | The sender |
+| A class or group share | "Shared in this class" in the space's overview | The sender |
 | Their assignment copy | Their Library, in the class, created when first opened | Them |
 | A handed-in assignment | A frozen snapshot, read by the leaders | Them |
 
 Shared with me groups by person and by class, newest first, with filters for kind and "Not opened yet". Things in it
 are never counted as the person's artifacts.
 
-## Workspaces, classes and groups
+## Spaces, classes and groups
 
-Every class and group is a workspace (as today). People in a workspace are **leaders** or **members**.
+Every class and group is a space (as today). People in a space are **leaders** or **members**.
 
-| Workspace | Leaders | Members |
+| Space | Leaders | Members |
 | --- | --- | --- |
 | A ManageBac class | Its teachers, by themselves | Its students, by themselves |
 | A group the school admin makes (a club, a team, a year group) | Whoever the admin names, students included | Whoever the admin adds |
-| A workspace anyone makes and invites people to | Its creator, and anyone they make a leader | Whoever they invite |
+| A space anyone makes and invites people to | Its creator, and anyone they make a leader | Whoever they invite |
 
-- **Members** can share to the workspace (Send a copy or Edit together), see what is shared in it, and leave groups
+- **Members** can share to the space (Send a copy or Edit together), see what is shared in it, and leave groups
   that aren't ManageBac classes.
 - **Leaders** can also create assignments, send things to everyone (with a notification), pin things to the top of
   the overview, and add or remove members in groups that aren't ManageBac classes.
-- A teacher's own class workspace still shows inside each student's class workspace, as today (`workspaceLinks`), so
+- A teacher's own class space still shows inside each student's class space, as today (`workspaceLinks`), so
   a student has one Biology, not two.
-- Today's group role `manager` (`schoolGroupMembers`) becomes `leader`. Workspace grants carry the same role.
+- Today's group role `manager` (`schoolGroupMembers`) becomes `leader`. Space grants carry the same role.
 
 ## Assignments
 
@@ -150,11 +150,11 @@ yet**. Leaders never see whether a member has started or what is in an unhanded 
 | --- | --- |
 | Edit together | `accessGrants` (as today) with `comment` and `read` capabilities for Can comment and Can view |
 | Invitations | `shareInvitations` (as today), always inside the sharer's school |
-| A sent copy | `sentCopies` (new): the artifact, the sender, the R2 snapshot, the version, the message, the time, and either a workspace or a list of people |
-| Who received a copy | `sentCopyRecipients` (new): one row per named person, so Shared with me reads by recipient; a send to a workspace has no rows, members read it through their membership |
+| A sent copy | `sentCopies` (new): the artifact, the sender, the R2 snapshot, the version, the message, the time, and either a space or a list of people |
+| Who received a copy | `sentCopyRecipients` (new): one row per named person, so Shared with me reads by recipient; a send to a space has no rows, members read it through their membership |
 | Copies made from a sent copy | The new artifact's "copied from" field |
-| Workspace leaders and members | Workspace grants and `schoolGroupMembers`, role `leader` or `member` |
-| Assignments | `assignments` (new): the workspace, creator, title, instructions, template artifact, due, lock setting, state |
+| Space leaders and members | Space grants and `schoolGroupMembers`, role `leader` or `member` |
+| Assignments | `assignments` (new): the space, creator, title, instructions, template artifact, due, lock setting, state |
 | Each member's progress | `handIns` (new): assignment, person, their copy, state, handed-in time, the frozen snapshot, score, feedback, returned time. Created on first open, never fanned out in advance |
 | Answer boxes | A block kind in the document schema |
 
@@ -168,7 +168,7 @@ A share to a class of 30 is one `sentCopies` row and one snapshot. An assignment
   your school."
 - **A member leaves a class**: their copies and hand-ins stay theirs; they leave the assignment's list with "Left the
   class".
-- **A leader leaves**: the workspace keeps its other leaders; a group with none goes to the school admin's Needs you.
+- **A leader leaves**: the space keeps its other leaders; a group with none goes to the school admin's Needs you.
 - **The owner of an edit-together artifact leaves the school**: the artifact stays theirs, and the people at the
   school keep a copy of where it stood, made theirs (no work is ever lost); editing together ends.
 - **A sent copy's original is deleted**: the snapshot stays for 30 days; recipients can still open it and make it
@@ -194,9 +194,9 @@ A share to a class of 30 is one `sentCopies` row and one snapshot. An assignment
 
 | Decision | Rule used |
 | --- | --- |
-| A workspace's leader is its owner; a group's leaders are its `leader` members | The smallest set that already answers "who teaches this class" |
+| A space's leader is its owner; a group's leaders are its `leader` members | The smallest set that already answers "who teaches this class" |
 | One `sentCopies` row per class or group, sharing a `batchKey` when sent together | One row per place keeps "Shared in this class" a single index read |
-| A quiz assignment uses the template, shared with the workspace; no copies | Answers stay hidden from readers, and attempts are already per person |
+| A quiz assignment uses the template, shared with the space; no copies | Answers stay hidden from readers, and attempts are already per person |
 | A member's copy is made the first time they open it | No fan-out at send or assign time |
 | Remind reaches those who haven't handed in, at most once an hour | Nobody is nagged twice by one impatient press |
 | Sharing notices are derived from the rows and never unread | Nothing new to store or clear; the bell shows them as "needs you" |
@@ -205,7 +205,7 @@ A share to a class of 30 is one `sentCopies` row and one snapshot. An assignment
 | The answer-box lock is a transaction filter in the copy's editor | Sync and undo pass; only edits outside the boxes stop |
 | Assignments appear in Tasks, ticked only by handing in | One list of what is due |
 
-Left for later: the AI sending or assigning, email invitations, "Can comment", more than one leader per workspace,
+Left for later: the AI sending or assigning, email invitations, "Can comment", more than one leader per space,
 a provenance line on copies, comparing a hand-in with the original, and a collaborator's delete waiting in the owner's
 Needs you.
 

@@ -82,10 +82,17 @@ const KIND_WORDS: Readonly<Record<string, NextStepKind>> = {
   mail: "mail",
 };
 
-export type NextStep = { text: string; kind: NextStepKind };
+export type NextStep = {
+  text: string;
+  kind: NextStepKind;
+  /** Goes on in another work's chat, taking the question there. */
+  workId?: string;
+};
 
 /** One stored step, its kind read off the front ("quiz: ..."); a step without one is a follow-up. */
 export function readNextStep(raw: string): NextStep {
+  const go = /^\s*go\s+([a-z0-9]{16,64})\s*:\s*(.+)$/i.exec(raw);
+  if (go) return { text: go[2]!.trim(), kind: "ask", workId: go[1]! };
   const match = /^\s*([a-z]+)\s*:\s*(.+)$/i.exec(raw);
   const kind = match ? KIND_WORDS[match[1]!.toLowerCase()] : undefined;
   return kind ? { text: match![2]!.trim(), kind } : { text: raw.trim(), kind: "ask" };

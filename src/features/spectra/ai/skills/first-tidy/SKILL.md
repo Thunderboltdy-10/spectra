@@ -43,7 +43,7 @@ Around the card, two or three short sentences:
 - What you could not do, if anything: something they skipped connecting, or something still coming in. Say the second carries on by
   itself when it is here. Say it once, without pressing them.
 
-Use the words of their life: their subject, their essay, its draft and sources. Don't say workspace, work, artifact or folder to them here.
+Use the words of their life: their subject, their essay, its draft and sources. Don't say space, work, artifact or folder to them here.
 
 ## When there is little
 

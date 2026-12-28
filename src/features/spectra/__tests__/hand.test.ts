@@ -50,7 +50,7 @@ describe("the hand", () => {
 
   it("rewrites a sentence by selecting it, deleting it and typing anew", () => {
     const before = "Carefully edited in Spectra.";
-    const after = "Spectra helps students organize class materials and deadlines in one workspace.";
+    const after = "Spectra helps students organize class materials and deadlines in one space.";
     expect(textHunks(before, after, { wholeRewrites: true })).toHaveLength(1);
     const steps = planTextHand(before, after, seededRandom(4));
     const erased = steps.findIndex((step) => step.gesture === "erasing");

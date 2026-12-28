@@ -13,7 +13,7 @@ Going to the cloud follows [`docs/LAUNCH.md`](LAUNCH.md): Convex, the collaborat
 
 ## What Spectra is
 
-Spectra is an AI-native school workspace. Students and teachers are peers: they keep their work (documents, spreadsheets, presentations, flashcard decks, quizzes, plans, timetables, whiteboards, code projects and agents) in workspaces and a library, and they edit it together in real time. They can also ask an AI to read and change that work. Schools are provisioned by a superadmin, invite their members, and can sync classes and resources from ManageBac.
+Spectra is an AI-native school workspace. Students and teachers are peers: they keep their work (documents, spreadsheets, presentations, flashcard decks, quizzes, plans, timetables, whiteboards, code projects and agents) in spaces and a library, and they edit it together in real time. They can also ask an AI to read and change that work. Schools are provisioned by a superadmin, invite their members, and can sync classes and resources from ManageBac.
 
 Four properties shape almost every module:
 
@@ -27,7 +27,7 @@ Four properties shape almost every module:
 | Area | Path | What lives there | Boundary |
 | --- | --- | --- | --- |
 | Web app | `src/app/` | Next.js 16 App Router pages (`workspace`, `library`, `chat`, `calendar`, `timetable`, `school`, `admin`, `superadmin`, `join`, `public` shares, `landing`) and `error.tsx`. | Pages compose feature modules; they do not talk to Convex tables directly. |
-| Server routes | `src/app/api/` | `spectra/route.ts` (the action router for artifact and workspace commands), `spectra/run/` (the AI run loop: `runtime.ts`, `loop/`), `spectra/collaboration/` (gateway tokens), `spectra/managebac/`, `spectra/native/` (Bridge), `spectra/content`, `imports`, `assets`, `public`, `webhooks/clerk`, `health`. | Authenticated with Clerk. Server-to-Convex calls that carry trust use the signed bridge keys (`SPECTRA_*_BRIDGE_KEY`). |
+| Server routes | `src/app/api/` | `spectra/route.ts` (the action router for artifact and space commands), `spectra/run/` (the AI run loop: `runtime.ts`, `loop/`), `spectra/collaboration/` (gateway tokens), `spectra/managebac/`, `spectra/native/` (Bridge), `spectra/content`, `imports`, `assets`, `public`, `webhooks/clerk`, `health`. | Authenticated with Clerk. Server-to-Convex calls that carry trust use the signed bridge keys (`SPECTRA_*_BRIDGE_KEY`). |
 | Product features | `src/features/spectra/` | One directory per subsystem. The main ones are listed below this table. | Client code reaches the server through `data/request.ts` (`requestSpectra`) and `data/api.ts`. Semantic UI events go through `spectraBus`, never `window` events (enforced by `check:architecture`). |
 | Backend | `convex/` | The schema (`schema.ts`), about 200 function modules (identity, schools, memberships, catalog, artifacts, versions and history, collaboration persistence, native write operations, runs and receipts, metering, account erasure, ManageBac), crons and generated types. | The authorization and durability boundary. Reads are bounded (D42/R10). `_generated/api.d.ts` must list every module (guarded by `module-graph.test.ts`). |
 | Shared contracts | `shared/` | Code imported by the web app, Convex, the gateway and scripts: durable-content and native-AI-commit contracts, collaboration framing and recovery, intake integrity and limits, sync and retry policy, region-claim policy, human formatting. | No React, Next.js or Convex function imports. `convex/values` validators are the one exception (`artifact-embed.ts`). |
@@ -55,7 +55,7 @@ The main subsystems in `src/features/spectra/`:
 - **Collaboration:**
   - `collaboration/` holds the Yjs models, the Hocuspocus transport, region controllers and AI UI events.
   - `realtime/` and `comments/` build on it.
-- **Workspace and organization:**
+- **Space and organization:**
   - `organization/` covers the library tree and imports.
   - `components/` holds the shell, conversation surface and kbar.
   - `administration/` is school admin.
@@ -120,7 +120,7 @@ The launch audit replaced the old process rituals, not these decisions.
 - `docs/spectra-launch-audit/reports/` has one report per task:
   - waves `W1`–`W9`, `V7`–`V9`, and sessions `S6`–`S11`;
   - Phase 2 hardening, `P2-*.md`: security-privacy, ops-performance, experience, write-paths, account lifecycle, outcomes, scale, code health, AI quality, residuals and sync-resume;
-  - Phase 3 launch work, `P3-*.md`: Bridge/Lens, UI system, AI engine, editors, editors-2, sync durability, AI context, workspace flows, surfaces-2, client performance and Convex errors.
+  - Phase 3 launch work, `P3-*.md`: Bridge/Lens, UI system, AI engine, editors, editors-2, sync durability, AI context, space flows, surfaces-2, client performance and Convex errors.
 - Each P2 and P3 report ends with a findings ledger ("Reported, not fixed" included) and a "Needs live verification" script: actions and expected results. Those scripts describe the browser verification plan at the time of the report. Current test entry points are in [TESTING.md](TESTING.md).
 
 ## Open launch risks

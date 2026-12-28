@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, OverflowMenu } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { DayField } from "@/components/ui/when-fields";
+import { DayField, TimeField } from "@/components/ui/when-fields";
 import { cn } from "@/lib/utils";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { presentNode } from "../artifacts/presentation";
@@ -21,6 +21,9 @@ import { foundWork } from "./new-work";
 import { nameWork, openFromWork, showOverview, useOpenWork } from "./open-work";
 import { useWorkUnit, useWorkUnitActions } from "./use-work-units";
 import { Ways } from "./ways";
+import { goesOn } from "./removed-works";
+import { useWorkChat } from "./use-work-chat";
+import { HelpingNow, OpenChat, SaidBefore } from "./work-chat";
 import { facesOf, groupsOf, paperOf, ROLES, type WorkRole, type WorkUnitRead } from "./work-unit-model";
 
 /*
@@ -113,6 +116,7 @@ function WorkBar({ unit, open, tabs, overview, lead, onShow, onBeside, onPutAway
   const id = String(unit.workUnitId);
   const it = { id, title: unit.title };
   const done = unit.status === "completed";
+  const chat = useWorkChat();
   const aside = useOpenWork((state) => state.aside[id]);
   const [menu, setMenu] = useState<{ x: number; y: number; work: SetWork } | null>(null);
   const together = new Set(aside?.open.map((work) => work.id));
@@ -164,6 +168,7 @@ function WorkBar({ unit, open, tabs, overview, lead, onShow, onBeside, onPutAway
         size={30}
         items={[
           { key: "rename", label: "Rename", icon: "edit" },
+          ...(unit.mainThreadId ? [{ key: "renew", label: "Start its chat afresh", icon: "retry" as const }] : []),
           { key: "done", label: done ? "Reopen" : "Mark complete", icon: done ? "undo" : "check" },
           { key: "remove", label: "Remove this work", icon: "trash", divided: true },
         ]}
@@ -171,7 +176,8 @@ function WorkBar({ unit, open, tabs, overview, lead, onShow, onBeside, onPutAway
           if (key === "rename") {
             showOverview(id, true);
             nameWork(id);
-          } else if (key === "done") void actions.setStatus(it, done ? "active" : "completed");
+          } else if (key === "renew") void chat.renew(id);
+          else if (key === "done") void actions.setStatus(it, done ? "active" : "completed");
           else void actions.remove(it);
         }}
       />
@@ -316,7 +322,7 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
   const previewOf = useWorkPreviews(papers);
   const paperById = new Map(papers.map((paper) => [paper._id, paper]));
   const groups = groupsOf(unit.links);
-  const due = unit.dueDay ? dueWords(unit.dueDay) : null;
+  const due = unit.dueDay ? dueWords(unit.dueDay, unit.dueTime) : null;
   const done = unit.status === "completed";
   const [menu, setMenu] = useState<{ x: number; y: number; work: SetWork } | null>(null);
   const known = unit.told || unit.decisions.length || unit.openQuestions.length || unit.criteria.length || unit.why;
@@ -355,19 +361,25 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
         />
         <div className="work-page-due">
           <DayField label="Due" value={unit.dueDay ?? ""} placeholder="Add a due day" onChange={(day) => void edit(id, [{ kind: "set_due", day }])} />
-          {due && !done ? <span data-soon={due.soon || undefined}>{due.words}</span> : null}
+          {unit.dueDay ? <TimeField className="work-page-time" label="Due at" value={unit.dueTime ?? ""} placeholder="Add a time" onChange={(time) => void edit(id, [{ kind: "set_due", time: time || "none" }])} /> : null}
+          {/* The day is in the field already: only being near, or past, is worth more words. */}
+          {due?.soon && !done ? <span data-soon="">{due.words}</span> : null}
           {unit.dueDay ? (
             <button type="button" className="today-link" style={{ marginLeft: 0 }} onClick={() => void edit(id, [{ kind: "set_due" }])}>
               Clear
             </button>
           ) : null}
+          <OpenChat unit={unit} />
         </div>
       </header>
 
       {done ? (
         <p className="work-page-done">
           <Icon name="check" size={16} />
-          Completed. Nothing in it was moved or closed.
+          <span>
+            Completed. Its chat and artifacts stay.
+            {unit.threadsEndAt ? ` Any earlier chats and its helpers' are deleted on ${goesOn(unit.threadsEndAt)}, unless you reopen it.` : null}
+          </span>
           <button type="button" className="today-link" style={{ marginLeft: 0 }} onClick={() => void setStatus({ id, title: unit.title }, "active")}>
             Reopen
           </button>
@@ -377,6 +389,7 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
           <h2 id={`next-${id}`}>What next</h2>
           <Ways unit={unit} next={step} />
           {unit.next ? null : step}
+          <HelpingNow unit={unit} />
         </section>
       )}
 
@@ -472,6 +485,8 @@ function WorkOverview({ unit, onShow, onBeside }: Actions & { unit: WorkUnitRead
           </dl>
         </section>
       ) : null}
+
+      <SaidBefore unit={unit} />
 
       {menu ? (
         <DropdownMenu open onOpenChange={(next) => (next ? undefined : setMenu(null))}>

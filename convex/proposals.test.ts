@@ -213,7 +213,7 @@ describe("several proposals", () => {
 
 describe("filing by subject", () => {
   const items = (...names: string[]) => names.map((name) => ({ nodeId: name, name }));
-  it("goes to the one workspace of that subject, or a new one when three wait", () => {
+  it("goes to the one space of that subject, or a new one when three wait", () => {
     expect(filingBySubject(items("Physics lab", "Physics notes", "Shopping"), items("2527PhysHL1", "Biology"))).toEqual({ into: { node: "2527PhysHL1" }, nodeIds: ["Physics lab", "Physics notes"] });
     expect(filingBySubject(items("Physics lab", "Physics notes"), [])).toBeNull();
     expect(filingBySubject(items("Physics lab", "Physics notes", "Physics IA"), [])).toMatchObject({ into: { name: "Physics" } });
@@ -341,7 +341,7 @@ describe("sorting what is loose", () => {
     expect((await ana.query(internal.proposals.lookPrepare, { since }))?.loose.map((item) => item.name)).toContain("Physics IA");
   });
 
-  it("never fills a workspace that shows new things to others, and leaves one stray thing alone", async () => {
+  it("never fills a space that shows new things to others, and leaves one stray thing alone", async () => {
     const { t, ana } = await setup();
     await ana.mutation(api.spectraWorkspaces.create, { title: "Biology" });
     await t.run(async (ctx) => { for (const row of await ctx.db.query("spectraWorkspaces").collect()) if (row.title === "Biology") await ctx.db.patch(row._id, { shareNewWork: true }); });

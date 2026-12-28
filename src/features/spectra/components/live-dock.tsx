@@ -759,7 +759,7 @@ export function LiveDock({
                 tab.workspaceId !== workspaceId,
               );
               const workspaceLabel =
-                tab.card?.provenance?.workspaceTitle ?? "Other workspace";
+                tab.card?.provenance?.workspaceTitle ?? "Other space";
             const hoverOpen = hoveredRunId === tab.runId;
             const traceSteps = dockTraceSteps(
               tab,

@@ -97,7 +97,7 @@ export function createCatalogPageCache<T extends { _id: string }>(
           const page = await fetchPage(key, cursor, controller.signal);
           if (generation !== entry.generation) return;
           if (!page.isDone && (!page.continueCursor || page.continueCursor === cursor))
-            throw new Error("Workspace discovery did not advance. Try again.");
+            throw new Error("Space discovery did not advance. Try again.");
           if (page.items.length || page.isDone) {
             const rows = new Map(entry.snapshot.items.map(row => [row._id, row]));
             for (const row of page.items) rows.set(row._id, row);
@@ -115,7 +115,7 @@ export function createCatalogPageCache<T extends { _id: string }>(
       } catch (error) {
         if (generation !== entry.generation) return;
         notify(entry, { ...entry.snapshot, status: "error", isDone: false,
-          error: error instanceof Error ? error.message : "Could not load workspaces." });
+          error: error instanceof Error ? error.message : "Could not load spaces." });
       } finally {
         if (generation === entry.generation) entry.active = undefined;
       }

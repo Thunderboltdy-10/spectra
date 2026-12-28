@@ -96,7 +96,7 @@ export function useTrayActions(rows: readonly TrayRow[], beside: SetWork | null)
     void attempt(shared ? "Those artifacts stayed private." : "Those artifacts stayed shared.", async () => {
       const result = await setWorksShared({ nodeIds: nodesOf(taken).map((node) => node.nodeId as Id<"orgNodes">), shared });
       const done = result.changed === 1 ? "1 artifact" : `${result.changed} artifacts`;
-      if (result.changed) toast.success(shared ? `Shared ${done} with their workspace.` : `Made ${done} private.`);
+      if (result.changed) toast.success(shared ? `Shared ${done} with their space.` : `Made ${done} private.`);
       if (result.skipped) toast.error(`${result.skipped} could not change.`);
     });
 
@@ -142,7 +142,7 @@ export function useTrayActions(rows: readonly TrayRow[], beside: SetWork | null)
     ),
     export: define("export", { label: "Export…", icon: "download" }, setExporting),
     "place-share": placeable.length
-      ? define("place-share", { label: allShown ? "Make private" : "Share with their workspace", icon: allShown ? "locked" : "people" }, (taken) => placeShare(taken, !allShown))
+      ? define("place-share", { label: allShown ? "Make private" : "Share with their space", icon: allShown ? "locked" : "people" }, (taken) => placeShare(taken, !allShown))
       : null,
     trash: define("trash", { label: "Move to Trash", icon: "trash", danger: true }, trash),
   };

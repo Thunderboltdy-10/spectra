@@ -172,7 +172,7 @@ one; one the person put somewhere stays. `findSameFile` and `sameFileOnline` loo
 side writes each file: online, unless the person chose the computer.
 
 **Where it goes** (`shared/placement.ts`, `convex/placement.ts`). Opened inside a folder, there. From the top of the
-Library, each thing goes where it belongs: a folder or workspace its own words name, then the folders it comes from,
+Library, each thing goes where it belongs: a folder or space its own words name, then the folders it comes from,
 then the company it keeps (most of what is nearest in meaning shares a place). Several things can go to several
 places. What nothing says goes to the place last chosen for that source, else the Library. The person's own choice
 wins for all of them. One embedding per name, no model.
@@ -391,7 +391,7 @@ receives them.
 Changes made by the AI or an agent follow the same rules and the person's AI permissions (07): a delete or move out
 asked of the AI always shows an approval card.
 
-Changes made by other people (people editing together, 11, or a shared workspace that contains the person's synced
+Changes made by other people (people editing together, 11, or a shared space that contains the person's synced
 folder) are applied in Spectra, and their content edits reach the source. Their deletes and moves out never reach the
 owner's source by themselves: they wait in the owner's Needs you ("Marta deleted 'Essay' in Biology. Delete it on your
 laptop too?").
@@ -507,7 +507,7 @@ replaces the "release" rule of the first version of this plan: content now moves
 
 | What | Where |
 | --- | --- |
-| The choice and Sync settings, per scope (file › folder › workspace › synced folder › account) | `syncPolicies`, history in `syncPolicyChanges` |
+| The choice and Sync settings, per scope (file › folder › space › synced folder › account) | `syncPolicies`, history in `syncPolicyChanges` |
 | First-time answers | `syncStructureDecisions`, gaining the operation |
 | Synced folders from computers | `bridgeMounts` (as today) |
 | Synced folders from cloud accounts | `sourceMounts` (new): the account, the source's root id and path, the Library folder, the policy, state, counts, the cursor |

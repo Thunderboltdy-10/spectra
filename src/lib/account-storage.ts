@@ -3,6 +3,7 @@ import { clearRunLedger } from "@/features/spectra/collaboration/run-ledger";
 import { clearKeptBodies } from "@/features/spectra/data/kept-bodies";
 import { clearThreadCache } from "@/features/spectra/data/thread-cache";
 import { clearKeptThreadIndex } from "@/features/spectra/data/api";
+import { forgetListedWorks } from "@/features/spectra/threads/work-list";
 import { clearLibraryIndex } from "@/features/spectra/library-index/library-index";
 import { resetPanes } from "@/features/spectra/panes/pane-store";
 import { resetTray } from "@/features/spectra/tray/tray-store";
@@ -52,6 +53,7 @@ export function clearAccountScopedStorage() {
   clearThreadCache();
   clearKeptBodies();
   clearKeptThreadIndex();
+  forgetListedWorks();
   clearLibraryIndex();
   resetPanes();
   resetTray();

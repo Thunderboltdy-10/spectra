@@ -40,7 +40,7 @@ export function topSections({ top, workspaces, recent, units, tasks, now }: { to
   const loose = once(top.filter((node) => !isPlaceNode(node)), seen);
   return filled([
     { foldKey: "library:in-progress", label: "In progress", rows: unitRows(units) },
-    { foldKey: "library:workspaces", label: "Workspaces", rows: nodeRows(shelved) },
+    { foldKey: "library:workspaces", label: "Spaces", rows: nodeRows(shelved) },
     { foldKey: "library:folders", label: "Folders", rows: nodeRows(folders) },
     { foldKey: "library:coming-up", label: "Due soon", rows: tasks.map((task) => ({ kind: "task", key: `task:${task.recordId}`, task })) },
     { foldKey: "library:loose", label: "Loose items", rows: nodeRows(loose) },
@@ -55,7 +55,7 @@ export function placeSections({ folders, contents, units, now }: { folders: read
   const held = new Set(contents.flatMap((node) => node.sourceId ?? []));
   return filled([
     { foldKey: "place:in-progress", label: "In progress", rows: unitRows(units.filter((unit) => unit.links.some((link) => held.has(String(link.artifactId))))) },
-    { foldKey: "library:workspaces", label: "Workspaces", rows: nodeRows(places.filter((node) => node.kind === "workspace")) },
+    { foldKey: "library:workspaces", label: "Spaces", rows: nodeRows(places.filter((node) => node.kind === "workspace")) },
     { foldKey: "folder:folders", label: "Folders", rows: nodeRows(places.filter((node) => node.kind !== "workspace")) },
     ...byWhen(once(contents, seen), now),
   ]);

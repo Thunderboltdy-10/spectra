@@ -23,7 +23,7 @@ describe("P6.I1 UX debt closure", () => {
     );
   });
 
-  it("builds reload-stable shell URLs for artifact and workspace navigation", () => {
+  it("builds reload-stable shell URLs for artifact and space navigation", () => {
     expect(spectraShellHref({ surface: "library" })).toBe("/library");
     expect(
       spectraShellHref({
@@ -147,7 +147,7 @@ describe("P6.I1 UX debt closure", () => {
     // Workspace discovery reads the shared paged catalog: focus reuses a warm
     // page while an explicit refresh forces a fresh traversal.
     const catalog = read("src/features/spectra/data/use-catalog-pages.ts");
-    expect(rail).toContain("useWorkspaceCatalog()");
+    expect(read("src/components/layout/rail-work.tsx")).toContain("useWorkspaceCatalog()");
     expect(catalog).toContain("window.addEventListener(\"focus\", onFocus)");
     expect(catalog).toContain("const onFocus = () => { void refresh(); };");
     expect(catalog).toContain("void refresh(true)");

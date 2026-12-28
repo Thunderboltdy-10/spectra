@@ -78,10 +78,10 @@ function readSharingTool(session: HarnessSession): HarnessTool<SharingArgs> {
   return {
     name: "read_sharing",
     description:
-      "Read who can open an artifact, workspace or agent: people invited (pending or accepted, with the invitation and grant ids share takes), members of shared workspaces it sits in and any exception, and its public links by id. Use it before share. A public link's address is never shown to you.",
+      "Read who can open an artifact, space or agent: people invited (pending or accepted, with the invitation and grant ids share takes), members of shared spaces it sits in and any exception, and its public links by id. Use it before share. A public link's address is never shown to you.",
     parameters: {
       type: "object",
-      properties: { resourceType: { type: "string", enum: ["workspace", "artifact", "agent"] }, resourceId: { type: "string" } },
+      properties: { resourceType: { type: "string", enum: ["space", "artifact", "agent"] }, resourceId: { type: "string" } },
       required: ["resourceType", "resourceId"],
       additionalProperties: false,
     },
@@ -108,7 +108,7 @@ function readShareInvitationsTool(session: HarnessSession): HarnessTool<Record<s
   return {
     name: "read_share_invitations",
     description:
-      "Read the invitations other people sent the user (to an artifact, workspace or agent) that wait for an answer, with the invitation ids respond_to_share takes.",
+      "Read the invitations other people sent the user (to an artifact, space or agent) that wait for an answer, with the invitation ids respond_to_share takes.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
     effect: "read",
     label: () => "Checking your invitations",
@@ -339,7 +339,7 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "respond_to_share",
       description:
-        "Answer an invitation someone sent the user (invitationId from read_share_invitations): accept adds the shared artifact, workspace or agent to the user's Library at the invited level; decline turns it down. Only when the user asks; the user approves it unless they allowed sharing changes.",
+        "Answer an invitation someone sent the user (invitationId from read_share_invitations): accept adds the shared artifact, space or agent to the user's Library at the invited level; decline turns it down. Only when the user asks; the user approves it unless they allowed sharing changes.",
       parameters: {
         type: "object",
         properties: { invitationId: { type: "string" }, response: { type: "string", enum: ["accept", "decline"] } },

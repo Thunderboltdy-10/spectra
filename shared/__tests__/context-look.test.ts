@@ -13,7 +13,7 @@ const context = (over: Partial<LookContext> = {}): LookContext => ({
   ...over,
 });
 const work = (title: string, over: object = {}) => ({ title, goal: "Done.", due: "", next: "", uses: [], from: "school", ...over });
-const read = (works: object[], workspaces: object[] = [], most = 6) => readLook(JSON.stringify({ works, workspaces }), context(), most);
+const read = (works: object[], workspaces: object[] = [], most = 6) => readLook(JSON.stringify({ works, workspaces: workspaces }), context(), most);
 
 describe("the same work under another name", () => {
   it("is told by its words, whatever their order, accents or small words", () => {
@@ -36,7 +36,7 @@ describe("what a look brings back", () => {
     expect(made).not.toHaveProperty("dueDay");
     expect(read([work("Physics IA", { due: "2027-01-07" })]).works[0]!.dueDay).toBe("2027-01-07");
   });
-  it("never makes a workspace there is, and takes no more works than asked", () => {
+  it("never makes a space there is, and takes no more works than asked", () => {
     const found = read([work("One thing"), work("Second piece"), work("Third matter")], [{ name: "FISICA" }, { name: "History" }, { name: "history" }], 2);
     expect(found.works).toHaveLength(2);
     expect(found.workspaces.map(({ name }) => name)).toEqual(["History"]);

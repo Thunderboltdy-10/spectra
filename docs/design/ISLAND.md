@@ -117,36 +117,29 @@ The user arranges tabs:
 ### Tabs
 
 - A tab shows the title and one status cue: the working light, the needs-you glint or the done mark.
-- It has no buttons. Actions live in the thread view.
+- It has no buttons. Actions live in its menu and in its chat.
 - The maximum width is about 190 px, and the title truncates.
 
-## The thread view (hovering a tab)
+## Pressing and pointing
 
-The thread view is the main way to follow Spectra's work, before any side panel.
+**A tab is a work or a thread.** A work has one tab, for its [one chat](../product/WORK.md#one-chat); a thread that
+belongs to no work has its own. Helpers never have one: a work's tab says "working" while they are at it, and that is
+all the island shows of them.
 
-**Opening and closing.**
-
-- Hovering a tab for about 250 ms raises a card above it, anchored to the tab. The card is about 560–640 px wide and
-  at most 70% of the viewport high.
-- The hover path forgives diagonal movement.
+- **Pressing a tab** opens its chat beside the page, and what is written in the bar goes there. There is no second
+  step. A setting keeps it over the island instead.
+- **Pointing at a tab** raises its card with the last reply, and the field goes on in that thread. The diagonal arrow
+  in the tab and the card opens the thread full screen.
+- **The field's line** follows the thread it writes into, open on the page or not: while it works, the step or the
+  heading of its thinking ("Checking the latest draft…"); at rest, "Continue in Biology IA".
+- **Moving through them:** Ctrl Tab, or Ctrl with the left and right arrows, opens the next one from any page.
+- Tabs never change places while the pointer is among them.
+- **Room.** With more than three tabs the bar widens (900 px at most, less on a narrow page), so about five stand
+  across it with readable names. The rest are behind "N more".
 - **Watch** is the one button for following a task: pressed in its thread, the page goes where Spectra goes until the
   task ends or the person does anything themselves (`docs/workspace/07-ai.md`).
-- Clicking the tab pins the card. Esc or clicking outside closes it.
-- Moving to a neighbouring tab slides the card across instead of reopening it, and its content cross-fades.
-
-**What the card contains.**
-
-- **Header:**
-  - the title;
-  - the live caption;
-  - quick actions in an AdaptiveBar:
-    - Open in side;
-    - Stop;
-    - Undo Spectra's changes;
-    - Copy reply;
-    - Dismiss.
-- **Body:** the thread itself, in compact density. It is the same component as the Side and chat page.
-- **Footer:** a reply field. It is the same composer as below, bound to this thread.
+- A tab's menu: Open its chat, Open the work, Show it over the island, Take off the island. A work's chat can't be
+  deleted from there: it lasts as long as the work.
 
 ## The composer
 
@@ -308,7 +301,7 @@ The island lives in `src/features/spectra/island/`.
   engine. A page that owns a run engine lends it with `useProvideIslandEngine` (`engine.ts`), and the latest lender
   wins:
   - the chat page lends its engine bound to the open thread, and the island rests as its reply bar;
-  - the Workspace and Library shell lends its engine with the continued thread as focus, resting as the reply bar
+  - the Space and Library shell lends its engine with the continued thread as focus, resting as the reply bar
     while that thread is open in its panel;
   - the Agents page lends its engine, so an open agent is what Spectra is asked about;
   - elsewhere, the thread open in the route's Side (the `side.thread` bus query) is the focus.

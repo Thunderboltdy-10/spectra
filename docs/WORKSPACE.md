@@ -18,7 +18,7 @@ history. Where the two disagree, this plan wins. The detail lives in `docs/works
 | [08-first-run.md](workspace/08-first-run.md) | Setup, open hints on key buttons, the desktop app step, things that unlock when first gained, help, names |
 | [09-admin.md](workspace/09-admin.md) | School admin and Superadmin: statistics at every level, costs, limits, messages, school setup |
 | [10-sequence.md](workspace/10-sequence.md) | Phases, rules for every phase, acceptance checks, the fix list |
-| [11-sharing.md](workspace/11-sharing.md) | Sharing a copy or editing together, class and group workspaces, leaders, assignments and handing in |
+| [11-sharing.md](workspace/11-sharing.md) | Sharing a copy or editing together, class and group spaces, leaders, assignments and handing in |
 
 Pablo: read this file, then the "What the person sees" part at the top of each file. Agents: read this file and
 **every** file in `docs/workspace/` before starting any phase, because most topics touch each other, and the design
@@ -49,7 +49,7 @@ Ana is a student at a school that uses Spectra and ManageBac. She has a laptop a
 
 ## Principles
 
-1. **One workspace.** Everything a person makes, brings in or connects shows up in one Library, one Calendar, one Mail
+1. **One space.** Everything a person makes, brings in or connects shows up in one Library, one Calendar, one Mail
    and one search. Other pages show parts of the same things, never a second copy.
 2. **Connect once, use everywhere.** One connection to an account brings everything Spectra uses from it (files,
    calendar, mail, tasks). Each page can switch on what it needs with the same steps.
@@ -89,7 +89,7 @@ Ana is a student at a school that uses Spectra and ManageBac. She has a laptop a
 | --- | --- | --- | --- |
 | 1 | Devices becomes **Connections** (computers and accounts on one page); `/devices` redirects | Principle 2; Pablo's friends couldn't find how syncing works | A usability test where people look for computers elsewhere |
 | 2 | Profile keeps Passport and memory, Your activity and Account; its Connections tab moves to Connections | One home per thing (01) | None expected |
-| 3 | The School page goes: classes are workspaces in the Library, tasks are in Calendar › Tasks, ManageBac choices are in Connections › School | A page exists only for a kind of thing | A school feature with its own kind of thing (for example grades) |
+| 3 | The School page goes: classes are spaces in the Library, tasks are in Calendar › Tasks, ManageBac choices are in Connections › School | A page exists only for a kind of thing | A school feature with its own kind of thing (for example grades) |
 | 4 | Rail: Home, Library, Calendar, Mail, Agents, Connections, Profile (plus School admin and Superadmin for admins) | Same length as today; each page owns a kind of thing | Mail used by under 10% of active people after a term: Mail moves under Home |
 | 5 | **New** makes things; **Add** brings in. Add ends with one question, **Sync** or **Copy** | Principle 3 | None expected |
 | 6 | Sync is the default wherever the source allows it. Read-only sources sync one way. Per-folder choices live in **Sync settings**, never in Add | Principles 3 and 4 | People opening Sync settings for more than 20% of folders: promote the most used choice |
@@ -115,7 +115,7 @@ Ana is a student at a school that uses Spectra and ManageBac. She has a laptop a
 | 26 | Local development has no tunnel; staging has a fixed HTTPS address for provider pushes; a free quick tunnel is started when a test needs real pushes on a local machine | Pablo's brief | None expected |
 | 27 | Cost is measured, not estimated, and kept as raw amounts beside dollars: AI tokens by kind priced with cached Artificial Analysis prices (OpenRouter's reported cost as a check), Convex from its own execution records, both per person; own AI subscriptions tracked apart; dashboards read Cloudflare, not Convex | Principle 11 | None expected |
 | 28 | Hard limits only where money is real: AI each month (in dollars) and storage. Everything else is an automation budget that slows automatic work and never blocks the person. Every limit is set for everyone, a school or a person, with an optional end date | Pablo's brief: one big email must not be blocked | None expected |
-| 29 | No school policies on what people may do. Roles: member, school admin, superadmin. Leading a class or group is per workspace | Principle 13 | None expected |
+| 29 | No school policies on what people may do. Roles: member, school admin, superadmin. Leading a class or group is per space | Principle 13 | None expected |
 | 30 | Admins see numbers, never titles or content. Every chart splits one level down (everyone › schools › people) with one checkbox, and every admin action targets everyone, a school or a person | Pablo's brief | None expected |
 | 31 | Sharing sends a copy by default, or lets people edit together, where the owner's artifact is the truth. Assignments attach an artifact to a task; leaders see work only when it is handed in | Pablo's brief; never watching | None expected |
 | 32 | Setup brings the island out and shows it being used, then goes to the pages it is about, sets each thing up there, and ends on Home with the first works made from what came in. It can't be left; what brings things in can be skipped, saying what that means. Abilities introduce themselves the first time they are gained. Nothing is taught as a lesson | Pablo's friends got lost after onboarding | Usability test results (08) |
@@ -133,7 +133,9 @@ On screen, Spectra uses these words and no others for these ideas. `check:copy` 
 | On screen | Meaning | Internal names |
 | --- | --- | --- |
 | **Artifact** | Anything made or brought into the Library that counts: document, flashcards, quiz, plan, presentation, sheet, code, board, agent, file | work, `spectraArtifacts` |
-| **Folder**, **Workspace**, **Class** | Places in the Library. A class is a workspace from ManageBac | `orgNodes` kinds `folder`, `workspace`; `isClass` |
+| **Folder**, **Space**, **Class** | Places in the Library. A space is a subject, a project or an area of life; a class is a space from ManageBac | `orgNodes` kinds `folder`, `workspace`; `isClass`; `spectraWorkspaces`. The stored names, `workspaceId` and the public function names are from before the rename and stay |
+| **Work** | Something to finish, with its artifacts and [one chat](product/WORK.md#one-chat) | `workUnits` |
+| **Workspace** | All of Spectra: a person's spaces and works together. Never one space | |
 | **Overview**, **List** | The two ways to see a place in the Library: with what is due and recent, or folders and artifacts only | view `shelf`, `list` |
 | **New** | Make something | |
 | **Add** | Bring in something that already exists | |
@@ -148,7 +150,7 @@ On screen, Spectra uses these words and no others for these ideas. `check:copy` 
 | **Synced**, **Syncing**, **Waiting**, **Needs you**, **Paused**, **No access** | The six states of anything synced | binding and replica states, mapped in 01 |
 | **Task**, **Event**, **Email** | Items. They don't count as artifacts | items |
 | **Assignment**, **Hand in**, **Handed in**, **Return** | A task with an artifact to complete, and its steps | `assignments`, `handIns` (11) |
-| **Leader**, **Member** | Roles inside a shared workspace | workspace roles (11) |
+| **Leader**, **Member** | Roles inside a shared space | space roles (11) |
 | **Send a copy**, **Edit together** | The two ways to share | share modes (11) |
 | **Trash** | Deleted things, kept 30 days | soft delete |
 | **Needs you** | Things only the person can decide | `needsYou` |

@@ -32,7 +32,7 @@ const records = (id: string, label: string, measure: string, scope: MetricScope,
 export const SPECTRA_METRIC_REGISTRY = [
   // Analytics (a person's own)
   records("account.work_created", "Artifacts made", "Artifacts the person created in the range, not counting deleted ones.", "account_private"),
-  records("account.active_workspaces", "Workspaces in use", "Active workspaces with something changed in the range.", "account_private"),
+  records("account.active_workspaces", "Spaces in use", "Active spaces with something changed in the range.", "account_private"),
   records("account.ai_runs", "Asked Spectra", "AI requests the person started in the range.", "account_private"),
   records("account.ai_completion_rate", "Finished", "Requests that completed, of those that ended.", "account_private", "percent"),
   { id: "account.model_tokens", label: "AI use", measure: "Tokens read and written by the person's AI, by calendar month.", unit: "tokens", source: "Convex totals", scope: "account_private", firstMeasured: TELEMETRY_FROM },
@@ -41,7 +41,7 @@ export const SPECTRA_METRIC_REGISTRY = [
   // School admin
   records("school.members", "Members", "Active members whose account is active.", "school_aggregate"),
   records("school.invitations", "Waiting to join", "Invitations not accepted yet.", "school_aggregate"),
-  records("school.class_workspaces", "Classes", "Class workspaces from ManageBac.", "school_aggregate"),
+  records("school.class_workspaces", "Classes", "Class spaces from ManageBac.", "school_aggregate"),
   records("school.feedback_new", "New feedback", "Feedback reports nobody has read.", "school_aggregate"),
   records("school.stored_artifacts", "Artifacts", "Artifacts the school holds now, counted up to a cap.", "school_aggregate"),
   records("school.stored_tasks", "Tasks", "Tasks the school holds now, counted up to a cap.", "school_aggregate"),

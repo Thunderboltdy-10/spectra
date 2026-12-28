@@ -16,6 +16,7 @@ import { sweepMail } from "./mail";
 import { sweepCalendar } from "./calendarLayers";
 import { sweepLimitOverrides } from "./limitsShared";
 import { sweepSchoolSyncRuns } from "./schoolSyncRuns";
+import { sweepEndedWorks } from "./workChats";
 
 /*
  * One nightly sweeper (docs/workspace/06-data.md, "How long things stay").
@@ -366,6 +367,10 @@ export const SWEEPER_TASKS = {
   taskMoves: settleTaskMoves,
   calendar: async (ctx, now) => {
     const { removed, more } = await sweepCalendar(ctx, now, ROWS_PER_PASS);
+    return { removed, compacted: {}, more };
+  },
+  works: async (ctx, now) => {
+    const { removed, more } = await sweepEndedWorks(ctx, now, ROWS_PER_PASS);
     return { removed, compacted: {}, more };
   },
   mail: async (ctx, now) => {

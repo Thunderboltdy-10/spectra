@@ -1,3 +1,15 @@
+/** Whether this browser's page was last dark: read in the page's head, so it is dark from its first frame. */
+export const LAST_DARK_KEY = "spectra:dark";
+
+export function wasDark(): boolean | null {
+  try {
+    const last = window.localStorage.getItem(LAST_DARK_KEY);
+    return last === null ? null : last === "true";
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Where dark is allowed. The public pages (landing, sign-in, sign-up, joining,
  * legal) are drawn for light only, so they always show light; the theme the
@@ -15,6 +27,11 @@ export function isPublicPath(pathname: string | null | undefined) {
 export function setDocumentDark(dark: boolean) {
   const root = document.documentElement;
   root.dataset.spectraDark = String(dark);
+  try {
+    window.localStorage.setItem(LAST_DARK_KEY, String(dark));
+  } catch {
+    // Storage can be off: the next page starts light and turns dark once it is up.
+  }
   root.classList.toggle("dark", dark && root.dataset.spectraPublic === undefined);
 }
 

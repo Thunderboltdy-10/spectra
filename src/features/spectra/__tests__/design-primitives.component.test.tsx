@@ -43,7 +43,7 @@ describe("Dialog", () => {
     render(
       <Dialog open>
         <DialogContent layer="modal">
-          <DialogTitle>Rename workspace</DialogTitle>
+          <DialogTitle>Rename space</DialogTitle>
           <DialogDescription>Names stay editable.</DialogDescription>
         </DialogContent>
       </Dialog>,
@@ -105,7 +105,7 @@ describe("Field", () => {
   it("binds label to control and announces the error instead of the hint", () => {
     render(
       <Field
-        label="Workspace name"
+        label="Space name"
         description="Shown in the rail."
         error="Name is required."
         required
@@ -113,7 +113,7 @@ describe("Field", () => {
         <Input />
       </Field>,
     );
-    const input = screen.getByRole("textbox", { name: /workspace name/i });
+    const input = screen.getByRole("textbox", { name: /space name/i });
     expect(input.getAttribute("aria-invalid")).toBe("true");
     const describedBy = input.getAttribute("aria-describedby");
     expect(describedBy).toBeTruthy();
@@ -160,7 +160,7 @@ describe("Button", () => {
 });
 
 describe("shell dialogs", () => {
-  it("WorkspaceDeleteDialog holds the confirm gate until the sentence matches", () => {
+  it("SpaceDeleteDialog holds the confirm gate until the sentence matches", () => {
     const onConfirm = vi.fn();
     const onConfirmationChange = vi.fn();
     const { rerender } = render(

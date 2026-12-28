@@ -20,7 +20,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("registered catalogue client callers", () => {
-  it("shares workspace progress, keeps selected metadata and reaches the next visible page", async () => {
+  it("shares space progress, keeps selected metadata and reaches the next visible page", async () => {
     const pending = deferred<Response>();
     const fetch = vi.fn((url: string) => {
       const params = new URL(url, "https://spectra.test").searchParams;

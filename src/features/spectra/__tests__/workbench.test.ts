@@ -84,7 +84,7 @@ describe("Workbench V2", () => {
     expect(validateWorkbenchTree(removed)).toEqual([]);
   });
 
-  it("persists the same Library and Workspace session", () => {
+  it("persists the same Library and Space session", () => {
     const storage = memoryStorage();
     const openPanes = createAutomaticWorkbenchLayout(tabs.slice(0, 2));
     const session = { ...DEFAULT_SHARED_WORKBENCH_SESSION, openPanes, activePaneId: "pane:doc", inspector: { open: true, tab: "comments" as const, width: 390, selectedCommentId: "c1" } };

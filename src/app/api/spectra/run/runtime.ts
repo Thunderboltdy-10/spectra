@@ -621,7 +621,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     return new Response("This run control is missing the displayed attempt. Refresh it and try again.", { status: 409 });
 
   if (action === "stop") {
-    let stopped: { alreadyStopped: boolean; executionId?: string };
+    let stopped: { alreadyStopped: boolean; executionId?: string; helpers?: Array<{ runId: string; executionId: string }> };
     try {
       stopped = await mutate<unknown & object, typeof stopped>("spectraRuns:stopRun", {
         actorClerkId: actor.clerkId,
@@ -633,6 +633,12 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     }
     stopLiveAttempt(runId, stopped.executionId ?? expectedExecutionId);
     await settleForRun(actor.clerkId, runId, stopped.executionId, "failed");
+    // What a work's chat had set going beside itself stops with it.
+    for (const helper of stopped.helpers ?? []) {
+      await mutate("spectraRuns:stopRun", { actorClerkId: actor.clerkId, ...helper }).catch(() => null);
+      stopLiveAttempt(helper.runId, helper.executionId);
+      await settleForRun(actor.clerkId, helper.runId, helper.executionId, "failed");
+    }
     return new Response(null, { status: 204 });
   }
 

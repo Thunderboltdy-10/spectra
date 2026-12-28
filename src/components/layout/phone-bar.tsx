@@ -18,9 +18,9 @@ import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { noteWent, phoneTabRow, useKeyboardInset, useScene, useSteadyZoom } from "@/features/spectra/shell/phone";
 import { AccountMenu } from "./account-menu";
 import { FeedbackButton } from "./feedback-button";
-import { activeRailDestination, PinnedWorks, pulseFrom, RailThreads } from "./rail";
+import { activeRailDestination, pulseFrom } from "./rail";
 import { goToDestination, NoticesBell, useRailDestinations, useRailNotices } from "./rail-parts";
-import { RailRecentWorks } from "./rail-recent-works";
+import { RailWork } from "./rail-work";
 
 /*
  * The bar at the foot of a phone (SHELL.md, "On a phone"). The desk shows
@@ -158,9 +158,7 @@ export function PhoneBar({ onOpenElsewhere, seenBy }: { onOpenElsewhere?: (path:
             </nav>
           ) : null}
           <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
-            <RailRecentWorks />
-            <RailThreads />
-            <PinnedWorks />
+            <RailWork />
           </div>
           <div className="mt-3 border-t border-[var(--border-subtle)] pt-2">
             <MoreRow icon="reply" label="Send feedback" onClick={() => spectraBus.emit("feedback.open", {})} />

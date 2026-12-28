@@ -147,6 +147,70 @@
   color: var(--text-secondary);
 }
 
+.thread-row-time {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.thread-row-time[data-waiting] { color: var(--warning); font-weight: 550; }
+
+/* A line of Spectra's own in a conversation: a helper at it, a helper back, whose conversation this is. */
+.chat-aside {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 24px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.chat-aside button { border-radius: 4px; color: var(--text-primary); font-weight: 550; outline: none; }
+.chat-aside button:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+/* Who is helping: the last thing in the chat, and in sight wherever it is scrolled to. */
+.chat-helping { position: sticky; z-index: 2; bottom: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 2px 12px; margin: 0 -8px; padding: 10px 0 6px; background: var(--bg-primary); }
+.chat-helping::before { position: absolute; right: 0; bottom: 100%; left: 0; height: 28px; background: linear-gradient(to top, var(--bg-primary), transparent); content: ""; pointer-events: none; }
+.chat-helping li { display: flex; min-width: 0; align-items: center; gap: 4px; padding-left: 8px; }
+.chat-helping li > :first-child { flex: none; }
+.chat-helping button { min-width: 0; flex: 1; padding: 5px 8px; border-radius: 8px; outline: none; text-align: left; }
+.chat-helping button:is(:hover, :focus-visible) { background: var(--bg-hover); }
+.chat-helping button > :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-helping b { color: var(--text-primary); font-size: 14px; font-weight: 550; line-height: 20px; }
+.chat-helping button span { color: var(--text-secondary); font-size: 13px; line-height: 19px; }
+.spectra-conversation:has(.chat-helping) .conversation-to-end { bottom: 11.5rem; }
+.chat-fresh { max-width: 440px; padding-top: 12px; }
+.chat-fresh h2 { color: var(--text-primary); font-family: var(--font-display); font-size: 24px; font-weight: 500; line-height: 1.25; }
+.chat-fresh p { margin-top: 8px; color: var(--text-secondary); font-size: 14px; line-height: 1.55; }
+.chat-report { margin: 0 0 24px -8px; }
+.chat-report-body { padding: 4px 8px 0 26px; }
+
+/* A work among the threads: its one chat, and the ones from before folded under it. */
+.thread-row-work {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 3px;
+  place-items: center;
+  color: var(--text-secondary);
+}
+.thread-row[data-work-row] .thread-row-summary { -webkit-line-clamp: 1; }
+.thread-earlier { padding-left: 26px; }
+.thread-earlier-fold {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  outline: none;
+}
+.thread-earlier-fold:is(:hover, :focus-visible) { color: var(--text-primary); }
+.thread-earlier-fold svg { transition: rotate var(--motion-fast) var(--ease-standard); }
+.thread-earlier-fold[aria-expanded="true"] svg { rotate: 90deg; }
+
 .thread-row-class {
   display: block;
   margin-top: 4px;

@@ -154,17 +154,23 @@ export default defineSchema({
     fixture: v.boolean(),
     /** How it was left: what was open beside what. Private, and never a change to the work itself. */
     arrangement: v.optional(workArrangement),
+    /** The one chat everything about it is said in (convex/workChats.ts). */
+    mainThreadId: v.optional(v.id("spectraThreads")),
     /** Suggested for it and turned down. */
     notFor: v.optional(v.array(v.id("spectraArtifacts"))),
     /** The press or request that started it, so a repeat finds the same one. */
     startKey: v.optional(v.string()),
-    /** Taken away by its owner; it can come back for a week. */
+    /** Taken away by its owner; it can come back until `threadsEndAt`. */
     removedAt: v.optional(v.number()),
+    /** Finished or taken away: when its conversations are deleted, and a work taken away with them (`sweepEndedWorks`). Never its artifacts. */
+    threadsEndAt: v.optional(v.number()),
     /** The last edits made through an assistant, so a repeat answers the same. */
     receipts: v.optional(v.array(v.object({ key: v.string(), digest: v.string(), revision: v.number(), changed: v.array(v.string()) }))),
     createdAt: v.number(),
     updatedAt: v.number(),
-  }).index("by_owner_updated", ["ownerAccountId", "updatedAt"]),
+  })
+    .index("by_owner_updated", ["ownerAccountId", "updatedAt"])
+    .index("by_threads_end", ["threadsEndAt"]),
 
   /** One person's suggested edits in one artifact: how many wait, and when Spectra last worked ahead there. */
   suggestedEditSets: defineTable({
@@ -6334,6 +6340,30 @@ export default defineSchema({
     previewText: v.optional(v.string()),
     contextWorkspaceIds: v.optional(v.array(v.id("spectraWorkspaces"))),
     contextArtifactIds: v.optional(v.array(v.id("spectraArtifacts"))),
+    /** The work it belongs to (convex/workChats.ts), and what it is there: its one chat, an earlier one, or a helper's. */
+    workUnitId: v.optional(v.id("workUnits")),
+    workRole: v.optional(v.union(v.literal("main"), v.literal("earlier"), v.literal("helper"))),
+    /** A helper: a side job the work's chat gave away. Its conversation is Spectra's own, shown only from the work. */
+    helper: v.optional(
+      v.object({
+        name: v.string(),
+        /** The last job it was given. */
+        task: v.string(),
+        /** That job in a few words, for the person. */
+        about: v.optional(v.string()),
+        /** Artifacts of the person's it may change while it works; nothing else changes them meanwhile. */
+        edits: v.array(v.id("spectraArtifacts")),
+        /** Held from the moment it is asked until its run is there to say so. */
+        askedAt: v.number(),
+        /** The run that asked, so stopping that stops this. */
+        askedByRunId: v.optional(v.id("spectraAiRuns")),
+        /** What the work's chat goes on with once this is back. */
+        then: v.optional(v.string()),
+        /** What it came back with. */
+        report: v.optional(v.string()),
+        reportedAt: v.optional(v.number()),
+      }),
+    ),
     readSchemaVersion: v.optional(v.number()),
     lastRunId: v.optional(v.id("spectraAiRuns")),
     retainedAgentId: v.optional(v.id("spectraArtifacts")),
@@ -6387,6 +6417,7 @@ export default defineSchema({
     ])
     .index("by_school_status", ["schoolId", "status", "updatedAt"])
     .index("by_workspace", ["workspaceId"])
+    .index("by_work", ["workUnitId", "workRole", "updatedAt"])
     .index("by_artifact", ["artifactId"]),
 
   spectraMessages: defineTable({
@@ -7032,6 +7063,8 @@ export default defineSchema({
     seenRunId: v.optional(v.id("spectraAiRuns")),
     projectionVersion: v.optional(v.number()),
     threadTitle: v.optional(v.string()),
+    /** The work whose chat this is: the island shows the work, not a conversation. */
+    workUnitId: v.optional(v.id("workUnits")),
     runSummary: v.optional(
       v.object({
         _id: v.id("spectraAiRuns"),

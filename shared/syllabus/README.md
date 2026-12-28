@@ -45,11 +45,11 @@ summarized here. Recheck sources and guide addenda when maintaining the files.
 - A subject request returns its introduction and section index. Request only the
   relevant topic or `Assessment`; `section: "all"` explicitly retrieves the whole
   compact reference. Section responses are bounded to 6,000 characters.
-- The current conversation's workspace contributes only its syllabus id/level
+- The current conversation's space contributes only its syllabus id/level
   pointer to the environment. Other course bodies are never preloaded.
-- Convex materializes only a matching workspace's level-specific document. The
+- Convex materializes only a matching space's level-specific document. The
   generated picker catalogue contains metadata, not course bodies. A bundle hash
-  prevents repeated sync jobs; the workspace's content hash avoids reading the
+  prevents repeated sync jobs; the space's content hash avoids reading the
   artifact body or placement nodes on unchanged checks. Refresh-all is paginated
   in batches of 100 and schedules bounded per-workspace jobs.
 - Read-only is enforced by the UI, full server authority and compact server
@@ -112,7 +112,7 @@ Spectra reads them in two places:
 
 - the AI's `read_syllabus` tool, for any question about what a course covers;
 - the read-only **Syllabus** artifact. A ManageBac class gets one as its first artifact.
-  A new workspace gets one when its creator picks a subject.
+  A new space gets one when its creator picks a subject.
 
 After adding or changing a file, run:
 
@@ -122,7 +122,7 @@ npm run syllabus:bundle
 
 `npm run check:syllabus` (part of `prebuild`) fails when the bundle is out of date.
 Deployment must include the generated bundle on both the web and Convex sides.
-After the normal deployment, existing workspaces can be refreshed with the internal
+After the normal deployment, existing spaces can be refreshed with the internal
 `workspaceSyllabus:refreshAll` mutation, or through their next class sync. Coordinate
 deployment with other work in this shared checkout; deploying it publishes all
 pending backend changes, not just these references.

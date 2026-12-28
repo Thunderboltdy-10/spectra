@@ -55,7 +55,7 @@ describe("PERF independent actor-scoped pagination", () => {
       let resourceId: string = id;
       if (mode === "workspace") {
         resourceId = await ctx.db.insert("spectraWorkspaces", { ownerAccountId: f.ids.accountId, schoolId: f.ids.schoolId,
-          title: "People workspace", status: "active", defaultView: "cards", createdAt: f.ids.now, updatedAt: f.ids.now, lastActivityAt: f.ids.now });
+          title: "People space", status: "active", defaultView: "cards", createdAt: f.ids.now, updatedAt: f.ids.now, lastActivityAt: f.ids.now });
         await ctx.db.insert("orgNodes", { accountId: f.ids.accountId, schoolId: f.ids.schoolId, parentId: null,
           kind: "work", sourceId: id, name: "People clock", orderKey: "p", workspaceContextId: ctx.db.normalizeId("spectraWorkspaces", resourceId)!,
           accessProjection: true, createdAt: f.ids.now, updatedAt: f.ids.now });
@@ -247,7 +247,7 @@ describe("PERF independent actor-scoped pagination", () => {
   it("keeps inherited discovery complete while refusing expired cached authority", async () => {
     const { t, ids, user } = await fixture();
     const shared = await t.run(async (ctx) => {
-      const workspaceId = await ctx.db.insert("spectraWorkspaces", { ownerAccountId: ids.ownerId, schoolId: ids.schoolId, title: "Shared workspace", status: "active", defaultView: "library", createdAt: ids.now, updatedAt: ids.now, lastActivityAt: ids.now });
+      const workspaceId = await ctx.db.insert("spectraWorkspaces", { ownerAccountId: ids.ownerId, schoolId: ids.schoolId, title: "Shared space", status: "active", defaultView: "library", createdAt: ids.now, updatedAt: ids.now, lastActivityAt: ids.now });
       const artifactId = await ctx.db.insert("spectraArtifacts", { ownerAccountId: ids.ownerId, schoolId: ids.schoolId, blueprintKey: "document", schemaVersion: 1, title: "Inherited Needle", summary: "Fresh private summary", content: { text: "PRIVATE_BODY".repeat(10_000) }, tags: [], status: "active", createdAt: ids.now, updatedAt: ids.now });
       await upsertArtifactSummary(ctx, (await ctx.db.get(artifactId))!);
       await ctx.db.insert("orgNodes", { accountId: ids.ownerId, schoolId: ids.schoolId, parentId: null, kind: "work", sourceId: artifactId, workspaceContextId: workspaceId, accessProjection: true, name: "Inherited Needle", typeKey: "document", orderKey: "a", activityAt: ids.now, createdAt: ids.now, updatedAt: ids.now });

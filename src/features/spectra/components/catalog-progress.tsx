@@ -1,6 +1,6 @@
 import type { CatalogSnapshot } from "../data/catalog-page-cache";
 
-export function CatalogProgress({ catalog, label = "workspaces" }: {
+export function CatalogProgress({ catalog, label = "spaces" }: {
   catalog: CatalogSnapshot<{ _id: string }> & { more: () => Promise<void>; refresh: (force?: boolean) => Promise<void>; unavailable?: boolean };
   label?: string;
 }) {

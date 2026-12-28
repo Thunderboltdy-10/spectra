@@ -175,6 +175,29 @@ export type BringConversation = {
   workspaceId?: string;
 };
 
+/** A helper of the work this conversation belongs to: one separate job, done beside the chat (convex/workChats.ts). */
+export type HelperRead = {
+  name: string;
+  /** The last job it was given. */
+  task: string;
+  /** That job in a few words, for the person. */
+  about?: string;
+  state: "working" | "done" | "stopped";
+  /** Artifacts it may change while it works. */
+  edits: string[];
+  /** What it came back with. */
+  report?: string;
+  askedAt: number;
+  reportedAt?: number;
+};
+
+export type HelpersPort = {
+  read(): Promise<HelperRead[]>;
+  /** Refused, with the reason, past any of the limits. `joined`: it was still working and takes this in. */
+  ask(input: { name: string; task: string; about?: string; edits?: string[]; then?: string; toolCallId: string }): Promise<{ name: string; joined: boolean }>;
+  stop(name: string): Promise<"stopped" | "resting" | "missing">;
+};
+
 export interface HarnessBackend {
   /** The user's IANA time zone. */
   readonly timeZone: string;
@@ -283,6 +306,8 @@ export interface HarnessBackend {
    * and returns the agent's instructions. Null when it is unavailable. Optional.
    */
   handOff?(to: string, reason: string, signal: AbortSignal): Promise<{ id: string; title: string; instructions: string; builtin?: boolean } | null>;
+  /** Only in a work's own chat, where separate jobs can be given away. */
+  readonly helpers?: HelpersPort;
   /** Record an edit that needs approval before asking. */
   stageArtifactUpdate?(
     input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string; prepareFromLive?: boolean },

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spectraBus } from "@/features/spectra/events";
+import { forgetListedWorks } from "@/features/spectra/threads/work-list";
 import { activeRailDestination, Rail, RAIL_DESTINATIONS } from "./rail";
 
 const route = vi.hoisted(() => ({ pathname: "/calendar", push: vi.fn() }));
@@ -18,7 +19,7 @@ vi.mock("@/components/spectra-prism-optic", () => ({ PrismLoader: () => null }))
 vi.mock("@/components/ui/dropdown-menu", () => {
   const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>;
   const Nothing = () => null;
-  return { DropdownMenu: Pass, DropdownMenuTrigger: Pass, DropdownMenuContent: Nothing, DropdownMenuItem: Nothing, DropdownMenuLabel: Nothing, DropdownMenuSeparator: Nothing };
+  return { DropdownMenu: Pass, DropdownMenuTrigger: Pass, DropdownMenuContent: Nothing, DropdownMenuItem: Nothing, DropdownMenuLabel: Nothing, DropdownMenuSeparator: Nothing, DropdownMenuRadioGroup: Nothing, DropdownMenuRadioItem: Nothing };
 });
 vi.mock("./account-menu", () => ({ AccountMenu: () => <button type="button">Account menu</button> }));
 vi.mock("./use-shell-notifications", () => ({
@@ -27,17 +28,20 @@ vi.mock("./use-shell-notifications", () => ({
 vi.mock("@/features/spectra/administration/api", () => ({ getAdministration: async () => null }));
 const threadRows = vi.hoisted(() => ({ threads: [] as Array<Record<string, unknown>> }));
 vi.mock("@/features/spectra/data/api", () => ({ getSpectraThreads: async () => ({ threads: threadRows.threads }), keptSpectraThreads: () => null }));
-vi.mock("@/features/spectra/island/run-tabs", () => ({ useRunTabs: () => [], isActiveRunStatus: () => false }));
+vi.mock("@/features/spectra/island/run-tabs", () => ({ useRunTabs: () => runs.tabs, isActiveRunStatus: () => false, isWorkingRunStatus: (status: string) => status === "running", isAskingRunStatus: (status: string) => status === "awaiting_input" }));
 vi.mock("@/features/spectra/data/use-catalog-pages", () => ({ useWorkspaceCatalog: () => ({ items: [] }) }));
 vi.mock("@/features/spectra/components/catalog-progress", () => ({ CatalogProgress: () => null }));
-const pinned = vi.hoisted(() => ({ nodes: [] as Array<Record<string, unknown>> }));
-vi.mock("convex/react", () => ({ useAction: () => async () => ({ results: [] }), useConvex: () => ({ query: async () => [], mutation: async () => null }), useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }), useQuery: () => undefined, useMutation: () => vi.fn() }));
-vi.mock("@/features/spectra/organization/tree-client", () => ({ useTreeQuickView: () => ({ nodes: pinned.nodes }) }));
+const runs = vi.hoisted(() => ({ tabs: [] as Array<Record<string, unknown>> }));
+const works = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
+vi.mock("convex/react", () => ({ useAction: () => async () => ({ results: [] }), useConvex: () => ({ query: async () => works.rows, watchQuery: () => ({ onUpdate: () => () => {}, localQueryResult: () => undefined }), mutation: async () => null }), useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }), useQuery: () => undefined, useMutation: () => vi.fn() }));
+vi.mock("@/features/spectra/organization/tree-client", () => ({ useTreeQuickView: () => ({ nodes: [] }) }));
 
 beforeEach(() => {
   route.pathname = "/calendar";
   route.push.mockClear();
-  pinned.nodes = [];
+  works.rows = [];
+  runs.tabs = [];
+  forgetListedWorks();
   threadRows.threads = [];
   window.localStorage.clear();
   delete document.documentElement.dataset.spectraSidebarCollapsed;
@@ -60,6 +64,26 @@ describe("the rail", () => {
     expect(activeRailDestination("/settings")).toBeNull();
   });
 
+  it("lists each work once, last worked on first, with a helper only while it is at it", async () => {
+    const work = (id: string, title: string, workedAt: number, status = "active") => ({ workUnitId: id, title, status, mainThreadId: `chat-${id}`, workedAt, artifactIds: [] });
+    works.rows = [work("w1", "History essay", 10), work("w2", "Economics IA", 20), work("w3", "Old project", 30, "completed")];
+    threadRows.threads = [
+      { _id: "chat-w1", title: "History essay", status: "active", workUnitId: "w1", workRole: "main", updatedAt: 10 },
+      { _id: "before", title: "First ideas", status: "active", workUnitId: "w1", workRole: "earlier", updatedAt: 9 },
+      { _id: "t1", title: "Loose question", status: "active", updatedAt: 5 },
+    ];
+    runs.tabs = [{ runId: "r1", threadId: "chat-w2", workUnitId: "w2", run: { status: "completed" }, helpers: [{ threadId: "h1", name: "Source finder" }] }];
+    await act(async () => {
+      render(<Rail />);
+    });
+    const list = screen.getByRole("region", { name: "Work" });
+    expect([...list.querySelectorAll("[data-rail-work]")].map((row) => row.getAttribute("data-rail-work"))).toEqual(["w2", "w1"]);
+    expect(screen.getByRole("button", { name: "Source finder" })).toBeTruthy();
+    // An earlier chat is kept under its work, never beside the loose ones.
+    expect(screen.queryByText("First ideas")).toBeNull();
+    expect(screen.getByRole("link", { name: /Loose question/ })).toBeTruthy();
+  });
+
   it("lists recent threads that open as their own page, and starts a new one in place", async () => {
     threadRows.threads = [{ _id: "t1", title: "Essay plan", status: "active", updatedAt: Date.now() }];
     const composed = vi.fn();
@@ -67,7 +91,7 @@ describe("the rail", () => {
     await act(async () => {
       render(<Rail />);
     });
-    expect((await screen.findByRole("link", { name: "Essay plan" })).getAttribute("href")).toBe("/home?threadId=t1");
+    expect((await screen.findByRole("link", { name: /Essay plan/ })).getAttribute("href")).toBe("/home?threadId=t1");
     fireEvent.click(screen.getByRole("button", { name: "New thread" }));
     expect(composed).toHaveBeenCalledWith({ fresh: true });
     off();
@@ -101,19 +125,5 @@ describe("the rail", () => {
     expect(window.localStorage.getItem("spectra:sidebar-collapsed")).toBeNull();
     act(() => spectraBus.emit("shell.sidebarCrowd", { crowded: false }));
     expect(document.documentElement.dataset.spectraSidebarCollapsed).toBe("false");
-  });
-
-  it("opens a pinned artifact where the page can hold it, else in the Library", async () => {
-    pinned.nodes = [{ nodeId: "n1", sourceId: "work-1", name: "Essay", typeKey: "document", activityAt: Date.now(), kind: "work" }];
-    await act(async () => {
-      render(<Rail />);
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Essay" }));
-    expect(route.push).toHaveBeenCalledWith("/library/work-1");
-    const off = spectraBus.handle("work.open", async () => ({ status: "completed", message: "Opened." }));
-    route.push.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Essay" }));
-    expect(route.push).not.toHaveBeenCalled();
-    off();
   });
 });

@@ -72,10 +72,11 @@ export function useKeepArrangement(unitId: string | undefined, open: readonly st
   return touch;
 }
 
-/** The tabs that stood beside it, each back once. */
-export function restoreSide(side: NonNullable<NonNullable<WorkUnitRead["arrangement"]>["side"]>) {
+/** The tabs that stood beside it, each back once. Of threads, only its own chat: that is where it is talked about. */
+export function restoreSide(side: NonNullable<NonNullable<WorkUnitRead["arrangement"]>["side"]>, chatId?: string) {
   const panes = usePanes.getState();
   for (const { kind, ref, title } of side) {
+    if (kind === "thread" && ref !== chatId) continue;
     if (panes.side.some((tab) => tab.kind === kind && tab.ref === ref)) continue;
     if (kind === "thread") panes.open("side", threadSeed(ref, title));
     else if (kind === "artifact") panes.open("side", artifactSeed(ref, title));

@@ -256,18 +256,19 @@
 }
 .pane-row--side .pane-row-tabs {
   gap: 2px;
+  overscroll-behavior: contain;
 }
 .pane-row--side .pane-tab {
   height: 30px;
-  min-width: 72px;
+  /* A name can be read in every one; the row runs on and scrolls rather than cut them to nothing. */
+  min-width: 124px;
   max-width: 220px;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   border-radius: var(--radius-control);
   animation-duration: 240ms;
 }
 .pane-row--side .pane-tab[data-active] {
-  min-width: 132px;
-  flex-shrink: 0;
+  min-width: 168px;
   background: var(--bg-hover);
   box-shadow: none;
 }

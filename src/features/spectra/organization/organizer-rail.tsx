@@ -119,7 +119,7 @@ const OPTIONS: Array<{ key: string; label: string; icon: IconName; to: Organizer
   { key: "favorites", label: "Favorites", icon: "star", to: { kind: "quick", view: "favorites" } },
   { key: "shared", label: "Shared", icon: "people", to: { kind: "quick", view: "shared" } },
   { key: "works", label: "Works", icon: "work", to: { kind: "only", what: "works" } },
-  { key: "workspaces", label: "Workspaces", icon: "layers", to: { kind: "only", what: "workspaces" } },
+  { key: "workspaces", label: "Spaces", icon: "layers", to: { kind: "only", what: "workspaces" } },
 ];
 
 /** Places come first in a branch, and School holds the tasks. */

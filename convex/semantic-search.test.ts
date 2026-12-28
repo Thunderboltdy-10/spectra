@@ -175,7 +175,7 @@ describe("semantic permissions", () => {
   let world: PermissionWorld;
   beforeEach(async () => { world = await permissionWorld(); });
 
-  it("shows Ana her own artifact, her shared workspace and direct shares, and nothing else", async () => {
+  it("shows Ana her own artifact, her shared space and direct shares, and nothing else", async () => {
     const seen = await visibleTo(world, "ana");
     // The shared quiz's only mention is in its answers, which only Ben may search.
     expect(seen).toEqual(new Set([world.own, world.trashed, world.benGroup, world.benShared]));
@@ -208,7 +208,7 @@ describe("semantic permissions", () => {
     }
   });
 
-  it("drops a left workspace, a revoked share and a deleted or trashed item at once, before any re-index", async () => {
+  it("drops a left space, a revoked share and a deleted or trashed item at once, before any re-index", async () => {
     await world.t.run(async (ctx) => {
       await ctx.db.delete(world.workspaceGrant);
       await ctx.db.patch(world.sharedGrant, { revokedAt: Date.now() });
@@ -235,7 +235,7 @@ describe("semantic permissions", () => {
     expect(left).toEqual([]);
   });
 
-  it("refuses a workspace filter for a workspace the viewer cannot open", async () => {
+  it("refuses a space filter for a space the viewer cannot open", async () => {
     await world.t.run((ctx) => ctx.db.delete(world.workspaceGrant));
     const response = await world.ana.action(api.semantic.search, { query: "photosynthesis", workspaceId: world.groupWorkspace });
     expect(response.results).toEqual([]);

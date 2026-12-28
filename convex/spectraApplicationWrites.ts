@@ -54,16 +54,21 @@ const workStep = (step: Row) => ({
 });
 
 /** One change to a work (docs/product/WORK.md): each field asked for is its own small edit, so nothing else is touched. */
-function workChange(args: Row, operationId: string) {
+function workChange(args: Row, operationId: string, threadId?: string) {
   const workUnitId = String(args.workId ?? "");
   switch (args.action) {
+    case "take_chat":
+      if (!threadId) throw new Error("There is no Spectra conversation here to put in a work.");
+      return { name: "workChats:move", args: { threadId, workUnitId } };
     case "start": return { name: "workUnits:start", args: {
+      ...(threadId ? { threadId } : {}),
       key: `ai:${operationId}`,
       title: String(args.title ?? ""),
       links: workLinks(args.add),
       ...(typeof args.goal === "string" ? { goal: args.goal } : {}),
       ...(typeof args.message === "string" ? { cardMessage: args.message } : {}),
       ...(typeof args.dueDay === "string" ? { dueDay: args.dueDay } : {}),
+      ...(typeof args.dueTime === "string" ? { dueTime: args.dueTime } : {}),
     } };
     case "delete": return { name: "workUnits:remove", args: { workUnitId } };
     case "finish":
@@ -75,7 +80,9 @@ function workChange(args: Row, operationId: string) {
         ...(typeof args.title === "string" ? [{ kind: "set_title", text: args.title }] : []),
         ...(typeof args.goal === "string" ? [{ kind: "set_goal", text: args.goal }] : []),
         ...(typeof args.message === "string" ? [{ kind: "set_card_message", text: args.message }] : []),
-        ...(typeof args.dueDay === "string" ? [{ kind: "set_due", ...(args.dueDay === "none" ? {} : { day: args.dueDay }) }] : []),
+        ...(typeof args.dueDay === "string" || typeof args.dueTime === "string"
+          ? [{ kind: "set_due", ...(typeof args.dueDay === "string" && args.dueDay !== "none" ? { day: args.dueDay } : {}), ...(typeof args.dueTime === "string" && args.dueDay !== "none" ? { time: args.dueTime } : {}) }]
+          : []),
         ...(Array.isArray(args.add) && args.add.length ? [{ kind: "add_links", links: workLinks(args.add) }] : []),
         ...(strings(args.remove).length ? [{ kind: "remove_links", artifactIds: strings(args.remove) }] : []),
         ...(typeof next.text === "string" ? [{ kind: "set_next_step", ...workStep(next) }] : []),
@@ -177,7 +184,7 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
     case "delete_library_items": return { name: "orgTree:trash", args: { nodeIds: targetIds, leaveFiles: true } };
     case "restore_library_items": return { name: "orgTree:restore", args: { nodeIds: targetIds } };
     case "pin_library_item": return { name: "orgTree:setPinned", args: { nodeId: String(args.targetId ?? ""), pinned: args.pinned === true } };
-    case "change_works": return workChange(args, operationId);
+    case "change_works": return workChange(args, operationId, threadId);
     case "propose": return proposalChange(args, runId, threadId);
     case "manage_conversation": return { name: "spectraThreads:update", args: {
       threadId: String(args.threadId ?? ""),

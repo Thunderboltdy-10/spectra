@@ -1075,7 +1075,7 @@ export const folderOf = mutation({
     if (nodeIds.length > 200) throw new Error("Put at most 200 items in a folder at a time.");
     const nodes: OrgNode[] = [];
     for (const nodeId of nodeIds) nodes.push(await requireOwnNode(ctx, nodeId, actor.accountId));
-    if (nodes.some((node) => node.kind === "workspace")) throw new Error("A workspace can't go in a folder.");
+    if (nodes.some((node) => node.kind === "workspace")) throw new Error("A space can't go in a folder.");
     const folder = await createFolderNode(ctx, {
       accountId: actor.accountId,
       schoolId: actor.schoolId ?? undefined,
@@ -1785,7 +1785,7 @@ export const listWorkspaceContentsPublic = query({
     } catch (error) {
       if (
         error instanceof Error &&
-        error.message.toLowerCase().includes("workspace not found")
+        error.message.toLowerCase().includes("space not found")
       )
         return null;
       throw error;
@@ -1821,7 +1821,7 @@ export const placeWork = mutation({
           "Automatic ManageBac timetable bootstrap")
     )
       throw new Error(
-        "Your Timetable stays in General and cannot be moved into a workspace.",
+        "Your Timetable stays in General and cannot be moved into a space.",
       );
     const parent = args.parentId
       ? await requireOwnNode(ctx, args.parentId, actor.accountId)

@@ -3,7 +3,7 @@
 Find anything the user can open, by meaning and by words: every artifact type, chats, calendar
 items, school data (ManageBac tasks, CAS entries, announcements) and, on request, memory. Every
 response is re-checked against live permissions, so a deleted item, a revoked share or a left
-workspace is gone at once.
+space is gone at once.
 
 ## Hooks (client)
 

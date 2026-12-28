@@ -210,7 +210,7 @@ function HelpPanel({ page, onClose }: { page: PageManifest; onClose: () => void 
       <div className="guide-panel-scroll">
         {page.intro?.kinds ? (
           <section className="guide-panel-block">
-            <h3>Folder, workspace or work?</h3>
+            <h3>Folder, space or work?</h3>
             <Kinds />
           </section>
         ) : null}

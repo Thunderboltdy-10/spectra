@@ -9,6 +9,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { suggestFolderName } from "../../../../shared/folder-name";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useQuery } from "../data/use-kept-query";
+import { spectraBus } from "../events";
 import { useLastAnswer } from "../data/use-last-answer";
 import { closeSetOfWork, type SetWork } from "../panes/library-sets";
 import { finishOff, finishWaits, papersOnPage, seeAtHome } from "./finish/finish-store";
@@ -41,7 +42,9 @@ export function useWorkUnitActions() {
   return useMemo(() => {
     const attempt = async <T,>(failed: string, act: () => Promise<T>): Promise<T | null> => {
       try {
-        return await act();
+        const done = await act();
+        spectraBus.emit("works.changed", {});
+        return done;
       } catch (error) {
         toast.error(workFailure(error, failed));
         return null;
@@ -52,9 +55,9 @@ export function useWorkUnitActions() {
     return {
       edit,
       /** Makes one now. The key makes a second press, or a retry, the same work. */
-      start: (work: { title: string; goal?: string; artifacts: readonly SetWork[]; arrangement?: Arrangement; dueDay?: string }, key: string = crypto.randomUUID()) =>
+      start: (work: { title: string; goal?: string; artifacts: readonly SetWork[]; arrangement?: Arrangement; dueDay?: string; dueTime?: string }, key: string = crypto.randomUUID()) =>
         attempt("That work was not started.", () =>
-          start({ title: work.title, ...(work.goal ? { goal: work.goal } : {}), links: linksOf(work.artifacts), ...(work.arrangement ? { arrangement: work.arrangement } : {}), ...(work.dueDay ? { dueDay: work.dueDay } : {}), key }),
+          start({ title: work.title, ...(work.goal ? { goal: work.goal } : {}), links: linksOf(work.artifacts), ...(work.arrangement ? { arrangement: work.arrangement } : {}), ...(work.dueDay ? { dueDay: work.dueDay, ...(work.dueTime ? { dueTime: work.dueTime } : {}) } : {}), key }),
         ),
       /** Makes one of things already chosen, and opens it with its name ready to change. */
       startFrom: async (artifacts: readonly SetWork[]) => {
@@ -74,7 +77,7 @@ export function useWorkUnitActions() {
       },
       add: async (unit: { id: string; title: string }, artifacts: readonly SetWork[]) => {
         if (!artifacts.length) {
-          toast.message("A work holds artifacts. Folders, workspaces and threads stay where they are.");
+          toast.message("A work holds artifacts. Folders, spaces and threads stay where they are.");
           return;
         }
         const links = linksOf(artifacts).map((link) => ({ ...link, role: "material" as const }));
@@ -103,7 +106,7 @@ export function useWorkUnitActions() {
           finishWaits(unit.id, papersOnPage(saved.unit as WorkUnitRead, ownPage));
           if (ownPage) seeAtHome(unit.id);
         }
-        toast.success(status === "completed" ? `${unit.title} is completed.` : `${unit.title} is in progress again.`, {
+        toast.success(status === "completed" ? `${unit.title} is completed. Its chat stays.` : `${unit.title} is in progress again.`, {
           action: { label: "Undo", onClick: () => {
             if (status === "completed") finishOff(unit.id);
             else finishWaits(unit.id);
@@ -111,13 +114,19 @@ export function useWorkUnitActions() {
           } },
         });
       },
+      bringBack: async (unit: { id: string; title: string }) => {
+        if (!(await attempt("That work did not come back.", () => restore({ workUnitId: unit.id as Id<"workUnits"> })))) return;
+        spectraBus.emit("threads.changed", {});
+        toast.success(`${unit.title} is back, with its chat.`);
+      },
       remove: async (unit: { id: string; title: string }) => {
         const workUnitId = unit.id as Id<"workUnits">;
         const gone = await attempt("That work was not removed.", () => remove({ workUnitId }));
         if (gone) {
           closeSetOfWork(unit.id);
-          toast.success(`Removed ${unit.title}. Its artifacts stay where they are.`, {
-            action: { label: "Undo", onClick: () => void attempt("That work did not come back.", () => restore({ workUnitId })) },
+          spectraBus.emit("threads.changed", {});
+          toast.success(`Removed ${unit.title}. Its artifacts stay where they are, and it can be restored from Trash for 30 days.`, {
+            action: { label: "Undo", onClick: () => void attempt("That work did not come back.", () => restore({ workUnitId })).then((back) => back && spectraBus.emit("threads.changed", {})) },
           });
         }
         return Boolean(gone);

@@ -13,6 +13,7 @@ export type WorkCard = {
   title: string;
   message: string;
   dueDay?: string;
+  dueTime?: string;
   /** Where Continue goes, in words: "Check the short-run labels". */
   next?: string;
   status: "active" | "completed";

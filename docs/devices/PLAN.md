@@ -18,7 +18,7 @@ order of importance, and every part of it exists to answer one of them:
 1. **Is it working?** One glance, from across the room.
 2. **What is it doing right now?** Live, without reading anything.
 3. **Does anything need me?** And one button that fixes each thing.
-4. **What from my computer is in Spectra, and where did it go?** So it can be put in the right workspace.
+4. **What from my computer is in Spectra, and where did it go?** So it can be put in the right space.
 5. **How do I add more?** Including what they just had open in Word.
 6. **How do I make it behave differently?** Rarely needed: the defaults are right.
 
@@ -140,9 +140,9 @@ The computers, full screen, with what is happening drawn rather than written.
    needs you), then *See all activity*. Open, it adds the last five done items as single lines (glyph, name, time).
    Routine checks of a folder never show here.
 5. **Suggestions**, only when there are any: up to six Office files opened lately on this computer that are not in
-   Spectra, as chips with a +, and *Sort them* when synced folders and files sit outside any workspace (Spectra
-   puts a folder in a class workspace when its name matches the class, and single files in General; everything
-   else is outside). Each leads to Office or to Files › By workspace.
+   Spectra, as chips with a +, and *Sort them* when synced folders and files sit outside any space (Spectra
+   puts a folder in a class space when its name matches the class, and single files in General; everything
+   else is outside). Each leads to Office or to Files › By space.
 
 Narrow: the band turns vertical (computer above, prism below), cards stack, suggestions scroll sideways.
 
@@ -215,7 +215,7 @@ Narrow: the columns become four stacked sections in the same order, each folded 
 
 ## Files
 
-Everything synced, to look through, sort into workspaces and manage. Three panes, full width.
+Everything synced, to look through, sort into spaces and manage. Three panes, full width.
 
 ```
  View: (By computer) (By workspace) (By kind)      Show: [Everything ▾]      🔍 Search synced files
@@ -236,11 +236,11 @@ Everything synced, to look through, sort into workspaces and manage. Three panes
   3 selected:  [Put in…]  [Sync now]  [Don't sync these]  [Show on computer]
 ```
 
-- **Three views.** *By computer* is the folders as they are on disk. *By workspace* is the same things grouped by
-  where they are in Spectra, with **Not in a workspace yet** first, as an inbox to sort. *By kind* groups documents,
+- **Three views.** *By computer* is the folders as they are on disk. *By space* is the same things grouped by
+  where they are in Spectra, with **Not in a space yet** first, as an inbox to sort. *By kind* groups documents,
   slides, spreadsheets, notebooks, PDFs and the rest. The view is remembered.
-- **Sorting into workspaces** is the everyday job here, so it has a direct gesture: drag a file, a selection or a
-  whole folder onto a workspace in the right rail; it lands there with a handover animation. *Put in…* (the existing
+- **Sorting into spaces** is the everyday job here, so it has a direct gesture: drag a file, a selection or a
+  whole folder onto a space in the right rail; it lands there with a handover animation. *Put in…* (the existing
   `PlaceInMenu`) does the same from the keyboard. *Move* takes it out of its current place too. Nothing on the
   computer moves: the row says so the first time (*Only moves it in Spectra*).
 - **Sync now** on a folder, a file or a selection: Spectra for desktop reads them again at once and sends what
@@ -275,7 +275,7 @@ press from being in Spectra.
 
 - A row is the file's name, then where it is (on the computer, or its place in Spectra once it is in) and when it was
   opened. **In Spectra** is a check and the row opens it in Spectra. **Not in Spectra** is a + that opens a small
-  *Add to Spectra* popover: where to put it (the last three places used, the workspaces, *General* as the default),
+  *Add to Spectra* popover: where to put it (the last three places used, the spaces, *General* as the default),
   then *Add*. The row turns into a syncing ring, then a check, and a slip flies to the chosen place.
 - **Open now** (Office holds it open) shows a live dot: *Syncs when you save.*
 - **Only online** (a OneDrive or SharePoint file with no copy on this computer) is greyed with *Only online*: Spectra
@@ -341,7 +341,7 @@ The band becomes a bridge being built:
 - **On a phone, tablet or Chromebook**: *Spectra for desktop runs on Windows and Mac.* with *Copy download link*,
   and the person's other computers below, which work as usual.
 - **Other sections** show a faint preview of what they would hold, one sentence, and *Set up this computer*:
-  Activity (*See what syncs, live*), Files (*Sort your computer's files into workspaces*), Office (*Bring in what you
+  Activity (*See what syncs, live*), Files (*Sort your computer's files into spaces*), Office (*Bring in what you
   opened in Word with one press*). Settings works without it, since its choices apply to every computer.
 
 ## The Library stays connected
@@ -349,8 +349,8 @@ The band becomes a bridge being built:
 The hub manages; the Library is still where things are used and where they can be added from.
 
 - **Add from your computer** in the Library's add menu opens the same *Add* sheet the hub uses (Office recents,
-  Files, A folder, A OneNote notebook), with the destination preset to the workspace or folder it was opened from.
-  Importing from a workspace never needs a visit to Devices.
+  Files, A folder, A OneNote notebook), with the destination preset to the space or folder it was opened from.
+  Importing from a space never needs a visit to Devices.
 - Items synced from a computer carry a small computer mark in the Library; their menu gains *Sync now*, *Show on
   computer* and *See in Devices* (to Files, focused on it).
 - The Library's sync strip and every work's status control link to Activity, focused on that item.
@@ -372,7 +372,7 @@ change is instant and the state words carry it.
 4. **Rings.** A folder's ink tab carries a ring that fills with its progress; the number beside it counts in
    tabular figures.
 5. **Needs you resolved.** The card answers with a check, folds away and the count on the tab steps down.
-6. **Sorting into workspaces.** A dragged or placed row hands over to the workspace (`useLifeHandover`), which
+6. **Sorting into spaces.** A dragged or placed row hands over to the space (`useLifeHandover`), which
    pulses once as it lands.
 7. **Setting up.** Planks lay one by one as each step is done; on connecting, the computer's card forms out of the
    band (`useLifeArrival`, as pairing does today).
@@ -442,7 +442,7 @@ this* where a feature needs a newer one.
 - A client store keys queue items by stable ids, so an item keeps its identity as it moves between columns (what the
   conveyor animation needs).
 - Every new action is a command in the shared registry and reachable by Spectra AI through the `devices` tool:
-  sync now, put in a workspace, list and add recent Office files, include or skip, rename, set the structure rule.
+  sync now, put in a space, list and add recent Office files, include or skip, rename, set the structure rule.
 - `docs/product/DEVICES.md` is rewritten for the hub.
 
 ## Order of work
@@ -455,13 +455,13 @@ this* where a feature needs a newer one.
    and structure requests), with the conveyor motion.
 4. **Spectra for desktop.** Live activity and events, the structured log, recent Office files, not included, sync
    now, rename; then a release.
-5. **Files and Office.** Views, drag to workspaces, selection, not included, folder rules; the four columns and the
+5. **Files and Office.** Views, drag to spaces, selection, not included, folder rules; the four columns and the
    Add popover.
 6. **The Library.** The shared Add sheet, computer marks and their menu items, links into Activity and Files.
 7. **Proof.** Model tests for the queue (every row of the table above), component tests per section, `cargo test`
    and `cargo clippy` for the Bridge, then the hub driven on instance 8 with the real Bridge: setting up from
    nothing, a folder syncing live, a file edited in Word while Spectra edits it, going offline mid-sync, a computer
-   turned off, adding from each Office column, sorting into a workspace by drag, narrow and reduced-motion passes.
+   turned off, adding from each Office column, sorting into a space by drag, narrow and reduced-motion passes.
 
 ## Where this goes beyond the brief
 
@@ -471,8 +471,8 @@ this* where a feature needs a newer one.
   is it doing".
 - Routine folder checks, most of today's log, are hidden by default and summarised as *Last checked*.
 - **Not included** answers the commonest question about any sync ("why isn't my file there?") per folder.
-- **By workspace** with **Not in a workspace yet** first turns the hub into the place where local files get sorted,
-  and dragging onto a workspace makes that one gesture.
+- **By space** with **Not in a space yet** first turns the hub into the place where local files get sorted,
+  and dragging onto a space makes that one gesture.
 - Office recents also surface as suggestions on Overview and inside the Library's add menu, so the feature works
   where people already are.
 - Twin folders, folders that went missing and moves waiting for approval become one-button cards instead of

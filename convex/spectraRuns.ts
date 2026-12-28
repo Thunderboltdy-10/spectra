@@ -34,6 +34,8 @@ import {
   syncSourceNodes,
 } from "./orgTreeShared";
 import { releaseClaimsForRun } from "./regionClaims";
+import { thinkingHeading } from "../shared/thinking";
+import { helpersAskedBy, touchWork, workingHelpers } from "./workChats";
 import { runNativeSyncOutcome } from "./bridgeWriteOperations";
 import { readContinuation, transferClarificationContinuation } from "./spectraRunContinuations";
 import { incrementOperationalCounter } from "./operationalCounters";
@@ -220,12 +222,13 @@ const vResultAction = v.object({
 });
 
 function eventStep(type: string, payload: unknown) {
-  if (!["progress", "checkpoint", "operation_result", "caption", "step"].includes(type))
+  if (!["progress", "checkpoint", "operation_result", "caption", "step", "reasoning_delta"].includes(type))
     return undefined;
   const record =
     payload && typeof payload === "object" && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
       : {};
+  if (type === "reasoning_delta") return typeof record.content === "string" ? thinkingHeading(record.content) : undefined;
   // What the AI harness is doing now is the Dock's step.
   if (type === "step")
     return record.status === "running" && typeof record.label === "string" && record.label.trim()
@@ -732,6 +735,8 @@ export const beginRun = mutation({
     artifactId: v.optional(v.id("spectraArtifacts")),
     modelUsed: v.optional(v.string()),
     messageMetadata: v.optional(vMessageMetadata),
+    /** Begun by Spectra itself on a work's chat: a helper is back and there is more to do. */
+    fromSpectra: v.optional(v.boolean()),
     clarificationId: v.optional(v.string()),
     clarificationMessageId: v.optional(v.id("spectraMessages")),
     clarificationExecutionId: v.optional(v.string()),
@@ -799,8 +804,10 @@ export const beginRun = mutation({
     // primary artifact. The caller may have no open studio on the new surface
     // (for example after opening a Dock tab in quick chat), so recover that
     // target from the durable thread binding instead of dropping it.
-    let effectiveArtifactId = args.artifactId ?? thread?.artifactId;
-    if (!effectiveArtifactId && thread) {
+    // A work's chat is about all of the work, never one thing in it.
+    const inWork = thread?.workRole === "main" || thread?.workRole === "helper";
+    let effectiveArtifactId = args.artifactId ?? (inWork ? undefined : thread?.artifactId);
+    if (!effectiveArtifactId && thread && !inWork) {
       const derivedArtifact = (
         await ctx.db
           .query("spectraArtifacts")
@@ -856,7 +863,7 @@ export const beginRun = mutation({
         workspace.schoolId !== actor.schoolId ||
         workspace.status !== "active"
       )
-        throw new Error("That workspace is no longer available.");
+        throw new Error("That space is no longer available.");
     }
     if (effectiveArtifactId) {
       // A directly shared artifact is a legitimate AI context even when its
@@ -944,12 +951,13 @@ export const beginRun = mutation({
           "This conversation is still responding. Start a new thread to work in parallel, or wait for it to finish.",
         );
       if (
+        !inWork &&
         thread.workspaceId &&
         requestedWorkspaceId &&
         thread.workspaceId !== requestedWorkspaceId
       )
         throw new Error(
-          "This conversation belongs to another workspace. Open it there, or start a new thread in this workspace.",
+          "This conversation belongs to another space. Open it there, or start a new thread in this space.",
         );
     }
 
@@ -1057,7 +1065,7 @@ export const beginRun = mutation({
     // A neutral status label is replaced by the first structured model title.
     // Never fabricate a prompt-truncation title before the model responds.
     const title = "New thread";
-    const workspaceId = thread ? thread.workspaceId : requestedWorkspaceId;
+    const workspaceId = thread ? (thread.workspaceId ?? (inWork ? requestedWorkspaceId : undefined)) : requestedWorkspaceId;
     if (thread && args.clearRetainedAgent && (thread.retainedAgentId || thread.retainedBuiltinAgent)) {
       await ctx.db.patch(thread._id, { retainedAgentId: undefined, retainedAgentVersionId: undefined, retainedBuiltinAgent: undefined, readSchemaVersion: 1 });
       thread = { ...thread, retainedAgentId: undefined, retainedAgentVersionId: undefined, retainedBuiltinAgent: undefined };
@@ -1090,7 +1098,9 @@ export const beginRun = mutation({
       thread = await ctx.db.get(threadId);
     }
     // A passport is read out of sight: its thread is no conversation of the person's, so it gets no place in the Library.
-    const nodeId = thread?.passport ? undefined : await ensureThreadWorkspacePlacement(ctx, {
+    // Nor do a work's chat, which is in the work, and a helper's job.
+    const hidden = Boolean(thread?.passport) || thread?.workRole === "helper";
+    const nodeId = hidden || inWork ? undefined : await ensureThreadWorkspacePlacement(ctx, {
       threadId,
       ownerAccountId: actor._id,
       workspaceId,
@@ -1210,7 +1220,13 @@ export const beginRun = mutation({
       content: message,
       runId,
       clientMessageId: `user:${runId}`,
-      metadata: args.messageMetadata,
+      // Spectra's own word to the chat, such as a helper being back: read by the model, not shown as the person's.
+      // A helper's job is Spectra's too, and shown as that.
+      metadata: args.fromSpectra
+        ? { ...args.messageMetadata, fromSpectra: true }
+        : thread?.helper && args.submissionKey?.startsWith("helper:")
+          ? { ...args.messageMetadata, helperJob: thread.helper.about ? { about: thread.helper.about } : {} }
+          : args.messageMetadata,
       createdAt: now,
       ordinal: nextOrdinal,
     });
@@ -1218,7 +1234,7 @@ export const beginRun = mutation({
       ...(currentMessageCount === undefined
         ? {}
         : { messageCount: currentMessageCount + 1 }),
-      previewText: cleanPrompt.replace(/\s+/g, " ").trim().slice(0, 240),
+      ...(args.fromSpectra ? {} : { previewText: cleanPrompt.replace(/\s+/g, " ").trim().slice(0, 240) }),
       contextWorkspaceIds: workspaceId
         ? [...new Set([...(thread?.contextWorkspaceIds ?? []), workspaceId])].slice(-8)
         : thread?.contextWorkspaceIds,
@@ -1233,6 +1249,7 @@ export const beginRun = mutation({
     if (workspaceId) {
       await ctx.db.patch(workspaceId, { updatedAt: now, lastActivityAt: now });
     }
+    if (thread) await touchWork(ctx, thread, now);
     const [openTabs, conversationTabs] = await Promise.all([
       ctx.db.query("spectraRunTabs")
         .withIndex("by_account_selected", (q) => q.eq("ownerAccountId", actor._id).eq("selected", true))
@@ -1245,7 +1262,7 @@ export const beginRun = mutation({
       openTabs
         .filter(
           (tab) =>
-            tab.schoolId === actor.schoolId && !tab.hiddenAt && tab.selected,
+            !hidden && tab.schoolId === actor.schoolId && !tab.hiddenAt && tab.selected,
         )
         .map((tab) =>
           ctx.db.patch(tab._id, { selected: false, updatedAt: now }),
@@ -1263,8 +1280,9 @@ export const beginRun = mutation({
         workspaceId,
         artifactId: effectiveArtifactId,
         surface: args.sourceSurface,
-        selected: true,
-        hiddenAt: undefined,
+        selected: !hidden,
+        hiddenAt: hidden ? now : undefined,
+        workUnitId: thread?.workRole === "main" ? thread.workUnitId : undefined,
         projectionVersion: RUN_TAB_PROJECTION_VERSION,
         threadTitle: thread?.title ?? title,
         runSummary,
@@ -1288,12 +1306,13 @@ export const beginRun = mutation({
         workspaceId,
         artifactId: effectiveArtifactId,
         surface: args.sourceSurface,
-        selected: true,
+        selected: !hidden,
+        ...(thread?.workRole === "main" ? { workUnitId: thread.workUnitId } : {}),
         projectionVersion: RUN_TAB_PROJECTION_VERSION,
         threadTitle: thread?.title ?? title,
         runSummary,
         // Nor a tab on the rail: the passport page shows its progress.
-        ...(thread?.passport ? { hiddenAt: now } : {}),
+        ...(hidden ? { hiddenAt: now } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -2089,6 +2108,7 @@ export const listTabs = query({
         } = tab;
         return {
           ...publicTab,
+          ...(tab.workUnitId ? { helpers: await workingHelpers(ctx, tab.workUnitId) } : {}),
           run,
           thread: {
             _id: tab.threadId,
@@ -3230,7 +3250,8 @@ export const stopRun = mutation({
         }),
       ),
     );
-    return { alreadyStopped: false, executionId: run.executionId };
+    // Stop in a work's chat means everything it set going.
+    return { alreadyStopped: false, executionId: run.executionId, helpers: await helpersAskedBy(ctx, run) };
   },
 });
 

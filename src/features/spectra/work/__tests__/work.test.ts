@@ -5,11 +5,15 @@ import { revealPlace } from "../place";
 describe("when work is due", () => {
   const now = new Date(2026, 11, 21, 23, 30);
   it("says the day in words and marks the last week", () => {
-    expect(dueWords("2026-12-21", now)).toMatchObject({ words: "Due today", soon: true });
-    expect(dueWords("2026-12-22", now)).toMatchObject({ words: "Due tomorrow", soon: true });
-    expect(dueWords("2026-12-30", now)).toMatchObject({ words: "Due Wednesday 30 December", soon: false });
-    expect(dueWords("2026-12-19", now)).toMatchObject({ words: "Was due 19 December", soon: true });
-    expect(dueWords("soon", now)).toBeNull();
+    expect(dueWords("2026-12-21", undefined, now)).toMatchObject({ words: "Due today", soon: true });
+    expect(dueWords("2026-12-22", undefined, now)).toMatchObject({ words: "Due tomorrow", soon: true });
+    expect(dueWords("2026-12-30", undefined, now)).toMatchObject({ words: "Due Wednesday 30 December", soon: false });
+    expect(dueWords("2026-12-19", undefined, now)).toMatchObject({ words: "Was due 19 December", soon: true });
+    expect(dueWords("soon", undefined, now)).toBeNull();
+  });
+  it("says the time when it has one, and knows it is past that same day", () => {
+    expect(dueWords("2026-12-22", "16:00", now)?.words).toMatch(/^Due tomorrow.*16:00/);
+    expect(dueWords("2026-12-21", "16:00", now)?.words).toMatch(/^Was due/);
   });
 });
 

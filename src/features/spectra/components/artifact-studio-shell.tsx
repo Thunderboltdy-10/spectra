@@ -221,6 +221,7 @@ function inFlowSiblingPanels(host: HTMLElement, panel: HTMLElement) {
     (candidate) =>
       candidate !== panel &&
       rowOf(candidate) === row &&
+      !candidate.closest("[hidden]") &&
       !candidate.hasAttribute("data-split-overlay") &&
       !candidate.hasAttribute("aria-hidden"),
   );
@@ -254,6 +255,7 @@ export function StudioSplitShell({
   minWidth = 360,
   contentReserve = 420,
   overlay: controlledOverlay,
+  room,
   still,
   children,
 }: {
@@ -271,6 +273,8 @@ export function StudioSplitShell({
    * panel keeps its own host-measured behavior.
    */
   overlay?: boolean;
+  /** The room this panel and the page share, where the row that deals it out is not the one it stands in. */
+  room?: number;
   /** Already in place, so it does not slide in: what takes over a skeleton's panel. */
   still?: boolean;
   children: ReactNode;
@@ -380,13 +384,25 @@ export function StudioSplitShell({
      clamps borrow from it; drags rewrite it. Only used while uncontrolled —
      the workbench row allocates controlled panels' widths itself. */
   const intentWidthRef = useRef(width);
+  /* Threads beside the page share one width. One pulled in another tab is this
+     one's choice too: kept to its own, each would set it back, for ever. */
+  const fittedToRef = useRef(width);
+  useEffect(() => {
+    if (width === fittedToRef.current) return;
+    fittedToRef.current = width;
+    intentWidthRef.current = width;
+  }, [width]);
   useEffect(() => {
     if (controlledOverlay !== undefined) return;
     if (!onWidthChange) return;
-    const updateWidth = onWidthChange;
+    const updateWidth = (next: number) => {
+      fittedToRef.current = next;
+      onWidthChange(next);
+    };
     function fitPanel() {
       const panel = panelRef.current;
-      if (!panel) return;
+      // Behind another tab it takes no room, so it has none to fit.
+      if (!panel || panel.closest("[hidden]")) return;
       // A drag owns the width while it lasts; fitting under it makes the two fight.
       if (resizingRef.current) return;
       const host = splitSizingHost(panel);
@@ -523,7 +539,7 @@ export function StudioSplitShell({
     const siblings = host ? inFlowSiblingPanels(host, panel) : [];
     const widths = siblings.map((sibling) => sibling.getBoundingClientRect());
     const floor = siblings.length > 0 ? Math.min(minWidth, 300) : minWidth;
-    const available = bounds.width - widths.reduce((total, sibling) => total + sibling.width, 0) - contentReserve;
+    const available = (room ?? bounds.width - widths.reduce((total, sibling) => total + sibling.width, 0)) - contentReserve;
     /* A controlled row deals its own widths out again once the edge is let go
        (`allocateWorkbenchPanes`); on its own, the panel never takes more than half. */
     const share = controlledOverlay !== undefined ? PANEL_MAX_WIDTH : siblings.length > 0 ? bounds.width * 0.52 : bounds.width < 1920 ? bounds.width * 0.5 : PANEL_MAX_WIDTH;

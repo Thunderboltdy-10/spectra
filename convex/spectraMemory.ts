@@ -186,7 +186,7 @@ export async function applyChange(ctx: MutationCtx, actor: Pick<Actor, "accountI
     const placeIds = (args.placeIds ?? existing?.placeIds ?? []).map((id) => id.trim()).filter(Boolean).slice(0, 12);
     const load = args.load ?? existing?.load ?? (placeIds.length && args.placeIds ? "place" : "ask");
     if (load === "place" && !placeIds.length)
-      return { ok: false, message: "A topic read in a workspace needs placeIds: the workspaces it belongs to, from the environment." };
+      return { ok: false, message: "A topic read in a space needs placeIds: the spaces it belongs to, from the environment." };
     // A passport note stays one until a conversation or the person writes it again.
     const source = args.source ?? (hasText && existing?.source === "passport" ? "spectra" : existing?.source ?? "spectra");
     const origin = source === "passport" ? (args.origin?.trim().slice(0, 40) || existing?.origin) : undefined;
@@ -225,7 +225,7 @@ export async function applyChange(ctx: MutationCtx, actor: Pick<Actor, "accountI
     const before = existing ? { title: existing.title, summary: existing.summary, content: existing.content } : null;
     const after = { title, summary, content: applied.text };
     if (!sameTopicText(before, after)) await journal(slug, before, after);
-    const where = load === "always" ? "read before every message" : load === "place" ? "read in its workspaces" : "opened when it matters";
+    const where = load === "always" ? "read before every message" : load === "place" ? "read in its spaces" : "opened when it matters";
     if (beside) return { ok: true, message: `A newer note took that name, so the forgotten one is back beside it as “${title}”.` };
     return { ok: true, message: `Saved. The topic ${slug} is ${applied.text.length} of ${MEMORY_CAPS.topic} characters, ${where}.` };
 }

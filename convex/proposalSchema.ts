@@ -20,7 +20,7 @@ export const vProposalStep = v.union(
   /** `from` is where it was when it was offered: moved by someone since, it is left alone. */
   v.object({ kind: v.literal("move"), nodeId: v.id("orgNodes"), from: v.union(v.id("orgNodes"), v.null()), into: vProposedPlace }),
   v.object({ kind: v.literal("rename"), nodeId: v.id("orgNodes"), from: v.string(), name: v.string() }),
-  v.object({ kind: v.literal("work"), /** Only where there is more than one. */ key: v.optional(v.string()), title: v.string(), goal: v.string(), artifactIds: v.array(v.id("spectraArtifacts")), dueDay: v.optional(v.string()), next: v.optional(v.object({ text: v.string(), why: v.optional(v.string()) })) }),
+  v.object({ kind: v.literal("work"), /** Only where there is more than one. */ key: v.optional(v.string()), title: v.string(), goal: v.string(), artifactIds: v.array(v.id("spectraArtifacts")), dueDay: v.optional(v.string()), dueTime: v.optional(v.string()), next: v.optional(v.object({ text: v.string(), why: v.optional(v.string()) })) }),
   v.object({ kind: v.literal("date"), key: v.string(), title: v.string(), startAt: v.number(), allDay: v.boolean(), timezone: v.string(), /** Something to do by then, not something to be at. */ task: v.boolean() }),
   v.object({ kind: v.literal("fact"), key: v.string(), text: v.string() }),
 );

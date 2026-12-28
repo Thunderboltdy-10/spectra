@@ -164,11 +164,11 @@ describe("exact retained pin source authority", () => {
     expect(await f.evaluate()).toEqual({ allowed: false, reason: "host_unavailable" });
   });
 
-  it("uses current independent workspace inheritance and its deny override", async () => {
+  it("uses current independent space inheritance and its deny override", async () => {
     const f = await fixture();
     await f.t.run(async ctx => {
       const now = Date.now();
-      const workspaceId = await ctx.db.insert("spectraWorkspaces", { ownerAccountId: f.ids.ownerId, schoolId: f.ids.schoolId, title: "Source workspace", status: "active", defaultView: "cards", createdAt: now, updatedAt: now, lastActivityAt: now });
+      const workspaceId = await ctx.db.insert("spectraWorkspaces", { ownerAccountId: f.ids.ownerId, schoolId: f.ids.schoolId, title: "Source space", status: "active", defaultView: "cards", createdAt: now, updatedAt: now, lastActivityAt: now });
       await ctx.db.insert("orgNodes", { accountId: f.ids.ownerId, schoolId: f.ids.schoolId, parentId: null, kind: "work", name: "Source placement", sourceId: f.ids.sourceId, orderKey: "a0", typeKey: "document", workspaceContextId: workspaceId, placedByAccountId: f.ids.ownerId, accessProjection: true, createdAt: now, updatedAt: now });
       await ctx.db.insert("accessGrants", { schoolId: f.ids.schoolId, resourceType: "workspace", resourceId: workspaceId, principalType: "account", principalId: f.ids.readerId, level: "modify", capabilities: ["read", "modify"], source: "direct", createdByAccountId: f.ids.ownerId, createdAt: now, updatedAt: now });
     });

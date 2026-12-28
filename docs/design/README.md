@@ -4,7 +4,7 @@ These documents are the source of truth for how Spectra looks, moves and behaves
 change any UI, then follow them, even where existing code does something else. Existing code is being migrated to
 them. The Devices page is the reference for the level of detail (LANGUAGE.md, "The reference page"). What already works
 stays: the artifact preview cards, the Home page and most of the Devices page are not redesigned, and new work reuses
-their components (imported from one place) rather than drawing new ones. The workspace
+their components (imported from one place) rather than drawing new ones. The space
 plan (`docs/WORKSPACE.md` and `docs/workspace/`) decides what pages exist and what they are called; these documents
 decide how they look and move.
 
@@ -16,7 +16,7 @@ decide how they look and move.
 | [LIFE.md](LIFE.md) | The field (the living dot lattice), its physics and events, and the prism drawn from it |
 | [MOTION.md](MOTION.md) | How interface elements move: tokens, motion levels, controls, drag and drop, panels, sub-pages, AI writing, captions |
 | [ICONS.md](ICONS.md) | Spectra's own glyphs, and the one place generic workbar symbols are allowed |
-| [LIBRARY.md](LIBRARY.md) | The Library: overview and list views, the path, quick access, workspaces as places, previews |
+| [LIBRARY.md](LIBRARY.md) | The Library: overview and list views, the path, quick access, spaces as places, previews |
 | [LANDING.md](LANDING.md) | The landing pages and sign-in: the app imported with a sample account, how scenes play |
 | [EDITORS.md](EDITORS.md) | Editor workbars, the artifact status control, shared rich content, embeds and per-artifact notes |
 | [../ai/HARNESS.md](../ai/HARNESS.md) | How Spectra's AI works, which shapes the thread, the island and every AI-facing surface |

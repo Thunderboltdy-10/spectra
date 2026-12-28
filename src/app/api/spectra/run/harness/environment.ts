@@ -541,7 +541,7 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
   const first = request.open?.[0];
   const page =
     text(request.currentView).trim().slice(0, 200) ||
-    (first ? `Editing ${first.type} "${first.title}"` : request.surface === "workspace" ? "Workspace" : "Chat");
+    (first ? `Editing ${first.type} "${first.title}"` : request.surface === "workspace" ? "Space" : "Chat");
   return {
     now,
     ...(me ? { user: userLine(me, places.places) } : {}),

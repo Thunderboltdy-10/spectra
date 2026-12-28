@@ -23,8 +23,8 @@ async function seed(t: ReturnType<typeof convexTest>) {
 
 type Fields = Partial<Doc<"orgNodes">> & Pick<Doc<"orgNodes">, "kind">;
 
-describe("workspace tallies", () => {
-  it("move only when a node starts or stops being a live card of a workspace and type", async () => {
+describe("space tallies", () => {
+  it("move only when a node starts or stops being a live card of a space and type", async () => {
     const t = convexTest(schema, modules);
     const { accountId, workspace, now } = await seed(t);
     const counts = await t.run(async (ctx) => {
@@ -67,7 +67,7 @@ describe("workspace tallies", () => {
     expect(counts.rows).toBe(2);
   });
 
-  it("are rebuilt exactly from the Library, a workspace at a time", async () => {
+  it("are rebuilt exactly from the Library, a space at a time", async () => {
     const t = convexTest(schema, modules);
     const { accountId, workspace, now } = await seed(t);
     await t.run(async (ctx) => {

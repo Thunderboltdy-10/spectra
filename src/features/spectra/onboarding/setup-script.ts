@@ -86,7 +86,7 @@ export const SETUP_PLACES: Record<SetupStepId, SetupPlace | null> = {
   hello: null,
   island: null,
   brief: { path: "/home", light: "setup.morning" },
-  library: { path: "/library", light: "Workspaces" },
+  library: { path: "/library", light: "Spaces" },
   work: { path: "/library", light: "Works" },
   ai: { path: "/library" },
   desktop: { path: "/connections/computers", light: "devices.pair" },
@@ -150,18 +150,18 @@ export function setupSays(step: SetupStepId, context: SetupContext): string {
     case "library":
       return context.school
         ? join(
-            "This is your **Library**, and these are your **workspaces**: one for each class. Its files, its tasks from ManageBac and everything we make for it stay together.",
+            "This is your **Library**, and these are your **spaces**: one for each class. Its files, its tasks from ManageBac and everything we make for it stay together.",
             PICTURE,
             "**Which classes are yours this year?**",
           )
         : join(
-            "This is your **Library**. It's made of **workspaces**: one for each thing you do. A subject, a club, a job. Its files, its tasks and everything we make for it stay together.",
+            "This is your **Library**. It's made of **spaces**: one for each thing you do. A subject, a club, a job. Its files, its tasks and everything we make for it stay together.",
             PICTURE,
             "**Shall we make a few?**",
           );
     case "work":
       return join(
-        "A workspace holds all of a subject. A **work** is one thing you're doing in it: an essay, a test to study for, a project.",
+        "A space holds all of a subject. A **work** is one thing you're doing in it: an essay, a test to study for, a project.",
         PICTURE,
         "It remembers where you stopped and what comes next. Press **Continue** and you're back, with everything open.",
       );

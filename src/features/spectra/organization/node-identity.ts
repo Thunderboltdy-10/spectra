@@ -48,7 +48,7 @@ const WORKSPACE: NodeIdentity = {
   icon: Layers,
   color: "var(--brand-primary)",
   soft: "color-mix(in oklab, var(--brand-primary) 10%, var(--bg-elevated))",
-  label: "Workspace",
+  label: "Space",
 };
 
 export const WORKSPACE_INKS = [

@@ -3,9 +3,9 @@
 import { useMemo, type ReactNode } from "react";
 import { presentNode } from "../artifacts/presentation";
 import { SuggestionRow } from "../components/suggestion-row";
-import { spectraBus } from "../events";
 import { dueWords } from "../work/continue-card";
 import { continueWork, openFromWork } from "./open-work";
+import { useWorkChat } from "./use-work-chat";
 import { useWorkUnitActions } from "./use-work-units";
 import { waysOn, type WorkUnitRead, type WorkWay } from "./work-unit-model";
 
@@ -15,7 +15,8 @@ export const goOn = (unit: Pick<WorkUnitRead, "workUnitId">) => continueWork(Str
 /** The ways to go on with a work, and what taking one does, the same wherever they are shown. */
 export function useWays(unit: WorkUnitRead) {
   const { edit } = useWorkUnitActions();
-  const ways = useMemo(() => waysOn(unit, unit.dueDay ? (dueWords(unit.dueDay)?.days ?? null) : null), [unit]);
+  const chat = useWorkChat();
+  const ways = useMemo(() => waysOn(unit, unit.dueDay ? (dueWords(unit.dueDay, unit.dueTime)?.days ?? null) : null), [unit]);
   const id = String(unit.workUnitId);
   const take = async (way: WorkWay) => {
     switch (way.kind) {
@@ -30,7 +31,7 @@ export function useWays(unit: WorkUnitRead) {
       case "open":
         return openFromWork(id, way.artifactId);
       case "ask":
-        return spectraBus.emit("island.compose", { fresh: true, text: way.prompt });
+        return void chat.ask(id, way.prompt);
     }
   };
   return { ways, take };

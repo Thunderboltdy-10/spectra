@@ -317,7 +317,7 @@ Consequences:
 Pablo: two-way by default, and it should be a setting, for every integration.
 
 Spectra already has a policy engine that the plan had not used: `shared/sync-policy.ts`,
-`convex/syncPolicy.ts`, table `syncPolicies`, scopes item → folder → workspace → mount →
+`convex/syncPolicy.ts`, table `syncPolicies`, scopes item → folder → space → mount →
 account, with `contentDirection`, `discovery`, `structure`, `cloudContent`, `timing`,
 `protectedOriginal`. The storage controls expose three choices and "Read, don't change".
 
@@ -380,7 +380,7 @@ everything, so a Word file and a OneNote notebook cannot start differently.
 
 Rules:
 
-- Precedence becomes item → folder → workspace → mount → **format** → account. `scopeId` is the
+- Precedence becomes item → folder → space → mount → **format** → account. `scopeId` is the
   native format id from the registry (`docx`, `xlsx`, `pptx`, `onenote`); a work resolves with
   its replica's `nativeFormat`. A folder holding Word and Excel files resolves each file with its
   own app's settings unless the folder or the link itself has its own.

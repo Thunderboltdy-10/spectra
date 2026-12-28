@@ -24,6 +24,7 @@ import {
 import { releaseSnapshotObject } from "./artifactSnapshots";
 import { lastRunEventSequence, RUN_TAB_PROJECTION_VERSION } from "./spectraRunProjection";
 import { isActiveRunStatus } from "./spectraRunLifecycle";
+import { isOwnChat } from "./workChats";
 
 const vOrigin = v.union(
   v.literal("chat"),
@@ -156,8 +157,13 @@ function childCursor(
 const BIRTH_TITLE = /^(new (thread|conversation|chat)|untitled)$/i;
 
 /** A one-line preview: a reply's citations drop out, and a reference reads as its label. */
+/** A reply often opens by saying what it is about to do. In a list, what came of it says more. */
+const ANNOUNCES = /^(?:I['’]ll|I will|I['’]m going to|Let me)\b[^\n]*\n\s*\n(?=\S)/;
+
 function previewContent(value: string) {
   return value
+    .trim()
+    .replace(ANNOUNCES, "")
     .replace(/\s?\[\[cite:[^\]]*\]\]/g, "")
     .replace(/\[\[ref:[^\]|]+(?:\|([^\]]+))?\]\]/g, (_match, label: string | undefined) => label ?? "")
     .replace(/\s+/g, " ")
@@ -177,6 +183,8 @@ function compactThread(thread: Doc<"spectraThreads">) {
     artifactId: thread.artifactId,
     contextWorkspaceIds: thread.contextWorkspaceIds,
     contextArtifactIds: thread.contextArtifactIds,
+    ...(thread.workUnitId ? { workUnitId: thread.workUnitId, workRole: thread.workRole } : {}),
+    ...(thread.helper ? { helper: { name: thread.helper.name } } : {}),
     pinned: thread.pinned,
     messageCount: thread.messageCount,
     lastRunId: thread.lastRunId,
@@ -1135,8 +1143,14 @@ export const list = query({
         return !node || node.deletedAt === undefined;
       }),
     );
-    // The thread a passport was read in is Spectra's own background work, never one of the person's conversations.
-    const visible = page.page.filter((thread, index) => kept[index] && !thread.passport);
+    // A passport's reading and a helper's job are Spectra's own background work, never the person's conversations;
+    // nor is a work's chat nothing was said in yet.
+    // nor is a conversation whose work was taken away: it comes back with it, or goes with it.
+    const workIds = [...new Set(page.page.flatMap((thread) => thread.workUnitId ?? []))];
+    const away = new Set((await Promise.all(workIds.map((id) => ctx.db.get(id)))).flatMap((unit) => (unit?.removedAt ? [unit._id] : [])));
+    const visible = page.page.filter(
+      (thread, index) => kept[index] && isOwnChat(thread) && !(thread.workRole === "main" && !thread.messageCount) && !(thread.workUnitId && away.has(thread.workUnitId)),
+    );
     const nextCursor = page.isDone
       ? includeArchived && status === "active"
         ? encodeCursor({
@@ -1274,7 +1288,7 @@ export const aboutWork = query({
     for (const thread of primary)
       if (thread.ownerAccountId === actor._id && thread.schoolId === actor.schoolId && thread.status === "active") byId.set(String(thread._id), thread);
     for (const thread of recent) if (thread.contextArtifactIds?.includes(artifactId)) byId.set(String(thread._id), thread);
-    const candidates = [...byId.values()].filter((thread) => !thread.passport);
+    const candidates = [...byId.values()].filter(isOwnChat);
     const kept = await Promise.all(
       candidates.map(async (thread) => {
         const node = await findPrimaryNode(ctx, actor._id, "thread", String(thread._id));
@@ -1380,6 +1394,8 @@ export const getSummary = query({
       retainedBuiltinAgent: thread.retainedBuiltinAgent,
       // The Memory agent reading a passport: a longer run that may bring conversations across.
       passport: thread.passport,
+      // The work it belongs to, and what it is there (convex/workChats.ts).
+      workRole: thread.workUnitId ? thread.workRole : undefined,
       // Neither the owner nor an earlier run has named it yet.
       needsTitle: !thread.titleSetByOwner && !thread.titleGeneratedAt,
       // What the user already allowed in this thread: it is not asked again here.
@@ -1997,8 +2013,10 @@ export const update = mutation({
         workspace.schoolId !== actor.schoolId ||
         workspace.status !== "active"
       )
-        throw new Error("Workspace not found");
+        throw new Error("Space not found");
     }
+    if (thread.workRole === "main" && (args.title !== undefined || args.status === "archived"))
+      throw new Error("THREAD_IS_THE_WORK: This is a work's own chat: it is named and put away with the work.");
     const nextWorkspaceId =
       args.workspaceId === undefined
         ? thread.workspaceId
@@ -2031,7 +2049,7 @@ export const update = mutation({
        in this same transaction. A changed workspace moves the thread's one node
        (I1, I4) instead of hiding a row here and inserting one there; clearing the
        workspace moves it to General, because a thread is never homeless (D31). */
-    await placeSourceNode(ctx, {
+    if (thread.workRole !== "main" && thread.workRole !== "helper") await placeSourceNode(ctx, {
       accountId: thread.ownerAccountId,
       schoolId: thread.schoolId,
       kind: "thread",
@@ -2084,7 +2102,7 @@ export const applyGeneratedMetadata = mutation({
     // Filing is a suggestion for a thread that has no home yet; once the
     // owner (or an earlier run) placed it, it stays where it is.
     const workspace =
-      args.workspaceId && !thread.workspaceId ? await ctx.db.get(args.workspaceId) : null;
+      args.workspaceId && !thread.workspaceId && !thread.workUnitId ? await ctx.db.get(args.workspaceId) : null;
     const fileIn =
       workspace &&
       workspace.ownerAccountId === thread.ownerAccountId &&

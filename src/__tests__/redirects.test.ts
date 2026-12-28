@@ -15,6 +15,7 @@ describe("addresses that moved", () => {
     ["/memory", "/profile"],
     ["/timetable", "/calendar?view=timetable"],
     ["/workspace", "/home"],
+    ["/space/w1", "/library?workspaceId=w1"],
     ["/workspace/w1", "/library?workspaceId=w1"],
     ["/profile/connections", "/connections"],
   ])("sends %s to %s", async (from, to) => {

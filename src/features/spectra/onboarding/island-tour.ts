@@ -8,7 +8,7 @@ import { setSetupScene } from "./setup-scene";
 
 /*
  * The island, shown by using it (08, "The island"): Spectra's own cursor
- * types, starts threads, looks into one and carries it on, on the real island
+ * types, starts threads, opens one and carries it on, on the real island
  * with practice answers (practice-world.ts). A line above says what is being
  * shown. While it runs the island listens to it alone, so a hand passing over
  * can't pull it apart; leaving it early puts everything back.
@@ -16,10 +16,10 @@ import { setSetupScene } from "./setup-scene";
 
 export const TOUR_LINES = {
   ask: { title: "Ask me anything, the way you'd say it.", about: "" },
-  tab: { title: "It gets a tab, and I get to work.", about: "Each tab is a conversation. The page you were on stays where it is." },
+  tab: { title: "It gets a tab, and I get to work.", about: "Each tab is a conversation, or a work with a chat of its own. The page you were on stays where it is." },
   more: { title: "You don't have to wait for me.", about: "Press the plus and ask the next thing. I work on both." },
-  look: { title: "Point at a tab to look in.", about: "The answer is there, without leaving what you're doing." },
-  carry: { title: "Press it to carry on.", about: "What you type now goes to that conversation." },
+  look: { title: "Press a tab to open it.", about: "The answer is there, without leaving what you're doing." },
+  carry: { title: "Then carry on.", about: "What you type now goes to that conversation." },
   knows: { title: "And a new one already knows.", about: "It hasn't been told about the flashcards or the maths. I have your work, your calendar and every thread in mind." },
 } as const;
 export type TourLine = keyof typeof TOUR_LINES;
@@ -110,15 +110,11 @@ export async function tourIsland(say: (line: TourLine) => void, signal: AbortSig
     say("look");
     const week = tabOf(/due/i);
     await point(week);
-    hover(week);
+    if (week) press(week);
     await until(() => seen("[data-island-thread]"), 2_500);
     await wait(3_600);
 
     say("carry");
-    const again = tabOf(/due/i);
-    await point(again);
-    if (again) press(again);
-    await wait(800);
     await point(seen(composer));
     await type(LESSON.move);
     await send();

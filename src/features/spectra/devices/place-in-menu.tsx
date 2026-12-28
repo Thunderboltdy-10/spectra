@@ -34,7 +34,7 @@ export function ContainerRows({
   if (!shown.length && depth === 0)
     return (
       <p className="px-2 py-1.5 text-caption text-[var(--text-secondary)]">
-        {status === "LoadingFirstPage" ? "Finding your workspaces" : "No workspaces yet."}
+        {status === "LoadingFirstPage" ? "Finding your spaces" : "No spaces yet."}
       </p>
     );
   return (

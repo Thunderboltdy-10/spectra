@@ -16,7 +16,7 @@ function overview(artifacts: SpectraArtifact[]): SpectraOverview {
     artifacts, workspaces: [], runs: [], resultCards: [],
     workspace: {
       workspace: {
-        _id: "workspace", title: "Workspace", status: "active", defaultView: "library", createdAt: 1, updatedAt: 1, lastActivityAt: 1,
+        _id: "workspace", title: "Space", status: "active", defaultView: "library", createdAt: 1, updatedAt: 1, lastActivityAt: 1,
       },
       items: artifacts.map((item) => ({
         nodeId: `node-${item._id}`, workspaceId: "workspace", parentId: null, kind: "work", sourceId: item._id,
@@ -27,7 +27,7 @@ function overview(artifacts: SpectraArtifact[]): SpectraOverview {
 }
 
 describe("shell artifact body lifetime", () => {
-  it("releases closed bodies from detail, overview and workspace rows while preserving every metadata row", () => {
+  it("releases closed bodies from detail, overview and space rows while preserving every metadata row", () => {
     const rows = Array.from({ length: 16 }, (_, index) => artifact(`work-${index}`));
     const source = overview(rows);
     const { result, rerender } = renderHook(({ open }) => useShellArtifactContent(open), {

@@ -246,6 +246,7 @@ import type * as taskMoves from "../taskMoves.js";
 import type * as telemetry from "../telemetry.js";
 import type * as timetableReminders from "../timetableReminders.js";
 import type * as usageLog from "../usageLog.js";
+import type * as workChats from "../workChats.js";
 import type * as workStacks from "../workStacks.js";
 import type * as workUnitSchema from "../workUnitSchema.js";
 import type * as workUnits from "../workUnits.js";
@@ -499,6 +500,7 @@ declare const fullApi: ApiFromModules<{
   telemetry: typeof telemetry;
   timetableReminders: typeof timetableReminders;
   usageLog: typeof usageLog;
+  workChats: typeof workChats;
   workStacks: typeof workStacks;
   workUnitSchema: typeof workUnitSchema;
   workUnits: typeof workUnits;

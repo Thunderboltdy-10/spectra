@@ -17,7 +17,7 @@ including work on a computer. A host limitation changes how the user reaches an 
 the operation from Spectra.
 
 **What follows the student.** A unit of work represents one outcome such as finishing an Economics IA.
-One workspace can contain several units, and each can span many files, tasks and conversations. Agents
+One space can contain several units, and each can span many files, tasks and conversations. Agents
 can edit a shared working record with the goal, why it matters, decisions, open questions, progress and
 next step. The short message and title on a card are its visible face. Keep the detail available for
 review. In this guide, **unit** refers to that outcome and **artifact** to one file or editable object.
@@ -119,7 +119,7 @@ search for the artifacts to include, right there in the chat.
 
 | Kind | Used for |
 |---|---|
-| Accept or decline | A [proposal](product/PROPOSALS.md): a workspace, folders, a tidy-up or a work, drawn as it would be |
+| Accept or decline | A [proposal](product/PROPOSALS.md): a space, folders, a tidy-up or a work, drawn as it would be |
 | Pick one, pick several | Radios and tick boxes, each option with a description or a real preview |
 | Dropdown | One of a long list |
 | Option plus own words | Any of the above, with a text field when none fits, or a note on the choice |
@@ -366,7 +366,7 @@ References for [ChatGPT extensions and demos](https://developers.openai.com/plug
 
 Use today's Spectra Home and Library as the visual and behavioral references. Capture the working web
 versions before changing shared code. No second home dashboard, permanent Plan destination or separate
-“Workspace” page. The panel and full-screen view are sizes of this same application.
+“Space” page. The panel and full-screen view are sizes of this same application.
 
 ```text
 Wide view, illustrative
@@ -385,10 +385,10 @@ Wide view, illustrative
   A calendar block opens its day, event or task. Its header opens Calendar. A class opens School.
   Offer a useful first action if the account has no history or connections.
 - **Library** follows the [same new navigation as Spectra](product/WORK.md#library-answers-where-everything-is).
-  Lead with work in progress at the root and within each workspace. Keep one browsing model. List and
+  Lead with work in progress at the root and within each space. Keep one browsing model. List and
   Cards draw the same artifacts, with the same sort, filters, selection and return path. Keep Places
   accessible in both layouts and give the path its own room. Retain the current [Library](design/LIBRARY.md)
-  folder and workspace semantics. The proposal supersedes its split between Overview and List.
+  folder and space semantics. The proposal supersedes its split between Overview and List.
 - **Calendar, Tasks, School, Connections, Mail and other pages** open as needed from Today, a search
   result, an object or a direct request. Reuse the current rail's destination catalog. Start with a visible
   row of relevant shortcuts in the body and open destinations as closable tabs. Avoid a permanent row of
@@ -628,7 +628,7 @@ authorized, non-secret reference where supported. Confirm ambiguous matches in t
 
 **Keep the long version behind the card.** An assistant can read and revise the current state of a
 specific unit as part of the student's request. The student can inspect, correct or remove it. Expose
-the effect of a save to the person. Keep changes in a workspace record they own. Never store hidden
+the effect of a save to the person. Keep changes in a space record they own. Never store hidden
 behavioral instructions or ask an assistant to extract memories.
 
 | What happened | What a later client can recover |
@@ -660,7 +660,7 @@ exclude pulling or reconstructing a chat log, including prior-turn arrays.
 [Anthropic's directory policy, section 1.G](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy)
 also covers conversation summaries and memory. Do not implement a transcript mirror, per-turn capture,
 “summarize the whole chat into Spectra” tool or a skill that requests those things. A specific project
-decision that the person wants saved is a normal workspace action. The allowed payload is the decision
+decision that the person wants saved is a normal space action. The allowed payload is the decision
 and its destination, with a way to review it.
 
 **Existing one-time import stays separate.** A person can bring selected past work into the standalone
@@ -784,7 +784,7 @@ Don't use “call Spectra first,” a hidden startup tool or an unrestricted `lo
 behavior. Don't force a Spectra artifact when the person chose Claude's own editor or a ChatGPT file.
 Test explicit, indirect, ambiguous and unrelated prompts both with and without the skill.
 
-## One workspace contract
+## One space contract
 
 ```text
 Spectra web and desktop ─── existing UI and runtime ─────┐
@@ -817,7 +817,7 @@ work to Spectra. A connection from Claude delegates a subset of a person's autho
 
 | Boundary | Owns | Must stay outside |
 |---|---|---|
-| Shared workspace operations | Object resolution, live permission checks, reads, changes, receipts, version checks and recovery | Host-specific UI metadata, commands outside the shared catalog |
+| Shared space operations | Object resolution, live permission checks, reads, changes, receipts, version checks and recovery | Host-specific UI metadata, commands outside the shared catalog |
 | Host-facing projection | Minimal result for the task, permitted relationships and safe links, freshness, unavailable states | Raw Convex rows, chat transcripts, provider credentials |
 | Remote MCP endpoint | Streamable HTTP over HTTPS, OAuth discovery, tool descriptors and versioned UI resources | Alternative copies of artifacts, per-host indexes, general proxy routes |
 | Shared embedded React components | Layouts, navigation, semantic results, controls, editor, selection and presence | Assumptions about the page address, implicit first-party cookies, an iframe of spectra.ink |
@@ -874,7 +874,7 @@ own assistant uses, with the same handlers and checks.
 | `add_file`, `add_picture` | Bring a file from the chat into the Library, in the folder it belongs in, or place a picture in an artifact. ChatGPT only: Claude passes files to listed connectors only, so it is never offered them |
 | `find_to_mention` | Finds Spectra artifacts from ChatGPT's composer. Offered to the app, not the model |
 | `ask_user`, `show_question` | Ask with a real control, or show again what is waiting |
-| `propose` | Draw a workspace, folders, moves, new names or a work before it exists, with Accept and Decline ([PROPOSALS.md](product/PROPOSALS.md)). On its own initiative, or when asked what it would do; told to do it, it does it |
+| `propose` | Draw a space, folders, moves, new names or a work before it exists, with Accept and Decline ([PROPOSALS.md](product/PROPOSALS.md)). On its own initiative, or when asked what it would do; told to do it, it does it |
 | `look`, `change`, `risky` | Everything else in the [command catalog](../src/features/spectra/commands/ai-reach.ts), by class. The server refuses a command from another class and names the right one |
 
 Calendar items copied from another connected app carry `from` (the app and its own id). The card says "Copied from" with
@@ -1154,7 +1154,7 @@ controls before committing to a timetable. Testing availability is independent o
 document full custom remote access on ChatGPT web for Business admins or owners and permitted
 Enterprise or Edu users. A personal subscription alone is insufficient evidence. If the control is absent,
 record that client as **blocked by account access**, continue with the local host and the other real host,
-and arrange an eligible test workspace. A local package or API key does not establish web entitlement.
+and arrange an eligible test space. A local package or API key does not establish web entitlement.
 No need to submit publicly just to find out whether the protocol works.
 
 [Claude custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
@@ -1282,11 +1282,11 @@ For a Spectra-owned schedule, verify an embedded-only visit can resume a resting
 and a background read cannot. For host-owned days, verify no internal writer starts. Simultaneous opens
 show the same authorized result.
 
-### Phase 3 — Extend the same workspace
+### Phase 3 — Extend the same space
 
 Run the [one-off write-back experiment](#prove-a-host-task-can-write-back) before committing to any
 recurring host automation. Test with an approval required as well as a granted private destination.
-Follow the [sharing and workspace rules](product/WORK.md#moving-growing-and-sharing-work) for carrying
+Follow the [sharing and space rules](product/WORK.md#moving-growing-and-sharing-work) for carrying
 a unit across places or involving another person. A shared document alone cannot share a working record.
 
 | Area | Bring into reach | Verification |

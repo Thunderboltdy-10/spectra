@@ -1,7 +1,7 @@
 export const SPECTRA_COPY = {
   destinations: {
     library: "Library",
-    workspace: "Workspace",
+    workspace: "Space",
     calendar: "Calendar",
   },
   genericWork: {

@@ -810,7 +810,7 @@ describe("ManageBac account isolation", () => {
     expect(materialized.skipped).toBe(0);
   });
 
-  it("keeps the class workspace on deselect with keep_in_spectra", async () => {
+  it("keeps the class space on deselect with keep_in_spectra", async () => {
     const t = setupTest();
     const fixture = await seedFixture(t);
     const now = Date.now();

@@ -46,7 +46,7 @@ export function WorkUnitCard({ unit }: { unit: WorkUnitRead }) {
   const done = unit.status === "completed";
   // Finished, and still to be closed in front of them.
   const waiting = useFinishes((state) => Boolean(state.pending[String(unit.workUnitId)])) && done;
-  const due = unit.dueDay && !done ? dueWords(unit.dueDay) : null;
+  const due = unit.dueDay && !done ? dueWords(unit.dueDay, unit.dueTime) : null;
   const line = cardLine(unit);
   const { ways } = useWays(unit);
   const it = { id: String(unit.workUnitId), title: unit.title };

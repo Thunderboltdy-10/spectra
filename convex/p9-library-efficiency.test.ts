@@ -197,7 +197,7 @@ describe("P9.I3 Library summary projection", () => {
       const workspaceId = await ctx.db.insert("spectraWorkspaces", {
         ownerAccountId,
         schoolId: actor.schoolId,
-        title: "Shared workspace",
+        title: "Shared space",
         status: "active",
         defaultView: "cards",
         createdAt: now,

@@ -55,6 +55,11 @@ export function isActiveRunStatus(status: string) {
   return activeStatuses.has(status);
 }
 
+/** Spectra is on it: not finished, and not stopped at a question for the person. */
+export function isWorkingRunStatus(status: string) {
+  return activeStatuses.has(status) && !askingStatuses.has(status);
+}
+
 export function isAskingRunStatus(status: string) {
   return askingStatuses.has(status);
 }
@@ -65,11 +70,12 @@ function pollSignature() {
     .filter(
       (tab) =>
         activeStatuses.has(tab.run.status) ||
+        Boolean(tab.helpers?.length) ||
         (tab.run.status === "completed" &&
           tab.run.outcome === "native_pending" &&
           now - tab.run.updatedAt < NATIVE_CONFIRM_WATCH_MS),
     )
-    .map((tab) => `${tab.runId}:${tab.run.status}:${tab.run.outcome ?? ""}`);
+    .map((tab) => `${tab.runId}:${tab.run.status}:${tab.run.outcome ?? ""}:${tab.helpers?.length ?? 0}`);
   return [...activeRuns, ...pollDemands.keys()].sort().join("|");
 }
 
@@ -282,7 +288,7 @@ export function useRunTabs({ enabled = true, demand }: { enabled?: boolean; dema
       leave();
     };
   }, [enabled]);
-  const moving = enabled && tabs.some((tab) => activeStatuses.has(tab.run.status));
+  const moving = enabled && tabs.some((tab) => activeStatuses.has(tab.run.status) || tab.helpers?.length);
   useEffect(() => (moving ? beginRunTabsPolling() : undefined), [moving]);
   useEffect(() => (enabled && demand ? beginRunTabsPolling(demand) : undefined), [enabled, demand]);
   return tabs;

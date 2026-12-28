@@ -186,7 +186,7 @@ async function readWeek(from: number, to: number): Promise<Omit<BriefWeek, "thre
   const unitItem = (unit: Row): BriefContextItem => ({
     id: `unit:${text(unit.workUnitId)}`,
     title: text(unit.title),
-    note: [text(unit.goal), text(unit.cardMessage), text(unit.dueDay) ? `due ${text(unit.dueDay)}` : ""].filter(Boolean).join(". "),
+    note: [text(unit.goal), text(unit.cardMessage), text(unit.dueDay) ? `due ${text(unit.dueDay)}${text(unit.dueTime) ? ` ${text(unit.dueTime)}` : ""}` : ""].filter(Boolean).join(". "),
   });
   const works = (Array.isArray(units) ? (units as Row[]) : []).filter((unit) => unit.fixture !== true);
   const finished = works.filter((unit) => text(unit.status) === "completed" && (num(unit.updatedAt) ?? 0) >= from && (num(unit.updatedAt) ?? 0) < to).map(unitItem);

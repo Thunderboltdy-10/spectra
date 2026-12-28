@@ -45,16 +45,18 @@ const emailFields = {
   attachments: z.array(z.object({ workId: z.string().min(1), title: z.string().max(200) })).max(20).optional(),
 };
 
+const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** What an artifact is for in a work, and what an update can change (docs/product/WORK.md). */
 const PROPOSED_WORK = z.object({
   title: z.string().trim().min(1).max(120),
   goal: z.string().trim().min(1).max(400).optional(),
   artifactIds: z.array(z.string().trim().min(1).max(200)).max(24).default([]),
   dueDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  dueTime: z.string().regex(TIME_OF_DAY).optional(),
   next: z.object({ text: z.string().trim().min(1).max(240), why: z.string().trim().min(1).max(240).optional() }).optional(),
 });
 export const WORK_ROLES = ["draft", "evidence", "criteria", "practice", "material"] as const;
-const WORK_CHANGES = ["title", "goal", "message", "dueDay", "add", "remove", "next", "options", "decision"] as const;
+const WORK_CHANGES = ["title", "goal", "message", "dueDay", "dueTime", "add", "remove", "next", "options", "decision"] as const;
 const workStep = z.object({
   text: z.string().trim().min(1).max(240),
   why: z.string().trim().min(1).max(160).optional(),
@@ -156,12 +158,13 @@ const COMMANDS: Record<string, ApplicationCommand> = {
   change_works: {
     input: z
       .object({
-        action: z.enum(["start", "update", "finish", "reopen", "delete"]),
+        action: z.enum(["start", "update", "finish", "reopen", "delete", "take_chat"]),
         workId: z.string().trim().min(1).max(200).optional(),
         title: z.string().trim().min(1).max(120).optional(),
         goal: z.string().trim().min(1).max(400).optional(),
         message: z.string().trim().min(1).max(240).optional(),
         dueDay: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal("none")]).optional(),
+        dueTime: z.union([z.string().regex(TIME_OF_DAY), z.literal("none")]).optional(),
         add: z.array(z.object({ artifactId: z.string().trim().min(1).max(200), role: z.enum(WORK_ROLES).optional() })).max(24).optional(),
         remove: z.array(z.string().trim().min(1).max(200)).max(24).optional(),
         next: workStep.optional(),
@@ -285,7 +288,7 @@ const COMMANDS: Record<string, ApplicationCommand> = {
         if (value.action === "revoke" && !value.grantId) ctx.addIssue({ code: "custom", path: ["grantId"], message: "A grant id is required." });
         if (value.action === "withdraw_invitation" && !value.invitationId) ctx.addIssue({ code: "custom", path: ["invitationId"], message: "A pending invitation id is required." });
         if ((value.action === "set_exception" || value.action === "clear_exception") && !value.accountId) ctx.addIssue({ code: "custom", path: ["accountId"], message: "The member's account id is required." });
-        if ((value.action === "set_exception" || value.action === "clear_exception") && value.resourceType === "workspace") ctx.addIssue({ code: "custom", path: ["resourceType"], message: "Exceptions are set on a single artifact, not a workspace." });
+        if ((value.action === "set_exception" || value.action === "clear_exception") && value.resourceType === "workspace") ctx.addIssue({ code: "custom", path: ["resourceType"], message: "Exceptions are set on a single artifact, not a space." });
         if (value.action === "set_exception" && !value.effect) ctx.addIssue({ code: "custom", path: ["effect"], message: "An exception is deny or restrict." });
         if (value.action === "revoke_public_link" && !value.linkId) ctx.addIssue({ code: "custom", path: ["linkId"], message: "A public link id is required." });
       }),

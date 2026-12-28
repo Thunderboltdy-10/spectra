@@ -15,14 +15,18 @@ import type { TabGhost as TabGhostRect } from "./use-tab-drag";
 const RAIL_FADE = 36;
 const RAIL_GAP = 3;
 const RAIL_DIVIDER = 11;
-/** Threads across the field at once. */
-const RAIL_ACROSS = 3;
+/** Tabs across the field at once, at most; fewer share its room between them. */
+const RAIL_ACROSS = 5;
+const RAIL_SHARED = 3;
+/** Narrower than this a title says nothing: fewer stand across instead. */
+const RAIL_LEAST = 124;
 
 /*
- * The island's threads (ISLAND.md, "The rail"): folder tabs standing on the
- * top edge of the field, in its own paper. About four fit across it; the rest
- * run on to the right and scroll, with Threads, every thread, at the end.
- * Hovering a tab shows its thread; pressing it keeps the thread open and
+ * The island's tabs (ISLAND.md, "The rail"): folder tabs standing on the
+ * top edge of the field, in its own paper, one for each work's chat and one
+ * for each thread of its own. Five fit across it; the rest run on to the
+ * right and scroll, with every thread at the end. Hovering a tab shows its
+ * thread; pressing it opens it beside the page and
  * turns the field to it, the tab standing joined to the field.
  */
 
@@ -39,6 +43,8 @@ export type RailHandlers = {
   onPointerDown: (tab: IslandTab, event: ReactPointerEvent<HTMLButtonElement>) => void;
   /** Off the island, the thread kept: the cross a finished tab shows under the pointer. */
   onRemove: (tab: IslandTab) => void;
+  /** Its thread as a page of its own, at full size: the arrow a tab shows under the pointer. */
+  onFull?: (tab: IslandTab) => void;
   /** Ctrl (or Cmd) adds a tab to the picked ones or takes it out; Shift picks the run from the last one picked. */
   onPick: (tab: IslandTab, intent: "toggle" | "range") => void;
 };
@@ -50,6 +56,7 @@ export function IslandRail({
   settled = false,
   current,
   focusTitle,
+  focusWork,
   dragging,
   tabRefs,
   dividerRef,
@@ -74,6 +81,8 @@ export function IslandRail({
   current: string | null;
   /** The thread the composer writes into when it has no tab here. */
   focusTitle: string | null;
+  /** Whether that is a work's chat. */
+  focusWork?: boolean;
   dragging: string | null;
   tabRefs: RefObject<Map<string, HTMLButtonElement>>;
   dividerRef: RefObject<HTMLSpanElement | null>;
@@ -106,6 +115,8 @@ export function IslandRail({
     if (!element || !scroller) return;
     const show = () => {
       const r = element.getBoundingClientRect();
+      // Lying down at rest it has no width: the row starts from its beginning, not from where it would stand.
+      if (r.width < 1) return void scroller.scrollTo({ left: 0, behavior: "smooth" });
       const box = scroller.getBoundingClientRect();
       if (r.left < box.left - 1 || r.right > box.right + 1) scroller.scrollBy({ left: r.left - box.left, behavior: "smooth" });
     };
@@ -115,8 +126,10 @@ export function IslandRail({
     return () => window.clearTimeout(timer);
   }, [current, focusTitle, settled, raised, tabRefs]);
   const fresh = !current && !focusTitle;
-  // Three or fewer all fit, so nothing runs on past the edge.
-  const fits = play.length + done.length + (focusTitle ? 1 : 0) <= RAIL_ACROSS;
+  // Five or fewer all fit, so nothing runs on past the edge.
+  const count = play.length + done.length + (focusTitle ? 1 : 0);
+  const fits = count <= RAIL_ACROSS;
+  const across = Math.min(RAIL_ACROSS, Math.max(RAIL_SHARED, count));
   let order = 0;
   const tab = (item: IslandTab) => (
     <RailTab
@@ -144,10 +157,10 @@ export function IslandRail({
       data-follows={follows || undefined}
       inert={!raised}
       onKeyDown={onKeyDown}
-      // Three threads across, all three readable: a third of the room between the ends
-      // once the gaps between tabs (and, where they run on, the end fade) are set aside.
+      // As many across as there are, up to five, all of them readable: each its share of the room between
+      // the ends once the gaps between tabs (and, where they run on, the end fade) are set aside.
       // Where it stands and how much room it has (--rail-seat, --rail-room) come from the bar itself (useRailSeat).
-      style={{ "--rail-tab-min": `max(76px, calc((var(--rail-room, 0px) - ${80 + (rests ? 32 : 0) + (onReadAll ? 32 : 0) + RAIL_DIVIDER + (fits ? 0 : RAIL_FADE) + 4 * RAIL_GAP}px) / ${RAIL_ACROSS}))` } as CSSProperties}
+      style={{ "--rail-tab-min": `max(${RAIL_LEAST}px, calc((var(--rail-room, 0px) - ${80 + (rests ? 32 : 0) + (onReadAll ? 32 : 0) + RAIL_DIVIDER + (fits ? 0 : RAIL_FADE) + (across + 1) * RAIL_GAP}px) / ${across}))` } as CSSProperties}
       className="island-rail"
     >
       {/* New thread and every thread hold the two ends; the threads in hand run between them. */}
@@ -180,7 +193,7 @@ export function IslandRail({
       {focusTitle ? (
         <span ref={focusRef} data-rail-tab data-current style={{ "--order": order++ } as CSSProperties} className="island-rail-tab">
           {/* A thread the page has open, finished and read: the same tick a read tab shows. */}
-          <Icon name="done" size={14} className="text-[var(--text-tertiary)]" />
+          <Icon name={focusWork ? "work" : "done"} size={14} className="text-[var(--text-tertiary)]" />
           <span className="min-w-0 truncate">{tabTitle(focusTitle)}</span>
         </span>
       ) : null}
@@ -370,21 +383,36 @@ function RailTab({
           {waiting}
         </span>
       ) : null}
-      {state === "working" || state === "needs" ? null : (
-        <span
-          aria-hidden
-          data-tab-remove
-          title="Remove from island (the thread stays in Threads)"
-          className="island-tab-remove"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            handlers.onRemove(tab);
-          }}
-        >
-          <Icon name="close" size={11} />
-        </span>
-      )}
+      <span aria-hidden className="island-tab-tools">
+        {handlers.onFull ? (
+          <span
+            data-tab-full
+            title="Open full screen"
+            className="island-tab-tool"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              handlers.onFull?.(tab);
+            }}
+          >
+            <Icon name="openFull" size={12} />
+          </span>
+        ) : null}
+        {state === "working" || state === "needs" ? null : (
+          <span
+            data-tab-remove
+            title="Remove from island (the thread stays in Threads)"
+            className="island-tab-tool"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              handlers.onRemove(tab);
+            }}
+          >
+            <Icon name="close" size={12} />
+          </span>
+        )}
+      </span>
     </button>
   );
 }
@@ -446,8 +474,9 @@ export function useRailSeat(shape: string | null, find: () => HTMLElement | null
       const height = element.offsetHeight;
       const radius = Math.min(parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, height / 2);
       band.current?.style.setProperty("--rail-room", `${element.offsetWidth - 2 * radius}px`);
-      // The band keeps 16px under the bar; the rail's box ends a pixel inside its top edge.
-      band.current?.style.setProperty("--rail-seat", `${16 + height - 1}px`);
+      // The band keeps 16px under the bar; the rail's box ends two pixels inside its top edge,
+      // over the edge and the light along it, so the tab in hand covers both and is one paper with the bar.
+      band.current?.style.setProperty("--rail-seat", `${16 + height - 2}px`);
       const before = seen.current;
       if (before?.shape === shape && before.height === height && before.follows) return;
       seen.current = { shape, height, follows: before?.shape === shape };
@@ -464,5 +493,7 @@ export function TabCue({ tab }: { tab: IslandTab }) {
   if (tab.status === "needs") return <span aria-hidden className="island-needs-glint size-2 shrink-0 rounded-full" />;
   if (tab.status === "problem") return <span aria-hidden className="size-2 shrink-0 rounded-full bg-[var(--danger)]" />;
   if (tab.state === "cancelled") return <span aria-hidden className="size-2 shrink-0 rounded-full bg-[var(--text-tertiary)]" />;
+  // Read, a work's tab says that it is a work.
+  if (tab.workId && tab.seen) return <Icon name="work" size={14} className="text-[var(--text-secondary)]" />;
   return <Icon name="done" size={14} className={tab.seen ? "text-[var(--text-tertiary)]" : "text-[var(--success)]"} />;
 }

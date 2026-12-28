@@ -56,7 +56,7 @@ describe("app choreography arbitration", () => {
     ).toMatchObject({ animate: false, navigate: false, surface: "none" });
   });
 
-  it("keeps workspace and library route identities distinct", () => {
+  it("keeps space and library route identities distinct", () => {
     expect(appSurfaceFromPathname("/workspace")).toBe("workspace");
     expect(appSurfaceFromPathname("/workspace/class-1")).toBe("workspace");
     expect(appSurfaceFromPathname("/library")).toBe("library");

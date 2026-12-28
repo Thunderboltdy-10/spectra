@@ -64,7 +64,7 @@ export function OtherAi({ onAnswer }: { onAnswer: (answer: SetupAnswer) => void 
           ) : (
             <Bring ai={mine} onBrought={() => setSent(true)} />
           )}
-          <MakeThem checked={make} onChange={setMake} about="What you're in the middle of becomes workspaces and works, ready on Home." />
+          <MakeThem checked={make} onChange={setMake} about="What you're in the middle of becomes spaces and works, ready on Home." />
           {brought ? <OpenThere name={mine.name} /> : null}
         </div>
       ) : null}

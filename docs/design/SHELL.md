@@ -39,10 +39,10 @@ it. The collapsible panel tucks into its edge tab, and closing the closable pane
 
 ## Fullscreen artifacts
 
-- **Where an artifact can take the stage.** Only the pages that host artifacts as their main content: **Workspace**
+- **Where an artifact can take the stage.** Only the pages that host artifacts as their main content: **Space**
   and **Library**.
 - **Everywhere else, an artifact opens in the Side.**
-  - Its "Open full" button moves to Workspace.
+  - Its "Open full" button moves to Space.
   - A shared-element transition carries the artifact from the panel to the stage.
 - **The fullscreen layout:**
   - **Stage:** the artifact.
@@ -150,7 +150,7 @@ The threads view is how the user finds any conversation.
 
 **Opening it.**
 
-- From the island (**All threads**, Ctrl Shift F) or the rail's recent threads.
+- From the island (**All threads**, Ctrl Shift F) or the rail's Threads heading.
 - It opens as a closable panel and temporarily replaces whatever the Side holds. Back restores it.
 - In fullscreen it replaces the companion. When the artifact is in the Side, it opens as an inner sheet.
 
@@ -159,7 +159,9 @@ The threads view is how the user finds any conversation.
 - A search field: "Find a conversation".
   - Search is semantic and hybrid across titles, summaries and messages (see
     [HARNESS.md](../ai/HARNESS.md#semantic-layer)).
-- Below the field: active threads, recent threads, and threads grouped by the artifacts they touched.
+- Below the field, **by work** (the default): what needs the person or is moving, then every work once with its
+  earlier chats folded under it, then the threads that belong to no work. **By date** runs them all together. The
+  choice sits in the search field and is the same one the rail uses.
 - Each row shows the title, a one-line summary, the glyphs of related artifacts, and the time.
 
 **Choosing a thread:**
@@ -185,7 +187,7 @@ page's title opens its help panel. Nothing dims the screen: what matters is lit 
 
 ## The rail
 
-- **Top:** the Spectra prism as the brand mark, beside a compact workspace or school switcher.
+- **Top:** the Spectra prism as the brand mark, beside a compact space or school switcher.
 - **Navigation** (`docs/workspace/01-map.md`, "Rail destinations"; each appears when its phase ships):
   - Home;
   - Library;
@@ -196,9 +198,19 @@ page's title opens its help panel. Nothing dims the screen: what matters is lit 
   - Profile (Passport, Your activity, Account);
   - School admin and Superadmin, for the people who have those roles.
 
-  The School page is removed: classes are Library workspaces, tasks are in Calendar › Tasks, and ManageBac choices are
+  The School page is removed: classes are Library spaces, tasks are in Calendar › Tasks, and ManageBac choices are
   in Connections › School.
-- **Recent threads and pinned artifacts**, as today.
+- **Work and threads** (`components/layout/rail-work.tsx`), under the destinations:
+  - **Work:** every work in progress once, last worked on first. An edit in it or a message about it moves it up;
+    opening it doesn't. Pressing it opens the work with its chat beside it.
+  - **Main chat** hangs under its work, unfolded until the person folds it. It is Spectra itself and not one more
+    thread: it stands under the prism on a soft tint, always by that name and never by a title. Pressing it opens the
+    chat alone. A second line comes only while something happens: what it is doing, that it waits, or its new words.
+  - A helper hangs under the main chat only while it is at it.
+  - A work's chats are never among the threads, also when that work isn't shown.
+  - **Threads:** the latest that belong to no work.
+  - A menu sorts by work (the default) or by date, which runs both together.
+  - Pinned artifacts are in the Library's Favorites and are not repeated here.
 - **Bottom: one 40 px account row**, a notifications bell, Settings and feedback.
   - The account row shows the avatar and name and opens a menu with Profile, Settings, Theme (a quick switch), Help
     and Sign out. Nothing else.
@@ -226,7 +238,7 @@ A component asks the profile what there is room for, never which assistant it is
 - **Every title stands in the same spot.** The band above it is one token, `--page-title-top`
   (`spectra-tokens.css`): the Library's 44 px tab strip plus its header's 24 px. Pages without the tab strip take it
   through `PageBody` or the `page-title-lane` class, so moving between pages never moves the name.
-- **Places keep their header's height.** A workspace or folder title is a size down (`level="place"`) but sits in the
+- **Places keep their header's height.** A space or folder title is a size down (`level="place"`) but sits in the
   top title's line box, and the header keeps one greeting line's height even without one, so the bar under it never
   moves as the reader goes in and out.
 - **The Library has no title at all**, in any of its places: the path in its bar is enough ([LIBRARY.md](LIBRARY.md)).
@@ -245,8 +257,8 @@ A component asks the profile what there is room for, never which assistant it is
 | Page | Stage | Side by default | Notes |
 | --- | --- | --- | --- |
 | Home | Hub | Nothing | |
-| Library | Cards or list | Its own sidebar on the left, collapsible | See [LIBRARY.md](LIBRARY.md). Workspaces open inside it. The artifact can go fullscreen. |
-| Workspace | A place in the Library | As the Library | `/workspace/<id>` redirects to `/library?workspaceId=<id>` |
+| Library | Cards or list | Its own sidebar on the left, collapsible | See [LIBRARY.md](LIBRARY.md). Spaces open inside it. The artifact can go fullscreen. |
+| Space | A place in the Library | As the Library | `/workspace/<id>` redirects to `/library?workspaceId=<id>` |
 | Calendar | Week or month; a day on a phone | **Plans**, collapsible | The grid opens on working hours (about 07:00), with a now line, quiet axes and type-coloured event markers |
 | Calendar › Tasks | Every task from every source, assignments included | Details, collapsible | See `docs/workspace/04-calendar-tasks.md` |
 | Mail | All inboxes, each account, Drafts, Scheduled, Sent; a list and a reader | The open email | See `docs/workspace/05-mail.md` |

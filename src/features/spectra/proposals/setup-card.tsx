@@ -57,7 +57,7 @@ export function SetUpCard({ proposal, setUp, onAnswered }: { proposal: ProposalR
         <p className="proposal-why">{assistantName === "Spectra" ? "From what you brought in." : `From what ${assistantName} already knows.`} Press anything to leave it out.</p>
       </header>
       {subjects.length ? (
-        <ul className="setup-subjects" aria-label="Workspaces">
+        <ul className="setup-subjects" aria-label="Spaces">
           {subjects.map(({ key, name, color }) => (
             <li key={key}>
               <Subject seed={key} name={name} color={color} kept={!out.has(key)} onToggle={() => toggle(key)} />
@@ -96,7 +96,7 @@ const timeWords = (at: number, timeZone: string) => new Date(at).toLocaleTimeStr
 function Subject({ seed, name, color, kept, onToggle }: { seed: string; name: string; color?: string; kept: boolean; onToggle: () => void }) {
   const motif = useEngravingFor(name);
   return (
-    <button type="button" role="checkbox" aria-checked={kept} title={kept ? "Leave it out" : "Put it back"} className="workspace-cover setup-subject" data-proposed style={coverInk(workspaceInk(color))} onClick={onToggle}>
+    <button type="button" role="checkbox" aria-checked={kept} title={kept ? "Leave it out" : "Put it back"} className="space-cover setup-subject" data-proposed style={coverInk(workspaceInk(color))} onClick={onToggle}>
       <Engraving key={motif} motif={motif} seed={seed} />
       <span className="workspace-cover-name">{name}</span>
     </button>

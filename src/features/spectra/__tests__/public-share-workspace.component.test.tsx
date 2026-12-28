@@ -46,7 +46,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("public shared workspace", () => {
+describe("public shared space", () => {
   it("names the artifact by its type and says plainly when a shared space is empty", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(answer({ ...workspaceProjection, artifacts: [] })));
     render(<PublicShareShell />);
@@ -55,7 +55,7 @@ describe("public shared workspace", () => {
     expect(document.body.textContent).not.toMatch(/blueprint|public workspace view/i);
   });
 
-  it("opens an artifact from the shared workspace and returns to the list", async () => {
+  it("opens an artifact from the shared space and returns to the list", async () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => answer(workspaceProjection)));
     render(<PublicShareShell />);
     fireEvent.click(await screen.findByRole("button", { name: /Cell membranes/ }));

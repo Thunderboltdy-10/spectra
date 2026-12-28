@@ -98,7 +98,7 @@ it("goes to the page it talks about, holds the rest of the app there, and change
   expect(screen.queryByRole("button", { name: /skip|close|later/i })).toBeNull();
   fireEvent.click(eight);
   await waitFor(() => expect(saved()).toContainEqual(expect.objectContaining({ notifications: expect.objectContaining({ dailyBrief: true, dailyBriefTime: "08:00" }) })));
-  expect(await screen.findByRole("group", { name: "Workspaces to make" }, soon)).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "Spaces to make" }, soon)).toBeTruthy();
   expect(remote.state.path).toBe("/library");
   expect(navigationHeld("/home")).toBe(true);
 });
@@ -107,7 +107,7 @@ it("carries on after a reload with what was said, and can go back a question", a
   at("library");
   remote.state.calls.mockImplementation(async (name: string) => (name === "proposals:offer" ? { proposalId: "one" } : {}));
   const first = render(<SetupMount />);
-  const name = async () => screen.findByRole("textbox", { name: "Another workspace" }, soon);
+  const name = async () => screen.findByRole("textbox", { name: "Another space" }, soon);
   fireEvent.change(await name(), { target: { value: "Astronomy" } });
   fireEvent.click(screen.getByRole("button", { name: "Make it" }));
   await screen.findByRole("button", { name: "Makes sense" }, soon);
@@ -129,7 +129,7 @@ it("never keeps anyone where something fails: it says so, and can go on without"
     return {};
   });
   render(<SetupMount />);
-  fireEvent.change(await screen.findByRole("textbox", { name: "Another workspace" }, soon), { target: { value: "Astronomy" } });
+  fireEvent.change(await screen.findByRole("textbox", { name: "Another space" }, soon), { target: { value: "Astronomy" } });
   fireEvent.click(screen.getByRole("button", { name: "Make it" }));
   await screen.findByRole("alert", {}, soon);
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();

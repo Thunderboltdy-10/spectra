@@ -40,6 +40,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { IsolatedErrorBoundary } from "@/components/global-error-boundary";
 import { TrashPurgeDialog } from "../components/shell-dialogs";
+import { RemovedWorks, useRemovedWorks, type RemovedWork } from "../work-units/removed-works";
 import { cn } from "@/lib/utils";
 import { useNow } from "@/hooks/use-now";
 import { presentSync, replicaHasNativeLock } from "../bridge/status";
@@ -307,7 +308,7 @@ export function ReplicaPresentationLoader({
 }
 
 const QUICK_LABELS = { recent: "Recent", favorites: "Favorites", shared: "Shared" } as const;
-const ONLY_LABELS = { works: "Works", workspaces: "Workspaces" } as const;
+const ONLY_LABELS = { works: "Works", workspaces: "Spaces" } as const;
 const VIEW_CHOICES = [
   { key: "shelf", label: "Cards", icon: LayoutGrid },
   { key: "list", label: "List", icon: Rows3 },
@@ -317,6 +318,7 @@ const VIEW_CHOICES = [
 const COLUMNS_HEIGHT = 30;
 
 /** What a quick view of the Library lists: never threads. */
+const NO_WORKS: readonly RemovedWork[] = [];
 const PLACES_AND_WORK: TreeNode["kind"][] = ["folder", "workspace", "work"];
 
 /** Tried once by itself, since most failures here pass; then it asks. */
@@ -637,6 +639,7 @@ function LibraryOrganizerBody({
     only ?? undefined,
   );
   const trash = useTreeTrash(!searching && location.kind === "trash");
+  const removedWorks = useRemovedWorks(!searching && location.kind === "trash") ?? NO_WORKS;
   const path = useTreePath(inFolder ? location.nodeId : null);
   /* A folder opened from a link or a tab after it went to the Trash says so: nothing can be added to it until it is back. */
   const trashedHere = path ? [...path.ancestors, path.node].find((node) => node.trashedAt !== undefined) : undefined;
@@ -1534,7 +1537,7 @@ function LibraryOrganizerBody({
         onRemove={() => trashNodes([path.node.nodeId])}
       />
     ) : null;
-  const emptyState = sharedWithMe.size ? null : (
+  const emptyState = sharedWithMe.size || (location.kind === "trash" && removedWorks.length) ? null : (
     <EmptyState
       location={location}
       searching={searching}
@@ -1847,6 +1850,7 @@ function LibraryOrganizerBody({
                 {heading}
                 {/* What others shared with the person leads the Shared view; their own shared artifacts list below. */}
                 {location.kind === "quick" && location.view === "shared" && !searching ? <SharedWithMe onOpenWork={onOpenWork} /> : null}
+                {location.kind === "trash" && !searching ? <RemovedWorks works={removedWorks} /> : null}
                 {location.kind === "trash" && !searching && rows.length > 0 ? (
                   <div className="library-trash-head">
                     <p className="min-w-0 flex-1">
@@ -2060,8 +2064,8 @@ function LibraryOrganizerBody({
             void run(shared ? "Those artifacts stayed private." : "Those artifacts stayed shared.", async () => {
               const result = await setWorksShared({ nodeIds: nodes.map((node) => node.nodeId as Id<"orgNodes">), shared });
               const done = result.changed === 1 ? "1 artifact" : `${result.changed} artifacts`;
-              if (result.changed) toast.success(shared ? `Shared ${done} with the workspace.` : `${done[0]!.toUpperCase()}${done.slice(1)} private again.`);
-              if (result.skipped) toast.error(`${result.skipped} could not change: only your own artifacts in a workspace can be shared with it.`);
+              if (result.changed) toast.success(shared ? `Shared ${done} with the space.` : `${done[0]!.toUpperCase()}${done.slice(1)} private again.`);
+              if (result.skipped) toast.error(`${result.skipped} could not change: only your own artifacts in a space can be shared with it.`);
             })
           }
           onExport={(nodes) => setExporting(exportWorksOf(nodes))}
@@ -2355,7 +2359,7 @@ function NodeMenu({
       case "keep-in-spectra":
         return single?.from?.startsWith("cloud:") && onKeepInSpectra ? { glyph: Lock, label: item.label, run: () => onKeepInSpectra(single) } : null;
       case "make-workspace":
-        return sendable ? { glyph: Columns3, label: type === "folder" && single ? item.label : "Put in a new workspace", run: () => onMakeWorkspace(nodes) } : null;
+        return sendable ? { glyph: Columns3, label: type === "folder" && single ? item.label : "Put in a new space", run: () => onMakeWorkspace(nodes) } : null;
       case "tray":
         return !nodes.some(trayItemOf)
           ? null
@@ -2583,7 +2587,7 @@ function DragProxy({
         {drag.target?.type === "beside"
           ? "side by side"
           : drag.target?.type === "workspace"
-          ? "make it a workspace"
+          ? "make it a space"
           : drag.mode === "reference"
           ? "reference"
           : allowed
@@ -2650,7 +2654,7 @@ function EmptyState({
           : location.kind === "only"
             ? location.what === "works"
               ? { title: "No works yet", body: "A work keeps the artifacts for one goal together and says what comes next. Press New to start one." }
-              : { title: "No workspaces yet", body: "A workspace is a place of its own you can share. Press New to make one." }
+              : { title: "No spaces yet", body: "A space is a place of its own you can share. Press New to make one." }
           : location.kind === "quick"
             ? {
                 recent: {

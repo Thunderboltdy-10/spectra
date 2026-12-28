@@ -46,7 +46,7 @@ export function cardOf(unit: WorkUnitRead): WorkCard {
     message: unit.cardMessage,
     status: unit.status,
     canOpen: unit.links.length > 0,
-    ...(unit.dueDay ? { dueDay: unit.dueDay } : {}),
+    ...(unit.dueDay ? { dueDay: unit.dueDay, ...(unit.dueTime ? { dueTime: unit.dueTime } : {}) } : {}),
     ...(unit.next ? { next: unit.next.text } : {}),
   };
 }

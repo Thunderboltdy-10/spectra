@@ -176,14 +176,14 @@ describe("LibraryOrganizer", () => {
     expect(tree.children).toHaveBeenLastCalledWith(null, expect.objectContaining({ enabled: true }));
   });
 
-  it("opens the composer from New, where a workspace is picked and named like the rest", async () => {
+  it("opens the composer from New, where a space is picked and named like the rest", async () => {
     const onNewWorkspace = vi.fn();
     renderOrganizer({ onNewWorkspace });
     fireEvent.click(screen.getByRole("button", { name: "New" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: "Document" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(within(dialog).getByRole("radio", { name: "Workspace" }));
-    expect(within(dialog).getByText("New workspace")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Space" }));
+    expect(within(dialog).getByText("New space")).toBeTruthy();
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Economics SL" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
     expect(onNewWorkspace).toHaveBeenCalledWith(null, "Economics SL");

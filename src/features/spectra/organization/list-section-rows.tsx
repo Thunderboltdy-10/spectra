@@ -37,7 +37,7 @@ const rowClass = "list-extra absolute inset-x-0 flex items-center gap-2.5 rounde
 export function WorkRow({ unit, top, now, picking }: { unit: WorkUnitRead; top: number; now: number; picking: boolean }) {
   const id = String(unit.workUnitId);
   const done = unit.status === "completed";
-  const due = unit.dueDay && !done ? dueWords(unit.dueDay) : null;
+  const due = unit.dueDay && !done ? dueWords(unit.dueDay, unit.dueTime) : null;
   const line = cardLine(unit);
   return (
     <div role="row" className="contents">

@@ -70,7 +70,7 @@ function WorkPicture() {
 
 const KINDS = [
   { id: "folder", name: "Folder", line: "Keeps things tidy. Put anything in it, even other folders.", Picture: FolderPicture },
-  { id: "workspace", name: "Workspace", line: "A whole subject, class or group, with its own page. You can share it.", Picture: WorkspacePicture },
+  { id: "workspace", name: "Space", line: "A whole subject, class or group, with its own page. You can share it.", Picture: WorkspacePicture },
   { id: "work", name: "Work", line: "Something you're trying to finish. It brings together what you need, and nothing moves from where it is.", Picture: WorkPicture },
 ] as const;
 

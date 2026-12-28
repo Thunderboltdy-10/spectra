@@ -420,7 +420,7 @@ Run windows measure 1.3 to 7.8 MB against a 1 MB budget.
   2. Carry the changed tab's fields in the event and patch the local list from it. Fetch only when a tab is added or removed.
   3. At most one fetch a second, trailing. Remove the timer if events cover every change; if not, find the gap and close it.
 - **Selecting a tab.** `selectTab` (`convex/spectraRuns.ts` near :2461) collects two index ranges and patches `updatedAt` on tabs, invalidating every tab list; three calls cost 325 KB. Which card is open is a fact about this browser. Keep "seen" as one patch to one row; keep the selection locally; check what else reads the server's copy before removing it.
-- **Tallies.** `orgTree:workspaceTallies` reads 157 whole documents, 196 KB, whenever any artifact changes, to print "3 artifacts, 4 threads". Subscribe only while the Library is on screen, and keep the two counts on the workspace row, updated where artifacts are filed and trashed.
+- **Tallies.** `orgTree:workspaceTallies` reads 157 whole documents, 196 KB, whenever any artifact changes, to print "3 artifacts, 4 threads". Subscribe only while the Library is on screen, and keep the two counts on the space row, updated where artifacts are filed and trashed.
 - **Starting a run.** `beginRun` is 133 to 291 KB. Read its trace for whole documents read for one field.
 
 Done when: a simple edit on an open document records under 1 MB of database I/O from send to done.

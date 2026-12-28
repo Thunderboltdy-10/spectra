@@ -37,7 +37,7 @@ export function ViewShelf({ nodes, dated, status, loadMore, now, onOpen, onMenu,
     <div className="library-shelf">
       <div className="library-shelf-wide">
         {workspaces.length ? (
-          <ShelfSection foldKey="library:workspaces" id="shelf-workspaces" title="Workspaces" count={workspaces.length}>
+          <ShelfSection foldKey="library:workspaces" id="shelf-workspaces" title="Spaces" count={workspaces.length}>
             <WorkspaceTiles nodes={workspaces} now={now} onOpen={onOpen} onMenu={onMenu} />
           </ShelfSection>
         ) : null}

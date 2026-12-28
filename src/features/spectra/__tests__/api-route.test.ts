@@ -142,7 +142,7 @@ describe("Spectra API route", () => {
     expect(convexQuery.mock.calls.map(([name]) => name)).toEqual(["spectraRuns:listRecent", "spectraRuns:listResultCards"]);
   });
 
-  it.each([true, false])("preserves workspace validation and card scope when includeCatalog=%s", async (includeCatalog) => {
+  it.each([true, false])("preserves space validation and card scope when includeCatalog=%s", async (includeCatalog) => {
     const workspace = { workspace: { _id: "workspace_1" }, items: [] };
     const convexQuery = vi.fn(async (name: string) => name === "orgTree:listWorkspaceContentsPublic" ? workspace : []);
     vi.doMock("@/lib/auth-server", () => mockAuth());
@@ -210,7 +210,7 @@ describe("Spectra API route", () => {
     });
   });
 
-  it("creates and archives workspaces through Spectra CRUD functions", async () => {
+  it("creates and archives spaces through Spectra CRUD functions", async () => {
     const convexQuery = vi.fn();
     const convexMutation = vi
       .fn()
@@ -243,7 +243,7 @@ describe("Spectra API route", () => {
     });
   });
 
-  it("rejects a wrong-table workspace id through the public normalization boundary", async () => {
+  it("rejects a wrong-table space id through the public normalization boundary", async () => {
     const convexMutation = vi.fn();
     const convexQuery = vi.fn().mockResolvedValue(null);
     vi.doMock("@/lib/auth-server", () => mockAuth());
@@ -300,7 +300,7 @@ describe("Spectra API route", () => {
     });
   });
 
-  it("files artifacts in workspaces and moves them back to General without deleting them", async () => {
+  it("files artifacts in spaces and moves them back to General without deleting them", async () => {
     const convexQuery = vi.fn();
     const convexMutation = vi
       .fn()
@@ -340,7 +340,7 @@ describe("Spectra API route", () => {
     });
   });
 
-  it("routes permanent artifact and strongly confirmed workspace deletion", async () => {
+  it("routes permanent artifact and strongly confirmed space deletion", async () => {
     const convexQuery = vi.fn();
     const convexMutation = vi.fn()
       .mockResolvedValueOnce({ artifactId: "artifact_1" })
@@ -400,7 +400,7 @@ describe("Spectra API route", () => {
     expect(convexQuery).not.toHaveBeenCalled();
   });
 
-  it("assigns a permanent chat thread only when a workspace is explicitly selected", async () => {
+  it("assigns a permanent chat thread only when a space is explicitly selected", async () => {
     const convexQuery = vi.fn();
     const convexMutation = vi.fn().mockResolvedValue({ threadId: "thread_1" });
     vi.doMock("@/lib/auth-server", () => mockAuth());

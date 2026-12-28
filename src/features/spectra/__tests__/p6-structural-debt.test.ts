@@ -14,7 +14,7 @@ import {
 const root = process.cwd();
 
 describe("P6 structural-debt boundaries", () => {
-  it("keeps abolished workspace views read-compatible but never current", () => {
+  it("keeps abolished space views read-compatible but never current", () => {
     expect(CURRENT_WORKSPACE_VIEWS).toEqual(["cards", "library"]);
     expect(normalizeWorkspaceView("cards")).toBe("cards");
     expect(normalizeWorkspaceView("canvas")).toBe("library");

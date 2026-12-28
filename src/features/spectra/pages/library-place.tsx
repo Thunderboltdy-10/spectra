@@ -61,7 +61,7 @@ export function WorkspacePeople({ workspace, onShare }: { workspace: SpectraWork
   const count = workspace?.sharedWithCount ?? 0;
   const people = count ? `${count} ${count === 1 ? "person" : "people"}` : "People";
   // Someone else's, shared with the reader: said in words, for eyes and screen readers alike.
-  const label = workspace?.isShared ? `Shared workspace, ${people}` : people;
+  const label = workspace?.isShared ? `Shared space, ${people}` : people;
   return (
     <button type="button" className="library-place-people" aria-label={label} title={label} onClick={onShare}>
       <Icon name="people" size={16} />
@@ -75,9 +75,9 @@ export function WorkspaceEntries({ onOpenThreads, onEdit, onExport, onDelete }: 
     <Entries
       entries={[
         threadsEntry(onOpenThreads),
-        { key: "settings", label: "Workspace settings", icon: "settings", onSelect: onEdit },
-        { key: "export", label: "Export workspace", icon: "download", onSelect: onExport },
-        { key: "delete", label: "Delete workspace", icon: "trash", onSelect: onDelete, danger: true },
+        { key: "settings", label: "Space settings", icon: "settings", onSelect: onEdit },
+        { key: "export", label: "Export space", icon: "download", onSelect: onExport },
+        { key: "delete", label: "Delete space", icon: "trash", onSelect: onDelete, danger: true },
       ]}
     />
   );

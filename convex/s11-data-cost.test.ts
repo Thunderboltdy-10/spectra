@@ -40,7 +40,7 @@ async function fixture() {
   });
   const range = { from: ids.now, to: ids.now + 10_000 };
   const workspace = (fields: Partial<Doc<"spectraWorkspaces">> = {}) => ({
-    ownerAccountId: ids.accountId, schoolId: ids.schoolId, title: "Synthetic workspace",
+    ownerAccountId: ids.accountId, schoolId: ids.schoolId, title: "Synthetic space",
     status: "active" as const, defaultView: "cards" as const,
     createdAt: ids.now, updatedAt: ids.now, lastActivityAt: ids.now + 5_000,
     ...fields,
@@ -53,8 +53,8 @@ async function fixture() {
   return { t, ids, workspace, measure };
 }
 
-describe("S11 active workspace analytics cost and correctness", () => {
-  it("finds active workspaces beyond retained archived history without reading that history", async () => {
+describe("S11 active space analytics cost and correctness", () => {
+  it("finds active spaces beyond retained archived history without reading that history", async () => {
     const { t, ids, workspace, measure } = await fixture();
     await t.run(async ctx => {
       for (let index = 0; index < 12; index++) {
@@ -140,7 +140,7 @@ describe("S11 active workspace analytics cost and correctness", () => {
     await expect(measure()).rejects.toThrow("AUTH_REQUIRED");
   });
 
-  it("still marks more than 2,000 eligible active workspaces as partial", async () => {
+  it("still marks more than 2,000 eligible active spaces as partial", async () => {
     const { t, workspace, measure } = await fixture();
     await t.run(async ctx => {
       for (let index = 0; index < 2_001; index++) await ctx.db.insert("spectraWorkspaces", workspace());

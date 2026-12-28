@@ -7,11 +7,15 @@ import { createArtifactTool, editArtifactTool, readArtifactTool } from "./artifa
 import { listLibraryTool, readAttachmentTool, readCalendarTool, readMailTool, readCommentsTool, readSyllabusTool, readThreadTool, schoolDataTool, searchTool, webSearchTool } from "./context";
 import { askUserTool, showWidgetTool, updateTodosTool, handOffTool } from "./interaction";
 import { runPythonTool } from "./python";
+import { helpersTool } from "./helpers";
 import { viewBoardTool } from "./board";
 import { describeAppTool } from "./app-map";
 import { withRealIds, type HarnessSession } from "./shared";
 
 export { createSession, type HarnessSession } from "./shared";
+
+/** The chat's own doings: asking the person, keeping the work's record and their notes, suggesting, changing hands. A helper has none of them. */
+const CHAT_ONLY = new Set(["ask_user", "propose", "works", "hand_off", "update_memory", "undo_previous_run", "show_widget"]);
 
 /**
  * Every tool the model has, always present. find_commands and run_command
@@ -46,7 +50,8 @@ export function buildHarnessTools(session: HarnessSession): AnyHarnessTool[] {
     ...appTools(session),
     // Spectra's own agents are always there to hand to, so this is offered wherever the backend can record it.
     ...(session.agents.length && session.backend.handOff ? [handOffTool(session)] : []),
-  ] as AnyHarnessTool[];
+    ...(session.backend.helpers && !session.helper ? [helpersTool(session)] : []),
+  ].filter((tool) => !session.helper || !CHAT_ONLY.has(tool.name)) as AnyHarnessTool[];
   return [...offered, ...commandTools([...offered, ...runOnlyTools(session)], offered)].map((tool) => {
     const { parse } = tool;
     return { ...tool, parse: (raw: Record<string, unknown>) => { const args = withRealIds(session, raw); return parse ? parse(args) : args; } };

@@ -58,7 +58,7 @@ Each was fixed after `FINAL-VERIFICATION-REPORT.md`. Repeat its original steps a
 4. **Reply peek.** With a conversation open in the Library, run a presentation edit from it. No floating reply card may cover the conversation's own Undo.
 5. **Several-day entry.** A three-day all-day trip shows on each day, and its details say the whole span, not only its first day.
 6. **Copy.** Version History, the tour (step 8), Agents, AI subscriptions in Settings, the Library's empty states, and the share page read naturally, with no "work" as a noun. Note anything else you meet.
-7. **Small fixes.** The New workspace syllabus menu fits its dialog. A subscription model set to Preferred still says Preferred once closed. The Superadmin school picker says "Choose a school".
+7. **Small fixes.** The New space syllabus menu fits its dialog. A subscription model set to Preferred still says Preferred once closed. The Superadmin school picker says "Choose a school".
 8. **The six fixes of the last pass**, quickly: no avatar of yourself from another tab (your AI still shows); an approved Word edit lands on disk; the tour's Next is reachable at 1280 × 720; an AI all-day reminder becomes one task with no error; one clarification question, not two.
 
 ### 3.2 Bridge, briefly
@@ -73,7 +73,7 @@ Bridge was installed from nothing in the last pass and should still be paired to
 Read the trace for each run: was `read_syllabus` called, with which course and level, and how long the run took.
 1. Spectra default: "make me a revision plan for physics before my mock". It reads the syllabus and follows Physics HL.
 2. Spectra default: "what's on my week?". It does not read the syllabus.
-3. Spectra default, in a workspace with no syllabus: "plan my revision for this". It asks which course, once.
+3. Spectra default, in a space with no syllabus: "plan my revision for this". It asks which course, once.
 4. Codex (GPT-6-Luna): "plan practice questions for computer science paper 1". Last time the plan included Paper 2 topics. Run this only if Pablo has updated `shared/syllabus/subjects/computer-science.md` since; otherwise mark it not run. If you run it, check every topic against the paper mapping in that file.
 
 ### 3.4 The one-page quality check (F02)

@@ -8,7 +8,7 @@ import { callSpectraModel } from "../ai/harness/model";
 import { countedSideWork } from "../ai/side-usage";
 import { prepareMessages, readPrepared, type PrepareWork } from "./prepare";
 
-type ToPrepare = PrepareWork & { artifactId: string; sources: Array<{ artifactId: string; role: string }> };
+type ToPrepare = PrepareWork & { workUnitId: string; artifactId: string; sources: Array<{ artifactId: string; role: string }> };
 
 /**
  * Works ahead on one work, as its person, after their morning brief: at most
@@ -42,8 +42,9 @@ export async function prepareWork({ clerkId, timeZone, signal }: { clerkId: stri
     prepared = readPrepared(type, current.content, turn.text, { timeZone });
   } catch {
     // An answer that can't be read is a day without suggestions, not a second call.
-    prepared = { why: "", changes: [] };
+    prepared = { why: "", changes: [], ways: [] };
   }
+  if (found.wantsWays && prepared.ways.length) await convexMutation("suggestedEdits:leaveWays", { workUnitId: found.workUnitId, ways: prepared.ways });
   if (!prepared.changes.length) {
     await convexMutation("suggestedEdits:lookedOver", { artifactId: found.artifactId });
     return 0;

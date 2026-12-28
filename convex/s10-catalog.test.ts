@@ -164,7 +164,7 @@ async function fixture(history: number, bodyBytes = 32) {
     const workspaceId = await ctx.db.insert("spectraWorkspaces", {
       ownerAccountId: ownerId,
       schoolId,
-      title: "S10 workspace",
+      title: "S10 space",
       status: "active",
       defaultView: "library",
       createdAt: now,
@@ -255,7 +255,7 @@ describe("S10 catalog indexed access budgets", () => {
     },
   );
 
-  it("authenticates workspace listing once and avoids owner grant reads", async () => {
+  it("authenticates space listing once and avoids owner grant reads", async () => {
     const { ids, user } = await fixture(0);
     const measured = await user.run(async (ctx) => {
       const m = meter(ctx);
@@ -769,7 +769,7 @@ describe("S10 bounded resumable catalog pages", () => {
     },
   );
 
-  it("pages workspaces without audience hydration and rejects a deactivated actor", async () => {
+  it("pages spaces without audience hydration and rejects a deactivated actor", async () => {
     const { t, ids, user } = await fixture(0);
     const measured = await user.run(async (ctx) => {
       const m = meter(ctx);
@@ -778,7 +778,7 @@ describe("S10 bounded resumable catalog pages", () => {
     });
     expect(measured.page.items[0]).toMatchObject({
       _id: ids.workspaceId,
-      title: "S10 workspace",
+      title: "S10 space",
     });
     expect(measured.rows.shareInvitations).toBeUndefined();
     expect(measured.rows.accessGrants).toBeUndefined();

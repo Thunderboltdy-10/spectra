@@ -287,7 +287,7 @@ export const attachPendingWorkspace = mutation({
       workspace.aiExecutionId !== run.executionId ||
       workspace.aiState !== "creating"
     )
-      throw new Error("Pending workspace not found");
+      throw new Error("Pending space not found");
     await ctx.db.patch(args.operationId, {
       pendingWorkspaceId: args.workspaceId,
     });

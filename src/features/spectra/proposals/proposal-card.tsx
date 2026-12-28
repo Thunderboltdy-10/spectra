@@ -164,7 +164,7 @@ function PlaceDrawing({ place, label = false, ...drawing }: { place: Place; labe
   const dropped = Boolean(place.key && out.has(place.key));
   const count = kept.length + inside.length;
   const meta = place.isNew ? (count ? itemsWords(count) : "Empty") : place.waiting ? "Suggested too" : count ? `${itemsWords(count)} more` : itemsWords(place.has);
-  const title = naming === place.id ? <NameField label={place.kind === "workspace" ? "Workspace name" : "Folder name"} value={drawing.name ?? place.name} onChange={drawing.setName} /> : place.name;
+  const title = naming === place.id ? <NameField label={place.kind === "workspace" ? "Space name" : "Folder name"} value={drawing.name ?? place.name} onChange={drawing.setName} /> : place.name;
 
   return (
     <div className="proposal-place" data-label={label || undefined} data-out={gone || undefined}>
@@ -295,7 +295,7 @@ function WorkDrawing({ work, gone = false, out, toggle, look, name, setName }: {
   const papers = kept.slice(0, PAPERS).map(({ artifactId, title, type, updatedAt }) => ({ _id: String(artifactId), blueprintKey: type as PresentedWorkType, title, updatedAt }));
   const previewOf = useWorkPreviews(papers);
   const hue = (at: number) => (papers[at] ? (presentWork(papers[at].blueprintKey, papers[at].title) ?? presentWork("resource")).color : "var(--text-tertiary)");
-  const due = work.dueDay ? dueWords(work.dueDay) : null;
+  const due = work.dueDay ? dueWords(work.dueDay, work.dueTime) : null;
   return (
     <div className="proposal-work" data-out={gone || undefined}>
       <div className="unit-card" data-proposed style={{ "--sleeve-a": hue(0), "--sleeve-b": hue(papers[1] ? 1 : 0) } as CSSProperties}>

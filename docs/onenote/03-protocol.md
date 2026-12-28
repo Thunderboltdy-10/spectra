@@ -423,7 +423,7 @@ which the existing comment on `pathPattern` already asks for). `scopeMode` is un
 ## 8. Sync policy: one engine for every provider
 
 The engine exists (`shared/sync-policy.ts`, `convex/syncPolicy.ts`, `syncPolicies`,
-`syncPolicyChanges`; scopes item → folder → workspace → mount → account, plus the new `format`
+`syncPolicyChanges`; scopes item → folder → space → mount → account, plus the new `format`
 scope between mount and account, 01 D22). This plan uses it for
 OneNote and completes it for all providers (01 D20). No new table.
 

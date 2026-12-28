@@ -116,7 +116,7 @@ const APP_SPECS: readonly AppSpec[] = [
   },
   {
     id: "app.workspace.import",
-    description: "Import a workspace from a Spectra export file.",
+    description: "Import a space from a Spectra export file.",
     risk: "safe",
     availability: "readable",
     choreography: { target: "workspace-import" },
@@ -195,7 +195,7 @@ const APP_SPECS: readonly AppSpec[] = [
   {
     id: "app.sharing.change",
     description:
-      "Change access to an artifact or workspace through the shared permissions path.",
+      "Change access to an artifact or space through the shared permissions path.",
     risk: "always-confirm",
     availability: "editable",
     choreography: { target: "sharing-control" },

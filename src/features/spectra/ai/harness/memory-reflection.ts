@@ -45,7 +45,7 @@ A change is one of:
 {"file": "about" | "preferences", "find": "exact text", "replace": "new text"}
 {"file": "about" | "preferences", "rewrite": "the whole file, shorter"} — only when the notes ask to be tidied (below)
 {"file": "topic", "slug": "short-slug", "title": "Title", "summary": "One line that says when to open it", "add": "new line"}
-A new topic about the workspace this happened in (when one is named below) can add "load": "place", "placeIds": ["its id"], so it is read whenever they work there. Never set "load": "always": that is the user's call.
+A new topic about the space this happened in (when one is named below) can add "load": "place", "placeIds": ["its id"], so it is read whenever they work there. Never set "load": "always": that is the user's call.
 
 When the notes say they need tidying, make one rewrite of the fullest file, even if the exchange adds nothing: merge lines that say the same thing, drop work that was finished or cancelled over a month ago and anything a newer line replaced, and shorten wording. Keep every preference the user set and every date still ahead. Never drop a fact just to save space.
 
@@ -64,11 +64,11 @@ function describe(request: ReflectionRequest) {
   return [
     `Notes now:\n<about chars="${head.about.length}">\n${head.about || "(empty)"}\n</about>\n<preferences chars="${head.preferences.length}">\n${head.preferences || "(empty)"}\n</preferences>`,
     head.topics.length
-      ? `Topics:\n${head.topics.map((topic) => `- ${topic.slug} (${topic.chars} chars${topic.load && topic.load !== "ask" ? `, read ${topic.load === "always" ? "always" : "in its workspace"}` : ""}): ${topic.summary}`).join("\n")}`
+      ? `Topics:\n${head.topics.map((topic) => `- ${topic.slug} (${topic.chars} chars${topic.load && topic.load !== "ask" ? `, read ${topic.load === "always" ? "always" : "in its space"}` : ""}): ${topic.summary}`).join("\n")}`
       : "",
     tidyNote(head),
     request.context ? `Where this happened: ${request.context}` : "",
-    request.place ? `Workspace: ${request.place.title} (id ${request.place.id})` : "",
+    request.place ? `Space: ${request.place.title} (id ${request.place.id})` : "",
     ...(request.told
       ? [
           `The user typed this into their notes on purpose, for Spectra to remember. Keep it: at least one change, in their meaning, written as a note (a fact in about, how they want Spectra to work in preferences, a matter that will come up again in a topic). Leave out only what the rules above never keep.\n${request.prompt.slice(0, 4_000)}`,

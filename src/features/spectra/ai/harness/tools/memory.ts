@@ -41,7 +41,7 @@ export function updateMemoryTool(session: HarnessSession): HarnessTool<MemoryCha
   return {
     name: "update_memory",
     description:
-      "Change your notes about the user. file about: who they are and what they are doing. file preferences: how they want you to work, each line saying where it applies. file topic: a note on one matter that will come up again, by slug; a new slug needs title and summary. Prefer adding to a topic that exists over starting another, and keep topics few. Say what changes with add (a new line), find with replace (exact text; an empty replace removes it), or rewrite (the whole file, when it is near its limit). remove erases a topic. load says when a topic is read: ask (the default: only its summary is in view, read_memory opens it), place (read whenever a conversation is in one of placeIds, the workspaces it belongs to), always (read before every message: only for the very few that shape nearly every answer). A topic may change its load without changing its text. The result says if it saved.",
+      "Change your notes about the user. file about: who they are and what they are doing. file preferences: how they want you to work, each line saying where it applies. file topic: a note on one matter that will come up again, by slug; a new slug needs title and summary. Prefer adding to a topic that exists over starting another, and keep topics few. Say what changes with add (a new line), find with replace (exact text; an empty replace removes it), or rewrite (the whole file, when it is near its limit). remove erases a topic. load says when a topic is read: ask (the default: only its summary is in view, read_memory opens it), place (read whenever a conversation is in one of placeIds, the spaces it belongs to), always (read before every message: only for the very few that shape nearly every answer). A topic may change its load without changing its text. The result says if it saved.",
     parameters: {
       type: "object",
       properties: {
@@ -55,7 +55,7 @@ export function updateMemoryTool(session: HarnessSession): HarnessTool<MemoryCha
         rewrite: { type: "string" },
         remove: { type: "boolean" },
         load: { type: "string", enum: ["ask", "place", "always"] },
-        placeIds: { type: "array", items: { type: "string" }, description: "Workspace placeIds from the environment, for load place." },
+        placeIds: { type: "array", items: { type: "string" }, description: "Space placeIds from the environment, for load place." },
         source: { type: "string", enum: ["passport"], description: "Only when the note comes from a passport another AI wrote." },
         origin: { type: "string", description: "With source passport: the app it came from, such as ChatGPT, Claude or Gemini." },
       },
@@ -107,7 +107,7 @@ export function bringConversationTool(session: HarnessSession): HarnessTool<Brin
   return {
     name: "bring_conversation",
     description:
-      "Bring one conversation from the passport across as a thread of its own, so the person carries on there. title: its title as it was. summary: where it got to, written to them in Markdown (what it was for, what was decided or written, what is left), from the passport's own words, never invented. weight: full when they chose it (a conversation ticked in an export, or a project handover), light when the other AI picked it. placeId: the workspace it belongs to, when it plainly belongs to one. Bring only work still in progress; the result says if it was made.",
+      "Bring one conversation from the passport across as a thread of its own, so the person carries on there. title: its title as it was. summary: where it got to, written to them in Markdown (what it was for, what was decided or written, what is left), from the passport's own words, never invented. weight: full when they chose it (a conversation ticked in an export, or a project handover), light when the other AI picked it. placeId: the space it belongs to, when it plainly belongs to one. Bring only work still in progress; the result says if it was made.",
     parameters: {
       type: "object",
       properties: {
@@ -126,7 +126,7 @@ export function bringConversationTool(session: HarnessSession): HarnessTool<Brin
       if (!weight) throw new ToolInputError("weight is full or light.");
       const placeId = optionalString(raw, "placeId", 100);
       if (placeId && session.places && !session.places.some((place) => place.id === placeId))
-        throw new ToolInputError("placeId must be one of the workspaces in the environment.");
+        throw new ToolInputError("placeId must be one of the spaces in the environment.");
       return { title: requireString(raw, "title", 200), summary: requireString(raw, "summary", 6000), weight, ...(placeId ? { placeId } : {}) };
     },
     execute: async (args, ctx) => {

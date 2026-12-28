@@ -171,7 +171,7 @@ export function DeviceFolderBrowser({
             onPlaced={() => setPicked(new Map())}
           >
             <Button variant="primary" size="sm">
-              Put in a workspace…
+              Put in a space…
             </Button>
           </PlaceInMenu>
         </div>

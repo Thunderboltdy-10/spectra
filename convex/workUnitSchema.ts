@@ -52,6 +52,8 @@ export const workUnitFields = {
   links: v.array(workUnitLink),
   /** The day it is due, "YYYY-MM-DD". */
   dueDay: v.optional(v.string()),
+  /** The time on that day, "HH:MM" on the person's own clock. Without one it is due by the end of the day. */
+  dueTime: v.optional(v.string()),
   status: v.union(v.literal("active"), v.literal("completed")),
 };
 
@@ -67,7 +69,8 @@ export const workUnitEdit = v.union(
   v.object({ kind: v.literal("forget_decision"), text: v.string() }),
   v.object({ kind: v.literal("resolve_question"), text: v.string() }),
   v.object({ kind: v.literal("set_goal"), text: v.string() }),
-  v.object({ kind: v.literal("set_due"), day: v.optional(v.string()) }),
+  /** A day alone keeps the time it had; "none" takes the time away. Neither, and it is no longer due. */
+  v.object({ kind: v.literal("set_due"), day: v.optional(v.string()), time: v.optional(v.string()) }),
   v.object({ kind: v.literal("set_status"), status: v.union(v.literal("active"), v.literal("completed")) }),
   v.object({ kind: v.literal("add_links"), links: v.array(workUnitLink) }),
   v.object({ kind: v.literal("remove_links"), artifactIds: v.array(v.id("spectraArtifacts")) }),

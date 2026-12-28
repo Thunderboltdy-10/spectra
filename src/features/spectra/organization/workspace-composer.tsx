@@ -112,13 +112,13 @@ export function WorkspaceComposer({
           }}
         >
           <div className="calendar-composer-head">
-            <DialogTitle>New workspace</DialogTitle>
+            <DialogTitle>New space</DialogTitle>
           </div>
           <div className="workspace-composer-row">
             <CoverNameField value={title} onChange={setTitle} color={color} motif={motif ?? automatic} placeholder="Name it" />
           </div>
           <textarea
-            aria-label="Workspace description"
+            aria-label="Space description"
             placeholder="What it is for (optional)"
             value={description}
             maxLength={2000}
@@ -182,7 +182,7 @@ export function WorkspaceComposer({
             <p className="calendar-composer-hint">
               {needsLevel
                 ? "Pick SL or HL so the syllabus shows the right topics."
-                : "The syllabus becomes this workspace's first artifact, read-only, and Spectra plans against it."}
+                : "The syllabus becomes this space's first artifact, read-only, and Spectra plans against it."}
             </p>
           ) : null}
 

@@ -34,7 +34,7 @@ left, scrolled to the same spot.
 Two panes, and a row of tabs only where it earns its place (changed after Phase 4 from Pablo's review):
 
 - **Main** is the page. The rail opens its page in place; Ctrl+click and a middle click are the browser's own (a new
-  browser tab). Only the **Library** and a **workspace** have a row along the top: their open works, as tabs, with a
+  browser tab). Only the **Library** and a **space** have a row along the top: their open works, as tabs, with a
   "+" for a new one. Every other page keeps the whole height for itself.
 - **Side** (the right panel) holds one artifact or any number of threads. Its row of tabs shows **only while a thread
   is in front**, and lists only threads. An artifact beside keeps its own header (its place, expand, synced state,
@@ -59,7 +59,7 @@ How it is built (`src/features/spectra/panes/`):
   Main still follows the address underneath (no row shows it), so moving a thread or an artifact between the panes
   works the same on every page. Main keeps 12 entries, Side 6; past that the oldest goes. One store
   (`pane-store.ts`, `spectra.panes.v1`, cleared on sign-out) serves the Library row, the Side host and every drag.
-- The Library's and a workspace's own open works render in the shell's tab slot, the only thing in the top row.
+- The Library's and a space's own open works render in the shell's tab slot, the only thing in the top row.
 - Side is one per device, not per page: the same threads come back on every page that has a Side. Home, the Library
   and Agents keep their own side panels for now. One artifact at a time beside, any number of threads (each kept
   mounted, so switching keeps scroll and draft). Pages that can sit beside: an account (`side:account:<id>`, from
@@ -90,7 +90,7 @@ How it is built (`src/features/spectra/panes/`):
 | Home | Home | Unchanged |
 | Library | Library | Gains Connected and Classes |
 | Calendar | Calendar (Calendar, Tasks) | Gains outside calendars and every task |
-| School | (removed) | Its classes are Library workspaces, its tasks are tasks, its ManageBac choices are in Connections › School |
+| School | (removed) | Its classes are Library spaces, its tasks are tasks, its ManageBac choices are in Connections › School |
 | (none) | Mail | Emails are a kind of thing of their own |
 | Agents | Agents | Unchanged |
 | Devices | Connections | Computers and accounts together |
@@ -160,7 +160,7 @@ places may show the same setting, reading and writing the same value, never a co
 | Saving Spectra's changes to files on a computer | Connections › that computer | Asked the first time it happens (02) |
 | ManageBac choices | Connections › School | none |
 | Class shelves | Library › Classes | Setup |
-| Members and leaders of a shared workspace | That workspace's Share | School admin › Groups (for school groups) |
+| Members and leaders of a shared space | That space's Share | School admin › Groups (for school groups) |
 | AI runtime and subscriptions | Settings › Spectra AI | The thread's runtime chip (07) |
 | AI permissions | Settings › Spectra AI › Permissions | Approval cards |
 | AI use this month | Settings › Spectra AI | The island, when close to the limit |
@@ -180,8 +180,8 @@ These are built once in the component kit and used everywhere.
 Two buttons, wherever things can be made or brought in.
 
 - **New** makes: the artifact types (Document, Flashcards, Quiz, Plan, Presentation, Sheet, Code, Board, Agent), New
-  folder, New workspace. In the Library it opens the composer at once (name, kind, where it goes); Folder and
-  Workspace are kinds there too, named in the same field; no menu first. On Calendar it makes Event, Task and (for leaders)
+  folder, New space. In the Library it opens the composer at once (name, kind, where it goes); Folder and
+  Space are kinds there too, named in the same field; no menu first. On Calendar it makes Event, Task and (for leaders)
   Assignment; on Mail, Email.
 - **Add** brings in. It opens the **Add sheet**:
   - Left: sources. "From this device" (upload, also drag and drop anywhere), each computer, each account with files,
@@ -215,7 +215,7 @@ Items are hidden when they don't apply, never disabled without a reason.
 | Object | Menu |
 | --- | --- |
 | Artifact | Open · Open in Word / Google Docs / Notion (when synced) · Show where it is (from search, Home, Mail) · Share · Rename · Move to · Also show in · Duplicate · Send to (a computer folder, Drive, OneDrive, Notion) · Email it · Download as · AI changes · Sync now, Pause, Stop syncing (when synced) · Keep on this computer / Keep in Spectra (when Spectra for desktop is connected) · About this artifact · Delete |
-| Folder or workspace | Open · New · Add · Rename · Move to · Colour and icon · Share (workspace) · Sync this folder to (02) · Delete |
+| Folder or space | Open · New · Add · Rename · Move to · Colour and icon · Share (space) · Sync this folder to (02) · Delete |
 | Synced folder | Open · Add · Sync now · Pause · Sync settings · Show on this computer / Open in Drive / OneDrive / Notion · Skipped files · Stop syncing · Delete |
 | Task | Open · Mark done · Change date · Make a plan · Move to list · Open in its source · Delete |
 | Assignment (leader) | Open · Handed in · Change due date · Duplicate to another class · Delete |
@@ -223,7 +223,7 @@ Items are hidden when they don't apply, never disabled without a reason.
 | Email (received) | Reply · Reply all · Forward · Archive · Make a task · Add to calendar · Save to Library · Ask Spectra · Mark unread · Delete |
 | Email artifact (draft) | Open · Send now · Schedule · Duplicate · Delete |
 | Connection | Open · Sync now · Pause · Reconnect · Nickname · Colour · Disconnect |
-| Thread | Open · Rename · Pin · Move to workspace · Delete |
+| Thread | Open · Rename · Pin · Move to space · Delete |
 
 Every card that stands for an object has its menu, wherever the card is: Home's "Pick up where you left off"
 included. A chat on the island's bar has its menu above the open thread card, never under it, and the thread card
@@ -316,11 +316,11 @@ The placement footer always shows the destination before anything moves, and the
 2. From any other page: the last place used for that source, or General the first time.
 3. Inside a synced folder: where the source has it.
 4. A new synced folder whose name matches a class: inside that class (as today).
-5. Made from a conversation: the conversation's workspace, else General.
+5. Made from a conversation: the conversation's space, else General.
 6. Saved from Mail: the last place used for Save to Library, else General.
 
 "Your Library" is the top of the Library, for artifacts too: something put there stays there. Only something given
-no place at all (made from a conversation with no workspace) lands in General. A file picked on its own through Bridge lands at the top and the Add sheet moves it where it
+no place at all (made from a conversation with no space) lands in General. A file picked on its own through Bridge lands at the top and the Add sheet moves it where it
 was sent; one Spectra already had stays where it is and also shows there.
 
 ### What opens by itself
@@ -364,7 +364,7 @@ One box, opened by Ctrl+K anywhere, for:
 - **Pages and sub-pages**, from the App Map, by name or by the words people use ("bin" finds Trash).
 - **Settings**, each opened at its place ("dark mode", "signature").
 - **Commands** the person can run here ("New document", "Sync now", "Move to…", which then asks where).
-- **Things**: artifacts, folders, workspaces, threads, tasks, events, emails (searched live in the provider, labelled
+- **Things**: artifacts, folders, spaces, threads, tasks, events, emails (searched live in the provider, labelled
   by account), people to share with.
 - **Not in your Library yet**: files and pages found in connected accounts, each with Add.
 
@@ -396,8 +396,8 @@ Long press opens object menus.
 
 ## Who sees what
 - **No school**: no Classes, no School connection, no lessons in Calendar.
-- **Everyone in a school** sees the same pages and can do the same things. Leading a class or group is per workspace
-  (11): leaders also see "New assignment" and "Handed in" in that workspace.
+- **Everyone in a school** sees the same pages and can do the same things. Leading a class or group is per space
+  (11): leaders also see "New assignment" and "Handed in" in that space.
 - **School admin**: also School admin. **Superadmin**: also Superadmin.
 - **No computer**: Connections shows "This computer" as an invitation; the Library has no computer under Connected.
 
@@ -410,7 +410,7 @@ Long press opens object menus.
 | Account menu holds only Profile, Settings, Theme, Help, Sign out | SHELL.md; one home per thing | None expected |
 | Synced shows no glyph, and syncs under 2 seconds show nothing | Principle 4: sync you don't notice | None expected |
 | Add ends with Copy or Sync, with the place chosen already | Principle 3 | None expected |
-| "Connected" is the sidebar word for sources; "place" stays the word for folders and workspaces | The code and LIBRARY.md already use place | Testing showing people miss the section |
+| "Connected" is the sidebar word for sources; "place" stays the word for folders and spaces | The code and LIBRARY.md already use place | Testing showing people miss the section |
 | One menu per object type, defined in the App Map | Every action on a thing is on that thing | None expected |
 | The Library index is cached on the device and refreshed by changes only | Principle 6; bandwidth | None expected |
 | Ctrl+K falls back to asking Spectra | One box for everything | None expected |

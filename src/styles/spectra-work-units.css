@@ -438,12 +438,14 @@
 }
 .work-page-due {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-top: 12px;
   color: var(--text-secondary);
   font-size: 14px;
 }
+.work-page-due .work-page-time { width: 132px; }
 .work-page-due [data-soon] { color: var(--warning, var(--text-primary)); font-weight: 550; }
 /* The next step stands as its suggestion's title, typed over in place. */
 .work-page-step {
@@ -465,6 +467,45 @@
   font-size: 20px;
   font-weight: 500;
 }
+/* The way back to its chat, in the header's row while that is closed. */
+.work-page-chat {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  outline: none;
+}
+.work-page-chat:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--text-primary); }
+/* Who is helping now, and at the foot what was said before (work-chat.tsx). */
+.work-chat { display: flex; max-width: 760px; flex-direction: column; gap: 4px; }
+.work-chat time { flex: none; color: var(--text-tertiary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.work-chat-helping,
+.work-chat-rows > li { display: flex; align-items: center; gap: 10px; border-radius: 9px; }
+.work-chat-helping { padding-left: 10px; color: var(--text-secondary); }
+.work-chat-open {
+  display: flex;
+  min-width: 0;
+  min-height: 34px;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border-radius: inherit;
+  color: var(--text-secondary);
+  font-size: 14px;
+  outline: none;
+  text-align: left;
+}
+.work-chat-helping .work-chat-open { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-chat-open > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-chat-open:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--text-primary); }
+.work-chat b { color: var(--text-primary); font-weight: 550; }
+.work-chat-rows { padding-left: 18px; }
+
 /* Its groups run on after each other, each as wide as what it holds. */
 .work-page-groups { display: flex; flex-wrap: wrap; gap: 28px 34px; }
 .work-page-cards { display: flex; flex-wrap: wrap; gap: 20px 16px; }
@@ -562,3 +603,11 @@
   .unit-card-face,
   .unit-card-paper { transition: none; }
 }
+
+/* Works taken away, above the rest of Trash (removed-works.tsx). */
+.removed-works { display: flex; flex-direction: column; gap: 6px; padding: 4px 16px 20px; }
+.removed-works > p { color: var(--text-secondary); font-size: 14px; }
+.removed-works li { display: flex; min-height: 42px; align-items: center; gap: 11px; }
+.removed-works svg { flex: none; color: var(--text-secondary); }
+.removed-works-name { min-width: 0; flex: 1; overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.removed-works-when { flex: none; color: var(--text-tertiary); font-size: 13px; }

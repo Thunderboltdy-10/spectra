@@ -25,7 +25,7 @@ const item = (title: string, kind: CalendarItem["kind"], startAt = noon): Calend
 const week = (today: CalendarItem[], later: CalendarItem[]) => render(<TodayWeek now={noon} failed={false} agenda={{ today, upcoming: [], week: later, open: [] }} />);
 const lead = () => document.querySelector<HTMLElement>(".today-day[data-lead]")!;
 
-it("opens a class's matching workspace from Home, and the Calendar on its day otherwise", () => {
+it("opens a class's matching space from Home, and the Calendar on its day otherwise", () => {
   week([item("Physics HL", "official_event"), item("Unfiled class", "official_event"), item("Reading", "personal_event")], []);
   expect(screen.getByRole("link", { name: /Physics HL/ }).getAttribute("href")).toBe("/library?workspaceId=physics-workspace");
   expect(screen.getByRole("link", { name: /Unfiled class/ }).getAttribute("href")).toBe(`/calendar?at=${noon}`);

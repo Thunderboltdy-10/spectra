@@ -161,7 +161,7 @@ export function AssignDialog({
                 </div>
               ) : (
                 <p className="share-quiet">
-                  <Users className="size-3.5" aria-hidden /> Assignments go to classes and groups you lead. Share one of your workspaces with people first.
+                  <Users className="size-3.5" aria-hidden /> Assignments go to classes and groups you lead. Share one of your spaces with people first.
                 </p>
               )}
             </div>

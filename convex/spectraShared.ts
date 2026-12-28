@@ -79,7 +79,7 @@ export async function requireWorkspaceCapability(
     options?.allowPermanentDelete !== true
   )
     throw new Error(
-      "WORKSPACE_DELETE_IN_PROGRESS: This workspace is being removed.",
+      "WORKSPACE_DELETE_IN_PROGRESS: This space is being removed.",
     );
   return {
     actor: decision.actor,

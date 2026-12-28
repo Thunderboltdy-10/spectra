@@ -605,6 +605,10 @@ export type SpectraThread = {
   };
   contextWorkspaceIds?: string[];
   contextArtifactIds?: string[];
+  /** The work it belongs to, and as what: its one chat, or a conversation from before (docs/product/WORK.md, "One chat"). */
+  workUnitId?: string;
+  workRole?: "main" | "earlier" | "helper";
+  helper?: { name: string };
   readSchemaVersion?: number;
   /** The agent the person chose for this conversation, kept for its next message. Absent: Auto. */
   agentId?: string;
@@ -739,6 +743,9 @@ export type SpectraRunTab = {
   surface: "chat" | "workspace" | "artifact";
   selected?: boolean;
   hiddenAt?: number;
+  /** The work whose chat this is, and who is helping in it now (shown by the sidebar and the chat, never by the island). */
+  workUnitId?: string;
+  helpers?: Array<{ threadId: string; name: string; /** What it is doing, in a few words. */ about?: string }>;
   /** The run last seen on some device: read everywhere while it is still `runId`. */
   seenRunId?: string;
   createdAt: number;
@@ -3288,7 +3295,7 @@ export function toArtifactCardView(
     accessExplanation:
       artifact.ownership === "shared"
         ? artifact.accessReason === "workspace_inheritance"
-          ? `Access through ${placements.map((placement) => placement.workspaceTitle).join(", ") || "a workspace"}`
+          ? `Access through ${placements.map((placement) => placement.workspaceTitle).join(", ") || "a space"}`
           : "Shared directly with you"
         : undefined,
     aiState:
@@ -3310,7 +3317,7 @@ export function workspaceItemToArtifactCardView(
     title: item.name,
     blueprintKey: item.artifact.blueprintKey,
     summary: item.artifact.summary ?? "No summary yet.",
-    meta: "Workspace card",
+    meta: "Space card",
     placement: "workspace",
     updatedAt: item.artifact.updatedAt,
     createdAt: item.artifact.createdAt,
@@ -3320,7 +3327,7 @@ export function workspaceItemToArtifactCardView(
     accessExplanation:
       item.artifact.ownership === "shared"
         ? item.artifact.accessReason === "workspace_inheritance"
-          ? "Access through this workspace"
+          ? "Access through this space"
           : "Shared directly with you"
         : undefined,
     aiState:

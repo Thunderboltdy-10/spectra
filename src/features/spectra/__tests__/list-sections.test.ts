@@ -8,12 +8,12 @@ const node = (nodeId: string, kind: TreeNode["kind"] = "work") => ({ nodeId, kin
 const unit = (id: string, artifactId = "x") => ({ workUnitId: id, title: id, links: [{ artifactId }] }) as unknown as WorkUnitRead;
 
 describe("the Library's sections in the list", () => {
-  it("lists works, workspaces, folders, loose things, then the rest by day, each once", () => {
+  it("lists works, spaces, folders, loose things, then the rest by day, each once", () => {
     const loose = node("loose");
     const sections = topSections({ top: [node("ws", "workspace"), node("folder", "folder"), loose], workspaces: [node("ws", "workspace")], recent: [loose, node("essay")], units: [unit("u")], tasks: [], now });
     expect(sections.map((section) => [section.label, section.rows.map((row) => row.key)])).toEqual([
       ["In progress", ["unit:u"]],
-      ["Workspaces", ["ws"]],
+      ["Spaces", ["ws"]],
       ["Folders", ["folder"]],
       ["Loose items", ["loose"]],
       ["Today", ["essay"]],

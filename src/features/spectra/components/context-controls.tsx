@@ -139,7 +139,7 @@ export function GlobalSearch({
   const failed = ready && !pending && (work.status === "error" || workspaceError) && !artifacts.length && !workspaces.length;
   // One half failed while the other found something: say which half is missing.
   const partlyFailed = ready && !pending && !failed
-    ? work.status === "error" ? "Artifacts could not be searched." : workspaceError ? "Workspaces could not be searched." : null
+    ? work.status === "error" ? "Artifacts could not be searched." : workspaceError ? "Spaces could not be searched." : null
     : null;
   // Results of the last search stay in view while the next loads, but cannot be opened: they may not match any more.
   const stale = ready && pending;
@@ -163,7 +163,7 @@ export function GlobalSearch({
             : "flex h-9 items-center gap-2 rounded-control px-3 text-caption font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         }
         title="Search Spectra"
-        aria-label="Search artifacts and workspaces"
+        aria-label="Search artifacts and spaces"
         aria-expanded={open}
         aria-controls="spectra-global-search-dialog"
       >
@@ -191,7 +191,7 @@ export function GlobalSearch({
               ref={fieldRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search your artifacts by meaning or words, and workspaces by name…"
+              placeholder="Search your artifacts by meaning or words, and spaces by name…"
               className="h-14 min-w-0 flex-1 bg-transparent text-subhead text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
             />
             <IconButton icon="close" label="Close search" size="compact" onClick={() => setOpen(false)} />
@@ -226,7 +226,7 @@ export function GlobalSearch({
             {workspaces.length ? (
               <section aria-busy={stale || undefined} className={stale ? "pointer-events-none opacity-60" : undefined} inert={stale || undefined}>
                 <div className="px-2 py-1.5 text-micro font-semibold text-[var(--text-tertiary)]">
-                  Workspaces
+                  Spaces
                 </div>
                 {workspaces.map((workspace) => (
                   <button
@@ -298,7 +298,7 @@ export function GlobalSearch({
             ) : null}
             {ready && !pending && !failed && !workspaces.length && !artifacts.length ? (
               <p className="px-3 py-12 text-center text-caption text-[var(--text-secondary)]">
-                No matching workspaces or artifact.
+                No matching spaces or artifact.
               </p>
             ) : null}
           </div>

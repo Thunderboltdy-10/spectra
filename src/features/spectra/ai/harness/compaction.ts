@@ -177,11 +177,33 @@ export const THREAD_FOLD_AT = 40;
 /** Messages that stay verbatim after a fold. */
 export const THREAD_KEEP_MESSAGES = 16;
 
-export function threadFold<T extends { createdAt: number }>(unfolded: readonly T[]) {
-  if (unfolded.length <= THREAD_FOLD_AT) return null;
-  const older = unfolded.slice(0, unfolded.length - THREAD_KEEP_MESSAGES);
+/**
+ * A work's chat goes on for weeks and its record already says where the work
+ * stands, so it is tidied sooner: a few exchanges stay word for word, and
+ * however few there are, long ones are folded too.
+ */
+export const WORK_CHAT_FOLD = { at: 18, keep: 8, chars: 40_000 };
+
+export function threadFold<T extends HarnessMessage & { createdAt: number }>(unfolded: readonly T[], workChat = false) {
+  const { at, keep, chars } = workChat ? WORK_CHAT_FOLD : { at: THREAD_FOLD_AT, keep: THREAD_KEEP_MESSAGES, chars: Number.POSITIVE_INFINITY };
+  const heavy = unfolded.length > keep && estimateTokens(unfolded) * 3.5 > chars;
+  if (unfolded.length <= at && !heavy) return null;
+  const older = unfolded.slice(0, unfolded.length - keep);
   return { older, through: older.at(-1)!.createdAt };
 }
+
+/** What a work's chat keeps of what was said: only what its record and the artifacts themselves don't already hold. */
+export const WORK_NOTES_INSTRUCTIONS = `These are the notes a work's one chat keeps of what was said before. Next time it starts from the work's own record (its goal, decisions, next step, artifacts), these notes and the last few messages, and it can look any older message up again. So keep these notes short and current: under 500 words, and drop what is finished, replaced or already in the artifacts. Use exactly these headings, leaving out one with nothing under it:
+
+## Where things stand
+## What they asked for and how they want it
+## Settled, and why
+## Facts found (with their source, ids and numbers)
+## Still open
+## Said earlier, worth looking up
+(one short line for each thing no longer written here, with words that would find it)
+
+If the transcript opens with NOTES SO FAR, rewrite those notes with what is new: change what moved on rather than adding beneath it. Plain, compact notes. Do not invent anything.`;
 
 export function threadFoldTranscript(notes: string | undefined, older: readonly HarnessMessage[]) {
   const transcript = transcriptForSummary(older);

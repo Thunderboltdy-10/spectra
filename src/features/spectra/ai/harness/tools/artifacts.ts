@@ -105,7 +105,7 @@ export function createArtifactTool(session: HarnessSession): HarnessTool<CreateA
         title: { type: "string", description: "A short, specific title." },
         content: { type: "object", description: "The content in the type's authoring format.", additionalProperties: true },
         summary: { type: "string", description: "One sentence describing the artifact, for the library." },
-        placeId: { type: "string", description: "The workspace or folder to put it in: a workspace placeId from the environment, or a folder's id from list_library or create_folder. Omit to file it with this conversation." },
+        placeId: { type: "string", description: "The space or folder to put it in: a space placeId from the environment, or a folder's id from list_library or create_folder. Omit to file it with this conversation." },
       },
       required: ["type", "title", "content"],
       additionalProperties: false,

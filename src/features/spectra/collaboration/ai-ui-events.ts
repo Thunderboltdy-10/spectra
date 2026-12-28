@@ -136,8 +136,16 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "work_opened" || event.key === "work_changed") {
-    const { workUnitId, title, changeId, action } = (event.payload ?? {}) as { workUnitId?: string; title?: string; changeId?: string; action?: string };
+    const { workUnitId, title, changeId, action, threadId, from, threadTitle } = (event.payload ?? {}) as { workUnitId?: string; title?: string; changeId?: string; action?: string; threadId?: string; from?: string | null; threadTitle?: string };
     if (!workUnitId) return;
+    spectraBus.emit("works.changed", {});
+    // The conversation went to the work it is about: said once, and undone in one press.
+    if (action === "take_chat") {
+      if (!threadId || !changeId || !claimPublicLinkNotice(`work:${changeId}`)) return;
+      spectraBus.emit("threads.changed", {});
+      toast.message(`This chat is now in ${title || "that work"}.`, { action: { label: "Undo", onClick: () => spectraBus.emit("work.chatMoved", { threadId, from: from ?? null, title: threadTitle ?? "" }) } });
+      return;
+    }
     // Opened where they are; one it started for them is offered, never put in front of what they are reading.
     if (event.key === "work_opened") {
       if (changeId && claimPublicLinkNotice(`work:${changeId}`)) continueWork(workUnitId);

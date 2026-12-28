@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpectraRunTab } from "../../data/api";
 import type { IslandTab } from "../island-model";
 import { firstSentence, peekLine, ReplyPeek } from "../reply-peek";
-import { shortTitle, workingLine } from "../island";
+import { shortTitle } from "../island";
+import { workingLine } from "../working-line";
 
 afterEach(cleanup);
 

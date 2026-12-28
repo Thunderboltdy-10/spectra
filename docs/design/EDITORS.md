@@ -100,7 +100,7 @@ No dividers, no table of facts, no boxes. More holds only what is done now and t
 files, history and drafts, archive, in groups.
 
 **Share is one dialog** (`components/share/share-anywhere.tsx`), opened with `openShare` from the bar, About, a right
-click on an artifact in the Library, on Home, in a work or in the page, and a workspace's menu.
+click on an artifact in the Library, on Home, in a work or in the page, and a space's menu.
 
 ## Shared rich content
 

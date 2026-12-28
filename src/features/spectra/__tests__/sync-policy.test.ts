@@ -34,7 +34,7 @@ describe("N6 effective sync policy", () => {
     }
   });
 
-  it("uses the one item > folder > workspace > mount > account lattice", () => {
+  it("uses the one item > folder > space > mount > account lattice", () => {
     const policies = [
       policy("account", "a", "spectra"),
       policy("mount", "m", "device"),

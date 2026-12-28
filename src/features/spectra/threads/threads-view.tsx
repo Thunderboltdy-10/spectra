@@ -1,7 +1,7 @@
 "use client";
 
 import { objectAttrs } from "@/components/ui/spectra-targets";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -9,13 +9,16 @@ import { SearchField } from "@/components/ui/search-field";
 import { formatRelativeTime } from "../components/spectra-view-model";
 import { getSpectraThreads, keptSpectraThreads, type SpectraThread } from "../data/api";
 import { spectraBus } from "../events";
-import { isActiveRunStatus, useRunTabs } from "../island/run-tabs";
+import { isAskingRunStatus, isWorkingRunStatus, useRunTabs } from "../island/run-tabs";
 import { useLifeArrival, useLifeDeparture } from "../life/use-life";
 import { plainTextFromStored } from "../rich-content/adapters";
 import { useThreadSearch } from "../semantic/use-semantic";
 import type { ClassIdentity } from "../../../../shared/class-identity";
 import { inkStyle, useClassBook } from "../school/use-class-book";
-import { groupThreads, matchThreads, threadClass, threadHeading, type ThreadGroup } from "./threads-model";
+import { useWorkChat } from "../work-units/use-work-chat";
+import { groupByWork, groupThreads, matchThreads, threadClass, threadHeading, type ThreadGroup, type WorkRow } from "./threads-model";
+import { OrderMenu } from "./order-menu";
+import { useListedWorks, useThreadOrder } from "./work-list";
 import { WorkingMark } from "@/components/ui/skeleton";
 
 /*
@@ -23,8 +26,9 @@ import { WorkingMark } from "@/components/ui/skeleton";
  * serves the places a thread is looked for: the chat page's column and the
  * island's thread switcher. Search reads meaning first (the semantic layer)
  * and falls back to the words, so "that chat about cell energy" finds the
- * photosynthesis thread. Without a query the threads group by what is moving,
- * what is pinned and when they were last touched.
+ * photosynthesis thread. Without a query they stand by work: each work once,
+ * with the conversations from before it folded under it, then the threads
+ * that belong to none by when they were last touched; or all of them by date.
  */
 
 export const THREAD_ROW_BARS = "[data-row-title], [data-row-summary]";
@@ -121,14 +125,23 @@ export const ThreadsBrowser = forwardRef<
     if (autoFocus) fieldRef.current?.focus({ preventScroll: true });
   }, [autoFocus]);
 
-  const activeIds = useMemo(() => new Set(tabs.filter((tab) => isActiveRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
+  const activeIds = useMemo(() => new Set(tabs.filter((tab) => isWorkingRunStatus(tab.run.status) || tab.helpers?.length).map((tab) => tab.threadId)), [tabs]);
+  const askingIds = useMemo(() => new Set(tabs.filter((tab) => isAskingRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
   const islandIds = useMemo(() => new Set(tabs.map((tab) => tab.threadId)), [tabs]);
   // A place's threads are read from the same pages; scrolling on reads older ones in.
   const listed = useMemo(
     () => (workspaceId ? threads.filter((thread) => threadInWorkspace(thread, workspaceId)) : threads),
     [threads, workspaceId],
   );
-  const groups = useMemo(() => groupThreads(listed, { activeIds }), [activeIds, listed]);
+  const works = useListedWorks();
+  const chat = useWorkChat();
+  const [chosenOrder, setOrder] = useThreadOrder();
+  // In one place, what was said there is what is looked for, whatever work it belongs to.
+  const order = workspaceId ? "date" : chosenOrder;
+  const byWork = useMemo(() => (order === "work" ? groupByWork(listed, works ?? []) : null), [listed, order, works]);
+  // One waiting for the person stands with those moving: both are not over yet.
+  const goingIds = useMemo(() => new Set([...activeIds, ...askingIds]), [activeIds, askingIds]);
+  const groups = useMemo(() => groupThreads(byWork?.loose ?? listed, { activeIds: goingIds, artifacts: !byWork }), [byWork, goingIds, listed]);
   const byId = useMemo(() => new Map(listed.map((thread) => [thread._id, thread])), [listed]);
 
   const searching = query.trim().length > 0;
@@ -145,6 +158,21 @@ export const ThreadsBrowser = forwardRef<
   }, [byId, listed, query, search.results, search.status, searching, workspaceId]);
 
   const shown = found ? [found] : groups;
+  const workRows = found ? [] : (byWork?.works ?? []);
+  const row = (thread: SpectraThread) => (
+    <ThreadRow
+      thread={thread}
+      active={activeIds.has(thread._id)}
+      asking={askingIds.has(thread._id)}
+      selected={thread._id === selectedId}
+      identity={threadClass(thread, book.named)}
+      onChoose={onChoose}
+      onPoint={onPoint}
+      onIsland={islandIds.has(thread._id)}
+      onRemove={onRemoveFromIsland && islandIds.has(thread._id) && !goingIds.has(thread._id) ? onRemoveFromIsland : undefined}
+      departs={!searching}
+    />
+  );
 
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>
@@ -168,7 +196,9 @@ export const ThreadsBrowser = forwardRef<
             <Tooltip label="Matching words only right now">
               <span className="size-1.5 rounded-full bg-[var(--warning)]" />
             </Tooltip>
-          ) : null
+          ) : workspaceId || searching ? null : (
+            <OrderMenu order={order} onOrder={setOrder} />
+          )
         }
       />
       <div className={cn("spectra-thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pt-2", listClassName)}>
@@ -180,6 +210,7 @@ export const ThreadsBrowser = forwardRef<
             </button>
           </div>
         ) : !loaded ||
+          (order === "work" && !works && !searching) ||
           (searching && search.status === "loading" && !found?.threads.length) ||
           // A place whose threads are further back than the pages read so far.
           (workspaceId && cursor && !listed.length) ? (
@@ -189,7 +220,7 @@ export const ThreadsBrowser = forwardRef<
               <ThreadRowGhost key={index} index={index} />
             ))}
           </div>
-        ) : shown.every((group) => !group.threads.length) ? (
+        ) : !workRows.length && shown.every((group) => !group.threads.length) ? (
           <p className="px-3 py-10 text-center text-caption text-[var(--text-tertiary)]">
             {searching
               ? `No thread matches “${query.trim()}”.`
@@ -198,7 +229,33 @@ export const ThreadsBrowser = forwardRef<
                 : "Your threads will appear here."}
           </p>
         ) : (
-          shown.map((group) =>
+          <>
+          {workRows.length ? (
+            <section className="mb-2" aria-label="Work">
+              <h3 className="px-2 pb-1 pt-2 text-micro font-medium text-[var(--text-tertiary)]">Work</h3>
+              <ul>
+                {workRows.map((work) => (
+                  <WorkThreads
+                    key={work.id}
+                    work={work}
+                    active={Boolean(work.threadId && activeIds.has(work.threadId))}
+                    asking={Boolean(work.threadId && askingIds.has(work.threadId))}
+                    selected={Boolean(work.threadId) && work.threadId === selectedId}
+                    onIsland={Boolean(work.threadId && islandIds.has(work.threadId))}
+                    onPoint={work.thread && onPoint ? () => onPoint(work.thread!) : undefined}
+                    onChoose={async (element) => {
+                      if (work.thread) return onChoose(work.thread, element);
+                      // Nothing was said in it yet: its chat is made now.
+                      const made = await chat.find(work.id);
+                      if (made) onChoose(foundThread(made.threadId, made.title, Date.now()), element);
+                    }}
+                    row={row}
+                  />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {shown.map((group) =>
             group.threads.length ? (
               <section key={group.key} className="mb-2">
                 <h3 className="flex items-center gap-1.5 px-2 pb-1 pt-2 text-micro font-medium text-[var(--text-tertiary)]">
@@ -208,23 +265,14 @@ export const ThreadsBrowser = forwardRef<
                 <ul>
                   {group.threads.map((thread) => (
                     <li key={`${group.key}:${thread._id}`}>
-                      <ThreadRow
-                        thread={thread}
-                        active={activeIds.has(thread._id)}
-                        selected={thread._id === selectedId}
-                        identity={threadClass(thread, book.named)}
-                        onChoose={onChoose}
-                        onPoint={onPoint}
-                        onIsland={islandIds.has(thread._id)}
-                        onRemove={onRemoveFromIsland && islandIds.has(thread._id) && !activeIds.has(thread._id) ? onRemoveFromIsland : undefined}
-                        departs={!searching}
-                      />
+                      {row(thread)}
                     </li>
                   ))}
                 </ul>
               </section>
             ) : null,
-          )
+          )}
+          </>
         )}
         {cursor && !searching ? <div ref={endRef} aria-hidden className="h-px" /> : null}
       </div>
@@ -244,6 +292,50 @@ function mergeNewest(current: SpectraThread[], newest: SpectraThread[]) {
 function foundThread(threadId: string, title: string, updatedAt = 0): SpectraThread {
   return { _id: threadId, title, origin: "chat", status: "active", createdAt: updatedAt, updatedAt };
 }
+
+/** A work among the threads: its one chat, with the conversations from before folded under it. */
+function WorkThreads({ work, active, asking, selected, onIsland, onChoose, onPoint, row }: { work: WorkRow; active: boolean; asking: boolean; selected: boolean; onIsland: boolean; onChoose: (row: HTMLElement) => void; onPoint?: () => void; row: (thread: SpectraThread) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const summary = plainTextFromStored(work.thread?.summaryShort || work.thread?.previewText || "");
+  return (
+    <li>
+      <button type="button" data-thread-row data-work-row className="thread-row group" aria-current={selected ? "page" : undefined} title={work.title} onClick={(event) => onChoose(event.currentTarget)} onPointerEnter={onPoint} onFocus={onPoint} data-on-island={onIsland || undefined}>
+        <span className="thread-row-work">{active ? <WorkingMark /> : <Icon name="work" size={16} />}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2">
+            <span data-row-title className="thread-row-title">{work.title}</span>
+            {onIsland ? <OnIsland /> : null}
+            <RowTime asking={asking} at={work.at} />
+          </span>
+          <span data-row-summary className="thread-row-summary">{work.done ? "Completed" : summary || "Nothing said here yet."}</span>
+        </span>
+      </button>
+      {work.earlier.length ? (
+        <div className="thread-earlier">
+          <button type="button" className="thread-earlier-fold" aria-expanded={open} onClick={() => setOpen((now) => !now)}>
+            <Icon name="chevronRight" size={12} />
+            {work.earlier.length === 1 ? "1 earlier chat" : `${work.earlier.length} earlier chats`}
+          </button>
+          {open ? <ul>{work.earlier.map((thread) => <li key={thread._id}>{row(thread)}</li>)}</ul> : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+const OnIsland = () => (
+  <span className="thread-row-island" title="On your island">
+    <span aria-hidden className="thread-row-island-tab" />
+    <span className="sr-only">On your island</span>
+  </span>
+);
+
+/** When it was last touched, or that it waits for the person. */
+const RowTime = ({ asking, at }: { asking: boolean; at: number }) => (
+  <span data-row-time data-waiting={asking || undefined} className="thread-row-time">
+    {asking ? "Waiting" : formatRelativeTime(at)}
+  </span>
+);
 
 /** The shape a row will have, so the list never jumps when it arrives. */
 function ThreadRowGhost({ index }: { index: number }) {
@@ -267,6 +359,7 @@ function ThreadRowGhost({ index }: { index: number }) {
 function ThreadRow({
   thread,
   active,
+  asking,
   selected,
   identity,
   onChoose,
@@ -277,6 +370,8 @@ function ThreadRow({
 }: {
   thread: SpectraThread;
   active: boolean;
+  /** Stopped at a question for the person. */
+  asking: boolean;
   selected: boolean;
   /** The class it worked in, drawn as the row's mark. */
   identity: ClassIdentity | null;
@@ -331,13 +426,8 @@ function ThreadRow({
           <span data-row-title className="thread-row-title">
             {heading.title}
           </span>
-          {onIsland ? (
-            <span className="thread-row-island" title="On your island">
-              <span aria-hidden className="thread-row-island-tab" />
-              <span className="sr-only">On your island</span>
-            </span>
-          ) : null}
-          <span data-row-time className="shrink-0 text-micro tabular-nums text-[var(--text-tertiary)]">{formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}</span>
+          {onIsland ? <OnIsland /> : null}
+          <RowTime asking={asking} at={thread.lastMessageAt ?? thread.updatedAt} />
         </span>
         {heading.summary ? (
           <span data-row-summary className="thread-row-summary">

@@ -98,7 +98,7 @@ describe("I1 — one primary placement per source", () => {
     expect(await nodesFor("work", artifactId)).toHaveLength(1);
   });
 
-  it("moving to another workspace moves the node instead of adding one", async () => {
+  it("moving to another space moves the node instead of adding one", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const history = await seedWorkspace(db, accountId, "History");
     const artifactId = await seedArtifact(db, accountId, "Essay");
@@ -114,7 +114,7 @@ describe("I1 — one primary placement per source", () => {
     ).toHaveLength(0);
   });
 
-  it("a relocation with no workspace named lands in General, never nowhere", async () => {
+  it("a relocation with no space named lands in General, never nowhere", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const artifactId = await seedArtifact(db, accountId, "Essay");
     await placeWork(artifactId, { workspaceId: biology._id });
@@ -129,7 +129,7 @@ describe("I1 — one primary placement per source", () => {
     expect(moved.parentId).not.toBeNull();
   });
 
-  it("re-asserting the same workspace does not flatten an artifact out of its folder", async () => {
+  it("re-asserting the same space does not flatten an artifact out of its folder", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const workspaceNode = await ensureWorkspaceNode(ctx, biology as never);
     const folder = await createFolderNode(ctx, {
@@ -215,7 +215,7 @@ describe("I5 — no cycles, and only containers hold children", () => {
     });
 
     await expect(moveNode(ctx, folder, { parentId: work._id })).rejects.toThrow(
-      /Only folders and workspaces/,
+      /Only folders and spaces/,
     );
     await expect(moveNode(ctx, folder, { parentId: link._id })).rejects.toThrow(
       /reference cannot contain/,
@@ -238,8 +238,8 @@ describe("I5 — no cycles, and only containers hold children", () => {
   });
 });
 
-describe("workspaceContextId follows the nearest workspace ancestor", () => {
-  it("stamps a whole subtree when a folder changes workspace", async () => {
+describe("workspaceContextId follows the nearest space ancestor", () => {
+  it("stamps a whole subtree when a folder changes space", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const history = await seedWorkspace(db, accountId, "History");
     const biologyNode = await ensureWorkspaceNode(ctx, biology as never);
@@ -264,7 +264,7 @@ describe("workspaceContextId follows the nearest workspace ancestor", () => {
       expect(await contextOf(nodeId)).toBe(history._id);
   });
 
-  it("a nested workspace keeps its own context, and so does its content (D32)", async () => {
+  it("a nested space keeps its own context, and so does its content (D32)", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const project = await seedWorkspace(db, accountId, "Field Project");
     const biologyNode = await ensureWorkspaceNode(ctx, biology as never);
@@ -281,7 +281,7 @@ describe("workspaceContextId follows the nearest workspace ancestor", () => {
     ).toHaveLength(0);
   });
 
-  it("keeps a nested workspace's context when the folder above it moves", async () => {
+  it("keeps a nested space's context when the folder above it moves", async () => {
     /* The workspace is a descendant of the moved subtree rather than its root,
        which is the case a whole-subtree stamp gets wrong: descent stops at the
        nested workspace, but the node itself is still in the collected list. */
@@ -305,7 +305,7 @@ describe("workspaceContextId follows the nearest workspace ancestor", () => {
     expect(await contextOf(work._id)).toBe(project._id);
   });
 
-  it("a work moved to the top of the Library stays there, in no workspace", async () => {
+  it("a work moved to the top of the Library stays there, in no space", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const artifactId = await seedArtifact(db, accountId, "Essay");
     const work = await placeWork(artifactId, { workspaceId: biology._id });
@@ -315,7 +315,7 @@ describe("workspaceContextId follows the nearest workspace ancestor", () => {
     expect(await contextOf(work._id)).toBeUndefined();
   });
 
-  it("a folder moved to the top of the Library has no workspace", async () => {
+  it("a folder moved to the top of the Library has no space", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const biologyNode = await ensureWorkspaceNode(ctx, biology as never);
     const folder = await createFolderNode(ctx, {
@@ -464,7 +464,7 @@ describe("trash keeps a subtree whole, and General survives everything", () => {
   });
 });
 
-describe("dissolving a workspace keeps its contents", () => {
+describe("dissolving a space keeps its contents", () => {
   it("moves live children to General and keeps folder shape", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const workspaceNode = await ensureWorkspaceNode(ctx, biology as never);

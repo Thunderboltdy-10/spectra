@@ -170,11 +170,11 @@ function userMessage(prompt: string, attachments?: HarnessContentPart[]): Harnes
   return { role: "user", content: [{ type: "text", text: prompt }, ...attachments] };
 }
 
-export const modelSummariser = async ({ transcript, signal, runtime }: { transcript: string; signal: AbortSignal; runtime?: HarnessRunInput["runtime"] }) => {
+export const modelSummariser = async ({ transcript, signal, runtime, instructions = SUMMARY_INSTRUCTIONS }: { transcript: string; signal: AbortSignal; runtime?: HarnessRunInput["runtime"]; instructions?: string }) => {
   const turn = await callSpectraModel({
     runtime,
     messages: [
-      { role: "system", content: SUMMARY_INSTRUCTIONS },
+      { role: "system", content: instructions },
       { role: "user", content: transcript },
     ],
     signal,
@@ -214,6 +214,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     ...(input.permissions.suggestEdits ? { suggestEdits: true } : {}),
     ...(input.environment.app ? { app: input.environment.app } : {}),
     ...(input.environment.passport ? { passport: { app: input.environment.passport.app } } : {}),
+    ...(input.environment.workChat?.role === "helper" ? { helper: true } : {}),
     // The environment's clock, moved on by the run's own: an eval's fixed day stays that day.
     now: () => (input.environment.now ?? started) + (now() - started),
   });

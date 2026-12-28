@@ -41,7 +41,7 @@ const PART_SCHEMA = {
     type: "string",
     enum: [...QUESTION_KINDS],
     description:
-      "How it is answered. choice (default with options): one of up to 6. several: any of up to 12. list: one of a long list (up to 40). text (default without options): their own words. confirm: accept or decline a suggestion, with yes and no as the button words. artifacts: they find artifacts themselves, by name or meaning. place: a workspace or folder. when: a day, and a time with time: true, showing what clashes in their calendar. amount: a number on a slider. order: put the options in order. compare: 2-3 real versions side by side (each option's body or item). point: they point at a passage, slide or cell in what is open.",
+      "How it is answered. choice (default with options): one of up to 6. several: any of up to 12. list: one of a long list (up to 40). text (default without options): their own words. confirm: accept or decline a suggestion, with yes and no as the button words. artifacts: they find artifacts themselves, by name or meaning. place: a space or folder. when: a day, and a time with time: true, showing what clashes in their calendar. amount: a number on a slider. order: put the options in order. compare: 2-3 real versions side by side (each option's body or item). point: they point at a passage, slide or cell in what is open.",
   },
   options: OPTION_SCHEMA,
   several: { type: "boolean", description: "artifacts: more than one can be picked." },

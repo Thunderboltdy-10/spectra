@@ -137,12 +137,12 @@ export const link = mutation({
     const actor = await requireSpectraActor(ctx);
     const own = await ctx.db.get(args.workspaceId);
     if (!own || own.ownerAccountId !== actor.accountId || own.status !== "active")
-      throw new Error("WORKSPACE_LINK_OWN: Choose one of your own workspaces.");
+      throw new Error("WORKSPACE_LINK_OWN: Choose one of your own spaces.");
     if (args.workspaceId === args.linkedWorkspaceId)
-      throw new Error("WORKSPACE_LINK_SELF: A workspace cannot show inside itself.");
+      throw new Error("WORKSPACE_LINK_SELF: A space cannot show inside itself.");
     const linked = await readable(ctx, actor, args.linkedWorkspaceId);
     if (!linked || linked.workspace.ownerAccountId === actor.accountId)
-      throw new Error("WORKSPACE_LINK_SHARED: Only a workspace shared with you can be linked.");
+      throw new Error("WORKSPACE_LINK_SHARED: Only a space shared with you can be linked.");
     await linkWorkspace(ctx, actor, args.workspaceId, linked.workspace);
     return { workspaceId: args.workspaceId };
   },
@@ -349,7 +349,7 @@ export const inviteClass = mutation({
     const { actor, workspace } = await requireWorkspaceCapability(ctx, args.workspaceId, "share");
     const providerClassId = (workspace as Doc<"spectraWorkspaces">).sourceContext?.providerClassId;
     if (!providerClassId)
-      throw new Error("WORKSPACE_NO_CLASS: This workspace is not a ManageBac class.");
+      throw new Error("WORKSPACE_NO_CLASS: This space is not a ManageBac class.");
     const memberships = await ctx.db
       .query("externalRecords")
       .withIndex("by_class_type", (q) =>

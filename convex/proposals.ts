@@ -12,6 +12,7 @@ import { embeddingVersion } from "./embeddingProvider";
 import { guessPlaces, isSynced, type ToPlace } from "./placement";
 import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
 import { makeWorkspace } from "./spectraWorkspaces";
+import { adoptInto } from "./workChats";
 import { startUnit } from "./workUnits";
 import { motifShown } from "./workspaceMotifs";
 import { MAX_MOVES, MAX_PLACES, MAX_RENAMES, MAX_WAITING, MAX_WORKS, filingBySubject, readProposedRef, sameEvidence } from "../shared/proposals";
@@ -152,7 +153,7 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
   };
 
   const top = { moves: 0, live: 0 };
-  const works: Array<{ /** The key it is left out by, where there are several. */ key?: string; title: string; goal: string; dueDay?: string; next?: string; artifacts: Array<{ artifactId: Id<"spectraArtifacts">; title: string; type: string; updatedAt: number }> }> = [];
+  const works: Array<{ /** The key it is left out by, where there are several. */ key?: string; title: string; goal: string; dueDay?: string; dueTime?: string; next?: string; artifacts: Array<{ artifactId: Id<"spectraArtifacts">; title: string; type: string; updatedAt: number }> }> = [];
   const renames: Array<{ id: string; kind: OrgNode["kind"]; typeKey?: string; artifactId?: string; from: string; name: string }> = [];
 
   for (const step of setUp ? [] : row.steps) {
@@ -187,7 +188,7 @@ async function readProposal(ctx: QueryCtx | MutationCtx, read: Reader, row: Row)
           }),
         )
       ).filter((artifact) => artifact !== null);
-      if (artifacts.length || !step.artifactIds.length) works.push({ ...(step.key ? { key: step.key } : {}), title: step.title, goal: step.goal, ...(step.dueDay ? { dueDay: step.dueDay } : {}), ...(step.next ? { next: step.next.text } : {}), artifacts });
+      if (artifacts.length || !step.artifactIds.length) works.push({ ...(step.key ? { key: step.key } : {}), title: step.title, goal: step.goal, ...(step.dueDay ? { dueDay: step.dueDay } : {}), ...(step.dueTime ? { dueTime: step.dueTime } : {}), ...(step.next ? { next: step.next.text } : {}), artifacts });
     }
   }
 
@@ -308,7 +309,7 @@ export const inThread = query({
 
 /* -------------------------------------------------------------- offering one */
 
-const offeredWork = v.object({ title: v.string(), goal: v.optional(v.string()), artifactIds: v.array(v.string()), dueDay: v.optional(v.string()), next: v.optional(v.object({ text: v.string(), why: v.optional(v.string()) })) });
+const offeredWork = v.object({ title: v.string(), goal: v.optional(v.string()), artifactIds: v.array(v.string()), dueDay: v.optional(v.string()), dueTime: v.optional(v.string()), next: v.optional(v.object({ text: v.string(), why: v.optional(v.string()) })) });
 
 const offerFields = {
   why: v.optional(v.string()),
@@ -365,7 +366,7 @@ async function stepsOf(ctx: MutationCtx, actor: Actor, args: Offer): Promise<Ste
       throw new Error("PROPOSAL_INVALID: That proposal isn't waiting any more. Read the Library again and propose what still helps.");
     }
     const node = await ownItem(ctx, actor, said);
-    if (!node || !isContainerKind(node.kind)) throw new Error(`PROPOSAL_INVALID: "${said.slice(0, 80)}" is not one of their folders or workspaces, nor a key made earlier in this proposal.`);
+    if (!node || !isContainerKind(node.kind)) throw new Error(`PROPOSAL_INVALID: "${said.slice(0, 80)}" is not one of their folders or spaces, nor a key made earlier in this proposal.`);
     return { node: node._id };
   };
 
@@ -427,7 +428,7 @@ async function stepsOf(ctx: MutationCtx, actor: Actor, args: Offer): Promise<Ste
       title,
       goal: tidy(work.goal ?? "", 400) || title,
       artifactIds,
-      ...(/^\d{4}-\d{2}-\d{2}$/.test(work.dueDay ?? "") ? { dueDay: work.dueDay } : {}),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(work.dueDay ?? "") ? { dueDay: work.dueDay, ...(/^([01]\d|2[0-3]):[0-5]\d$/.test(work.dueTime ?? "") ? { dueTime: work.dueTime } : {}) } : {}),
       ...(next ? { next: { text: next, ...(why ? { why } : {}) } } : {}),
     });
   }
@@ -673,10 +674,12 @@ async function accept(ctx: MutationCtx, actor: Actor, row: Row, choice: { leaveO
     } else if (step.kind === "work") {
       const workUnitId = await startUnit(
         ctx,
-        { title: nameNext(step.title), goal: step.goal, links: step.artifactIds.filter((id) => !out.has(id)).map((artifactId) => ({ artifactId })), ...(step.dueDay ? { dueDay: step.dueDay } : {}) },
+        { title: nameNext(step.title), goal: step.goal, links: step.artifactIds.filter((id) => !out.has(id)).map((artifactId) => ({ artifactId })), ...(step.dueDay ? { dueDay: step.dueDay } : {}), ...(step.dueTime ? { dueTime: step.dueTime } : {}) },
         `proposal:${row._id}${step.key ? `:${step.key}` : ""}`,
       );
       if (step.next) await ctx.db.patch(workUnitId, { next: step.next });
+      // The conversation that had become this piece of work goes on as its chat.
+      if (wanted.filter((each) => each.kind === "work").length === 1) await adoptInto(ctx, workUnitId, row.threadId);
       applied.workUnitId ??= workUnitId;
       if (step.key) applied.workUnitIds = [...(applied.workUnitIds ?? []), workUnitId];
     }
@@ -868,7 +871,7 @@ export const look = action({
     const [only] = groups;
     const answered: OfferAnswer = await ctx.runMutation(internal.proposals.offerFromLook, {
       why: groups.length + (fresh ? 1 : 0) > 1 ? "These are loose in your Library. Here is where each belongs."
-        : fresh ? "They aren't in a workspace yet, and they are all one subject."
+        : fresh ? "They aren't in a space yet, and they are all one subject."
         : only![1].like ? `They go with what is in ${only![1].name}, like ${only![1].like}.` : `They aren't in a place yet, and their names say ${only![1].name}.`,
       ...(fresh ? { make: [{ key: "subject", kind: "workspace" as const, name: fresh.name }] } : {}),
       move: [...groups.map(([node, group]) => ({ ids: group.ids.slice(0, SORT_MAX), into: node })), ...(fresh ? [{ ids: fresh.ids, into: "subject" }] : [])],

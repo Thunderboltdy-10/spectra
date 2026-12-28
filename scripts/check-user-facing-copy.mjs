@@ -50,6 +50,11 @@ const ABOUT_WORKS = new Set([
   "Continue a work",
   "See what is in progress, and open a work as it was left.",
   "Start or change a work",
+  "Go on in a work's chat",
+  "Every work has one lasting chat. Open it, start it afresh or go on in an earlier one.",
+  // The sidebar's own list of them.
+  "Work",
+  "Start a work",
 ]);
 const uiRoots = [
   "src/app",

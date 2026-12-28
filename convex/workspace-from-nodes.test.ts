@@ -33,11 +33,11 @@ async function seed() {
   return { t, me, ...ids, node, folder, artifact, workspaces };
 }
 
-describe("making a workspace of what is there", () => {
+describe("making a space of what is there", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("turns one folder into a workspace where it is, and back with Undo", async () => {
+  it("turns one folder into a space where it is, and back with Undo", async () => {
     const world = await seed();
     const biology = await world.folder("Biology");
     const essay = await world.artifact("Cells essay", biology);
@@ -53,7 +53,7 @@ describe("making a workspace of what is there", () => {
     expect((await world.workspaces()).some((row) => row._id === made.workspaceId)).toBe(false);
   });
 
-  it("puts several artifacts in a new workspace named after them, and back with Undo", async () => {
+  it("puts several artifacts in a new space named after them, and back with Undo", async () => {
     const world = await seed();
     const home = await world.folder("Economics");
     const nodeIds = [await world.artifact("Market failure essay", home), await world.artifact("Notes on market failure", home)];
@@ -67,7 +67,7 @@ describe("making a workspace of what is there", () => {
     expect((await world.workspaces()).some((row) => row._id === made.workspaceId)).toBe(false);
   });
 
-  it("puts a synced folder inside a new workspace, still syncing", async () => {
+  it("puts a synced folder inside a new space, still syncing", async () => {
     const world = await seed();
     const connectionId = await world.t.run((ctx) => ctx.db.insert("cloudConnections", {
       accountId: world.accountId, provider: "microsoft", externalId: "ms-places", label: "ana@example.test",
@@ -80,10 +80,10 @@ describe("making a workspace of what is there", () => {
     expect(await world.t.run((ctx) => ctx.db.get(mount.sourceMountId))).toMatchObject({ rootNodeId: mount.rootNodeId, state: "active" });
   });
 
-  it("refuses a workspace, and an Undo that comes too late", async () => {
+  it("refuses a space, and an Undo that comes too late", async () => {
     const world = await seed();
     const made = await world.me.mutation(api.spectraWorkspaces.fromNodes, { nodeIds: [await world.folder("Physics")] });
-    await expect(world.me.mutation(api.spectraWorkspaces.fromNodes, { nodeIds: [made.nodeId] })).rejects.toThrow(/already a workspace/);
+    await expect(world.me.mutation(api.spectraWorkspaces.fromNodes, { nodeIds: [made.nodeId] })).rejects.toThrow(/already a space/);
     vi.setSystemTime(Date.now() + 10 * 60_000);
     await expect(world.me.mutation(api.spectraWorkspaces.undoFromNodes, { workspaceId: made.workspaceId, nodeId: made.nodeId, converted: true, previous: [] })).rejects.toThrow(/already in use/);
   });

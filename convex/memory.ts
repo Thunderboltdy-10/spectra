@@ -412,7 +412,7 @@ async function requireScopeWrite(
 ) {
   if (scope === "workspace") {
     if (!workspaceId)
-      throw new Error("MEMORY_SCOPE_REQUIRED: Choose a workspace.");
+      throw new Error("MEMORY_SCOPE_REQUIRED: Choose a space.");
     const decision = await evaluateAccessForActor(
       ctx,
       actor,
@@ -421,7 +421,7 @@ async function requireScopeWrite(
     );
     if (!decision.allowed || !decision.capabilities.includes("modify"))
       throw new Error(
-        "MEMORY_SCOPE_FORBIDDEN: Workspace conventions require modify access.",
+        "MEMORY_SCOPE_FORBIDDEN: Space conventions require modify access.",
       );
   }
   if (scope === "shared_artifact") {

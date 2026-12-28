@@ -54,7 +54,7 @@ describe("contextual K-bar registry", () => {
     expect(rankKBarCommand(APP_COMMANDS.find((command) => command.id === "app.run.stop")!, context({ activeRunIds: [] }))).toBe(Number.NEGATIVE_INFINITY);
   });
 
-  it("converges authorized artifact, workspace, and thread results onto registered commands", () => {
+  it("converges authorized artifact, space, and thread results onto registered commands", () => {
     const entries = buildKBarEntries(APP_COMMANDS, context(), "biology", [
       { id: "work-1", kind: "artifact", title: "Biology notes", params: { workId: "work-1", surface: "panel" } },
       { id: "workspace-1", kind: "workspace", title: "Biology", params: { destination: "workspace", targetId: "workspace-1" } },
@@ -91,7 +91,7 @@ describe("contextual K-bar registry", () => {
     expect(open.params!.parse(result!.params)).toMatchObject({ region: { id: "sheet-2", label: "Budget A1:B6" } });
   });
 
-  it("finds workspaces by name and merges them without duplicates", async () => {
+  it("finds spaces by name and merges them without duplicates", async () => {
     const search = vi.spyOn(spectraApi, "searchSpectra").mockResolvedValue({ artifacts: [], workspaces: [{ _id: "ws-1", title: "Biology" } as never] });
     const signal = new AbortController().signal;
     const workspaces = await searchKBarWorkspaces(" biology ", signal);

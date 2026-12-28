@@ -125,7 +125,7 @@ consent). Nothing already granted is asked again.
   inside it once, as synced files in a plain Library folder with the same structure, and Spectra for desktop with
   Google Drive for desktop covers whole folders of Office files and PDFs.
 - **Send to Drive** saves into a "Spectra" folder Spectra creates in the person's Drive, in a subfolder named after the
-  workspace; the placement footer lets them choose another folder through the picker. Today exports land in the
+  space; the placement footer lets them choose another folder through the picker. Today exports land in the
   Drive's root.
 - **Open with Spectra**: Spectra registers with Drive's "Open with" menu, for Spectra files and Google Docs. Opening
   from Drive opens the artifact, or adds the file first with the placement footer. Shipped after Stage A's basics.

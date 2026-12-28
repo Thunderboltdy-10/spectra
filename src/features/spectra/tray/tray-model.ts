@@ -31,10 +31,10 @@ export const TRAY_RULES: Record<TrayActionId, Rule> = {
   ask: { takes: isArtifact, why: "only artifacts go with a question" },
   favorite: { takes: ({ node }) => Boolean(node), why: "only things in your Library can be favorites" },
   "show-in": { takes: filed, why: "only folders and artifacts in your Library can show in another place" },
-  duplicate: { takes: (row) => filed(row) && row.item.type !== "planner_task", why: "tasks, threads and workspaces have no copy" },
+  duplicate: { takes: (row) => filed(row) && row.item.type !== "planner_task", why: "tasks, threads and spaces have no copy" },
   copy: { takes: (row) => isArtifact(row) && copies.has(row.item.type ?? ""), why: "only artifacts made in Spectra can be copied", most: 20 },
   export: { takes: (row) => isArtifact(row) && exportable(row.item.type ?? ""), why: "only documents, slides and sheets can be exported" },
-  "place-share": { takes: (row) => isArtifact(row) && mine(row) && Boolean(row.node?.workspaceContextId), why: "only your own artifacts inside a workspace can be shared with it" },
+  "place-share": { takes: (row) => isArtifact(row) && mine(row) && Boolean(row.node?.workspaceContextId), why: "only your own artifacts inside a space can be shared with it" },
   trash: { takes: ({ node }) => Boolean(node), why: "only things in your Library can go to the Trash" },
 };
 

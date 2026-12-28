@@ -80,7 +80,7 @@ export type SchoolSyncKindInfo = {
 export const SCHOOL_SYNC_KIND_INFO: Record<SchoolSyncKind, SchoolSyncKindInfo> = {
   classes: {
     label: "Classes and timetable",
-    description: "Your classes, which become workspaces, and their timetable.",
+    description: "Your classes, which become spaces, and their timetable.",
     defaultMode: "auto", autoEveryMinutes: 24 * 60, classScoped: true, availability: "available",
   },
   current_tasks: {

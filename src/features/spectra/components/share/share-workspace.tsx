@@ -63,7 +63,7 @@ export function ShareWorkspaceWorks({
     <section className="share-section">
       <h3 className="share-section-title">What they see</h3>
       <p className="share-quiet">
-        Only the artifacts you share with this workspace. Pick them in the Library and choose Share; the rest stay yours.
+        Only the artifacts you share with this space. Pick them in the Library and choose Share; the rest stay yours.
       </p>
       <label className="share-switch-row">
         <span>

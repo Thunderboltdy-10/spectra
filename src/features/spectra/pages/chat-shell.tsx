@@ -739,7 +739,8 @@ export function ChatShell() {
       ),
     },
     { id: "runs", icon: "activity", label: "Runs", active: runsOpen, onSelect: toggleRuns },
-    ...(threadId
+    // A work's chat goes by the work's name and stays as long as it does.
+    ...(threadId && detail?.thread.workRole !== "main"
       ? ([
           {
             id: "rename",
@@ -851,7 +852,7 @@ export function ChatShell() {
                 detail={
                   loadError
                     ? "The messages shown below are the last loaded copy. Try again to refresh this thread."
-                    : "Your messages are here. Artifacts and workspaces could not load beside them. Try again."
+                    : "Your messages are here. Artifacts and spaces could not load beside them. Try again."
                 }
                 className="mb-5 min-h-0 items-start rounded-card border border-[color-mix(in_oklab,var(--danger)_22%,var(--border-default))] bg-[color-mix(in_oklab,var(--danger)_4%,var(--bg-primary))] px-4 py-3 text-left"
                 action={

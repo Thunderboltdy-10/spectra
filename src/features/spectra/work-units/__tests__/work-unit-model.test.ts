@@ -29,9 +29,9 @@ describe("a work on its card and page", () => {
     expect(many.map((way) => way.key)).toEqual(["next", "option:Revise", "criteria", "practice"]);
   });
 
-  it("lists what is due first, then what was touched last, without finished ones", () => {
-    const list = [unit({ workUnitId: "old" }), unit({ workUnitId: "new", updatedAt: 5 }), unit({ workUnitId: "due", dueDay: "2027-01-10" }), unit({ workUnitId: "done", status: "completed" })];
-    expect(inProgress(list).map((each) => each.workUnitId)).toEqual(["due", "new", "old"]);
+  it("lists what was worked on last first, whatever is due, without finished ones", () => {
+    const list = [unit({ workUnitId: "old", workedAt: 1 }), unit({ workUnitId: "new", workedAt: 5 }), unit({ workUnitId: "due", workedAt: 3, dueDay: "2027-01-10" }), unit({ workUnitId: "done", status: "completed" })];
+    expect(inProgress(list).map((each) => each.workUnitId)).toEqual(["new", "due", "old"]);
   });
 
   it("goes on at the next step, and puts back only what was laid side by side and is still in it", () => {

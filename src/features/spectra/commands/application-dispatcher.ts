@@ -283,7 +283,7 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
           "open",
           "library.import",
           { kind },
-          kind === "file" ? "Library import opened." : "Workspace import opened.",
+          kind === "file" ? "Library import opened." : "Space import opened.",
         );
       }
       case "app.settings.toggle-continuation": {

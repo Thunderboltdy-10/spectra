@@ -21,6 +21,9 @@ const LOOKS: Record<NextStepKind, { glyph: IconName; ink: string; label?: string
   mail: { glyph: "mail", ink: "var(--type-document)", label: "Email" },
 };
 
+/** On in another work's chat. */
+const WORK_LOOK: { glyph: IconName; ink: string; label?: string } = { glyph: "work", ink: "var(--brand-primary)" };
+
 function lookOf(type: keyof typeof workTypeMeta) {
   const meta = workTypeMeta[type];
   return { glyph: meta.glyph, ink: meta.color, label: meta.label };
@@ -33,13 +36,13 @@ function lookOf(type: keyof typeof workTypeMeta) {
  * wears that thing's glyph and ink, and names it. Pressing one asks it in this
  * thread, the way typing it would.
  */
-export function NextStepPills({ steps, onPick }: { steps: readonly NextStep[]; onPick: (text: string) => void }) {
+export function NextStepPills({ steps, onPick }: { steps: readonly NextStep[]; onPick: (step: NextStep) => void }) {
   const [picked, setPicked] = useState<string | null>(null);
   if (!steps.length) return null;
   return (
     <ul className="next-steps" aria-label="Ask next">
       {steps.map((step, index) => {
-        const look = LOOKS[step.kind];
+        const look = step.workId ? WORK_LOOK : LOOKS[step.kind];
         return (
           <li key={step.text} style={{ animationDelay: `${180 + index * 70}ms` }}>
             <button
@@ -52,7 +55,7 @@ export function NextStepPills({ steps, onPick }: { steps: readonly NextStep[]; o
               aria-label={look.label ? `${step.text} (${look.label})` : step.text}
               onClick={() => {
                 setPicked(step.text);
-                onPick(step.text);
+                onPick(step);
               }}
             >
               <Icon name={look.glyph} size={15} className="next-step-glyph" />

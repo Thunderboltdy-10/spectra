@@ -54,7 +54,7 @@ async function seedAuthorityFixture(t: ReturnType<typeof convexTest>) {
     const workspaceId = await ctx.db.insert("spectraWorkspaces", {
       ownerAccountId: ownerId,
       schoolId,
-      title: "Shared workspace",
+      title: "Shared space",
       status: "active",
       defaultView: "cards",
       createdAt: now,
@@ -217,7 +217,7 @@ describe("authority discovery read reuse", () => {
     });
   });
 
-  it("reuses the loaded row for workspace inheritance", async () => {
+  it("reuses the loaded row for space inheritance", async () => {
     const t = convexTest(schema, modules);
     const fixture = await seedAuthorityFixture(t);
     await grant(t, fixture, "workspace", fixture.workspaceId, "modify");
@@ -246,7 +246,7 @@ describe("authority discovery read reuse", () => {
     });
   });
 
-  it("honors an artifact deny override over inherited workspace access", async () => {
+  it("honors an artifact deny override over inherited space access", async () => {
     const t = convexTest(schema, modules);
     const fixture = await seedAuthorityFixture(t);
     await grant(t, fixture, "workspace", fixture.workspaceId, "modify");

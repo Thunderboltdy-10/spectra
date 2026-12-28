@@ -137,7 +137,7 @@ Course references live in `shared/syllabus/subjects/<id>.md` (copy `_template.md
    `npm run check:syllabus` and `npx vitest run shared/syllabus`.
 2. Commit, then deploy both sides: `npx convex deploy` and the Vercel deploy.
 3. Bring existing classes up to date: `npx convex run workspaceSyllabus:refreshAll --prod`. A class whose name is
-   ambiguous (plain "Mathematics", "English A") is left alone; the student picks its course when creating a workspace.
+   ambiguous (plain "Mathematics", "English A") is left alone; the student picks its course when creating a space.
 
 ## 7. First hour
 

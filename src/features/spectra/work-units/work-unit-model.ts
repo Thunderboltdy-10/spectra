@@ -135,11 +135,11 @@ export function waysOn(unit: WorkUnitRead, daysLeft: number | null): WorkWay[] {
 
 /** What went wrong, in the server's own words when they were written for a person. */
 export function workFailure(error: unknown, fallback: string) {
-  const said = /WORK_UNIT_[A-Z_]+: ([^\n]+?)(?:\s+at |\n|$)/.exec(error instanceof Error ? error.message : String(error));
+  const said = /(?:WORK|THREAD|HELPER)_[A-Z_]+: ([^\n]+?)(?:\s+at |\n|$)/.exec(error instanceof Error ? error.message : String(error));
   return said?.[1] ?? fallback;
 }
 
-/** Soonest due first, then what was worked on last: the order stays put between visits. `also` are finished ones still to be shown among them. */
+/** What was worked on last stands first, the same order wherever works are listed. `also` are finished ones still to be shown among them. */
 export function inProgress(units: readonly WorkUnitRead[], also: (id: string) => boolean = () => false) {
-  return units.filter((unit) => unit.status === "active" || also(String(unit.workUnitId))).sort((a, b) => (a.dueDay ?? "9999").localeCompare(b.dueDay ?? "9999") || b.updatedAt - a.updatedAt);
+  return units.filter((unit) => unit.status === "active" || also(String(unit.workUnitId))).sort((a, b) => b.workedAt - a.workedAt);
 }

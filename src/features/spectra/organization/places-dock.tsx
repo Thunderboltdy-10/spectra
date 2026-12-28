@@ -217,11 +217,11 @@ export function PlacesDock({
       {browsing ? null : (
         <>
           <span aria-hidden className="places-dock-rule" />
-          <span className="places-dock-place" {...WORKSPACE_DROP} title="Make it a workspace">
+          <span className="places-dock-place" {...WORKSPACE_DROP} title="Make it a space">
             <span aria-hidden className="places-dock-glyph">
               <UiIcon name="add" size={14} />
             </span>
-            <span className="whitespace-nowrap">New workspace</span>
+            <span className="whitespace-nowrap">New space</span>
           </span>
         </>
       )}

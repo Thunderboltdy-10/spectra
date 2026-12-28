@@ -1478,7 +1478,7 @@ describe("folders inside a synced folder", () => {
   const nodeOf = (t: ReturnType<typeof setupTest>, accountId: Id<"accounts">, workId: Id<"spectraArtifacts">) =>
     t.run((ctx) => ctx.db.query("orgNodes").withIndex("by_account_kind_source", (q) => q.eq("accountId", accountId).eq("kind", "work").eq("sourceId", String(workId))).collect());
 
-  it("shows in a workspace as that same folder, and new files follow it when it is moved or renamed", async () => {
+  it("shows in a space as that same folder, and new files follow it when it is moved or renamed", async () => {
     const t = setupTest();
     const { accountId } = await seedBridge(t);
     const me = await asOwner(t, accountId);

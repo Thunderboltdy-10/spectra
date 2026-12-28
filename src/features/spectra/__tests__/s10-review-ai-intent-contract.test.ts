@@ -31,7 +31,7 @@ describe("S10 independent review: declared whole-request intent", () => {
   });
 
   it("requires the explicit destination instead of accepting an inbox placement", () => {
-    expect(() => validatePlanAgainstIntent(plan([createDocument("Guide from source workspace A")], {
+    expect(() => validatePlanAgainstIntent(plan([createDocument("Guide from source space A")], {
       targetWorkspaceId: "destination-b",
     }), references)).toThrow();
   });

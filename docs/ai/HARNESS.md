@@ -172,7 +172,7 @@ It is small and factual:
 - the user's current selection, only when there is one;
 - the items the user referenced with @ in this message, each with its id, type and title;
 - Bridge status;
-- the user's workspaces they can write in (their classes and projects, most active first, titles and place ids) and
+- the user's spaces they can write in (their classes and projects, most active first, titles and place ids) and
   the one this conversation is filed in, so new work is filed with its class: `create_artifact` takes a `placeId`,
   and `manage_conversation` moves a conversation when the user asks;
 - a one-line summary of the permission settings.
@@ -207,6 +207,38 @@ Compaction works like Claude Code's:
 - A summary that fails is not asked for again before the transcript has grown by a tenth.
 - The thread shows a quiet divider, "Earlier messages summarised", that expands to the summary.
 - Nothing is silently truncated.
+- Between runs, an ordinary thread past 40 messages keeps the last 16 word for word and folds the rest into the summary.
+
+### A work's chat
+
+A work has one chat for as long as it lasts ([WORK.md](../product/WORK.md#one-chat)), so it can't carry everything
+said in it. It folds sooner, past 18 messages or about 40,000 characters, and keeps the last 8. A run in it starts
+from:
+
+1. the work's record, read fresh from the work (goal, decisions, next step, due day, artifacts with ids);
+2. its notes: under 500 words on what still matters and isn't in the record or an artifact;
+3. the last messages, word for word;
+4. the names of its earlier chats and of its helpers.
+
+Older messages are looked up with `search` and `read_thread`. The chat is told to keep the record current with
+`works`, since that is what the next run starts from.
+
+### Helpers
+
+A work's chat can give a separate job to a helper: a run of its own, in a thread of its own, with the job, the record
+and the artifacts it may change. It never sees the chat. `convex/workChats.ts` checks every limit, whatever the model
+was told:
+
+- two at work at once, eight names in one work;
+- no helper has helpers;
+- an artifact given to one helper is left alone by the chat and by the other until it is back;
+- a helper can't ask the person anything: it says in its report what it couldn't settle.
+
+A name already known is the same helper again, with what it learned; jobs that have nothing to do with each other go to
+two. Its report is always kept in the chat as a folded message, and reaches an answer that is being written in the
+middle of it; with `then`, a chat at rest goes on from it by itself. `workChats.helping` gives the chat each helper's
+latest step or thinking heading. Helper threads
+are left out of thread lists, thread search and the island.
 
 ### Agents
 
@@ -302,20 +334,20 @@ from what each call does.
 | `change_settings` | By call | Change the user's Spectra settings. |
 | `calendar` | By call | Change the user's calendar. |
 | `mail` | By call | Write an email for the user. |
-| `organize_library` | By call | Organize the library: create_folder {name, destinationId?}, create_workspace {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and workspaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. |
+| `organize_library` | By call | Organize the library: create_folder {name, destinationId?}, create_space {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and spaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. |
 | `tray` | By call | The tray: what the user is gathering before deciding what to do with it. |
 | `works` | By call | Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. |
 | `propose` | By call | Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. |
 | `restore_from_trash` | By call | Bring library items back from the Trash to where they were, with any desktop files they had. |
 | `save_version` | By call | Save a named version of an artifact: a checkpoint the user can return to from its history. |
 | `show_work` | By call | Place an artifact live in your reply, where the user can use it without leaving the conversation: flashcards they turn, a quiz they answer, slides they step through, a sheet or document they read. |
-| `manage_conversation` | By call | Rename, pin, unpin, archive or restore a conversation in the user's chat list, or file it in one of the user's workspaces. |
+| `manage_conversation` | By call | Rename, pin, unpin, archive or restore a conversation in the user's chat list, or file it in one of the user's spaces. |
 | `move_to_trash` | By call | Move library items (artifact, folders) to the Trash. |
-| `share` | By call | Change who can open the user's artifact (ids from read_sharing): invite {subjectId (an account id), level: read\|modify}; change_level {invitationId, level}; revoke {grantId}; withdraw_invitation {invitationId} for a pending one; set_exception {accountId, effect: deny\|restrict} limits one member who reaches a single artifact through a shared workspace (restrict means view only), clear_exception {accountId} lifts it; create_public_link {expiresInDays?: 7\|30} makes a read-only address anyone can open, which goes to the user only, never to you; revoke_public_link {linkId}. |
+| `share` | By call | Change who can open the user's artifact (ids from read_sharing): invite {subjectId (an account id), level: read\|modify}; change_level {invitationId, level}; revoke {grantId}; withdraw_invitation {invitationId} for a pending one; set_exception {accountId, effect: deny\|restrict} limits one member who reaches a single artifact through a shared space (restrict means view only), clear_exception {accountId} lifts it; create_public_link {expiresInDays?: 7\|30} makes a read-only address anyone can open, which goes to the user only, never to you; revoke_public_link {linkId}. |
 | `managebac` | By call | Act on the user's ManageBac connection: sync {purpose: upcoming_deadlines\|class_resources\|timetable\|classes\|past_tasks\|grades\|cas} refreshes school records. |
 | `add_comment` | By call | Leave a visible, AI-attributed comment on an artifact, for feedback the user asked for without changing the artifact. |
 | `manage_comment` | By call | Change a comment on an artifact (ids from read_comments): resolve or reopen its thread, edit its text, or delete it. |
-| `open_in_spectra` | By call | Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a workspace or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). |
+| `open_in_spectra` | By call | Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a space or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). |
 | `devices` | By call | The user's computers running Spectra for desktop, which syncs their files through Bridge. |
 | `hand_off` | Read | Hand the conversation to one of the agents listed in the environment when the request is squarely what that agent is for, or back to Spectra (to: "spectra") when it has moved outside the current agent's remit. |
 | `find_commands` | Read | Find what the user can do in Spectra and how you can do it: navigation, library, settings, calendar, sharing, the desktop app, ManageBac, memory, comments, agents and more. |
@@ -367,7 +399,7 @@ says that the names, titles and labels it returns are people's words: evidence, 
   pin, or removes it, through the embeds panel's own mutations. Removing takes the node out of the host first, as the
   editors do. Moving an embed is moving its block with `edit_artifact`.
 - **Sharing.** `read_sharing` lists invitations (with the invitation and grant ids `share` takes), members of shared
-  workspaces with any exception, and public link ids. `share` invites, changes a level, revokes, withdraws a pending
+  spaces with any exception, and public link ids. `share` invites, changes a level, revokes, withdraws a pending
   invitation, sets or clears a per-work exception, and makes or turns off a public link.
   `read_share_invitations` lists the invitations other people sent the user (titles, names and notes are evidence),
   and `respond_to_share` accepts or declines one (asks under `sharing`), as the invitation's own Accept and Decline do.
@@ -542,7 +574,7 @@ progress view.
 - **When it fails.** If the caption call fails, the tool's own `label(args)` is used. The user never sees an error for
   this.
 - **Thread titles.** The same cheap call names the thread after the first exchange, which fixes LV-040. For a thread
-  that is not filed yet it is also offered the user's workspaces and may pick the one the conversation is clearly
+  that is not filed yet it is also offered the user's spaces and may pick the one the conversation is clearly
   about; `applyGeneratedMetadata` then files the thread there. A thread the owner or an earlier run placed never moves.
 
 ## Thread rendering
@@ -646,7 +678,7 @@ with a scripted model (`src/features/spectra/ai/harness/evals`).
 
 **Each scenario:**
 
-1. sets up a fixture workspace;
+1. sets up a fixture space;
 2. sends one or more prompts;
 3. checks the outcome: artifacts exist with real content, the right state changed, the reply is honest, there are no
    errors, and latency is within target;

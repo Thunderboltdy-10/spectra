@@ -204,7 +204,7 @@ function People({ work, onShare }: { work: SpectraArtifact; onShare?: () => void
 const MADE_FROM: Record<string, string> = {
   chat: "by Spectra in a thread",
   ai: "by Spectra",
-  workspace: "in a workspace",
+  workspace: "in a space",
   artifact: "from another artifact",
   manual: "by you",
 };

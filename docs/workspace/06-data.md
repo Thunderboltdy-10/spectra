@@ -64,7 +64,7 @@ Every table belongs to one data class (kept from FOUNDATION, now enforced):
 | **Ephemeral** | Leases, nonces, digests, staged uploads, sign-in tickets | Minutes to a day |
 | **Cache** of a truth elsewhere | Notion pages, Google and Office files, ManageBac task details, outside events and tasks, mailbox rows, the mail digest | A compact row is kept; live content leaves Convex when idle (02's 30 days) and stays as an R2 snapshot |
 | **Trace** | Run events, harness checkpoints and states, run jobs and tabs, context snapshots, operation internals | 7 days in full, then compacted to the final message, the receipts (what changed, for undo and AI changes) and usage totals |
-| **Truth** | Artifacts, messages, memory, workspaces, Spectra's events and tasks, drafts, assignments and hand-ins, links on outside items | Kept while the person keeps them; Trash for 30 days, then purged |
+| **Truth** | Artifacts, messages, memory, spaces, Spectra's events and tasks, drafts, assignments and hand-ins, links on outside items | Kept while the person keeps them; Trash for 30 days, then purged |
 | **History** | Artifact versions, collaboration snapshots, change groups | Thinned: everything for 48 hours, hourly for 14 days, daily for 3 months, weekly after; named versions forever. Old versions move to R2 |
 | **Telemetry** | Usage, costs, timings, the activity feed | In Cloudflare, not Convex: raw data 3 months (Analytics Engine), daily totals 13 months (D1). The activity feed stays in Convex for 30 days |
 
@@ -226,7 +226,7 @@ the PDF. They count toward the person's storage.
 - **Work in a worker thread.** Sorting, filtering, grouping and search over the index run in a Web Worker once there
   are more than 2,000 rows, so typing never waits. Search over content (not names) stays on the server.
 - **Weak devices.** When a device reports 2 GB of memory or less, or the index takes over 1.5 s to build, the
-  Library keeps only the open workspace's index and search uses the server. Lists over 100 rows are virtualised
+  Library keeps only the open space's index and search uses the server. Lists over 100 rows are virtualised
   everywhere.
 - **The lag today** is measured before it is fixed: sampled page timings (below) and a profile of the Library,
   Calendar and an open artifact on a low-end laptop; each fix is checked against the same numbers.
@@ -355,7 +355,7 @@ half gigabyte. Calls stay inside the included million.
 | Flow | Before | Now |
 | --- | --- | --- |
 | Freeing finished Bridge write bases | 36% of I/O: a paginated range bounded by `Date.now()` lost its cursor, so page one was read again every hour and nothing was freed | A watermark over finished requests (rule 15) |
-| Workspace counts | Three aggregate components written on every node change and read by Bridge detaches (17 MB a call) | Counter rows per workspace and type (rule 17); rebuilt by itself after a deploy |
+| Space counts | Three aggregate components written on every node change and read by Bridge detaches (17 MB a call) | Counter rows per space and type (rule 17); rebuilt by itself after a deploy |
 | ManageBac scheduled syncs | 16% of I/O in claims; a failure loop; the integration row patched on every empty claim | Current tasks every 2 hours in the background (30 minutes on open), classes daily, quiet hours 22:00 to 06:00 school time, the claim returns the connector context, unchanged passes write nothing (rules 13, 16) |
 | Replica truth sweep (every 15 minutes) | Read every pending write request | Reads only expired ones; open conflicts daily and payload release weekly, from watermarks |
 | Semantic index | Each reindex read every chunk; finishing a slot read the due range and conflicted | Digest first (rule 13); the next slot starts in its own call |
@@ -385,7 +385,7 @@ savings below are worked out from the code and the counts, not yet measured in p
 | A tab left hidden in an app with a composer | A runtime check a minute, all day | None until the person comes back |
 | The first model call of a run | 3 to 4% of its input from the provider's cache | The shared prompt and tools come first, so most of it can be (HARNESS, "The environment block") |
 
-**Growth.** A workspace grows by its rows and versions; what bounds it is the retention above: traces after 7 days,
+**Growth.** A space grows by its rows and versions; what bounds it is the retention above: traces after 7 days,
 sync runs after 14, versions thinned, caches leaving Convex when idle (02's 30 days), bytes in R2 at $0.015 per GB.
 R2's free tier (10 GB, a million writes, ten million reads a month) covers today's use; blob reads go through a
 Worker, so the Workers free plan's 100,000 requests a day is the first limit to watch.

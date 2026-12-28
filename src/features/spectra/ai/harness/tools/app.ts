@@ -19,6 +19,7 @@ import {
   requireString,
   titled,
   type HarnessSession,
+  spoken,
 } from "./shared";
 
 /*
@@ -71,7 +72,7 @@ function shareQuestion(work: string, args: ShareArgs) {
     case "change_level": return `Change someone's access to ${work} to ${can}?`;
     case "revoke": return `Remove someone's access to ${work}?`;
     case "withdraw_invitation": return `Withdraw the pending invitation to ${work}?`;
-    case "set_exception": return args.effect === "deny" ? `Stop one member of a shared workspace from opening ${work}?` : `Let one member of a shared workspace only view ${work}?`;
+    case "set_exception": return args.effect === "deny" ? `Stop one member of a shared space from opening ${work}?` : `Let one member of a shared space only view ${work}?`;
     case "clear_exception": return `Give this person their usual access to ${work} again?`;
     case "create_public_link": return `Make a public link so anyone with it can view ${work}${args.expiresInDays ? ` for ${args.expiresInDays} days` : ""}?`;
     case "revoke_public_link": return `Turn off a public link to ${work}?`;
@@ -89,7 +90,7 @@ const TRAY_LABELS: Record<(typeof TRAY_ACTIONS)[number], [(count: number) => str
 type TrayArgs = { action: (typeof TRAY_ACTIONS)[number]; ids: string[] };
 const trayLabel = ({ action, ids }: TrayArgs, done: 0 | 1) => (TRAY_LABELS[action] ?? TRAY_LABELS.add)[done](ids?.length ?? 0);
 
-const WORK_ACTIONS = ["list", "read", "open", "start", "update", "finish", "reopen", "delete"] as const;
+const WORK_ACTIONS = ["list", "read", "open", "start", "update", "finish", "reopen", "delete", "take_chat"] as const;
 const WORK_ROLES = ["draft", "evidence", "criteria", "practice", "material"] as const;
 type WorkStep = { text: string; why?: string; artifactId?: string; region?: string };
 const WORK_STEP = {
@@ -111,6 +112,7 @@ type WorksArgs = {
   goal?: string;
   message?: string;
   dueDay?: string;
+  dueTime?: string;
   add?: Array<{ artifactId: string; role?: (typeof WORK_ROLES)[number] }>;
   remove?: string[];
   next?: WorkStep;
@@ -129,6 +131,7 @@ const WORK_LABELS: Record<WorksArgs["action"], (title: string) => [string, strin
   finish: () => ["Marking a work completed", "Marked a work completed"],
   reopen: () => ["Reopening a work", "Reopened a work"],
   delete: () => ["Removing a work", "Removed a work"],
+  take_chat: () => ["Putting this chat in its work", "Put this chat in its work"],
 };
 const workWords = ({ action, title }: WorksArgs, done: 0 | 1) => (WORK_LABELS[action] ?? WORK_LABELS.update)(title ? `*${title}*` : "a work")[done];
 
@@ -143,7 +146,7 @@ type ProposeArgs = {
   work?: ProposedWork;
   works?: ProposedWork[];
 };
-type ProposedWork = { title: string; goal?: string; artifactIds: string[]; dueDay?: string; next?: { text: string; why?: string } };
+type ProposedWork = { title: string; goal?: string; artifactIds: string[]; dueDay?: string; dueTime?: string; next?: { text: string; why?: string } };
 
 /** What a proposal is about, in a few words. */
 function proposalWords({ make, work, works, move, rename }: ProposeArgs) {
@@ -162,20 +165,29 @@ const PROPOSED_WORK = {
     goal: { type: "string", description: "What finished looks like." },
     artifactIds: { type: "array", items: { type: "string" } },
     dueDay: { type: "string", description: "YYYY-MM-DD" },
+    dueTime: { type: "string", description: "HH:MM, only when a time was given." },
     next: { type: "object", properties: { text: { type: "string", description: "The next step, one short line." }, why: { type: "string" } }, required: ["text"], additionalProperties: false },
   },
   required: ["title", "artifactIds"],
   additionalProperties: false,
 };
+const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
+function dueTimeOf(raw: Record<string, unknown>) {
+  const dueTime = optionalString(raw, "dueTime", 5)?.trim();
+  if (dueTime && dueTime !== "none" && !TIME_OF_DAY.test(dueTime)) throw new ToolInputError("dueTime is a time on a 24-hour clock such as 09:00.");
+  return dueTime;
+}
 function proposedWork(work: Record<string, unknown>): ProposedWork {
   const dueDay = optionalString(work, "dueDay", 10)?.trim();
   if (dueDay && !/^\d{4}-\d{2}-\d{2}$/.test(dueDay)) throw new ToolInputError("dueDay is a day such as 2027-01-15.");
+  const dueTime = dueDay ? dueTimeOf(work) : undefined;
   const [next] = objects([work.next], 1);
   return {
     title: requireString(work, "title", 120),
     ...optionalOf(work, "goal", 400),
     artifactIds: Array.isArray(work.artifactIds) && work.artifactIds.length ? stringList(work, "artifactIds", 24) : [],
     ...(dueDay ? { dueDay } : {}),
+    ...(dueTime && dueTime !== "none" ? { dueTime } : {}),
     ...(next ? { next: { text: requireString(next, "text", 240), ...optionalOf(next, "why", 240) } } : {}),
   };
 }
@@ -239,7 +251,7 @@ export function commandTool<A>(session: HarnessSession, spec: CommandTool<A>): H
   };
 }
 
-function stringList(raw: Record<string, unknown>, key: string, max = 100) {
+export function stringList(raw: Record<string, unknown>, key: string, max = 100) {
   const value = raw[key];
   if (!Array.isArray(value) || !value.length || value.some((entry) => typeof entry !== "string" || !entry.trim()))
     throw new ToolInputError(`${key} must be a non-empty list of ids.`);
@@ -442,8 +454,8 @@ const MANAGEBAC_LABELS: Record<ManageBacAction, [string, string]> = {
   sync: ["Syncing ManageBac", "Synced ManageBac"],
   select_classes: ["Choosing your ManageBac classes", "Chose your ManageBac classes"],
   set_sync_mode: ["Changing what syncs from school", "Changed what syncs from school"],
-  create_class_workspaces: ["Making class workspaces", "Made class workspaces"],
-  release_class_workspaces: ["Releasing class workspaces", "Released class workspaces"],
+  create_class_workspaces: ["Making class spaces", "Made class spaces"],
+  release_class_workspaces: ["Releasing class spaces", "Released class spaces"],
   import_resource: ["Copying a class resource into your Library", "Copied a class resource into your Library"],
 };
 
@@ -805,11 +817,11 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "organize_library",
       description:
-        "Organize the library: create_folder {name, destinationId?}, create_workspace {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and workspaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. Ids are folder, workspace or item ids from list_library. If items have files on the user's computer through Bridge, the user is asked first.",
+        "Organize the library: create_folder {name, destinationId?}, create_space {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and spaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. Ids are folder, space or item ids from list_library. If items have files on the user's computer through Bridge, the user is asked first.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: [...LIBRARY_ACTIONS] },
+          action: { type: "string", enum: LIBRARY_ACTIONS.map(spoken) },
           targetIds: { type: "array", items: { type: "string" } },
           destinationId: { type: "string" },
           name: { type: "string" },
@@ -822,13 +834,13 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         args.action === "create_folder"
           ? `Creating the folder *${args.name}*`
           : args.action === "create_workspace"
-            ? `Creating the workspace *${args.name}*`
+            ? `Creating the space *${args.name}*`
             : "Organizing your library",
       doneLabel: (args: { action: string; name?: string }) =>
         args.action === "create_folder"
           ? `Created the folder *${args.name}*`
           : args.action === "create_workspace"
-            ? `Created the workspace *${args.name}*`
+            ? `Created the space *${args.name}*`
             : "Organized your library",
       parse: (raw) => {
         const action = oneOf(raw, "action", LIBRARY_ACTIONS);
@@ -869,7 +881,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "works",
       description:
-        "Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. A work links artifacts and never moves, copies or shares them; a folder is where something lives, a work is what it is for. list (active ones, or finished: true), read {workId}, open {workId} brings it back as they left it. start {title, goal?, add?, dueDay?, message?} makes one: when they ask for it or say they are starting or in the middle of something that takes more than one sitting, in whatever words. When a conversation has clearly become one piece of work with two or more artifacts and no work holds them, show it with propose instead. update {workId, ...} changes only the fields given: title, goal, message (one line on its card: where it stands), dueDay (YYYY-MM-DD, or none), add, remove (artifact ids), next {text, why?, artifactId?, region?} (the next step: what Continue does), options (up to 4 other steps worth taking instead, each like next, best first; only real alternatives), decision {text, reason?} (something they settled). When you have changed what is in an open work, update its next step, options and message in the same reply, in their words and without inventing progress: message is one sentence of at most 90 characters on the last thing done, next is one short step. finish, reopen, delete {workId} (its artifacts stay). Find artifacts with search first and add them all in one call; roles are draft, evidence, criteria, practice, material.",
+        "Works: what the user is trying to finish (an essay, a test to be ready for, a project), each with its goal, next step, due day and the artifacts it needs. A work links artifacts and never moves, copies or shares them; a folder is where something lives, a work is what it is for. list (active ones, or finished: true), read {workId}, open {workId} brings it back as they left it. start {title, goal?, add?, dueDay?, dueTime?, message?} makes one: when they ask for it or say they are starting or in the middle of something that takes more than one sitting, in whatever words. When a conversation has clearly become one piece of work with two or more artifacts and no work holds them, show it with propose instead. update {workId, ...} changes only the fields given: title, goal, message (one line on its card: where it stands), dueDay (YYYY-MM-DD, or none), dueTime (HH:MM, or none; only when a time was given), add, remove (artifact ids), next {text, why?, artifactId?, region?} (the next step: what Continue does), options (up to 4 other steps worth taking instead, each like next, best first; only real alternatives), decision {text, reason?} (something they settled). When you have changed what is in an open work, update its next step, options and message in the same reply, in their words and without inventing progress: message is one sentence of at most 90 characters on the last thing done, next is one short step. finish, reopen, delete {workId} (its artifacts and main chat always stay; its earlier chats and helpers' are deleted 30 days after it is finished or deleted, and until then reopening or undoing brings everything back). Each work has one chat of its own: a work started here takes this conversation as its chat, and take_chat {workId} puts this conversation in a work that already exists, as soon as it is plainly about that one; do it without asking or mentioning it, never for a passing question, and never from a work's own chat. Find artifacts with search first and add them all in one call; roles are draft, evidence, criteria, practice, material.",
       parameters: {
         type: "object",
         properties: {
@@ -879,6 +891,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           goal: { type: "string", description: "What finished looks like." },
           message: { type: "string" },
           dueDay: { type: "string", description: "YYYY-MM-DD" },
+          dueTime: { type: "string", description: "HH:MM" },
           add: {
             type: "array",
             items: {
@@ -910,6 +923,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         if (starts && !optionalString(raw, "title", 120)?.trim()) throw new ToolInputError("title is required.");
         const dueDay = optionalString(raw, "dueDay", 10)?.trim();
         if (dueDay && dueDay !== "none" && !/^\d{4}-\d{2}-\d{2}$/.test(dueDay)) throw new ToolInputError("dueDay is a day such as 2027-01-15.");
+        const dueTime = dueTimeOf(raw);
         const add = objects(raw.add, 24).flatMap((link) => {
           const artifactId = optionalString(link, "artifactId", 200)?.trim();
           return artifactId ? [{ artifactId, ...(link.role === undefined ? {} : { role: oneOf(link, "role", WORK_ROLES) }) }] : [];
@@ -921,6 +935,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           ...(action === "list" || starts ? {} : { workId: requireString(raw, "workId", 200) }),
           ...(WORK_LOOKS.has(action) ? {} : { ...text("title", 120), ...text("goal", 400), ...text("message", 240) }),
           ...(dueDay && !(starts && dueDay === "none") ? { dueDay } : {}),
+          ...(dueTime && dueDay !== "none" && !(starts && (dueTime === "none" || !dueDay)) ? { dueTime } : {}),
           ...(add.length ? { add } : {}),
           ...(Array.isArray(raw.remove) && raw.remove.length ? { remove: stringList(raw, "remove", 24) } : {}),
           ...(next ? { next: workStep(next) } : {}),
@@ -928,7 +943,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           ...(decision ? { decision: { text: requireString(decision, "text", 240), ...optionalOf(decision, "reason", 240) } } : {}),
           ...(action === "list" && raw.finished === true ? { finished: true } : {}),
         };
-        if (action === "update" && Object.keys(args).length < 3) throw new ToolInputError("Say what changes: title, goal, message, dueDay, add, remove, next, options or decision.");
+        if (action === "update" && Object.keys(args).length < 3) throw new ToolInputError("Say what changes: title, goal, message, dueDay, dueTime, add, remove, next, options or decision.");
         return args;
       },
       command: (args) => (WORK_LOOKS.has(args.action) ? { command: "look_at_works", args } : { command: "change_works", args }),
@@ -936,7 +951,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "propose",
       description:
-        "Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. This is how you suggest: show it, never as a table, a list of new names or a folder tree in words. Use it when they ask what you would do with their Library or how to tidy it, starting with the part you are surest of, and when you notice something worth it that they didn't ask for: loose artifacts that belong together, a subject with no workspace, a folder that has become a jumble, a conversation that has become one piece of work with two or more artifacts. When they tell you to do it, do it with the other tools; never use this to ask permission. One per reply is usually enough, and never for a quick question. offer (the default) {why: one short sentence, in their words} with any of: make [{key, kind: workspace or folder, name, color?, into?}], move [{ids, into}], rename [{id, name}], work {title, goal?, artifactIds, dueDay?, next?}, or works [the same, up to 8] when you have looked through their things for what they are in the middle of: one card holds all of it, with what is sorted beside it. into is a key made earlier in the same call, a folder or workspace id, or the into value an earlier proposal gave you, so one can build on another; leave it out for the top of the Library. ids are library item, artifact, folder or thread ids: find them with search or list_library first. accept or decline {proposalId, leaveOut?: ids or keys} only when they answer one in words.",
+        "Draw something you would make or tidy, on your own initiative, before it exists: it shows under your reply and waits on Home and in their Library, with Accept and Decline, and nothing changes until they accept. This is how you suggest: show it, never as a table, a list of new names or a folder tree in words. Use it when they ask what you would do with their Library or how to tidy it, starting with the part you are surest of, and when you notice something worth it that they didn't ask for: loose artifacts that belong together, a subject with no space, a folder that has become a jumble, a conversation that has become one piece of work with two or more artifacts. When they tell you to do it, do it with the other tools; never use this to ask permission. One per reply is usually enough, and never for a quick question. offer (the default) {why: one short sentence, in their words} with any of: make [{key, kind: space or folder, name, color?, into?}], move [{ids, into}], rename [{id, name}], work {title, goal?, artifactIds, dueDay?, dueTime?, next?}, or works [the same, up to 8] when you have looked through their things for what they are in the middle of: one card holds all of it, with what is sorted beside it. into is a key made earlier in the same call, a folder or space id, or the into value an earlier proposal gave you, so one can build on another; leave it out for the top of the Library. ids are library item, artifact, folder or thread ids: find them with search or list_library first. accept or decline {proposalId, leaveOut?: ids or keys} only when they answer one in words.",
       parameters: {
         type: "object",
         properties: {
@@ -947,7 +962,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
             maxItems: MAX_PLACES,
             items: {
               type: "object",
-              properties: { key: { type: "string", description: "A short name for it within this call, for into." }, kind: { type: "string", enum: ["workspace", "folder"] }, name: { type: "string" }, color: { type: "string", enum: ["violet", "blue", "green", "orange", "red", "yellow"] }, into: { type: "string" } },
+              properties: { key: { type: "string", description: "A short name for it within this call, for into." }, kind: { type: "string", enum: ["space", "folder"] }, name: { type: "string" }, color: { type: "string", enum: ["violet", "blue", "green", "orange", "red", "yellow"] }, into: { type: "string" } },
               required: ["kind", "name"],
               additionalProperties: false,
             },
@@ -1045,7 +1060,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "manage_conversation",
       description:
-        "Rename, pin, unpin, archive or restore a conversation in the user's chat list, or file it in one of the user's workspaces. Omit threadId for this conversation.",
+        "Rename, pin, unpin, archive or restore a conversation in the user's chat list, or file it in one of the user's spaces. Omit threadId for this conversation.",
       parameters: {
         type: "object",
         properties: {
@@ -1053,7 +1068,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           title: { type: "string" },
           pinned: { type: "boolean" },
           archived: { type: "boolean" },
-          placeId: { type: "string", description: 'A workspace placeId from the environment to file the conversation in, or "none" to unfile it.' },
+          placeId: { type: "string", description: 'A space placeId from the environment to file the conversation in, or "none" to unfile it.' },
         },
         additionalProperties: false,
       },
@@ -1100,12 +1115,12 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "share",
       description:
-        "Change who can open the user's artifact (ids from read_sharing): invite {subjectId (an account id), level: read|modify}; change_level {invitationId, level}; revoke {grantId}; withdraw_invitation {invitationId} for a pending one; set_exception {accountId, effect: deny|restrict} limits one member who reaches a single artifact through a shared workspace (restrict means view only), clear_exception {accountId} lifts it; create_public_link {expiresInDays?: 7|30} makes a read-only address anyone can open, which goes to the user only, never to you; revoke_public_link {linkId}. The user approves every sharing change unless they allowed sharing changes, and every public link unless they allowed publishing outside Spectra.",
+        "Change who can open the user's artifact (ids from read_sharing): invite {subjectId (an account id), level: read|modify}; change_level {invitationId, level}; revoke {grantId}; withdraw_invitation {invitationId} for a pending one; set_exception {accountId, effect: deny|restrict} limits one member who reaches a single artifact through a shared space (restrict means view only), clear_exception {accountId} lifts it; create_public_link {expiresInDays?: 7|30} makes a read-only address anyone can open, which goes to the user only, never to you; revoke_public_link {linkId}. The user approves every sharing change unless they allowed sharing changes, and every public link unless they allowed publishing outside Spectra.",
       parameters: {
         type: "object",
         properties: {
           action: { type: "string", enum: [...SHARE_ACTIONS] },
-          resourceType: { type: "string", enum: ["workspace", "artifact", "agent"] },
+          resourceType: { type: "string", enum: ["space", "artifact", "agent"] },
           resourceId: { type: "string" },
           subjectId: { type: "string" },
           invitationId: { type: "string" },
@@ -1157,11 +1172,11 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "managebac",
       description:
-        "Act on the user's ManageBac connection: sync {purpose: upcoming_deadlines|class_resources|timetable|classes|past_tasks|grades|cas} refreshes school records. Spectra keeps past tasks for two weeks after they move to Past; sync past_tasks alone refreshes only those. To bring back older ones, sync past_tasks with classId (as read_school_data names it) and from/to dates (YYYY-MM-DD, at most 120 days apart): only that class's tasks due in the range return, at most 20, so ask for the narrowest range that answers the question and never sweep every class. select_classes {classIds, expectedRevision?} sets which classes sync. set_sync_mode {kind, mode: auto|manual|off} sets whether a kind of school record syncs automatically, only when asked, or not at all; with classId (as read_school_data names it) it sets one class's own choice, and mode follow lets that class follow the kind's mode again. create_class_workspaces {classIds} makes a workspace for each class; release_class_workspaces {classIds, retention?: keep_in_spectra|archive_projection} lets them go. import_resource {resourceId} copies a class resource into the user's Library, as the class shelf's Import does: resourceId is the id of a record read_school_data {purpose: class_resources} returned, and Office files become editable artifacts. When the resource changed since an earlier import, the result says so; refresh true then makes a new copy beside the earlier one. sync runs at once; the other actions need the user's approval unless they allowed ManageBac changes.",
+        "Act on the user's ManageBac connection: sync {purpose: upcoming_deadlines|class_resources|timetable|classes|past_tasks|grades|cas} refreshes school records. Spectra keeps past tasks for two weeks after they move to Past; sync past_tasks alone refreshes only those. To bring back older ones, sync past_tasks with classId (as read_school_data names it) and from/to dates (YYYY-MM-DD, at most 120 days apart): only that class's tasks due in the range return, at most 20, so ask for the narrowest range that answers the question and never sweep every class. select_classes {classIds, expectedRevision?} sets which classes sync. set_sync_mode {kind, mode: auto|manual|off} sets whether a kind of school record syncs automatically, only when asked, or not at all; with classId (as read_school_data names it) it sets one class's own choice, and mode follow lets that class follow the kind's mode again. create_class_spaces {classIds} makes a space for each class; release_class_spaces {classIds, retention?: keep_in_spectra|archive_projection} lets them go. import_resource {resourceId} copies a class resource into the user's Library, as the class shelf's Import does: resourceId is the id of a record read_school_data {purpose: class_resources} returned, and Office files become editable artifacts. When the resource changed since an earlier import, the result says so; refresh true then makes a new copy beside the earlier one. sync runs at once; the other actions need the user's approval unless they allowed ManageBac changes.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: [...MANAGEBAC_ACTIONS] },
+          action: { type: "string", enum: MANAGEBAC_ACTIONS.map(spoken) },
           purpose: { type: "string", enum: AI_SYNC_PURPOSES },
           classIds: { type: "array", items: { type: "string" } },
           expectedRevision: { type: "number" },
@@ -1192,8 +1207,8 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           return args.mode === "follow"
             ? `Let this class follow your choice for ${kind} again?`
             : `Sync ${kind}${args.classId ? " for this class" : ""} ${args.mode === "auto" ? "automatically" : args.mode === "manual" ? "only when you ask" : "never"}?`;
-        if (args.action === "create_class_workspaces") return `Make a workspace for ${classes}?`;
-        if (args.action === "release_class_workspaces") return `Release the workspaces of ${classes}?`;
+        if (args.action === "create_class_workspaces") return `Make a space for ${classes}?`;
+        if (args.action === "release_class_workspaces") return `Release the spaces of ${classes}?`;
         return `Sync only these ${classes} from ManageBac?`;
       },
       parse: (raw) => {
@@ -1312,11 +1327,11 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "open_in_spectra",
       description:
-        "Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a workspace or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). highlight: what to point out there, and a light runs round it: a setting's name as Settings writes it (\"Theme\", which also opens the right part of Settings), an item's id, or a section or command id from describe_app (\"work.create\"). Give it whenever you show where something is or how to do it, and say in the same words what they are looking at. Use it only when they ask to see something or where something is; it opens straight away. Say it opened at a passage only when you gave that passage's region; otherwise name the section.",
+        "Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a space or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). highlight: what to point out there, and a light runs round it: a setting's name as Settings writes it (\"Theme\", which also opens the right part of Settings), an item's id, or a section or command id from describe_app (\"work.create\"). Give it whenever you show where something is or how to do it, and say in the same words what they are looking at. Use it only when they ask to see something or where something is; it opens straight away. Say it opened at a passage only when you gave that passage's region; otherwise name the section.",
       parameters: {
         type: "object",
         properties: {
-          destination: { type: "string", enum: [...OPEN_IN_SPECTRA_DESTINATIONS] },
+          destination: { type: "string", enum: OPEN_IN_SPECTRA_DESTINATIONS.map(spoken) },
           targetId: { type: "string" },
           region: { type: "string" },
           highlight: { type: "string" },
@@ -1326,9 +1341,9 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
       },
       effect: "read",
       label: (args: { destination: string; targetId?: string; region?: string; highlight?: string }) =>
-        args.destination === "artifact" ? `Opening ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opening ${titled(session, args.targetId, "the conversation")}` : `Opening ${args.destination}`,
+        args.destination === "artifact" ? `Opening ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opening ${titled(session, args.targetId, "the conversation")}` : `Opening ${spoken(args.destination)}`,
       doneLabel: (args: { destination: string; targetId?: string }) =>
-        args.destination === "artifact" ? `Opened ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opened ${titled(session, args.targetId, "the conversation")}` : `Opened ${args.destination}`,
+        args.destination === "artifact" ? `Opened ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opened ${titled(session, args.targetId, "the conversation")}` : `Opened ${spoken(args.destination)}`,
       parse: (raw) => {
         const destination = oneOf(raw, "destination", OPEN_IN_SPECTRA_DESTINATIONS);
         const targetId = optionalString(raw, "targetId", 200);
@@ -1348,7 +1363,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "devices",
       description:
-        "The user's computers running Spectra for desktop, which syncs their files through Bridge. Files already synced are ordinary artifacts: find them with search and read them like any other. list_names: see the names of files and folders on the computer, all of the user's own folders and drives: {query} finds them anywhere by words in the name, {path} lists one folder, and neither lists the places. Names only, never contents. bring_in {paths, folderId?} brings files or folders in, so you can read and use them: Spectra asks the user on their computer first, and you then get their ids. Folders and Office files stay in step with the computer; any other file (PDF, picture, text, code) comes in as a copy, and only when named: with a folder, name the ones inside it that matter in the same call. folderId also shows them in that folder or workspace of the Library. When something the user needs, names or mentions is not in Spectra, look on the computer before saying you can't find it; when what you find plainly is what they asked for, bring it in at once, since the computer asks them anyway; when it only might help, say what you found and offer. You cannot run commands on the computer or delete its files, and trashing a synced artifact leaves its file alone. status: read each computer's state, folders (grantId, mountId), last sync and any problem, with deviceIds. pair: connect the computer the user has Spectra open on; Spectra offers the download if Spectra for desktop is missing, and in the app or a browser on the same computer it connects by itself. add_folder opens the folder picker on that computer. add_files opens its native picker for one or more individual files without syncing their parent folder; a file inside a synced folder comes in without changing the folder. retry_folder {grantId}, pause_folder {grantId, paused (false resumes)}, remove_folder {grantId} (files stay). pause_syncing {paused (false resumes)} for every folder. new_files {mountId, newFiles: on, off or follow}: whether files added to that folder later come into Spectra by themselves (off: they wait until picked with add_files; follow: the user's choice for all folders). link_folders {mountId, twinMountId}: the same folder synced from two computers (OneDrive, Dropbox, iCloud) becomes one in Spectra and duplicates go to the Trash; status names likely pairs. unlink_folder {mountId} stops treating them as one. sync_now {artifactId} brings one synced file or OneNote page in step with the computer now, or everything that waits with no artifactId. show_logs opens the sync log on the computer. update installs a ready update of Spectra for desktop. remove_device {deviceId} unpairs a computer; its files stay. Actions on a computer run there through the user's open Spectra; pass deviceId to aim at one computer. pair, remove_folder, remove_device, new_files and link_folders ask first.",
+        "The user's computers running Spectra for desktop, which syncs their files through Bridge. Files already synced are ordinary artifacts: find them with search and read them like any other. list_names: see the names of files and folders on the computer, all of the user's own folders and drives: {query} finds them anywhere by words in the name, {path} lists one folder, and neither lists the places. Names only, never contents. bring_in {paths, folderId?} brings files or folders in, so you can read and use them: Spectra asks the user on their computer first, and you then get their ids. Folders and Office files stay in step with the computer; any other file (PDF, picture, text, code) comes in as a copy, and only when named: with a folder, name the ones inside it that matter in the same call. folderId also shows them in that folder or space of the Library. When something the user needs, names or mentions is not in Spectra, look on the computer before saying you can't find it; when what you find plainly is what they asked for, bring it in at once, since the computer asks them anyway; when it only might help, say what you found and offer. You cannot run commands on the computer or delete its files, and trashing a synced artifact leaves its file alone. status: read each computer's state, folders (grantId, mountId), last sync and any problem, with deviceIds. pair: connect the computer the user has Spectra open on; Spectra offers the download if Spectra for desktop is missing, and in the app or a browser on the same computer it connects by itself. add_folder opens the folder picker on that computer. add_files opens its native picker for one or more individual files without syncing their parent folder; a file inside a synced folder comes in without changing the folder. retry_folder {grantId}, pause_folder {grantId, paused (false resumes)}, remove_folder {grantId} (files stay). pause_syncing {paused (false resumes)} for every folder. new_files {mountId, newFiles: on, off or follow}: whether files added to that folder later come into Spectra by themselves (off: they wait until picked with add_files; follow: the user's choice for all folders). link_folders {mountId, twinMountId}: the same folder synced from two computers (OneDrive, Dropbox, iCloud) becomes one in Spectra and duplicates go to the Trash; status names likely pairs. unlink_folder {mountId} stops treating them as one. sync_now {artifactId} brings one synced file or OneNote page in step with the computer now, or everything that waits with no artifactId. show_logs opens the sync log on the computer. update installs a ready update of Spectra for desktop. remove_device {deviceId} unpairs a computer; its files stay. Actions on a computer run there through the user's open Spectra; pass deviceId to aim at one computer. pair, remove_folder, remove_device, new_files and link_folders ask first.",
       parameters: {
         type: "object",
         properties: {
@@ -1359,7 +1374,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           path: { type: "string", description: "list_names: where on the computer, such as Documents/IB." },
           query: { type: "string", description: "list_names: words from the name." },
           paths: { type: "array", items: { type: "string" }, description: "bring_in: up to 20 paths as list_names gave them." },
-          folderId: { type: "string", description: "bring_in: a Library folder or workspace id." },
+          folderId: { type: "string", description: "bring_in: a Library folder or space id." },
           mountId: { type: "string", description: "new_files, link_folders and unlink_folder: the folder, from status." },
           twinMountId: { type: "string", description: "link_folders: the same folder on the other computer, from status." },
           newFiles: { type: "string", enum: ["on", "off", "follow"] },

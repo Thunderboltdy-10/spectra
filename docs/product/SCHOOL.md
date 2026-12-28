@@ -32,7 +32,7 @@ Settings sit on the School page's **Sync** tab, not buried in Settings.
 | Task resources from teachers | Auto | Attachments and links on tasks |
 | Grades and feedback | Auto | Only the student's own |
 | CAS | Off | Unavailable, see below |
-| Classes and timetable | Auto | Classes become workspaces, as today |
+| Classes and timetable | Auto | Classes become spaces, as today |
 | Calendar events | Auto | School events |
 
 **Per class.**

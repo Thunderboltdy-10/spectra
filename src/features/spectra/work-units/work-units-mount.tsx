@@ -1,12 +1,18 @@
 "use client";
 
 import { useEffect } from "react";
+import { useMutation } from "convex/react";
 import { usePathname } from "next/navigation";
+import { toast } from "@/components/ui/toast";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
+import { spectraBus } from "../events";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import type { SetWork } from "../panes/library-sets";
 import { readyPart, usePartHere } from "../shell/ready-part";
 import { useFinishes } from "./finish/finish-store";
 import { useOpenWork } from "./open-work";
+import { workFailure } from "./work-unit-model";
 
 const NewWork = readyPart<{ from: { title?: string; artifacts: SetWork[] }; onClose: () => void }>(() => import("./new-work").then((module) => module.NewWork), () => null);
 
@@ -25,6 +31,17 @@ export function WorkUnitsMount() {
   useEffect(() => {
     if (asked && !there) router.push("/library");
   }, [asked, router, there]);
+  const undoMove = useMutation(api.workChats.undoMove);
+  useEffect(
+    () =>
+      spectraBus.on("work.chatMoved", ({ threadId, from, title }) =>
+        void undoMove({ threadId: threadId as Id<"spectraThreads">, to: from as Id<"workUnits"> | null, title }).then(
+          () => spectraBus.emit("threads.changed", {}),
+          (error) => toast.error(workFailure(error, "That chat could not be moved back.")),
+        ),
+      ),
+    [undoMove],
+  );
   return (
     <>
       {starting && here ? <NewWork from={starting} onClose={() => useOpenWork.setState({ starting: null })} /> : null}

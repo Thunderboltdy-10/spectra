@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseWorkspaceHubTabs } from "../components/workspace-tab-state";
 import { artifactIdFromSpectraLocation } from "../pages/shell-location";
 
-describe("workspace hub tab persistence", () => {
+describe("space hub tab persistence", () => {
   it("reads the synchronous browser location across close and work-to-work navigation", () => {
     expect(
       artifactIdFromSpectraLocation("/library", "?artifactId=work-a"),
@@ -18,7 +18,7 @@ describe("workspace hub tab persistence", () => {
       ),
     ).toBe("work/legacy");
   });
-  it("drops wrong-table and stale workspace ids before activation", () => {
+  it("drops wrong-table and stale space ids before activation", () => {
     const result = parseWorkspaceHubTabs(
       {
         activeId: "bad-tab",
@@ -45,7 +45,7 @@ describe("workspace hub tab persistence", () => {
     ).toEqual([]);
   });
 
-  it("repairs duplicate workspace tabs while preserving the active tab", () => {
+  it("repairs duplicate space tabs while preserving the active tab", () => {
     const result = parseWorkspaceHubTabs({
       activeId: "workspace-new",
       tabs: [

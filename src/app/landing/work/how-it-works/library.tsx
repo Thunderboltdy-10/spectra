@@ -34,7 +34,7 @@ import { WorkRoom } from "./work-room";
 
 const STEPS: Step[] = [
   { name: "In progress", ink: "#9176e8", text: "The work you haven't finished, and what comes next in each." },
-  { name: "Workspaces", ink: "#3cbd8a", text: "One for every class." },
+  { name: "Spaces", ink: "#3cbd8a", text: "One for every class." },
   { name: "Due soon", ink: "#ff9d3c", text: "The next things from ManageBac." },
   { name: "Inside a class", ink: "#4f9fe6", text: "Its tasks, its work and everything you have made for it." },
   { name: "Open an artifact", ink: "#ff647f", text: "Press it and it opens in its own editor, ready to change." },
@@ -42,7 +42,7 @@ const STEPS: Step[] = [
 ];
 type View = "shelf" | "list";
 const VIEWS = [{ key: "shelf", label: "Cards", icon: LayoutGrid }, { key: "list", label: "List", icon: Rows3 }] as const;
-const SECTIONS = ["In progress", "Workspaces", "Due soon"];
+const SECTIONS = ["In progress", "Spaces", "Due soon"];
 const BIOLOGY = CLASSES.biology;
 const NOTES = WORKS.notes.title;
 const noop = () => undefined;

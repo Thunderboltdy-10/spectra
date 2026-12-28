@@ -15,6 +15,7 @@ import {
   requireString,
   titled,
   type HarnessSession,
+  spoken,
 } from "./shared";
 
 /*
@@ -28,13 +29,13 @@ export function listLibraryTool(session: HarnessSession): HarnessTool<ListArgs> 
   return {
     name: "list_library",
     description:
-      "List the user's artifacts and files, newest first: titles, types, ids and where each lives. Filter by a title query, a type, or a folder or workspace id, which lists what is inside it. Without a filter it names their folders and workspaces too. Use it to find something the user mentions before reading or editing it.",
+      "List the user's artifacts and files, newest first: titles, types, ids and where each lives. Filter by a title query, a type, or a folder or space id, which lists what is inside it. Without a filter it names their folders and spaces too. Use it to find something the user mentions before reading or editing it.",
     parameters: {
       type: "object",
       properties: {
         query: { type: "string", description: "Words from the title." },
         type: { type: "string", enum: [...ARTIFACT_TYPE_KEYS] },
-        folderId: { type: "string", description: "A folder or workspace id from an earlier listing." },
+        folderId: { type: "string", description: "A folder or space id from an earlier listing." },
         limit: { type: "number", description: "At most 50; default 20." },
       },
       additionalProperties: false,
@@ -59,7 +60,7 @@ export function listLibraryTool(session: HarnessSession): HarnessTool<ListArgs> 
       const places = args.query || args.type || args.folderId ? [] : ((await session.backend.listPlaces?.(ctx.signal)) ?? []);
       const shownPlaces = places.slice(0, 60);
       const placeLines = places.length
-        ? ["", "Their folders and workspaces (list one by its folderId to see inside it):", ...shownPlaces.map((place) => `- ${place.title} (${place.kind}, folderId ${place.id})`), ...(places.length > shownPlaces.length ? ["(There are more: find one with a query.)"] : [])]
+        ? ["", "Their folders and spaces (list one by its folderId to see inside it):", ...shownPlaces.map((place) => `- ${place.title} (${spoken(place.kind)}, folderId ${place.id})`), ...(places.length > shownPlaces.length ? ["(There are more: find one with a query.)"] : [])]
         : [];
       if (!items.length && !places.length)
         return { ok: true, content: args.query ? `Nothing in the library matches "${args.query}".` : "The library is empty here.", ...(args.query ? { doneLabel: `Found nothing for "${args.query}"` } : {}) };
@@ -70,7 +71,7 @@ export function listLibraryTool(session: HarnessSession): HarnessTool<ListArgs> 
           ...items.map((item) =>
             item.kind === "work"
               ? `- ${item.title} (${item.format ? `${item.format.toUpperCase()} file` : typeName(item.type ?? "")}, id ${item.artifactId ?? item.id}${item.location ? `, in ${item.location}` : ""}${item.onComputer ? ", kept on a computer" : ""})`
-              : `- ${item.title} (${item.kind}, folderId ${item.id})`,
+              : `- ${item.title} (${spoken(item.kind)}, folderId ${item.id})`,
           ),
           ...(listed.length > items.length ? [`(There are more: ${args.limit < 50 ? "ask for a larger limit, or " : ""}narrow it with a query, a type or a folder.)`] : []),
           ...placeLines,

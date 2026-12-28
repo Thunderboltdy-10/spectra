@@ -44,7 +44,7 @@ describe("files in a folder on a computer", () => {
 
   it("picks with shift for a range, sends the picks, and adds nothing until something is picked", () => {
     render(<DeviceFolderBrowser rootNodeId="root" name="School" />);
-    expect(screen.queryByRole("button", { name: /Put in a workspace/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Put in a space/ })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Essay.docx" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Data.xlsx" }), { shiftKey: true });
     expect(screen.getByText("3 selected")).toBeTruthy();
@@ -53,7 +53,7 @@ describe("files in a folder on a computer", () => {
       ["root"],
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-    expect(screen.queryByRole("button", { name: /Put in a workspace/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Put in a space/ })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select everything here" }));
     expect(screen.getByText("4 selected")).toBeTruthy();
   });

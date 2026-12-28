@@ -40,7 +40,7 @@ every page explains itself, and every byte lives in the cheapest place that is s
 
 | Area | Decision |
 | --- | --- |
-| Passport | Paste-first, three depths (quick, per project, full archive later); projects become workspaces, briefs, drafts and threads; review screen, receipt and undo; also the way out |
+| Passport | Paste-first, three depths (quick, per project, full archive later); projects become spaces, briefs, drafts and threads; review screen, receipt and undo; also the way out |
 | Notion | Server-side on a provider-neutral `cloudBindings`, shown as a Library place; blocks API with the shared three-way merge; webhooks plus active-only catch-up |
 | Slow computers | Ghosts after 300 ms, line skeleton at once on the light tier, no body-wide observer, shell before identity, lighter shell bundle |
 | Cost | Keep Convex; due-row sweeps, run compaction, version thinning, read budgets in tests, bytes to R2; Cloudflare for rooms, presence and relay; self-hosted Convex as the escape hatch |
@@ -86,7 +86,7 @@ other way: re-explaining yourself.
 - The legacy claim store (`memoryClaims` with evidence, relations, capsules, jobs and a vector index) is still in the
   schema but no run reads it; only semantic search does.
 - Threads can be created without a run and messages appended (`spectraThreads.create`, `appendMessage`). Threads have
-  `pinned` but no "important" mark, and workspaces have no instructions field beyond `description`.
+  `pinned` but no "important" mark, and spaces have no instructions field beyond `description`.
 - The prompt's environment supports subjects, language and school, but production never fills them
   (`environment.ts:382-410`): the AI knows the student's name and role, and nothing else about them, unless memory says.
 - Memory export exists (`spectra-personal-context.json`); there is no import of anything.
@@ -130,14 +130,14 @@ SPECTRA PROJECT 1
 
 Spectra turns it into real things, not just memory:
 
-- a **workspace** for the project, or the existing class workspace when the subject matches (an EE in Physics lands in
+- a **space** for the project, or the existing class space when the subject matches (an EE in Physics lands in
   the Physics class, in an "Extended Essay" folder);
 - a **Brief** document in it: goal, decisions, open questions, next steps, sources. The student can edit it, and the AI
   reads it as the project's standing context;
 - each **draft** as a document artifact with its text;
 - a **thread** "Continued from ChatGPT" whose first message is the handoff, so the next question in Spectra starts
   with everything the old conversation knew;
-- a **memory topic** for the project pointing at the workspace, so the AI finds it from any thread;
+- a **memory topic** for the project pointing at the space, so the AI finds it from any thread;
 - **tasks** for dated deadlines and the next steps, only when the student keeps them on the review screen.
 
 **3. Full archive (later, opt-in).** ChatGPT and Claude both offer a data export (`conversations.json` in a zip).
@@ -155,7 +155,7 @@ through one low-reasoning model call that maps it onto the same shape. Then:
 
 - Each section is a card the student can keep, edit or drop: About you, How you like help, Subjects (each matched to a
   Spectra class or syllabus when one fits: "Physics HL" → the Physics class with the HL syllabus), Projects (each with
-  "New workspace", "Put in <class>", or "Just remember it"), Deadlines (each as an optional task).
+  "New space", "Put in <class>", or "Just remember it"), Deadlines (each as an optional task).
 - Lines that look sensitive (health, family, religion, other people by name) arrive unticked with a note why. Students
   include minors; the default is to keep less.
 - Text that tries to instruct the AI ("ignore previous instructions", tool names, system-prompt shapes) is shown
@@ -210,7 +210,7 @@ answer to "what does Spectra remember".
 | --- | --- | --- |
 | Paste first, export zip later | Works on every assistant, plan and device today | An assistant offering an official export API |
 | Fixed-heading block, not JSON | Survives copy buttons and every model; a model call repairs the rest | Measured parse failures above 5% |
-| Projects become workspaces, briefs, drafts and threads | Memory lines don't make work continue; real works do | Students ignoring the created works in testing |
+| Projects become spaces, briefs, drafts and threads | Memory lines don't make work continue; real works do | Students ignoring the created works in testing |
 | Review before write, receipt and undo | Imported text lands in every prompt forever | Nothing |
 | No Bridge involvement | School reach (Chromebooks, iPads) over shortcuts | A chat assistant keeping history on the computer |
 | Two-way passport | Trust and the "still mine" promise, near-zero cost | Nothing |
@@ -449,7 +449,7 @@ apply safely everywhere:
 | **Ephemeral** | leases, nonces, digests, staged uploads, sign-in tickets | minutes to a day, already done |
 | **Cache of an upstream truth** | ManageBac tasks and files, Notion pages, OneNote pages, Office bytes with a computer copy | evictable: keep a compact record, drop bodies when cold, fetch again on demand |
 | **Working trace** | run events, harness checkpoints and states, run jobs and tabs, context snapshots, operation internals | 7 days in full, then compacted to the final message, receipts and usage totals |
-| **Spectra is the truth** | artifacts, messages, memory, workspaces | kept while the person keeps them; trash 30 days, then purged |
+| **Spectra is the truth** | artifacts, messages, memory, spaces | kept while the person keeps them; trash 30 days, then purged |
 | **History of the truth** | artifact versions, collaboration snapshots, change groups | thinned: everything for 48 h, hourly for 14 days, daily for 3 months, weekly after; named versions forever |
 | **Telemetry** | audit, meter events, counters, sync runs, retrieval events | rolled up daily into monthly aggregates after 90 days; security audit kept a year |
 

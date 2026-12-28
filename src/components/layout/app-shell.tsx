@@ -40,6 +40,7 @@ import { ConnectSheetMount } from "@/features/spectra/connections/connect-sheet-
 import { ShareHost } from "@/features/spectra/components/share/share-anywhere";
 import { SourceWalksMount } from "@/features/spectra/connectors/source-walks";
 import { MainTabRow } from "@/features/spectra/panes/main-tab-row";
+import { BesideSlot } from "@/features/spectra/panes/beside-place";
 import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
 import { TileDropLayer } from "@/features/spectra/panes/tile-drop";
 import { Tray } from "@/features/spectra/tray/tray-mount";
@@ -197,6 +198,7 @@ function AppShellContent({ children, onOpenElsewhere, seenBy }: { children: Reac
         <AroundThePage><SourceWalksMount /></AroundThePage>
         </main>
         </div>
+        <BesideSlot />
         <RouteSidePanelHost />
       </div>
       {/* On a phone the desk is under the page, not beside it. */}

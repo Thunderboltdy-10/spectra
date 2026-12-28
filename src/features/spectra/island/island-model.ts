@@ -16,6 +16,8 @@ export type IslandSide = "play" | "done";
 export type IslandTab = {
   runId: string;
   threadId: string;
+  /** The work whose one chat this is; a thread of its own has none. */
+  workId?: string;
   title: string;
   state: LiveDockTruthState;
   /** The live caption: what it is doing now, or what it did. */
@@ -129,6 +131,7 @@ export function arrangeTabs(
     all.push({
       runId: tab.runId,
       threadId: tab.threadId,
+      ...(tab.workUnitId ? { workId: tab.workUnitId } : {}),
       title: model.title,
       state: model.state,
       caption: model.state === "needs_input" ? model.inputRequest?.kind === "approval" ? "Needs your OK" : "Has a question" : model.semanticStep,

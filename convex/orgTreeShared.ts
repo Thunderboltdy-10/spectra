@@ -705,7 +705,7 @@ export function assertParentAcceptsChild(
     throw new Error(
       parent.kind === "link"
         ? "A reference cannot contain items. Open the original to organize it."
-        : "Only folders and workspaces can contain items.",
+        : "Only folders and spaces can contain items.",
     );
   if (parent.deletedAt !== undefined)
     throw new Error("That place is in the Trash. Restore it, then try again.");
@@ -774,7 +774,7 @@ async function assertWorkspaceWritable(
   const workspace = await ctx.db.get(workspaceId);
   if (workspace?.permanentDeleteJobId)
     throw new Error(
-      "WORKSPACE_DELETE_IN_PROGRESS: This workspace is being removed.",
+      "WORKSPACE_DELETE_IN_PROGRESS: This space is being removed.",
     );
 }
 
@@ -897,7 +897,7 @@ export async function ensureWorkspaceNode(
 ) {
   if (workspace.permanentDeleteJobId)
     throw new Error(
-      "WORKSPACE_DELETE_IN_PROGRESS: This workspace is being removed.",
+      "WORKSPACE_DELETE_IN_PROGRESS: This space is being removed.",
     );
   const accountId = workspace.ownerAccountId;
   const existing = await findPrimaryNode(

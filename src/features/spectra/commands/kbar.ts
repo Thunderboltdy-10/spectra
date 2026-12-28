@@ -273,7 +273,7 @@ function workspaceResult(workspace: SpectraWorkspace): KBarSearchResult {
     id: workspace._id,
     kind: "workspace",
     title: workspace.title,
-    subtitle: workspace.description ?? "Workspace",
+    subtitle: workspace.description ?? "Space",
     params: { destination: "workspace", targetId: workspace._id },
   };
 }

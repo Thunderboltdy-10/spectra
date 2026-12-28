@@ -109,7 +109,7 @@ export function artifactToCard(artifact: SpectraArtifact, placement?: "inbox" | 
     accessLevel: artifact.accessLevel ?? undefined,
     accessExplanation: artifact.ownership === "shared"
       ? artifact.accessReason === "workspace_inheritance"
-        ? `Access through ${placements.map((item) => item.workspaceTitle).join(", ") || "a workspace"}`
+        ? `Access through ${placements.map((item) => item.workspaceTitle).join(", ") || "a space"}`
         : "Shared directly with you"
       : undefined,
     updatedAt: artifact.updatedAt,
@@ -143,7 +143,7 @@ export function workspaceItemToCard(item: SpectraWorkspaceItem): ArtifactCardVie
     accessLevel: item.artifact.accessLevel ?? undefined,
     accessExplanation: item.artifact.ownership === "shared"
       ? item.artifact.accessReason === "workspace_inheritance"
-        ? "Access through this workspace"
+        ? "Access through this space"
         : "Shared directly with you"
       : undefined,
     updatedAt: item.updatedAt,

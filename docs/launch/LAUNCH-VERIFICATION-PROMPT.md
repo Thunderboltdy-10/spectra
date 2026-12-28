@@ -64,13 +64,13 @@ Reliability and AI:
 - The AI shows as a collaborator without a prism icon.
 
 Bridge, Devices and Library:
-- Moving an already-synced folder from Devices into a workspace made "The Library didn't load" appear forever, and the artifacts became unreachable. The Library should recover and work should stay reachable.
-- Importing a file that was already imported (alone or through a folder) should simply place it in the new workspace too. Files from a folder are treated like files imported alone.
+- Moving an already-synced folder from Devices into a space made "The Library didn't load" appear forever, and the artifacts became unreachable. The Library should recover and work should stay reachable.
+- Importing a file that was already imported (alone or through a folder) should simply place it in the new space too. Files from a folder are treated like files imported alone.
 - The Devices page lets you open each synced folder, see its files, multi-select them and choose where to place them. Its right column ("Where your work is kept", "Changes to desktop files") was widened. Removing a device asks whether to keep or remove its work.
 
 Shell, Home and navigation:
 - Home has the brief (yesterday and today on one side, suggestions on the other, each fading at its own height with "Show all" or scrolling inside), the week, "Pick up where you left off" with "Show more", and threads. The sidebar shows Recent work (with a search button) above Threads; opening recent work there opens it in the Library.
-- Sidebar items and Library workspace tiles can be reordered by dragging. Settings has "Where the island sits": middle of the page or middle of the screen.
+- Sidebar items and Library space tiles can be reordered by dragging. Settings has "Where the island sits": middle of the page or middle of the screen.
 - Accidental blue focus rings (for example after Alt+Tab) were removed; keyboard focus should still show when tabbing.
 - The toast close button was redesigned. "Platform" was renamed "Superadmin". Analytics was redesigned in the admin style, and its read models now finish through a daily cron.
 
@@ -82,7 +82,7 @@ Artifacts:
 - Full view opened from outside the Library has a back arrow at the top left. The type icon is slightly bigger with no border.
 - In the side panel, Comments and Threads moved into the "…" menu (full view still shows them).
 - References were redesigned and can be added by right-clicking where they fit. Every artifact type has a right-click menu that depends on what was clicked. Links and embeds are created automatically; the student removes them rather than accepting them.
-- Under the description, each artifact shows where it lives (workspace and folder path); clicking it opens that place.
+- Under the description, each artifact shows where it lives (space and folder path); clicking it opens that place.
 - Version history was redesigned: it shows readable content, what changed, "As it was", "Against now", and Restore.
 - In documents, Font and alignment are the leftmost toolbar options.
 
@@ -128,7 +128,7 @@ Record every run in a table: prompt, runtime, thinking level, seconds, finished 
 For each artifact type, in the Library side panel and in full view:
 - open every pane (About, Details, References, Comments, Threads, History, and the type's tool panes). Each opens the same way over the artifact, switches in place, can be resized, and closes with Escape (twice from inside a text box);
 - right-click on text, on an empty area, on an object, on an embed. The menu fits what was clicked;
-- add a reference by right-clicking, remove an automatic link, check that "where it lives" under the description opens the right workspace and folder;
+- add a reference by right-clicking, remove an automatic link, check that "where it lives" under the description opens the right space and folder;
 - open version history: rows show readable changes, selecting one shows what changed, "As it was", "Against now", and Restore works and can be undone;
 - open full view from Home and from a thread: the back arrow returns where you came from.
 
@@ -136,7 +136,7 @@ For each artifact type, in the Library side panel and in full view:
 - Home on 1366, 1920 and 2560 wide windows and on a narrow window: the content is centred, the brief's two sides share the width sensibly, and each side fades and folds on its own. "Show all", "Show less" and scrolling inside each both work. "Show more" in "Pick up where you left off" works, and edited work moves to the top.
 - Starting a thread from Home replaces Home with the thread; starting a new one brings Home back.
 - Sidebar Recent: shows the latest work, search finds work by name, Escape closes the search, and opening an item opens it in the Library.
-- Drag to reorder the sidebar and the Library workspace tiles; the order survives a reload. Put Andy's order back afterwards (Home first; tiles as they were).
+- Drag to reorder the sidebar and the Library space tiles; the order survives a reload. Put Andy's order back afterwards (Home first; tiles as they were).
 - Settings, "Where the island sits": check both options on Home, in the Library with a side panel open, and in full view. Put it back to "middle of the page".
 - Press Tab through a page: focus shows. Alt+Tab away and back, then click around: no stray blue rings.
 - Toasts: close button works.
@@ -151,7 +151,7 @@ Without a live Bridge for Andy, check what you can:
 - the Devices page renders: the seeded device, opening a folder's files, multi-select, and choosing where to place them (screenshot each state);
 - the Library recovers from a load error and keeps artifacts reachable: simulate a failing Library query (for example block the request in Playwright) and confirm the page offers a way back, and that work stays openable from Recent and threads;
 - run the Rust tests;
-- read the import paths (re-import of an already imported file, a file first imported through its folder, a folder moved into a workspace) and look for cases that still refuse or duplicate.
+- read the import paths (re-import of an already imported file, a file first imported through its folder, a folder moved into a space) and look for cases that still refuse or duplicate.
 
 List every live Bridge check you could not do under "Needs Pablo", with exact steps for him.
 
@@ -229,7 +229,7 @@ The student prompt:
 - **The Word comparison is strict on purpose.** `lenses/document-projection.ts` decides which blocks the editor left untouched. A field listed as Word-only there is ignored when comparing, which once hid an equation edit inside a table cell. Check that list first when a Word edit "doesn't stick".
 - **Convex bills whole documents on every read**, and allows only one paginated query per function. Prefer one-off reads over subscriptions for data that rarely changes, and small indexed reads over scans.
 - **Gateway changes need a restart** of the stack; Next.js changes do not.
-- **Playwright traps:** use `exact: true` in role names; toolbars render a hidden measuring copy, so a role query can find a button you cannot click (scope to the visible toolbar); the Library sidebar items use `data-reorder-item` and workspace tiles `data-workspace-tile`; Escape in artifacts is handled on `window` in capture (`components/artifact-studio.tsx`).
+- **Playwright traps:** use `exact: true` in role names; toolbars render a hidden measuring copy, so a role query can find a button you cannot click (scope to the visible toolbar); the Library sidebar items use `data-reorder-item` and space tiles `data-workspace-tile`; Escape in artifacts is handled on `window` in capture (`components/artifact-studio.tsx`).
 - **Shell scripts on this Windows machine:** heredocs in Git Bash mangle backslashes; write scripts to a file and run them. Never run a command that waits on standard input.
 
 ## 6. The report

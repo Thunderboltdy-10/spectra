@@ -32,7 +32,7 @@ const MORE: readonly (readonly TrayActionId[])[] = [["ask", "favorite", "export"
 
 export function trayGlyph(item: Pick<TrayItem, "kind" | "type" | "title" | "nativeFormat">): { glyph: IconName; color?: string; label: string } {
   if (item.kind === "folder") return { glyph: "folder", color: "var(--type-folder, var(--text-secondary))", label: "Folder" };
-  if (item.kind === "workspace") return { glyph: "library", label: "Workspace" };
+  if (item.kind === "workspace") return { glyph: "library", label: "Space" };
   if (item.kind === "thread") return { glyph: "conversations", color: "var(--type-chat)", label: "Thread" };
   const { glyph, color, label } = presentNode(item.type, item.title, item.nativeFormat);
   return { glyph, color, label };

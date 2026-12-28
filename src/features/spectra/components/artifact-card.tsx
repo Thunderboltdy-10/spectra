@@ -369,7 +369,7 @@ export function ArtifactCard({
             <div className="min-w-0 truncate text-micro text-[var(--text-tertiary)]">
               {artifact.footer ??
                 (artifact.placement === "workspace"
-                  ? "In workspace"
+                  ? "In space"
                   : "General")}
             </div>
             {actions ? (

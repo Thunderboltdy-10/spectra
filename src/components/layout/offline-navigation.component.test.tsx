@@ -35,7 +35,7 @@ vi.mock("@/features/spectra/onboarding/page-guide", () => ({ HelpMount: () => nu
 vi.mock("@/features/spectra/organization/tree-client", () => ({ useTreeQuickView: () => ({ nodes: [] }) }));
 
 vi.mock("@/features/spectra/administration/api", () => ({ getAdministration: async () => null }));
-vi.mock("@/features/spectra/island/run-tabs", () => ({ useRunTabs: () => [], isActiveRunStatus: () => false }));
+vi.mock("@/features/spectra/island/run-tabs", () => ({ useRunTabs: () => [], isActiveRunStatus: () => false, isWorkingRunStatus: (status: string) => status === "running", isAskingRunStatus: (status: string) => status === "awaiting_input" }));
 vi.mock("@/features/spectra/data/api", () => ({
   getSpectraThreads: async () => ({ threads: [] }),
   keptSpectraThreads: () => null,

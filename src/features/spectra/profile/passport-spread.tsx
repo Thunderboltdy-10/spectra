@@ -134,7 +134,7 @@ function Field({ label, value }: { label: string; value: string | null | undefin
 
 const GROUPS: ReadonlyArray<{ load: MemoryLoad; label: string }> = [
   { load: "always", label: "Read before every message" },
-  { load: "place", label: "Read in its workspaces" },
+  { load: "place", label: "Read in its spaces" },
   { load: "ask", label: "Read when it comes up" },
 ];
 

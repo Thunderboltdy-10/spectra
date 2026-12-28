@@ -2079,6 +2079,7 @@ export function ArtifactStudio({
   panelOverlay,
   sourceLabel,
   panelReserve,
+  panelRoom,
   onPanelWidthChange,
   onPaneRoomChange,
   onClose,
@@ -2105,6 +2106,8 @@ export function ArtifactStudio({
   sourceLabel: string;
   /** What the page beside the panel keeps, however wide the panel is pulled. */
   panelReserve?: number;
+  /** The room the page and this panel share, where the page deals it out. */
+  panelRoom?: number;
   onPanelWidthChange?: (width: number) => void;
   /** The extra width the work's own pane (comments, history…) needs beside the page; 0 when shut. */
   onPaneRoomChange?: (room: number) => void;
@@ -2380,6 +2383,7 @@ export function ArtifactStudio({
       cssWidthVariable="--spectra-studio-width"
       overlay={panelOverlay}
       contentReserve={panelReserve}
+      room={panelRoom}
       // The registry states how narrow this type can get before it stops
       // working; the panel floor comes from there rather than from one number
       // that has to suit a flashcard and a spreadsheet equally.

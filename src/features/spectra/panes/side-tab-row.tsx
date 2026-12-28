@@ -69,6 +69,37 @@ export function SideTabRow() {
 
   const gap = over?.pane === "side" ? over.index : null;
   const front = frontBeside({ side, sideActive }, page);
+
+  // The wheel runs the row along, as it does on the island's.
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX) || row.scrollWidth <= row.clientWidth) return;
+      event.preventDefault();
+      row.scrollLeft += event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 32 : event.deltaY;
+    };
+    row.addEventListener("wheel", wheel, { passive: false });
+    return () => row.removeEventListener("wheel", wheel);
+  }, []);
+  // The tab in front is in sight, however many there are, also once the row has its real width: it is drawn before the panel stands.
+  const frontId = front?.id;
+  useEffect(() => {
+    const row = rowRef.current;
+    const tab = frontId ? [...(row?.querySelectorAll<HTMLElement>("[data-pane-tab]") ?? [])].find((each) => each.dataset.paneTab === frontId) : null;
+    if (!row || !tab) return;
+    const show = () => {
+      const [box, own] = [row.getBoundingClientRect(), tab.getBoundingClientRect()];
+      if (own.left < box.left) row.scrollLeft += own.left - box.left - 6;
+      else if (own.right > box.right) row.scrollLeft += own.right - box.right + 6;
+    };
+    show();
+    if (typeof ResizeObserver === "undefined") return;
+    const sized = new ResizeObserver(show);
+    sized.observe(row);
+    sized.observe(tab);
+    return () => sized.disconnect();
+  }, [frontId, side.length]);
   return (
     <div className="pane-row pane-row--side" data-dropping={drag ? "" : undefined} data-over={gap !== null || undefined}>
       <div ref={rowRef} className="pane-row-tabs" data-pane-row role="tablist" aria-label="Open beside the page">

@@ -69,7 +69,7 @@ export function agentVerb(card: LibraryCard) {
   if (card.section === "discover") return "Install";
   if (card.section === "installed") return "Uninstall";
   if (card.artifact?.placementsComplete === false) return "Use";
-  return card.artifact?.placements?.length ? "Open" : "Add to a workspace";
+  return card.artifact?.placements?.length ? "Open" : "Add to a space";
 }
 
 /** Who the agent comes from and when, said as a person would. */

@@ -7,6 +7,7 @@ import type {
   CommandResult,
   BringConversation,
   HarnessBackend,
+  HelpersPort,
   LibraryItem,
   SearchHit,
   SearchKind,
@@ -51,6 +52,7 @@ import { openSyncedFile, readFromBackup, readStoredFile, workBehindRow } from ".
 import { isSchoolApiPurpose, readSchoolApi, schoolRecordLines, readSchoolTaskOfWork } from "./school-read";
 import { plainTextFromStored } from "@/features/spectra/rich-content/adapters";
 import { executeThreadRead } from "./thread-read";
+import { helpersCanRun, helpersPort, type WorkChat } from "./helpers";
 import { revertRun } from "./revert-run";
 import { DEFAULT_PERMISSION_PREFS, deniedResult, permissionDecision, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
 import { PERMISSION_CATEGORY_LABELS, type PermissionCategory } from "@/features/spectra/settings/schema/ai-permissions";
@@ -81,6 +83,8 @@ export type ConvexBackendInput = {
   /** The outside assistant acting for the owner, when the edit comes through MCP. */
   assistantName?: string;
   permissions?: PermissionPrefs;
+  /** The work this conversation belongs to, and the helpers it can ask. */
+  workChat?: WorkChat | null;
 };
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -233,9 +237,42 @@ export class ConvexHarnessBackend implements HarnessBackend {
   changedWorkspace = false;
   readonly affected: Array<{ type: string; id: string }> = [];
 
+  readonly helpers?: HelpersPort;
+  /** A helper may be changing something: the chat asks before it changes the same. */
+  private helpersWork = false;
+
   constructor(private readonly input: ConvexBackendInput) {
     this.timeZone = input.timeZone;
     this.toolOperations = new Map(Object.entries(input.toolOperations ?? {}));
+    const chat = input.workChat;
+    if (chat?.role !== "main" || !input.threadId) return;
+    this.helpersWork = chat.helpers.some((helper) => helper.state === "working");
+    if (helpersCanRun()) this.helpers = helpersPort({ ...input, threadId: input.threadId }, () => (this.helpersWork = true));
+  }
+
+  /** Two never change one artifact at once: a helper keeps to what it was given and what it made, and the chat leaves that alone meanwhile. */
+  private async leftAlone(artifactId: string) {
+    const chat = this.input.workChat;
+    if (chat?.role === "helper") {
+      if (chat.helper.edits.some((each) => each.id === artifactId) || this.affected.some((each) => each.id === artifactId)) return null;
+      const made = ((await this.artifactRecord(artifactId))?.createdFrom as { threadId?: unknown } | undefined)?.threadId;
+      return made && made === this.input.threadId ? null : "That isn't one of the artifacts this job may change. Make a new one, or put what should change in your report.";
+    }
+    if (!this.helpersWork || !this.input.threadId) return null;
+    const holder = await query<unknown & object, string | null>("workChats:heldBy", { actorClerkId: this.actorClerkId, threadId: this.input.threadId, artifactId }).catch(() => null);
+    return holder ? `Your helper ${holder} is changing that artifact now. Do another part, and come back to it once ${holder} is back.` : null;
+  }
+
+  /** What a work's chat or its helper makes is part of that work, without anyone having to say so. */
+  private async joinWork(artifactId: string, type: ArtifactTypeKey) {
+    const chat = this.input.workChat;
+    if (!chat || chat.role === "earlier" || type === "planner_task") return;
+    // Full, or taken away meanwhile: the artifact is made all the same.
+    await mutate("workUnits:update", {
+      actorClerkId: this.actorClerkId,
+      workUnitId: chat.work.workUnitId,
+      edits: [{ kind: "add_links", links: [{ artifactId, role: type === "flashcard_deck" || type === "quiz" ? "practice" : "material" }] }],
+    }).catch(() => null);
   }
 
   private get actorClerkId() {
@@ -463,6 +500,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
       this.affected.push(...affected);
       const id = affected.find((entry) => entry.type === "artifact")?.id;
       if (!id) throw new Error("Your new artifact wasn't saved.");
+      await this.joinWork(id, input.type);
       return { id, title: input.title };
     } catch (error) {
       await this.markFailed(operationId!, error);
@@ -554,6 +592,8 @@ export class ConvexHarnessBackend implements HarnessBackend {
     toolCallId: string;
     prepareFromLive?: boolean;
   }, signal: AbortSignal) {
+    const leave = await this.leftAlone(input.id);
+    if (leave) return { ok: false, content: leave };
     const staged = await this.stageUpdate(input, signal);
     signal.throwIfAborted();
     return await this.authorizeUpdate(staged, input.toolCallId, false) ?? { ok: true, content: "" };
@@ -575,6 +615,8 @@ export class ConvexHarnessBackend implements HarnessBackend {
     },
     signal: AbortSignal,
   ) {
+    const leave = await this.leftAlone(input.id);
+    if (leave) return { ok: false, content: leave };
     // An edit staged earlier, for the person to allow, was worked out on what was read then.
     const read = this.toolOperations.has(input.toolCallId) ? undefined : input.read;
     const staged = await this.stageUpdate(input, signal);

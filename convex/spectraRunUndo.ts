@@ -109,8 +109,8 @@ export async function undoStateFor(ctx: MutationCtx, accountId: Id<"accounts">, 
       const id = args.action === "start" ? null : ctx.db.normalizeId("workUnits", String(args.workId ?? ""));
       const unit = id ? await ctx.db.get(id) : null;
       if (!unit || unit.ownerAccountId !== accountId) return undefined;
-      const { title, goal, cardMessage, next, options, decisions, openQuestions, dueDay, status, links } = unit;
-      return { title, goal, cardMessage, decisions, openQuestions, status, links, ...(next ? { next } : {}), ...(options ? { options } : {}), ...(dueDay ? { dueDay } : {}) };
+      const { title, goal, cardMessage, next, options, decisions, openQuestions, dueDay, dueTime, status, links } = unit;
+      return { title, goal, cardMessage, decisions, openQuestions, status, links, ...(next ? { next } : {}), ...(options ? { options } : {}), ...(dueDay ? { dueDay } : {}), ...(dueTime ? { dueTime } : {}) };
     }
     default:
       return undefined;
@@ -199,6 +199,7 @@ function inverseFor(command: string, args: Row, result: Row, state: Row, runId: 
       return { left: "a sharing change" };
     case "change_works":
       if (args.action === "start") return { kind: "library", name: "workUnits:remove", args: { workUnitId: result.workUnitId } };
+      if (args.action === "take_chat") return { kind: "library", name: "workChats:undoMove", args: { threadId: result.threadId, to: result.from ?? null, title: result.title } };
       if (args.action === "delete") return { kind: "library", name: "workUnits:restore", args: { workUnitId: args.workId } };
       return Array.isArray(state.links) ? { kind: "library", name: "workUnits:putBack", args: { workUnitId: args.workId, fields: state } } : { left: "a change to a work" };
     case "propose":

@@ -85,7 +85,7 @@ export function SectionEditor({
           );
         })}
         {artifacts.length === 0 && (
-          <li className="foundry-empty">Nothing in this workspace to link yet.</li>
+          <li className="foundry-empty">Nothing in this space to link yet.</li>
         )}
       </ul>
     );

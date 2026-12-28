@@ -60,12 +60,12 @@ describe("going to a page", () => {
 
   it("a header that stays lands again only under a new key", () => {
     fireEvent.pointerDown(item);
-    const view = render(<PageHeader title="Workspace" lifeKey="ws-1" />);
+    const view = render(<PageHeader title="Space" lifeKey="ws-1" />);
     fireEvent.pointerDown(item);
     settleBands();
-    view.rerender(<PageHeader title="Workspace" lifeKey="ws-1" />);
+    view.rerender(<PageHeader title="Space" lifeKey="ws-1" />);
     expect(landings()).toBe(1);
-    view.rerender(<PageHeader title="Workspace" lifeKey="ws-2" />);
+    view.rerender(<PageHeader title="Space" lifeKey="ws-2" />);
     expect(landings()).toBe(2);
   });
 });

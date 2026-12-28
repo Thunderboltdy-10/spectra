@@ -22,11 +22,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../data/use-catalog-pages", () => ({ useWorkspaceCatalog: () => mocks.workspaceCatalog }));
 
 vi.mock("convex/react", () => ({ useQuery: mocks.useQuery, useMutation: () => Object.assign(vi.fn(), { withOptimisticUpdate: () => vi.fn() }), useConvex: () => ({ query: vi.fn().mockResolvedValue(null) }), useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/home", useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("../proposals/proposal-list", () => ({ ReplyProposals: () => null }));
 vi.mock("../data/use-authed-args", () => ({
   useAuthedArgs: (value: unknown) => value,
 }));
-vi.mock("../island/run-tabs", () => ({ useRunTabs: () => mocks.runTabs, runTabCard: mocks.runTabCard, refreshRunTabs: vi.fn() }));
+vi.mock("../island/run-tabs", () => ({ useRunTabs: () => mocks.runTabs, runTabCard: mocks.runTabCard, refreshRunTabs: vi.fn(), isAskingRunStatus: () => false, isWorkingRunStatus: () => false }));
 vi.mock("../data/api", () => ({
   clearSpectraRunAgent: vi.fn(),
   getSpectraOperationConflict: vi.fn(),
@@ -288,25 +289,25 @@ describe("ConversationSurface history and saved results", () => {
     expect(await screen.findByText("Spectra paused this run")).toBeTruthy();
     expect(mocks.getTrace).toHaveBeenCalledTimes(6);
   });
-  it("renders the thread without waiting for workspace discovery", async () => {
+  it("renders the thread without waiting for space discovery", async () => {
     mocks.getThread.mockResolvedValue(detail("thread-a", "The thread is ready"));
     render(<ThreadConversation threadId="thread-a" />);
     expect(await screen.findByText("The thread is ready")).toBeTruthy();
     expect(mocks.workspaceCatalog.status).toBe("loading");
   });
 
-  it("keeps the real result picker incomplete until its remaining workspace pages load", async () => {
+  it("keeps the real result picker incomplete until its remaining space pages load", async () => {
     const source = detail("thread-a", "Saved guide");
     source.traces = [{ run, operations: [], cards: [], events: [], artifacts: [{ _id: "guide", title: "Guide", blueprintKey: "document",
       tags: [], status: "active", createdAt: 1, updatedAt: 1 }] }];
     const view = render(<ConversationSurface detail={source} threadId="thread-a" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add to workspace" }));
-    expect(screen.getByText("Loading workspaces…")).toBeTruthy();
-    expect(screen.queryByText("Create a workspace first.")).toBeNull();
-    mocks.workspaceCatalog.items = [{ _id: "first", title: "First workspace" }];
+    fireEvent.click(screen.getByRole("button", { name: "Add to space" }));
+    expect(screen.getByText("Loading spaces…")).toBeTruthy();
+    expect(screen.queryByText("Create a space first.")).toBeNull();
+    mocks.workspaceCatalog.items = [{ _id: "first", title: "First space" }];
     mocks.workspaceCatalog.status = "ready";
     view.rerender(<ConversationSurface detail={source} threadId="thread-a" />);
-    fireEvent.click(screen.getByRole("button", { name: "Load more workspaces" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more spaces" }));
     expect(mocks.workspaceCatalog.more).toHaveBeenCalledTimes(1);
   });
   it("ignores an older-page response after switching to another thread", async () => {
@@ -450,8 +451,8 @@ describe("ConversationSurface history and saved results", () => {
             choices: {
               question: "Where should the new guide go?",
               options: [
-                { key: "workspace-a", title: "Workspace A" },
-                { key: "workspace-b", title: "Workspace B" },
+                { key: "workspace-a", title: "Space A" },
+                { key: "workspace-b", title: "Space B" },
               ],
             },
             clarification: {
@@ -471,7 +472,7 @@ describe("ConversationSurface history and saved results", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Workspace B" }));
+    fireEvent.click(screen.getByRole("button", { name: "Space B" }));
 
     await waitFor(() =>
       expect(mocks.postSpectra).toHaveBeenCalledWith({
@@ -481,11 +482,11 @@ describe("ConversationSurface history and saved results", () => {
         executionId: "execution-1",
         choiceMessageId: "clarification-message",
         choiceKey: "workspace-b",
-        choiceTitle: "Workspace B",
+        choiceTitle: "Space B",
       }),
     );
     expect(onChoice).toHaveBeenCalledWith({
-      title: "Workspace B",
+      title: "Space B",
       key: "workspace-b",
       choiceMessageId: "clarification-message",
       clarificationId: "clarification-1",

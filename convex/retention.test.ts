@@ -71,7 +71,7 @@ describe("check:retention", () => {
 
   it("gives every sweeper task's tables an entry", () => {
     const used = new Set(entries.flatMap(([, entry]) => (entry.by.startsWith("sweeper:") ? [entry.by.slice(8)] : [])));
-    // The maintenance task only starts other work.
-    expect(Object.keys(SWEEPER_TASKS).filter((task) => task !== "maintenance" && !used.has(task))).toEqual([]);
+    // The maintenance task only starts other work, and an ended work's chats go the way any deleted thread goes.
+    expect(Object.keys(SWEEPER_TASKS).filter((task) => task !== "maintenance" && task !== "works" && !used.has(task))).toEqual([]);
   });
 });

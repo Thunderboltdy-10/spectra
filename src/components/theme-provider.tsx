@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
-import { isPublicPath, setDocumentDark, setPublicDocument } from "@/lib/document-theme";
+import { isPublicPath, setDocumentDark, setPublicDocument, wasDark } from "@/lib/document-theme";
 
 type Theme = "light" | "dark";
 
@@ -21,6 +21,10 @@ function resolveInitialTheme(): Theme {
   if (typeof window === "undefined") {
     return "light";
   }
+
+  // As this browser last had it, which is how the page's head has drawn it already (boot-script.ts).
+  const last = wasDark();
+  if (last !== null) return last ? "dark" : "light";
 
   try {
     const consentRaw = window.localStorage.getItem(CONSENT_STORAGE_KEY);
@@ -70,7 +74,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const publicPage = isPublicPath(pathname);
   useLayoutEffect(() => setPublicDocument(publicPage), [publicPage]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const next = resolveInitialTheme();
     setThemeState(next);
     applyThemeToDocument(next);
@@ -108,8 +112,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const onConsentUpdated = () => {
       if (!canPersistThemePreference()) {
-        setThemeState("light");
-        applyThemeToDocument("light");
+        // Only the kept copy goes: the page does not turn light under them.
         window.localStorage.removeItem(THEME_STORAGE_KEY);
         return;
       }

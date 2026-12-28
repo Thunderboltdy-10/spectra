@@ -36,7 +36,7 @@ describe("what setup says", () => {
   it("says something at every step that stands beside the app", () => {
     for (const id of beside) expect(setupSays(id, context({ answers: { desktop: on } })).length, id).toBeGreaterThan(20);
   });
-  it("shows what a workspace and a work are, once each", () => {
+  it("shows what a space and a work are, once each", () => {
     for (const id of ["library", "work"] as SetupStepId[]) expect(setupSays(id, context()).split(PICTURE)).toHaveLength(2);
   });
   it("talks about ManageBac only to someone whose school has it", () => {

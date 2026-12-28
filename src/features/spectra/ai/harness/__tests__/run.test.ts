@@ -160,7 +160,7 @@ describe("system prompt", () => {
 
   it("tells the model to search and read instead of expecting content", () => {
     expect(SPECTRA_SYSTEM_PROMPT).toMatch(/never its content/);
-    expect(SPECTRA_SYSTEM_PROMPT).toMatch(/Otherwise search: it covers every workspace and class/);
+    expect(SPECTRA_SYSTEM_PROMPT).toMatch(/Otherwise search: it covers every space and class/);
     expect(SPECTRA_SYSTEM_PROMPT).not.toMatch(/focused artifact with its outline/);
   });
 });

@@ -19,7 +19,7 @@ export const HOME_SECTIONS: readonly { id: HomeSectionId; label: string; detail:
   { id: "brief", label: "Your day", detail: "What to do today, each one press away", shown: true },
   { id: "week", label: "This week", detail: "Your calendar, seven days at a glance", shown: true },
   { id: "continue", label: "Continue work", detail: "Works in progress, each at its next step", shown: true },
-  { id: "shortcuts", label: "Shortcuts", detail: "Pages, workspaces and folders you pin", shown: true },
+  { id: "shortcuts", label: "Shortcuts", detail: "Pages, spaces and folders you pin", shown: true },
   { id: "works", label: "Pick up where you left off", detail: "The work you opened last", shown: false },
   { id: "threads", label: "Threads", detail: "Your latest conversations with Spectra", shown: false },
 ];

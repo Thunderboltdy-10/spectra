@@ -3,6 +3,7 @@ import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { requireArtifactCapability, requireSpectraActor } from "./spectraShared";
+import { heardIn } from "./workChats";
 import { suggestedChange, suggestedSource } from "./suggestedEditSchema";
 import { canSuggestIn } from "../shared/suggested-edits";
 
@@ -115,6 +116,14 @@ export const settle = mutation({
   },
 });
 
+/** What a work is writing when nobody called it the draft: its document last worked on, else the last of anything suggestions fit in. */
+async function beingWritten(ctx: QueryCtx, unit: Doc<"workUnits">) {
+  const made = await Promise.all(unit.links.filter((link) => link.role === "material").slice(0, 12).map((link) => ctx.db.get(link.artifactId)));
+  return made
+    .filter((artifact) => artifact !== null && artifact.status === "active" && canSuggestIn(artifact.blueprintKey))
+    .sort((a, b) => Number(b!.blueprintKey === "document") - Number(a!.blueprintKey === "document") || b!.updatedAt - a!.updatedAt)[0]?._id;
+}
+
 /**
  * The one artifact worth working ahead on now, with what its work is for: the
  * soonest due or last worked on, changed by the person since Spectra last
@@ -128,7 +137,7 @@ export const toPrepare = query({
       .filter((unit) => unit.schoolId === actor.schoolId && !unit.removedAt && !unit.fixture && unit.status === "active")
       .sort((a, b) => (a.dueDay ?? "9999").localeCompare(b.dueDay ?? "9999") || b.updatedAt - a.updatedAt);
     for (const unit of units.slice(0, 8)) {
-      const target = unit.next?.artifactId ?? unit.links.find((link) => link.role === "draft")?.artifactId;
+      const target = unit.next?.artifactId ?? unit.links.find((link) => link.role === "draft")?.artifactId ?? (await beingWritten(ctx, unit));
       if (!target) continue;
       const opened = await requireArtifactCapability(ctx, target, "modify").catch(() => null);
       if (!opened || opened.artifact.status !== "active" || !canSuggestIn(opened.artifact.blueprintKey)) continue;
@@ -142,12 +151,30 @@ export const toPrepare = query({
       const declined = set ? await ctx.db.query("suggestedEdits").withIndex("by_set_status", (q) => q.eq("setId", set._id).eq("status", "declined")).order("desc").take(8) : [];
       return {
         artifactId: target,
-        work: { title: unit.title, goal: unit.goal, next: unit.next?.text, criteria: unit.criteria, decisions: unit.decisions, openQuestions: unit.openQuestions, dueDay: unit.dueDay },
+        workUnitId: unit._id,
+        work: { title: unit.title, goal: unit.goal, next: unit.next?.text, criteria: unit.criteria, decisions: unit.decisions, openQuestions: unit.openQuestions, dueDay: unit.dueDay, dueTime: unit.dueTime },
+        /** What the work's own chat knows: the same knowledge, whoever is working for it. */
+        heard: await heardIn(ctx, unit),
+        /** Nobody has thought of other ways to go on yet, so this look may. */
+        wantsWays: !unit.options?.length,
         sources: unit.links.filter((link) => link.artifactId !== target && (link.role === "criteria" || link.role === "evidence")).slice(0, 3).map(({ artifactId, role }) => ({ artifactId, role })),
         declined: declined.map((row) => (row.now || row.why || row.was || "").slice(0, 200)).filter(Boolean),
       };
     }
     return null;
+  },
+});
+
+/** Other ways to go on, thought of while working ahead. Only where there are none, and it doesn't count as working on it. */
+export const leaveWays = mutation({
+  args: { workUnitId: v.id("workUnits"), ways: v.array(v.object({ text: v.string(), why: v.optional(v.string()) })) },
+  handler: async (ctx, { workUnitId, ways }) => {
+    const actor = await requireSpectraActor(ctx);
+    const unit = await ctx.db.get(workUnitId);
+    if (!unit || unit.ownerAccountId !== actor.accountId || unit.removedAt || unit.status !== "active" || unit.options?.length) return;
+    const plain = (text: string, max: number) => text.replace(/\s+/g, " ").trim().slice(0, max);
+    const options = ways.slice(0, 3).flatMap(({ text, why }) => (plain(text, 240) && plain(text, 240) !== unit.next?.text ? [{ text: plain(text, 240), ...(why && plain(why, 160) ? { why: plain(why, 160) } : {}) }] : []));
+    if (options.length) await ctx.db.patch(unit._id, { options });
   },
 });
 

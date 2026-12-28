@@ -23,7 +23,7 @@ vi.mock("./use-shell-notifications", () => ({
 }));
 vi.mock("@/features/spectra/administration/api", () => ({ getAdministration: async () => null }));
 vi.mock("@/features/spectra/data/api", () => ({ getSpectraThreads: async () => ({ threads: [] }), keptSpectraThreads: () => null }));
-vi.mock("@/features/spectra/island/run-tabs", () => ({ useRunTabs: () => [], isActiveRunStatus: () => false }));
+vi.mock("@/features/spectra/island/run-tabs", () => ({ useRunTabs: () => [], isActiveRunStatus: () => false, isWorkingRunStatus: (status: string) => status === "running", isAskingRunStatus: (status: string) => status === "awaiting_input" }));
 vi.mock("@/features/spectra/data/use-catalog-pages", () => ({ useWorkspaceCatalog: () => ({ items: [] }) }));
 vi.mock("@/features/spectra/components/catalog-progress", () => ({ CatalogProgress: () => null }));
 vi.mock("convex/react", () => ({ useAction: () => async () => ({ results: [] }), useConvex: () => ({ query: async () => [], mutation: async () => null }), useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }), useQuery: () => undefined, useMutation: () => vi.fn() }));

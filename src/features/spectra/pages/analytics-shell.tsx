@@ -222,7 +222,7 @@ function AnalyticsBody({ payload, days }: { payload: AnalyticsPayload; days: Win
           metric="account.work_created"
         />
         <MetricCard
-          label="Workspaces in use"
+          label="Spaces in use"
           value={formatCompact(metrics.activeWorkspaces.value)}
           detail="Something changed in them"
           state={metrics.activeWorkspaces.state}

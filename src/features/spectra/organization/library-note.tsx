@@ -122,7 +122,7 @@ export function sharedLabel(node: TreeNode) {
   if (node.kind !== "work") return null;
   if (node.source && node.source.owned === false) return "Shared with you";
   if (node.source?.shared) return "Shared by you";
-  if (node.sharedWithWorkspace) return "Shared with the workspace";
+  if (node.sharedWithWorkspace) return "Shared with the space";
   return null;
 }
 

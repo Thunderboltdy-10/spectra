@@ -231,7 +231,7 @@ export function LibraryShelf({
       ))}
       {onNewWorkspace ? (
         <button type="button" data-life-launch onClick={onNewWorkspace} className="library-shelf-new library-shelf-new--cover">
-          New workspace
+          New space
         </button>
       ) : null}
     </div>
@@ -243,7 +243,7 @@ export function LibraryShelf({
       <div className="min-w-0">
         <LibraryWorks />
         {workspaces.length || suggested.length || onNewWorkspace ? (
-          <ShelfSection foldKey="library:workspaces" id="shelf-workspaces" title="Workspaces" count={workspaces.length}>
+          <ShelfSection foldKey="library:workspaces" id="shelf-workspaces" title="Spaces" count={workspaces.length}>
             {workspaceTiles}
             {workspaces.length > WORKSPACES_SHOWN ? (
               <button

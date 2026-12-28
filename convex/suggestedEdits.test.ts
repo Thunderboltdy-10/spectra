@@ -2,6 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { authorNew, authorEdit } from "../src/features/spectra/ai/harness/authoring";
 import { suggestedChanges } from "../src/features/spectra/ai/harness/authoring/suggest";
@@ -68,6 +69,24 @@ describe("suggested edits", () => {
     expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toBeNull();
     await t.run((ctx) => ctx.db.patch(artifactId, { updatedAt: Date.now() + 1_000 }));
     expect(await ana.query(api.suggestedEdits.toPrepare, { now: tomorrow })).toMatchObject({ artifactId, declined: ["New words"] });
+  });
+
+  it("are thought of with what the work's chat knows, also when nothing in it is called the draft", async () => {
+    const { t, artifactId, ana } = await setup();
+    const workUnitId = (await ana.mutation(api.workUnits.start, { title: "Biology IA", links: [{ artifactId }], key: "bio" })).workUnitId as Id<"workUnits">;
+    const { threadId } = await ana.mutation(api.workChats.open, { workUnitId });
+    await t.run(async (ctx) => {
+      const thread = (await ctx.db.get(threadId))!;
+      await ctx.db.insert("spectraMessages", { threadId, schoolId: thread.schoolId, role: "user", content: "Never write furthermore", createdAt: Date.now(), ordinal: 1 });
+      await ctx.db.patch(threadId, { summaryLong: "The water bath is free on Tuesdays only.", messageCount: 1 });
+    });
+    const found = await ana.query(api.suggestedEdits.toPrepare, { now: Date.now() });
+    expect(found).toMatchObject({ artifactId, workUnitId, wantsWays: true });
+    expect(JSON.stringify(found?.heard)).toContain("Tuesdays only");
+    expect(JSON.stringify(found?.heard)).toContain("Never write furthermore");
+    await ana.mutation(api.suggestedEdits.leaveWays, { workUnitId, ways: [{ text: "Plan the Tuesday trials" }] });
+    await ana.mutation(api.suggestedEdits.leaveWays, { workUnitId, ways: [{ text: "Something else" }] });
+    expect((await t.run((ctx) => ctx.db.get(workUnitId)))?.options).toEqual([{ text: "Plan the Tuesday trials" }]);
   });
 });
 

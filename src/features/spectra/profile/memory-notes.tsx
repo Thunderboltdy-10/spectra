@@ -38,13 +38,13 @@ function sourceLine(topic: MemoryTopicEntry) {
 }
 
 function PlacePicker({ places, value, onChange }: { places: SpectraProfile["places"]; value: string[]; onChange: (ids: string[]) => void }) {
-  if (!places.length) return <span className="text-micro text-[var(--text-tertiary)]">You have no workspaces yet for a note to belong to.</span>;
+  if (!places.length) return <span className="text-micro text-[var(--text-tertiary)]">You have no spaces yet for a note to belong to.</span>;
   return (
     <SelectField
-      ariaLabel="The workspace this note belongs to"
+      ariaLabel="The space this note belongs to"
       size="sm"
       value={value[0] ?? ""}
-      placeholder="Choose a workspace"
+      placeholder="Choose a space"
       onChange={(id) => onChange(id ? [id] : [])}
       options={places.map((place) => ({ value: place.id, label: place.title }))}
     />

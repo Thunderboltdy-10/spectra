@@ -137,7 +137,7 @@ async function basicGraph(f: Fixture) {
 }
 
 describe("S11 actor graph prototype", () => {
-  it("registers current workspace metadata and bounded agent cards without native bodies or release-history scans", async () => {
+  it("registers current space metadata and bounded agent cards without native bodies or release-history scans", async () => {
     const f = await fixture();
     const ids = await f.t.run(async ctx => {
       const workspaceId = await f.workspace(ctx, "Selected outside the first page", { ownerAccountId: f.ids.readerId });
@@ -188,10 +188,10 @@ describe("S11 actor graph prototype", () => {
     expect(page).toMatchObject({ catchingUp: true });
   });
 
-  it("compares the real workspace caller read with compact traversal in a bounded invitation-history fixture", async () => {
+  it("compares the real space caller read with compact traversal in a bounded invitation-history fixture", async () => {
     const f = await fixture();
     const workspaceId = await f.t.run(async ctx => {
-      const id = await f.workspace(ctx, "Workspace", { ownerAccountId: f.ids.readerId });
+      const id = await f.workspace(ctx, "Space", { ownerAccountId: f.ids.readerId });
       for (let i = 0; i < 64; i++) await ctx.db.insert("shareInvitations", { schoolId: f.ids.schoolId, resourceType: "workspace",
         resourceId: id, inviterAccountId: f.ids.readerId, inviteeAccountId: f.ids.ownerId, level: "read", status: "expired",
         message: "historical invitation ".repeat(200), createdAt: i, updatedAt: i });
@@ -210,7 +210,7 @@ describe("S11 actor graph prototype", () => {
     if (process.env.SPECTRA_S11_GRAPH_EVIDENCE === "write") writeFileSync(".spectra-local/launch-s11/data/workspace-caller-comparison.json",
       JSON.stringify({ kind: "Actual old handler versus complete graph traversal, fixed64expired invitations; convex-test returned-row bytes, not hosted engine or billing.", before, after }, null, 2));
   });
-  it("marks the reader's own workspaces they have shared, with one bounded read per status", async () => {
+  it("marks the reader's own spaces they have shared, with one bounded read per status", async () => {
     const f = await fixture();
     const ids = await f.t.run(async ctx => {
       const invite = (resourceId: string, status: Doc<"shareInvitations">["status"], expiresAt?: number) =>
@@ -311,10 +311,10 @@ describe("S11 actor graph prototype", () => {
       await f.placement(ctx, await add("personal placement not authority", false), ownWorkspace, { accountId: f.ids.readerId });
       const foreignWorkspace = await f.workspace(ctx, "Foreign", { schoolId: f.ids.foreignSchoolId });
       await f.grant(ctx, "workspace", foreignWorkspace);
-      await f.placement(ctx, await add("foreign workspace not inheritance", false), foreignWorkspace);
+      await f.placement(ctx, await add("foreign space not inheritance", false), foreignWorkspace);
       const archived = await f.workspace(ctx, "Archived", { status: "archived" });
       await f.grant(ctx, "workspace", archived);
-      await f.placement(ctx, await add("inactive workspace", false), archived);
+      await f.placement(ctx, await add("inactive space", false), archived);
       return { candidates, expected: expected.sort().reverse() };
     });
     // Full central authority is a separately executed oracle, never hidden
@@ -381,7 +381,7 @@ describe("S11 actor graph prototype", () => {
     await expect(f.page({ cursor })).rejects.toThrow("AUTH_NO_SCHOOL");
   });
 
-  it("orders workspaces including tied owner rows, direct cross-school shares and complete search", async () => {
+  it("orders spaces including tied owner rows, direct cross-school shares and complete search", async () => {
     const f = await fixture();
     const expected = await f.t.run(async ctx => {
       const visible: string[] = [];
@@ -478,7 +478,7 @@ describe("S11 actor graph prototype", () => {
     }
   });
 
-  it("measures actual graph size, revoked history, duplicate workspaces and result-page rescans separately", async () => {
+  it("measures actual graph size, revoked history, duplicate spaces and result-page rescans separately", async () => {
     const samples = [];
     for (const shape of [
       { direct: 8, history: 0, workspaces: 1, duplicateGrants: 1, limit: 24 },

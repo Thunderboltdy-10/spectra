@@ -237,7 +237,7 @@ export function useShareAccess({
           ? `${entry.account.name} can no longer open this.`
           : next === "read"
             ? `${entry.account.name} can only view this now.`
-            : `${entry.account.name} has their workspace access again.`,
+            : `${entry.account.name} has their space access again.`,
         "Could not change their access.",
       );
     },

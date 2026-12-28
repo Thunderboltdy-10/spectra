@@ -33,8 +33,8 @@ describe("pastTenseProgressTitle", () => {
     expect(pastTenseProgressTitle("Rewriting the overview", true)).toBe(
       "Rewrote the overview",
     );
-    expect(pastTenseProgressTitle("Mapping the workspace", true)).toBe(
-      "Mapped the workspace",
+    expect(pastTenseProgressTitle("Mapping the space", true)).toBe(
+      "Mapped the space",
     );
   });
 

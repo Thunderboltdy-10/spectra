@@ -11,7 +11,7 @@ const modules = import.meta.glob("./**/*.ts");
 const identity = { subject: "s11-delete-reader", email: "s11-delete@example.test", emailVerified: true };
 afterEach(() => vi.useRealTimers());
 
-describe("S11 workspace deletion continuation", () => {
+describe("S11 space deletion continuation", () => {
   it("moves every child across the existing 20-child boundary and survives duplicate dispatch", async () => {
     vi.useFakeTimers();
     const t = convexTest(schema, modules);
@@ -31,14 +31,14 @@ describe("S11 workspace deletion continuation", () => {
       return id;
     });
     const user = t.withIdentity(identity);
-    const workspaceId = await user.mutation(api.spectraWorkspaces.create, { title: "Disposable workspace" });
+    const workspaceId = await user.mutation(api.spectraWorkspaces.create, { title: "Disposable space" });
     const workspaceNode = await t.run(ctx => findPrimaryNode(ctx, accountId, "workspace", workspaceId));
     const children: Array<FunctionReturnType<typeof api.orgTree.createFolder>> = [];
     for (let index = 0; index < 21; index++) children.push(await user.mutation(api.orgTree.createFolder, {
       name: `Retained child ${index}`, parentId: workspaceNode!._id,
     }));
     const begin = () => user.mutation(api.spectraWorkspaces.permanentlyDelete, {
-      workspaceId, confirmation: "Remove Disposable workspace permanently",
+      workspaceId, confirmation: "Remove Disposable space permanently",
     });
     const deletion = await begin();
     expect((await begin()).jobId).toBe(deletion.jobId);

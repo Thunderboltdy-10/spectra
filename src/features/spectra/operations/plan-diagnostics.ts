@@ -96,7 +96,7 @@ export function formatZodPlanPublicError(error: ZodError) {
       path,
     )
   ) {
-    return "Spectra could not match that request to an open or selected object. Choose the document or workspace you want to use, then try again.";
+    return "Spectra could not match that request to an open or selected object. Choose the document or space you want to use, then try again.";
   }
   if (/operations$/.test(path) && /cannot contain operations/i.test(message)) {
     return "Spectra mixed an answer with an edit. Ask it as a question, or name one change to make in the artifact you have open.";
@@ -125,7 +125,7 @@ export function formatZodPlanPublicError(error: ZodError) {
       path,
     )
   ) {
-    return "Spectra was not sure what you meant. Name the artifact or workspace, or open it first, then try again.";
+    return "Spectra was not sure what you meant. Name the artifact or space, or open it first, then try again.";
   }
   if (/choices(\.|$)/i.test(path)) {
     return "Spectra needs a clearer choice from you. Reply with one of the options, or name the object to use.";
@@ -174,7 +174,7 @@ export function formatPlanApplicationPublicError(error: unknown, options?: { exp
       message,
     )
   ) {
-    return "Spectra could not match that request to an open or selected object. Choose the document or workspace you want to use, then try again.";
+    return "Spectra could not match that request to an open or selected object. Choose the document or space you want to use, then try again.";
   }
   if (isApplyMachinery) {
     return explanationOnly ? "The change could not be fully processed."
@@ -185,7 +185,7 @@ export function formatPlanApplicationPublicError(error: unknown, options?: { exp
       message,
     )
   ) {
-    return "Spectra's draft did not match what you selected or asked for. Open the artifact or workspace you meant and try a more specific request.";
+    return "Spectra's draft did not match what you selected or asked for. Open the artifact or space you meant and try a more specific request.";
   }
   if (/hollow\/incomplete|no scheduled events|empty <main>/i.test(message)) {
     return explanationOnly ? "The result did not pass its completeness check."

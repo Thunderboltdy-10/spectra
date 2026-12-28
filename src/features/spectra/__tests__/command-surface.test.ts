@@ -128,7 +128,7 @@ describe("N2 account preference validation", () => {
     expect(parsed.writing).not.toHaveProperty("legacyGhost");
   });
 
-  it("preserves account, workspace, work-type, device merge order", () => {
+  it("preserves account, space, work-type, device merge order", () => {
     const result = resolvePreferences([
       { scope: "device", values: { writing: { delayMs: 800 } } },
       { scope: "account", values: { writing: { delayMs: 200 } } },

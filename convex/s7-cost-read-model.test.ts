@@ -84,7 +84,7 @@ describe("S7-COST compact authoritative read model", () => {
       const workspaceId = await ctx.db.insert("spectraWorkspaces", {
         ownerAccountId,
         schoolId,
-        title: "S7 Measured Workspace",
+        title: "S7 Measured Space",
         status: "active",
         defaultView: "cards",
         createdAt: now,

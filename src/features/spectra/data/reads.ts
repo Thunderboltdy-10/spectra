@@ -19,7 +19,7 @@ export function requireString(value: unknown, name: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
     const label =
       name === "workspaceId"
-        ? "Choose a workspace first."
+        ? "Choose a space first."
         : name === "artifactId"
           ? "Choose a document or other artifact first."
           : name === "threadId"
@@ -171,9 +171,9 @@ export const READS: Readonly<Record<string, Read>> = {
   },
   workspace: async (params, ask) => {
     const workspaceId = params.get("workspaceId");
-    if (!workspaceId) throw new BadRead("Choose a workspace first.");
+    if (!workspaceId) throw new BadRead("Choose a space first.");
     const workspace = await ask("orgTree:listWorkspaceContentsPublic", { workspaceId, includeDetails: false });
-    if (!workspace) throw new BadRead("Workspace not found");
+    if (!workspace) throw new BadRead("Space not found");
     return { workspace };
   },
   resultCards: async (params, ask) => ({

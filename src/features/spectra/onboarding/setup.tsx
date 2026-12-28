@@ -61,7 +61,7 @@ const READ_MS = 1_100;
 const LOOK_MS = 2_000;
 /** New workspaces are seen arriving in the Library before Setup goes on, unless they take longer than this. */
 const LAND_MS = 9_000;
-const coversShown = () => document.querySelectorAll('[aria-labelledby="shelf-workspaces"] .workspace-cover').length;
+const coversShown = () => document.querySelectorAll('[aria-labelledby="shelf-workspaces"] .space-cover').length;
 async function workspacesLand() {
   const until = Date.now() + LAND_MS;
   let shown = coversShown();

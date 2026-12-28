@@ -1,25 +1,25 @@
 # The Library
 
 The Library is everything the user has made, filed where they put it. It is one place with one loop: the top,
-workspaces, folders inside them and the work in each. Everything opens inside it and Back returns the way the reader
-came. There is no separate workspace page.
+spaces, folders inside them and the work in each. Everything opens inside it and Back returns the way the reader
+came. There is no separate space page.
 
-## Workspaces are places
+## Spaces are places
 
-- A workspace is a special folder in the Library. Opening one keeps the reader in the Library: the URL is
+- A space is a special folder in the Library. Opening one keeps the reader in the Library: the URL is
   `/library?workspaceId=<id>` (and `&nodeId=<folder>` inside it), and the old `/workspace/<id>` redirects there.
 - Nothing stands over the contents: no title and no description. The path in the bar and the tab already say where
   this is, so a place opens straight onto what is in it, as a file explorer does. Screen readers still get a heading.
-- What only this place offers sits in the bar (`pages/library-place.tsx`): the people in a workspace beside its path,
-  and the rest first in the bar's menu (Threads, workspace settings, export, delete, or Open in School for a class).
-- What is already there becomes a workspace in one gesture (`organization/make-workspace.ts`): dragged onto "New
-  workspace" (in the strip of places that rises during a drag, or among the workspaces' covers), or with "Make it a
-  workspace" in its menu. One folder turns into it where it is; artifacts, several things or a synced folder go inside
+- What only this place offers sits in the bar (`pages/library-place.tsx`): the people in a space beside its path,
+  and the rest first in the bar's menu (Threads, space settings, export, delete, or Open in School for a class).
+- What is already there becomes a space in one gesture (`organization/make-workspace.ts`): dragged onto "New
+  space" (in the strip of places that rises during a drag, or among the spaces' covers), or with "Make it a
+  space" in its menu. One folder turns into it where it is; artifacts, several things or a synced folder go inside
   a new one. The notice offers Undo.
 - Syncing is said on the folder it is about, never on a line over the contents.
 - The tab names the place it shows. Moving to another place retargets the tab rather than opening a new one, unless
   that place is already open in another tab, which is then brought forward.
-- Folders never change the view. A workspace opened from the list opens as a list, and from Cards as cards.
+- Folders never change the view. A space opened from the list opens as a list, and from Cards as cards.
 
 ## One page, two ways to draw it
 
@@ -35,10 +35,10 @@ device (`spectra.library.view`).
 - **The menu** (`SurfaceMoreMenu`) holds the rest: card size, what to show, where it is from, Pick several, and the
   order in the list. It wears the active tone while something narrows the view.
 - **The sections** (`list-sections.ts` for the list, `library-shelf.tsx` for Cards) at the top are In progress,
-  Workspaces, Folders, then artifacts under headings a person would say out loud (Today, Yesterday, Earlier this week,
+  Spaces, Folders, then artifacts under headings a person would say out loud (Today, Yesterday, Earlier this week,
   then month names). Inside a place: its works, its folders, its artifacts. More arrives as the reader scrolls.
 - Recent, Favorites, Shared and search results follow the chosen view. New from one of them starts at the top of
-  where the reader is; in Works it starts a work, and in Workspaces a workspace.
+  where the reader is; in Works it starts a work, and in Spaces a space.
 
 **Cards** show things as they look, and no two kinds look alike. Small, Medium and Large set their size.
 
@@ -46,7 +46,7 @@ device (`spectra.library.view`).
 - **A folder** is a pocket with the tops of up to two artifacts showing. Every folder is the same colour; one a person
   chose shows on its small icon.
 - **A work** is a sleeve tinted by what it holds, with two tops showing ([WORK.md](../product/WORK.md)).
-- **A workspace** is a small cover, all of it in the workspace's colour, with its subject engraved on it
+- **A space** is a small cover, all of it in the space's colour, with its subject engraved on it
   (`workspace-motif.tsx`: sine curves for Maths, supply and demand for Economics). The name's own words choose it first
   (`shared/workspace-motifs.ts`), then what the name means, compared once with what each engraving is for
   (`convex/workspaceMotifs.ts`), already picked when making or editing it, and any other can be picked instead. A name that says nothing gets
@@ -67,7 +67,7 @@ the page, however few things there are.
 filtered, dragged, renamed in place and picked from. Resting on a row lifts its card beside it (`row-peek.tsx`): 450 ms
 for the first, at once for the next, and gone with any scroll, press, key or drag.
 
-A folder, a workspace and a work are different things. The **?** beside the path says how, with a picture of each
+A folder, a space and a work are different things. The **?** beside the path says how, with a picture of each
 (`onboarding/kinds.tsx`), and so does Setup.
 
 ## Folders
@@ -100,7 +100,7 @@ tray, **Pick all** in the finder and the assistant all add to it.
 
 ## A class
 
-A ManageBac class's workspace has a page of its own (`class-shelf.tsx`): its To do first, then its works and artifacts, then
+A ManageBac class's space has a page of its own (`class-shelf.tsx`): its To do first, then its works and artifacts, then
 Shared in this class (`docs/workspace/11-sharing.md`). It wears the class's ink.
 
 ## The path
@@ -108,13 +108,13 @@ Shared in this class (`docs/workspace/11-sharing.md`). It wears the class's ink.
 - The path starts with a home icon (the Library), then each place on the way down. The one you are in is underlined.
 - Every step is a way back and a place to drop things.
 - Recent and Trash appear as a last, unclickable step.
-- The path runs through a workspace like any folder; stepping above it leaves the workspace.
+- The path runs through a space like any folder; stepping above it leaves the space.
 
 ## The side
 
 One sidebar beside whatever the Library shows: a folder, a work, or an artifact on its own (`library-side.tsx`).
 
-- On top: Library, Recent, Favorites, Shared, Works and Workspaces, dragged into any order (kept in the person's
+- On top: Library, Recent, Favorites, Shared, Works and Spaces, dragged into any order (kept in the person's
   preferences). Then the places, each opening onto its folders and artifacts, and Trash at the foot.
 - It is drawn once and stays. The page only tells it where the person is, so going from one place to another reads
   nothing again. Its button is always first in the row of tabs, and its folds, its width and how far it is scrolled are

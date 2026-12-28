@@ -1,4 +1,5 @@
 import type { SpectraThread } from "../data/api";
+import type { ListedWork } from "./work-list";
 import { plainTextFromStored } from "../rich-content/adapters";
 
 /*
@@ -31,7 +32,7 @@ export function dayGroup(at: number, now: number) {
 
 export function groupThreads(
   threads: readonly SpectraThread[],
-  { activeIds = new Set<string>(), now = Date.now() }: { activeIds?: ReadonlySet<string>; now?: number } = {},
+  { activeIds = new Set<string>(), now = Date.now(), artifacts = true }: { activeIds?: ReadonlySet<string>; now?: number; /** By work already, what several threads touched is said by the work. */ artifacts?: boolean } = {},
 ): ThreadGroup[] {
   const live = threads.filter((thread) => thread.status === "active").sort((a, b) => lastTouched(b) - lastTouched(a));
   const active = live.filter((thread) => activeIds.has(thread._id));
@@ -51,6 +52,7 @@ export function groupThreads(
     if (rows?.length) groups.push({ key: `day:${day}`, title: day, threads: rows });
   }
 
+  if (!artifacts) return groups;
   // Artifacts that more than one conversation worked on, busiest first.
   const byArtifact = new Map<string, { title: string; threads: SpectraThread[] }>();
   for (const thread of live) {
@@ -66,6 +68,32 @@ export function groupThreads(
     .slice(0, ARTIFACT_GROUPS);
   for (const [id, entry] of shared) groups.push({ key: `artifact:${id}`, title: entry.title, threads: entry.threads });
   return groups;
+}
+
+/** A work in a list of threads: one row, whatever was said about it in however many conversations. */
+export type WorkRow = { id: string; title: string; done: boolean; at: number; threadId?: string; thread?: SpectraThread; earlier: SpectraThread[] };
+
+/**
+ * Threads by work: every work once, last worked on first, holding its one chat
+ * and the conversations from before; then the threads that belong to none. A
+ * work's own are never among those, also while the work itself isn't read yet.
+ */
+export function groupByWork(threads: readonly SpectraThread[], works: readonly ListedWork[]): { works: WorkRow[]; loose: SpectraThread[] } {
+  const live = threads.filter((thread) => thread.status === "active" && thread.workRole !== "helper").sort((a, b) => lastTouched(b) - lastTouched(a));
+  const rows = new Map<string, WorkRow>(works.map((work) => [work.id, { id: work.id, title: work.title, done: work.done, at: work.workedAt, threadId: work.threadId, earlier: [] }]));
+  const loose: SpectraThread[] = [];
+  for (const thread of live) {
+    const row = thread.workUnitId ? rows.get(thread.workUnitId) : undefined;
+    if (!row) {
+      if (!thread.workUnitId) loose.push(thread);
+    }
+    else if (thread.workRole === "main") {
+      row.thread = thread;
+      row.threadId = thread._id;
+      row.at = Math.max(row.at, lastTouched(thread));
+    } else row.earlier.push(thread);
+  }
+  return { works: [...rows.values()].sort((a, b) => b.at - a.at), loose };
 }
 
 /** Words-only matching for when the semantic layer has nothing (offline, or too short a query). */

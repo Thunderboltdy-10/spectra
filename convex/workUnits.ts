@@ -1,11 +1,14 @@
 import { v, type Infer } from "convex/values";
-import { mutation, query } from "./functions";
+import { query } from "./functions";
+import { mutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { evaluateArtifactAccessForActorWithSummary } from "./authorityShared";
 import { artifactSummaryFor } from "./orgTreeShared";
 import { requireArtifactAuthority, requireSpectraActor } from "./spectraShared";
 import { suggestedCounts } from "./suggestedEdits";
+import { trashGoesAt } from "../shared/trash";
+import { adoptInto, chatInWork, putChatAway, renameMain } from "./workChats";
 import { workArrangement, workUnitEdit, workUnitFields, workUnitRole, type workUnitLink, type workUnitNext } from "./workUnitSchema";
 
 /*
@@ -23,9 +26,8 @@ const MAX_ENTRIES = 12;
 const MAX_OPTIONS = 4;
 export const MAX_LINKS = 24;
 const KEPT_RECEIPTS = 10;
-/** A work taken away can come back for a week. */
-const KEPT_REMOVED_MS = 7 * 24 * 60 * 60 * 1_000;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function line(value: string, max: number, what: string) {
   const text = value.replace(/\s+/g, " ").trim();
@@ -103,14 +105,27 @@ async function readUnit(unit: Doc<"workUnits">, linked: ReturnType<typeof linked
     options: (unit.options ?? []).map(stepRead),
     links,
     dueDay: unit.dueDay,
+    dueTime: unit.dueTime,
     status: unit.status,
+    /** Finished: the day its conversations are deleted, unless it is taken up again. */
+    threadsEndAt: unit.threadsEndAt,
     fixture: unit.fixture,
     notFor: unit.notFor ?? [],
     arrangement: unit.arrangement ? { ...unit.arrangement, open: unit.arrangement.open.filter((id) => reachable(id)) } : undefined,
+    /** Its one chat, once something was said in it (convex/workChats.ts). */
+    mainThreadId: unit.mainThreadId,
+    /** When it was last worked on: something in it was changed, or something was said in its chat. Opening it doesn't count. */
+    workedAt: Math.max(unit.updatedAt, ...links.filter((link) => link.canEdit).map((link) => link.updatedAt)),
     createdAt: unit.createdAt,
     updatedAt: unit.updatedAt,
   };
 }
+
+/** The work a conversation belongs to, as a run in it needs to know it (convex/workChats.ts). */
+export const chatForRun = query({
+  args: { threadId: v.id("spectraThreads") },
+  handler: (ctx, { threadId }) => chatInWork(ctx, threadId, (actor, unit) => readUnit(unit, linkedWorks(ctx, actor))),
+});
 
 function plainMessage(links: ReadonlyArray<{ title: string; updatedAt: number }>) {
   const last = [...links].sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -124,10 +139,10 @@ const ownUnits = (ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, limit:
     .order("desc")
     .take(limit);
 
-/** Room for one more; a work taken away more than a week ago leaves for good here. */
+/** Room for one more. One taken away before works had chats has nothing left to keep, and leaves here. */
 async function makeRoom(ctx: MutationCtx, accountId: Id<"accounts">) {
   const units = await ownUnits(ctx, accountId, MAX_UNITS);
-  const old = units.filter((unit) => unit.removedAt && unit.removedAt < Date.now() - KEPT_REMOVED_MS);
+  const old = units.filter((unit) => unit.removedAt && !unit.threadsEndAt && trashGoesAt(unit.removedAt) < Date.now());
   for (const unit of old) await ctx.db.delete(unit._id);
   const kept = units.filter((unit) => !unit.removedAt);
   if (kept.length >= MAX_UNITS || kept.filter((unit) => unit.status === "active").length >= MAX_ACTIVE)
@@ -166,6 +181,15 @@ function dayOf(value: string | undefined) {
   return value;
 }
 
+/** When it is due: a time only stands on a day. */
+function dueOf(unit: Pick<Doc<"workUnits">, "dueDay" | "dueTime">, day: string | undefined, time: string | undefined): Pick<Doc<"workUnits">, "dueDay" | "dueTime"> {
+  if (!day && !time) return { dueDay: undefined, dueTime: undefined };
+  const dueDay = dayOf(day ?? unit.dueDay);
+  if (!dueDay) throw new Error("WORK_UNIT_INVALID: A due time needs its day.");
+  if (time && time !== "none" && !TIME.test(time)) throw new Error("WORK_UNIT_INVALID: The due time is not a time.");
+  return { dueDay, dueTime: time === "none" ? undefined : (time ?? unit.dueTime) };
+}
+
 function arrangementOf(value: Infer<typeof workArrangement>): Infer<typeof workArrangement> {
   return {
     open: value.open.slice(0, MAX_LINKS),
@@ -185,7 +209,22 @@ export const list = query({
       (unit) => unit.schoolId === actor.schoolId && !unit.removedAt && (!status || unit.status === status),
     );
     const linked = linkedWorks(ctx, actor);
-    return await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(unit, linked)));
+    // What was worked on last stands first, everywhere works are listed.
+    return (await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(unit, linked)))).sort((a, b) => b.workedAt - a.workedAt);
+  },
+});
+
+/** Every work by its name alone, last worked on first: what the lists beside every page show. Read once in a while, not subscribed to. */
+export const names = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await requireSpectraActor(ctx);
+    const units = (await ownUnits(ctx, actor.accountId, MAX_UNITS)).filter((unit) => unit.schoolId === actor.schoolId && !unit.removedAt);
+    const linked = linkedWorks(ctx, actor);
+    const read = await Promise.all(units.slice(0, LISTED).map((unit) => readUnit(unit, linked)));
+    return read
+      .map(({ workUnitId, title, status, mainThreadId, workedAt, links }) => ({ workUnitId, title, status, mainThreadId, workedAt, artifactIds: links.filter((link) => link.canEdit).map((link) => link.artifactId) }))
+      .sort((a, b) => b.workedAt - a.workedAt);
   },
 });
 
@@ -239,6 +278,7 @@ const startFields = {
   links: v.array(v.object({ artifactId: v.id("spectraArtifacts"), role: v.optional(workUnitRole) })),
   cardMessage: v.optional(v.string()),
   dueDay: v.optional(v.string()),
+  dueTime: v.optional(v.string()),
   arrangement: v.optional(workArrangement),
 };
 
@@ -261,7 +301,7 @@ export async function startUnit(ctx: MutationCtx, args: Infer<ReturnType<typeof 
     decisions: [],
     openQuestions: [],
     links,
-    ...(dayOf(args.dueDay) ? { dueDay: args.dueDay } : {}),
+    ...(args.dueDay ? dueOf({}, args.dueDay, args.dueTime) : {}),
     status: "active",
     fixture: false,
     ...(args.arrangement ? { arrangement: arrangementOf(args.arrangement) } : {}),
@@ -273,24 +313,44 @@ export async function startUnit(ctx: MutationCtx, args: Infer<ReturnType<typeof 
 }
 
 export const start = mutation({
-  args: { ...startFields, key: v.string() },
-  handler: async (ctx, { key, ...args }) => {
-    const unit = (await ctx.db.get(await startUnit(ctx, args, key)))!;
+  args: { ...startFields, key: v.string(), /** The conversation it was started in, which becomes its chat. */ threadId: v.optional(v.string()) },
+  handler: async (ctx, { key, threadId, ...args }) => {
+    const workUnitId = await startUnit(ctx, args, key);
+    await adoptInto(ctx, workUnitId, threadId);
+    const unit = (await ctx.db.get(workUnitId))!;
     return await readUnit(unit, linkedWorks(ctx, await requireSpectraActor(ctx)));
   },
 });
 
-/** Takes a work away. What it links stays exactly where it is. */
+/**
+ * Takes a work away. What it links stays exactly where it is; its
+ * conversations go out of sight with it, and are deleted with it after as
+ * long as anything stays in Trash.
+ */
 export const remove = mutation({
   args: { workUnitId: v.id("workUnits") },
   handler: async (ctx, { workUnitId }) => {
     const { unit } = await ownUnit(ctx, workUnitId);
-    await ctx.db.patch(unit._id, { removedAt: Date.now() });
+    const now = Date.now();
+    await putChatAway(ctx, unit);
+    await ctx.db.patch(unit._id, { removedAt: now, threadsEndAt: trashGoesAt(now) });
     return { workUnitId: unit._id, title: unit.title };
   },
 });
 
-/** Brings back a work taken away in the last week. */
+/** Works taken away that can still come back, the last one first: what Trash lists beside deleted artifacts. */
+export const removed = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await requireSpectraActor(ctx);
+    return (await ownUnits(ctx, actor.accountId, MAX_UNITS))
+      .flatMap((unit) => (unit.schoolId === actor.schoolId && unit.removedAt ? [{ workUnitId: unit._id, title: unit.title, removedAt: unit.removedAt, goesAt: unit.threadsEndAt ?? trashGoesAt(unit.removedAt), artifacts: unit.links.length }] : []))
+      .sort((a, b) => b.removedAt - a.removedAt)
+      .slice(0, LISTED);
+  },
+});
+
+/** Brings back a work that was taken away, with its conversations. */
 export const restore = mutation({
   args: { workUnitId: v.id("workUnits") },
   handler: async (ctx, { workUnitId }) => {
@@ -298,7 +358,7 @@ export const restore = mutation({
     const unit = await ctx.db.get(workUnitId);
     if (!unit || unit.ownerAccountId !== actor.accountId || unit.schoolId !== actor.schoolId)
       throw new Error("WORK_UNIT_NOT_FOUND: That work isn't here any more.");
-    if (unit.removedAt) await ctx.db.patch(unit._id, { removedAt: undefined });
+    if (unit.removedAt) await ctx.db.patch(unit._id, { removedAt: undefined, threadsEndAt: unit.status === "completed" ? trashGoesAt(Date.now()) : undefined });
     return { workUnitId: unit._id, title: unit.title };
   },
 });
@@ -316,6 +376,7 @@ export const putBack = mutation({
       decisions: workUnitFields.decisions,
       openQuestions: workUnitFields.openQuestions,
       dueDay: workUnitFields.dueDay,
+      dueTime: workUnitFields.dueTime,
       status: workUnitFields.status,
       links: workUnitFields.links,
     }),
@@ -327,9 +388,12 @@ export const putBack = mutation({
       next: fields.next,
       options: fields.options,
       dueDay: fields.dueDay,
+      dueTime: fields.dueTime,
+      ...statusOf(unit, fields.status),
       revision: unit.revision + 1,
       updatedAt: Date.now(),
     });
+    await renameMain(ctx, unit, fields.title);
     return { workUnitId: unit._id, title: unit.title };
   },
 });
@@ -356,6 +420,10 @@ export const removeFixtures = mutation({
     return fixtures.length;
   },
 });
+
+/** Finished, its conversations have their day to go; taken up again, they stay. */
+const statusOf = (unit: Doc<"workUnits">, status: Doc<"workUnits">["status"]) =>
+  status === unit.status ? { status } : { status, threadsEndAt: status === "completed" ? trashGoesAt(Date.now()) : undefined };
 
 function applyEdit(unit: Doc<"workUnits">, edit: Infer<typeof workUnitEdit>): Partial<Doc<"workUnits">> {
   switch (edit.kind) {
@@ -391,9 +459,9 @@ function applyEdit(unit: Doc<"workUnits">, edit: Infer<typeof workUnitEdit>): Pa
     case "set_goal":
       return { goal: line(edit.text, 400, "The goal") };
     case "set_due":
-      return { dueDay: dayOf(edit.day) };
+      return dueOf(unit, edit.day, edit.time);
     case "set_status":
-      return { status: edit.status };
+      return statusOf(unit, edit.status);
     case "add_links": {
       const held = new Set(unit.links.map((link) => link.artifactId));
       const links = [...unit.links, ...edit.links.filter((link) => !held.has(link.artifactId))];
@@ -440,7 +508,7 @@ export const update = mutation({
     let next = unit;
     for (const edit of args.edits)
       next = { ...next, ...applyEdit(next, edit.kind === "add_links" ? { ...edit, links: await openableLinks(ctx, edit.links) } : edit) };
-    const changed = (["title", "goal", "cardMessage", "next", "options", "decisions", "openQuestions", "dueDay", "status", "links", "notFor"] as const).filter(
+    const changed = (["title", "goal", "cardMessage", "next", "options", "decisions", "openQuestions", "dueDay", "dueTime", "status", "links", "notFor"] as const).filter(
       (field) => JSON.stringify(next[field]) !== JSON.stringify(unit[field]),
     );
     const revision = changed.length ? unit.revision + 1 : unit.revision;
@@ -453,7 +521,9 @@ export const update = mutation({
       openQuestions: next.openQuestions,
       goal: next.goal,
       dueDay: next.dueDay,
+      dueTime: next.dueTime,
       status: next.status,
+      threadsEndAt: next.threadsEndAt,
       links: next.links,
       notFor: next.notFor,
       revision,
@@ -462,6 +532,7 @@ export const update = mutation({
       ...(changed.some((field) => field !== "notFor") ? { updatedAt: Date.now() } : {}),
     };
     await ctx.db.patch(unit._id, saved);
+    if (next.title !== unit.title) await renameMain(ctx, unit, next.title);
     return { status: "saved" as const, replayed: false, revision, changed: [...changed], unit: await readUnit({ ...unit, ...saved }, linked) };
   },
 });

@@ -63,7 +63,7 @@ function InvitationLine({
 }) {
   const meta = invitation.resource.typeKey !== "workspace" ? workTypeMeta[invitation.resource.typeKey] : null;
   const Icon = meta?.icon ?? LayoutGrid;
-  const kind = invitation.resourceType === "workspace" ? "a workspace" : `a ${(meta?.label ?? "work").toLowerCase()}`;
+  const kind = invitation.resourceType === "workspace" ? "a space" : `a ${(meta?.label ?? "work").toLowerCase()}`;
   return (
     <li className="invitation-line">
       <LifeKey id={`invitation:${invitation.invitationId}`} />

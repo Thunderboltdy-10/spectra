@@ -151,7 +151,7 @@ export function NewWorkspaces({ busy, onAnswer }: { busy: boolean; onAnswer: Ans
   };
   return (
     <>
-      <div className="setup-names" role="group" aria-label="Workspaces to make">
+      <div className="setup-names" role="group" aria-label="Spaces to make">
         {[...LIKELY, ...picked.filter((each) => !LIKELY.some((likely) => likely.toLowerCase() === each.toLowerCase()))].map((each) => (
           <button key={each} type="button" aria-pressed={has(each)} disabled={busy} onClick={() => (has(each) ? setPicked((was) => was.filter((entry) => entry.toLowerCase() !== each.toLowerCase())) : add(each))}>
             {has(each) ? <Icon name="check" size={13} /> : null}
@@ -164,7 +164,7 @@ export function NewWorkspaces({ busy, onAnswer }: { busy: boolean; onAnswer: Ans
             if (name.trim()) add(name);
           }}
         >
-          <input value={name} maxLength={80} placeholder="Another one" aria-label="Another workspace" disabled={busy} onChange={(event) => setName(event.target.value)} />
+          <input value={name} maxLength={80} placeholder="Another one" aria-label="Another space" disabled={busy} onChange={(event) => setName(event.target.value)} />
           {name.trim() ? <IconButton type="submit" icon="add" label="Add it" /> : null}
         </form>
       </div>
@@ -205,7 +205,7 @@ export function YourClasses({ phase, onChosen }: { phase: string | undefined; on
   if (!listing)
     return (
       <>
-        <MakeThem checked={make} onChange={setMake} about="Your classes become workspaces, and the tasks worth it become works." off="Your classes become workspaces. I'll suggest the works on Home, and you add the ones you want." />
+        <MakeThem checked={make} onChange={setMake} about="Your classes become spaces, and the tasks worth it become works." off="Your classes become spaces. I'll suggest the works on Home, and you add the ones you want." />
         <ClassShelfChoice active saveChoice={false} selectionConfirmed={phase === "ready" || phase === "syncing"} onCompleted={(choice) => onChosen(choice, make)} />
       </>
     );

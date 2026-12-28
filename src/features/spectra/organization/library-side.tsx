@@ -5,6 +5,7 @@ import { BottomSheet } from "@/components/ui/bottom-sheet";
 import { PanelResizer } from "@/components/ui/panel-resizer";
 import { PhonePanelTab } from "@/components/ui/side-panel";
 import { useLayoutProfile } from "../shell/layout-profile";
+import { besideRoom } from "../panes/beside-place";
 import { usePhone, useScene } from "../shell/phone";
 import { artifactSeed, tabDrag } from "../panes/pane-drop";
 import { presentNode } from "./library-note";
@@ -132,7 +133,7 @@ function WideFrame({ elsewhere, artifactOpen = false, children }: FrameProps) {
     const element = frame.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     const measure = () => {
-      const { width } = element.getBoundingClientRect();
+      const width = element.getBoundingClientRect().width + besideRoom();
       const next = width > 0 && width < (artifactOpen ? ROOM_WITH_ARTIFACT : ROOM);
       if (next !== getState().narrow) setState({ narrow: next, over: false });
     };

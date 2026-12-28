@@ -413,7 +413,7 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
 }
 
 /* The rail (ISLAND.md, "The rail"): the threads as folder tabs standing on
-   the bar's top edge. The rail's box ends a pixel inside the bar and clips
+   the bar's top edge. The rail's box ends two pixels inside the bar and clips
    what is below it, so a tab at rest shows only its lip, the colour of its
    state, and a raised tab covers the bar's edge where it stands: the tab in
    hand is the same paper as the bar, joined to it; the others are a sheet
@@ -426,7 +426,7 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   display: flex;
   bottom: 0;
   max-width: var(--rail-room, 0px);
-  height: 34px;
+  height: 35px;
   align-items: flex-end;
   gap: 3px;
   padding: 0 6px;
@@ -452,6 +452,8 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   min-width: 76px;
   max-width: 188px;
   height: 29px;
+  /* Its foot stands on the bar's edge; only the tab in hand reaches past it, into the bar. */
+  margin-bottom: 1px;
   flex: 0 1 auto;
   align-items: center;
   gap: 6px;
@@ -470,7 +472,7 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   white-space: nowrap;
   outline: none;
   user-select: none;
-  translate: 0 calc(100% - 5px);
+  translate: 0 calc(100% - 4px);
   transition:
     translate 340ms var(--rail-ease),
     height 220ms var(--rail-ease),
@@ -506,14 +508,14 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
 
 /* What is put away has no lip: at rest only the threads in play show. */
 .island-rail:not([data-raised]) :is(.island-rail-tab[data-side="done"], .island-rail-threads) {
-  translate: 0 100%;
+  translate: 0 calc(100% + 1px);
 }
 
 /* The field open, the hand away (LAUNCH-REVIEW F6): a thread that wants nothing keeps its lip, or nothing if
    put away; working, asking, a problem or unread still stand. Hovering or focusing the island raises them all.
    The ends (new thread, mark all read, every thread, where the island rests) always stand: they are how in. */
 .island-rail[data-raised][data-settled] :is(.island-rail-tab[data-state="seen"], .island-rail-tab[data-current]:is(span)) {
-  translate: 0 100%;
+  translate: 0 calc(100% + 1px);
   transition-delay: 0ms;
 }
 
@@ -570,7 +572,8 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
 }
 
 .island-rail-tab[data-current] {
-  height: 32px;
+  height: 33px;
+  margin-bottom: 0;
   background: var(--card-paper);
   box-shadow: inset 0 2px 0 var(--tab-ink);
   color: var(--text-primary);
@@ -587,7 +590,7 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   background: color-mix(in oklab, var(--brand-primary) 16%, var(--card-paper));
 }
 /* While picking, the crosses would remove one tab: they step aside. */
-.island-rail[data-picking] .island-tab-remove {
+.island-rail[data-picking] .island-tab-tools {
   display: none;
 }
 
@@ -606,7 +609,10 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   padding: 0;
 }
 
-/* Three tabs across the field at most; the rest run on to the right, the edge fading into them. */
+/* More tabs to hold: the bar takes the room for five of them. */
+[data-island-root][data-roomy] { --island-width: 900px; }
+
+/* Five tabs across the field at most; the rest run on to the right, the edge fading into them. */
 .island-rail-scroller {
   display: flex;
   min-width: 0;
@@ -626,7 +632,7 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   display: none;
 }
 
-/* Three threads across at most, each a third of the room; the rest run on to the right. */
+/* Each its share of the room; the rest run on to the right. */
 .island-rail-scroller > .island-rail-tab {
   flex: none;
   min-width: var(--rail-tab-min, 76px);
@@ -1344,25 +1350,23 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   }
 }
 
-/* -- A tab's cross ----------------------------------------------------------
- * Under the pointer, a finished tab offers to leave the island. The thread
- * stays in Threads; a thread idle for a week leaves on its own (run-tabs.ts).
+/* -- A tab's arrow and cross -------------------------------------------------
+ * Under the pointer, a tab offers its thread at full size, and a finished one
+ * to leave the island. The thread stays in Threads; one idle for a week leaves
+ * on its own (run-tabs.ts).
  */
 .island-rail-tab {
   position: relative;
 }
 
-.island-tab-remove {
+.island-tab-tools {
   position: absolute;
   top: 50%;
   right: 4px;
-  display: grid;
-  width: 20px;
-  height: 20px;
-  place-items: center;
+  display: flex;
   border-radius: 6px;
-  background: var(--card-paper-quiet);
-  box-shadow: -8px 0 8px -1px var(--card-paper-quiet);
+  background: var(--card-paper);
+  box-shadow: -8px 0 8px -1px var(--card-paper);
   color: var(--text-tertiary);
   opacity: 0;
   translate: 0 -50%;
@@ -1370,23 +1374,24 @@ html[data-home-minimal]:not([data-island-open]) .island-light-swell {
   pointer-events: none;
   transition:
     opacity 140ms var(--ease-standard),
-    scale 140ms var(--ease-standard),
-    color 120ms var(--ease-standard),
-    background-color 120ms var(--ease-standard);
+    scale 140ms var(--ease-standard);
+}
+.island-tab-tool {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 6px;
+  transition: color 120ms var(--ease-standard), background-color 120ms var(--ease-standard);
 }
 
-.island-rail[data-raised] .island-rail-tab:hover .island-tab-remove {
+.island-rail[data-raised] .island-rail-tab:hover .island-tab-tools {
   opacity: 1;
   scale: 1;
   pointer-events: auto;
 }
 
-.island-rail-tab[data-current] .island-tab-remove {
-  background: var(--card-paper);
-  box-shadow: -8px 0 8px -1px var(--card-paper);
-}
-
-.island-tab-remove:hover {
+.island-tab-tool:hover {
   color: var(--text-primary);
-  background: var(--bg-tertiary) !important;
+  background: var(--bg-tertiary);
 }

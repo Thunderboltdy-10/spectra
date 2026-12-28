@@ -162,14 +162,14 @@ function Place({ answer, busy, onChange }: PartProps) {
   if (items.length) return <Picked items={items} busy={busy} onRemove={() => onChange({ ...answer, items: [] })} />;
   return (
     <div className="spectra-answer-find">
-      <SearchField value={term} onChange={setTerm} label="Find a workspace or folder" />
-      <div role="menu" aria-label="Workspaces and folders" className="place-in-list" onKeyDown={walkChoices}>
+      <SearchField value={term} onChange={setTerm} label="Find a space or folder" />
+      <div role="menu" aria-label="Spaces and folders" className="place-in-list" onKeyDown={walkChoices}>
         {!found.active ? (
           <ContainerRows parentId={null} depth={0} skip={NOWHERE} onChoose={choose} />
         ) : found.results?.length ? (
           <FoundPlaces nodes={found.results} onChoose={choose} />
         ) : (
-          <p className="px-2 py-1.5 text-caption text-[var(--text-secondary)]">{found.status === "LoadingFirstPage" ? "Looking" : "No workspace or folder with that name."}</p>
+          <p className="px-2 py-1.5 text-caption text-[var(--text-secondary)]">{found.status === "LoadingFirstPage" ? "Looking" : "No space or folder with that name."}</p>
         )}
       </div>
     </div>

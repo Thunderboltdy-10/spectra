@@ -81,7 +81,7 @@ A hub with five tabs (`?tab=`), kept in the URL so links can open any of them (`
 - **Activity.** The queue as four columns: Needs you, Up next (each row says why it waits: offline, paused, the
   computer is off, open in Word), Now (spinning, with progress) and Done (today; routine checks hidden unless asked).
   Rows travel between columns as their state changes.
-- **Files.** Every synced folder and file, by computer or by workspace ("Not in a workspace yet" first). Each row
+- **Files.** Every synced folder and file, by computer or by space ("Not in a space yet" first). Each row
   says where it is in Spectra (a link into the Library), and has Open in Library, Put in…, Sync now, Pause, Details
   (with the files left out and why: over 100 MB, left out in Settings, Not now, waiting, a name or type that can't
   sync) and Stop syncing. Add a folder and Add files are here.

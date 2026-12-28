@@ -241,7 +241,7 @@ export async function makeWorkspace(ctx: MutationCtx, args: Infer<ReturnType<typ
   const workspaceId = await ctx.db.insert("spectraWorkspaces", {
     ownerAccountId: actor._id,
     schoolId: actor.schoolId,
-    title: args.title.trim() || "Untitled workspace",
+    title: args.title.trim() || "Untitled space",
     description: args.description?.trim() || undefined,
     icon: args.icon?.trim() || "Sparkles",
     color: args.color?.trim() || "var(--ink-violet)",
@@ -295,7 +295,7 @@ export const fromFolder = mutation({
     const actor = await requireSpectraActor(ctx);
     const node = await requireOwnNode(ctx, args.nodeId, actor._id);
     if (node.kind !== "folder" || node.deletedAt !== undefined)
-      throw new Error("NOT_A_FOLDER: Only a folder in your Library can become a workspace.");
+      throw new Error("NOT_A_FOLDER: Only a folder in your Library can become a space.");
     if (await isSyncedFolder(ctx, node))
       throw new Error("SYNCED_FOLDER: A synced folder stays a folder. Stop syncing it first.");
     return turnFolder(ctx, actor, node);
@@ -318,7 +318,7 @@ async function turnFolder(ctx: MutationCtx, actor: Awaited<ReturnType<typeof req
   const workspaceId = await ctx.db.insert("spectraWorkspaces", {
     ownerAccountId: actor._id,
     schoolId: actor.schoolId,
-    title: node.name.trim() || "Untitled workspace",
+    title: node.name.trim() || "Untitled space",
     icon: "Sparkles",
     color: node.color?.trim() || "var(--ink-violet)",
     status: "active",
@@ -358,12 +358,12 @@ export const fromNodes = mutation({
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const nodeIds = [...new Set(args.nodeIds)];
-    if (!nodeIds.length) throw new Error("Choose something to make a workspace from.");
-    if (nodeIds.length > 200) throw new Error("Put at most 200 items in a workspace at a time.");
+    if (!nodeIds.length) throw new Error("Choose something to make a space from.");
+    if (nodeIds.length > 200) throw new Error("Put at most 200 items in a space at a time.");
     const nodes: Doc<"orgNodes">[] = [];
     for (const nodeId of nodeIds) nodes.push(await requireOwnNode(ctx, nodeId, actor._id));
     if (nodes.some((node) => node.deletedAt !== undefined)) throw new Error("Something chosen is in the Trash.");
-    if (nodes.some((node) => node.kind === "workspace")) throw new Error(nodes.length === 1 ? "That is already a workspace." : "One of these is already a workspace.");
+    if (nodes.some((node) => node.kind === "workspace")) throw new Error(nodes.length === 1 ? "That is already a space." : "One of these is already a space.");
     const only = nodes.length === 1 ? nodes[0]! : null;
     if (only?.kind === "folder" && !(await isSyncedFolder(ctx, only))) {
       const workspaceId = await turnFolder(ctx, actor, only);
@@ -388,13 +388,13 @@ export const undoFromNodes = mutation({
     const node = await requireOwnNode(ctx, args.nodeId, actor._id);
     const workspace = await ctx.db.get(args.workspaceId);
     if (!workspace || workspace.ownerAccountId !== actor._id || node.kind !== "workspace" || node.sourceId !== workspace._id)
-      throw new Error("That is not a workspace of yours.");
+      throw new Error("That is not a space of yours.");
     const [invited, linked] = await Promise.all([
       ctx.db.query("shareInvitations").withIndex("by_resource", (q) => q.eq("resourceType", "workspace").eq("resourceId", workspace._id)).first(),
       ctx.db.query("spectraThreads").withIndex("by_workspace", (q) => q.eq("workspaceId", workspace._id)).first(),
     ]);
     if (Date.now() - workspace.createdAt > UNDO_WORKSPACE_MS || workspace.isClass || invited || linked)
-      throw new Error("This workspace is already in use, so it stays.");
+      throw new Error("This space is already in use, so it stays.");
     for (const { nodeId, parentId } of args.previous.slice(0, 200)) {
       const moved = await ctx.db.get(nodeId);
       // Moved or thrown away since: it stays where the person put it.
@@ -471,7 +471,7 @@ export const update = mutation({
       aiStateExpiresAt: args.runId ? Date.now() + 8_000 : undefined,
     };
     if (args.title !== undefined)
-      patch.title = args.title.trim() || "Untitled workspace";
+      patch.title = args.title.trim() || "Untitled space";
     if (args.description !== undefined)
       patch.description = args.description.trim() || undefined;
     if (args.icon !== undefined) patch.icon = args.icon.trim() || undefined;
@@ -516,7 +516,7 @@ export const createPending = mutation({
     const workspaceId = await ctx.db.insert("spectraWorkspaces", {
       ownerAccountId: actor._id,
       schoolId: actor.schoolId,
-      title: args.title.trim() || "New workspace",
+      title: args.title.trim() || "New space",
       description: args.description?.trim() || "Awaiting your approval",
       icon: args.icon ?? "Sparkles",
       color: args.color ?? "var(--ink-violet)",
@@ -568,7 +568,7 @@ export const finalizePending = mutation({
       !workspace.aiPending ||
       (workspace.aiState !== "creating" && workspace.aiState !== undefined)
     )
-      throw new Error("This pending workspace is no longer available.");
+      throw new Error("This pending space is no longer available.");
     const now = Date.now();
     await ctx.db.patch(args.workspaceId, {
       title: args.title.trim() || workspace.title,
@@ -634,7 +634,7 @@ export const pauseForApproval = mutation({
         ctx.db.patch(workspace._id, {
           aiState: undefined,
           aiPreview: undefined,
-          description: "Proposed workspace awaiting your approval.",
+          description: "Proposed space awaiting your approval.",
           updatedAt: now,
         }),
       ),
@@ -675,7 +675,7 @@ export const resumePending = mutation({
       workspace.aiExecutionId !== args.executionId ||
       !workspace.aiPending
     )
-      throw new Error("This pending workspace can no longer resume.");
+      throw new Error("This pending space can no longer resume.");
     await ctx.db.patch(workspace._id, {
       aiState: "creating",
       updatedAt: Date.now(),
@@ -1173,15 +1173,15 @@ export const importPortableManifest = mutation({
     const quarantineReason = !/^[a-f0-9]{64}$/.test(sha256)
       ? "The file fingerprint is invalid."
       : byteLength > MAX_WORKSPACE_MANIFEST_BYTES
-        ? "The workspace manifest is larger than 750 KB."
+        ? "The space manifest is larger than 750 KB."
         : root?.format !== WORKSPACE_MANIFEST_FORMAT
-          ? "This is not a Spectra workspace manifest."
+          ? "This is not a Spectra space manifest."
           : root?.version !== WORKSPACE_MANIFEST_VERSION
-            ? "This workspace manifest version is not supported."
+            ? "This space manifest version is not supported."
             : !workspaceValue || !placementsValue
-              ? "The workspace manifest is incomplete."
+              ? "The space manifest is incomplete."
               : placementsValue.length > MAX_WORKSPACE_MANIFEST_PLACEMENTS
-                ? `A workspace manifest may contain at most ${MAX_WORKSPACE_MANIFEST_PLACEMENTS} placements.`
+                ? `A space manifest may contain at most ${MAX_WORKSPACE_MANIFEST_PLACEMENTS} placements.`
                 : undefined;
 
     if (quarantineReason) {
@@ -1218,7 +1218,7 @@ export const importPortableManifest = mutation({
     const safeWorkspace = workspaceValue as Record<string, unknown>;
     const safePlacements = placementsValue as unknown[];
 
-    const title = boundedText(safeWorkspace.title, 160) ?? "Imported workspace";
+    const title = boundedText(safeWorkspace.title, 160) ?? "Imported space";
     const defaultView = normalizeWorkspaceView(safeWorkspace.defaultView);
     const workspaceId = await ctx.db.insert("spectraWorkspaces", {
       ownerAccountId: actor._id,

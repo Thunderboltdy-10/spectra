@@ -54,14 +54,14 @@ export function WorkspaceDeleteDialog({
       <DialogContent className="max-w-[min(480px,calc(100vw-32px))] gap-0 p-5">
         <DialogTitle>Permanently remove {workspaceTitle}?</DialogTitle>
         <DialogDescription className="mt-2">
-          This removes the workspace and its placements. Your artifact, threads, and AI run history remain available and are never deleted with their
-          workspace.
+          This removes the space and its placements. Your artifact, threads, and AI run history remain available and are never deleted with their
+          space.
         </DialogDescription>
         <div className="mt-4">
           <Field label={<TypeSentence sentence={requiredSentence} />}>
             <Input
               autoFocus
-              aria-label="Workspace deletion confirmation"
+              aria-label="Space deletion confirmation"
               value={confirmation}
               onChange={(event) => onConfirmationChange(event.target.value)}
             />
@@ -105,7 +105,7 @@ export function WorkspaceColorPicker({ value, onChange }: { value: string; onCha
   return (
     <>
       <span className="text-micro font-semibold text-[var(--text-tertiary)]">Colour</span>
-      <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-label="Workspace colour">
+      <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-label="Space colour">
         {WORKSPACE_INKS.map(([ink, label]) => (
           <button
             key={ink}
@@ -176,7 +176,7 @@ export function WorkspaceEditDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
       <DialogContent className="max-w-[min(520px,calc(100vw-32px))] gap-0 p-5">
-        <DialogTitle>Edit workspace</DialogTitle>
+        <DialogTitle>Edit space</DialogTitle>
         <div className="mt-4">
           <CoverNameField value={title} onChange={onTitleChange} color={color} motif={motif ?? automatic} seed={seed} />
         </div>

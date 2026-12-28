@@ -1,6 +1,6 @@
 # Proposals
 
-A proposal is something Spectra would make or tidy, drawn before it exists: a workspace, folders, a move, new names or a
+A proposal is something Spectra would make or tidy, drawn before it exists: a space, folders, a move, new names or a
 work. The person sees it as it would look, with **Accept** and **Decline**. Nothing changes until they accept.
 
 ## Which suggestion is which
@@ -19,7 +19,7 @@ A question ([MCP.md](../MCP.md#questions-people-answer-in-place)) is none of the
 
 ## When Spectra proposes
 
-- On its own initiative only: things said or seen to belong together, a subject with no workspace, a conversation that has
+- On its own initiative only: things said or seen to belong together, a subject with no space, a conversation that has
   become one piece of work. It answers what was asked, and the drawing sits under the answer.
 - Asked for its view ("my Library is messy, what would you do?"), it draws the change instead of writing a table or a folder tree.
 - **Told to, it does the thing.** "Make a folder for these" makes the folder. A proposal is never a way to ask
@@ -29,9 +29,9 @@ A question ([MCP.md](../MCP.md#questions-people-answer-in-place)) is none of the
   - **Sorting.** Every few hours at most, and only when something came in: where what lies loose at the top of the Library
     or in General belongs. First by its own name, then by what it is about: most of what is closest in meaning already
     shares a place (`shared/placement.ts`, the same rules the Add sheet uses). One card can send things to several places,
-    and make a workspace for three or more things of a subject that has none. A folder is only sorted while it is new.
+    and make a space for three or more things of a subject that has none. A folder is only sorted while it is new.
   - **When something new comes in**, below. This one asks a small model, a few times a day at most.
-  - One of each can wait at a time. It only looks while the person is in Spectra, never fills a workspace that shows new
+  - One of each can wait at a time. It only looks while the person is in Spectra, never fills a space that shows new
     things to others, and never puts what syncs one way inside a folder that syncs another.
 
 ## When something new comes in
@@ -39,14 +39,14 @@ A question ([MCP.md](../MCP.md#questions-people-answer-in-place)) is none of the
 An account connected, folders brought in, a memory pasted from another AI, classes from ManageBac: each can hold work worth
 having ready. Spectra looks through it by itself, out of sight.
 
-- **One look** reads what is there already (workspaces, works, what was turned down), the school's tasks, the calendar's dates,
-  the titles of their artifacts and their memory, and asks the small daily model once which works and workspaces are worth having
+- **One look** reads what is there already (spaces, works, what was turned down), the school's tasks, the calendar's dates,
+  the titles of their artifacts and their memory, and asks the small daily model once which works and spaces are worth having
   (`shared/context-look.ts`, `proposals/look-server.ts`).
 - **Few, and never twice.** News waits 20 seconds for the burst to end. Outside Setup a look runs at most every 45 minutes and three
   times a day, and offers two works at most, each a card of its own on Home. The same news isn't read again, and what they have, had or
   turned down isn't offered under another name (`sameWork`).
 - **What is worth a work**: it has an end and takes more than one sitting. Not homework for tomorrow, not a whole subject. One that would
-  hold nearly everything in a workspace is left out, unless the workspace is new or small and that work really is the one thing in it.
+  hold nearly everything in a space is left out, unless the space is new or small and that work really is the one thing in it.
 - **In Setup** there is one look, at everything at once, for up to six works. With **Set it all up for me** on (it is, to begin with)
   they are made; with it off they wait on one card on Home, **Ready from what you brought in**. School and memory have a switch each.
 - **While they use Spectra**, the AI itself notices when what they are doing has become a work, and proposes it under its reply.
@@ -65,11 +65,11 @@ is used there, it offers to set Spectra up. One yes draws a card with everything
 
 **What is on it**
 
-- Their **subjects**, as the workspaces they would be. What they are **working on**, as works with a due day. What is
+- Their **subjects**, as the spaces they would be. What they are **working on**, as works with a due day. What is
   **coming up**: tests, deadlines, activities. A few lines to **remember** about them.
 - Schoolwork only, and only what the assistant already knows from its memory and this chat. It never invents a date and never
   adds anything that isn't on the card.
-- What is in Spectra already is left out: a class from ManageBac, a workspace of the same name, a work or a date with the same
+- What is in Spectra already is left out: a class from ManageBac, a space of the same name, a work or a date with the same
   title. When nothing is left there is no card.
 
 **When it shows**
@@ -94,7 +94,7 @@ is used there, it offers to set Spectra up. One yes draws a card with everything
 ## What the person sees
 
 - The place as it would be, with a dashed edge, what goes in it and where each thing comes from. New folders sit inside the
-  workspace they would be in. Resting on Accept fills it in.
+  space they would be in. Resting on Accept fills it in.
 - Sorting into several places that exist already draws a row each: the place as a label, and what would go in it.
 - What stands out of a suggestion, and the arrow at the end of an item, opens that artifact beside the page.
 - Press an item to leave it out, or write another name over the suggested one, before accepting.
@@ -108,18 +108,18 @@ is used there, it offers to set Spectra up. One yes draws a card with everything
 | --- | --- |
 | Under a reply | The ones that reply made |
 | Home, among the works | All that wait |
-| The Library (Cards) | Among what they would be: a work with the works, a workspace with the workspaces, a folder or some sorting with the folders of the place it is about |
+| The Library (Cards) | Among what they would be: a work with the works, a space with the spaces, a folder or some sorting with the folders of the place it is about |
 | An artifact's About | The ones about that artifact, as a line with its answer; a dot on About says one waits |
 | ChatGPT and Claude | The one just proposed, in the chat |
 
 A suggestion stands in the same grid as the things it would join, the same size, with a dashed edge and its answer on
 it (`proposals/suggestion-card.tsx`). There is no section of its own for suggestions. A press on it shows all of it, where
 parts can be left out or renamed. After an answer a short line at the side offers Open and Undo. "Suggested", with
-Spectra's mark, sits on the edge of its front: the same label on a work, a folder and a workspace.
+Spectra's mark, sits on the edge of its front: the same label on a work, a folder and a space.
 
 ## One on top of another
 
-- A proposal can build on one that still waits: a Labs folder inside a workspace that isn't there yet. It draws both and says
+- A proposal can build on one that still waits: a Labs folder inside a space that isn't there yet. It draws both and says
   so, and accepting it accepts the one under it.
 - Declining the one under it hides those above. Undo brings all of them back.
 - When a newer one replaces an older one, those above it now stand on the newer.

@@ -2,6 +2,7 @@
 
 import { useIslandMarks } from "@/components/ui/island-marks";
 import { IslandSeal } from "./island-seal";
+import { doingNow, workingLine } from "./working-line";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { layerRoot } from "@/components/ui/layer-root";
@@ -24,10 +25,12 @@ import { calendarTouchHref, isCalendarTouch } from "../calendar/domain/touch";
 import { useSpectraMotion } from "../motion";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useTreeActions } from "../organization/tree-client";
+import { useListedWorks } from "../threads/work-list";
 import { useConvex } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { IslandComposer, type ComposerHandle, type ComposerSend } from "./composer";
 import { useQuietIslandEngine } from "./engine";
+import { continueWork } from "../work-units/open-work";
 import { forgetThread, placeThread, useArrangement } from "./arrange";
 import { arrangeTabs, dropTab, isPendingTab, islandStatus, pendingRunTab, statusLight, stepTab, type IslandSide, type IslandTab } from "./island-model";
 import { IslandRail, RAIL_DONE, RailGhost, useRailSeat, type RailHandlers } from "./island-rail";
@@ -89,12 +92,6 @@ export function shortTitle(title: string) {
   const cut = clean.slice(0, PLACEHOLDER_TITLE + 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > 0 ? cut.slice(0, space) : cut.slice(0, PLACEHOLDER_TITLE)).replace(/[\s,.;:–—-]+$/, "")}…`;
-}
-
-/** A step caption as the field's line while it works: "Reading Physics progress…". */
-export function workingLine(caption: string) {
-  const clean = caption.replace(/\*/g, "").replace(/\s+/g, " ").trim().replace(/[\s.…:;,]+$/, "");
-  return clean ? `${clean}…` : "Working…";
 }
 
 /** The island's own centre line: the middle of the stage, between the rail and the Side. */
@@ -250,7 +247,7 @@ export function Island() {
   const bindsThread = Boolean(slot?.bindsThread);
   // The thread last written in: the next message goes on in it until a new one is started.
   const [lastSent, setLastSent] = useState<Exclude<ReplyTo, "new">>(null);
-  const focus = replyTo === "new" ? null : replyTo ?? slot?.focus ?? (bindsThread ? null : lastSent);
+  const focus = replyTo === "new" ? null : replyTo ?? slot?.focus ?? slot?.writesIn ?? (bindsThread ? null : lastSent);
 
   // Who each open thread is with, as its conversation reports it; the composer's edge takes that agent's colour.
   // Only an agent the person chose carries on: one Spectra picked by itself leaves the next message on Auto.
@@ -267,9 +264,11 @@ export function Island() {
 
   // A thread the page has open is seen, and what is typed goes on in it.
   const focusThread = slot?.focus?.threadId ?? null;
+  const workChat = slot?.writesIn?.threadId ?? null;
+  const works = useListedWorks();
   useEffect(() => {
-    if (focusThread || bindsThread) setReplyTo(null);
-  }, [bindsThread, focusThread]);
+    if (focusThread || workChat || bindsThread) setReplyTo(null);
+  }, [bindsThread, focusThread, workChat]);
   // A thread opened elsewhere that was not on the rail: it joins the rail while open there and leaves with it.
   const brought = useRef<string | null>(null);
   useEffect(() => {
@@ -1181,12 +1180,12 @@ export function Island() {
   // One line whatever the thread is called: a long name is shortened, never wrapped or cut mid-word.
   // A message sent from here goes on working out of sight, so the empty field says what it is doing now,
   // the same caption its thread shows; given the keyboard, it asks for the next thing.
-  // The thread the field writes into works out of sight too, unless it is open beside the page.
+  // The thread the field writes into says so too, open on the page or not.
   const focusedTab = focus ? allTabs.find((tab) => tab.threadId === focus.threadId) : undefined;
   const workingUnseen = focus
-    ? focusedTab?.status === "working" && !onScreen(focus.threadId) ? focusedTab : undefined
+    ? focusedTab?.status === "working" ? focusedTab : undefined
     : allTabs.find((tab) => tab.status === "working");
-  const liveCaption = workingUnseen && live?.runId === workingUnseen.runId ? live.steps.at(-1)?.title : undefined;
+  const liveCaption = workingUnseen && live?.runId === workingUnseen.runId ? doingNow(live.steps.at(-1)) : undefined;
   // The tab's title as it is now: a reply's first words stand in until the thread is named.
   const focusTitle = focus ? focusedTab?.title ?? focus.title : "";
   const placeholder = workingUnseen
@@ -1246,7 +1245,7 @@ export function Island() {
       void go("composer", { focus: true });
       return;
     }
-    // By default a press puts the thread beside the page; its card only shows while pointing.
+    // By default a press puts the thread beside the page.
     if (preferences.ai.islandTabOpens !== "card" && !setup.on) {
       window.clearTimeout(viewTimer.current);
       if (view) setView(null);
@@ -1284,6 +1283,14 @@ export function Island() {
     // A thread already on screen (this page's, or the Side's) needs no card over it; nor does a hand just back from a press.
     if (tabDrag.dragging || onScreen(tab.threadId) || performance.now() < quietUntil.current) return;
     viewTimer.current = window.setTimeout(() => openView(tab.runId, false), view ? VIEW_SWITCH_DELAY : VIEW_DELAY);
+  };
+
+  /** Its thread as a page of its own, at full size. */
+  const openFull = (tab: IslandTab) => {
+    window.clearTimeout(viewTimer.current);
+    if (view) closeView();
+    markSeen(tab.runId);
+    router.push(threadHref(tab.threadId));
   };
 
   const startNew = () => {
@@ -1361,7 +1368,6 @@ export function Island() {
     });
     if (intent === "toggle") pickAnchor.current = tab.runId;
     window.clearTimeout(viewTimer.current);
-    if (view && !view.pinned) closeView();
   };
   const leavePicks = () => {
     setPicked(new Set());
@@ -1379,11 +1385,13 @@ export function Island() {
       armView(tab);
     },
     onRemove: (tab) => void dismiss(tab.runId),
+    onFull: setup.on ? undefined : openFull,
     onLeave: () => {
       window.clearTimeout(viewTimer.current);
       if (view && !view.pinned) schedulePeekClose();
     },
     onPress: (tab) => {
+      window.clearTimeout(viewTimer.current);
       if (tabDrag.consumeClick()) return;
       if (picked.size) leavePicks();
       pressTab(tab);
@@ -1406,6 +1414,8 @@ export function Island() {
       data-marks={islandMarks || undefined}
       data-island-status={status ?? undefined}
       data-light={lightLevel}
+      // More tabs to hold: the bar is wider, so five of them stand across it with names that can be read.
+      data-roomy={allTabs.length > 3 || undefined}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
       onPointerDownCapture={(event) => {
@@ -1466,10 +1476,13 @@ export function Island() {
             line={replyPeekLine}
             title={replyPeekTab.title}
             visible={replyPeekShown}
-            onOpen={() => openView(replyPeekTab.runId, true)}
+            onOpen={() => {
+              foldReplyPeek();
+              pressTab(replyPeekTab);
+            }}
             onRest={() => {
               window.clearTimeout(replyPeekLife.current.rest);
-              replyPeekLife.current.rest = window.setTimeout(() => openView(replyPeekTab.runId, false), PEEK_REST_MS);
+              if (!onScreen(replyPeekTab.threadId)) replyPeekLife.current.rest = window.setTimeout(() => openView(replyPeekTab.runId, false), PEEK_REST_MS);
             }}
             onLeave={() => window.clearTimeout(replyPeekLife.current.rest)}
             onUndo={() => {
@@ -1500,18 +1513,14 @@ export function Island() {
               closeView();
               openThread(viewTab.runId, viewTab.threadId, viewTab.title);
             }}
-            onOpenPage={setup.on ? undefined : () => {
-              closeView();
-              markSeen(viewTab.runId);
-              router.push(threadHref(viewTab.threadId));
-            }}
+            onOpenPage={setup.on ? undefined : () => openFull(viewTab)}
             onReply={() => {
               openView(viewTab.runId, true);
               replyIn(viewTab);
             }}
             onMinimise={closeView}
             onRemove={() => void dismiss(viewTab.runId)}
-            onDelete={setup.on ? undefined : () => void deleteChat(viewTab)}
+            onDelete={setup.on || viewTab.workId ? undefined : () => void deleteChat(viewTab)}
           />
         </div>
       ) : null}
@@ -1555,6 +1564,7 @@ export function Island() {
             settled={settled}
             current={current}
             focusTitle={composerVisible && focus && !focusedTab ? focus.title : null}
+            focusWork={Boolean(focus && works?.some((work) => work.threadId === focus.threadId))}
             dragging={tabDrag.dragging}
             tabRefs={tabRefs}
             dividerRef={dividerRef}
@@ -1658,20 +1668,26 @@ export function Island() {
               leavePicks();
             }}
             onDelete={() => {
-              void deleteChats(pickedTabs.filter((tab) => tab.status !== "working" && tab.status !== "needs"));
+              void deleteChats(pickedTabs.filter((tab) => !tab.workId && tab.status !== "working" && tab.status !== "needs"));
               leavePicks();
             }}
             onLetGo={leavePicks}
           />
         ) : menu ? (
           <DropdownMenuContent side="top" align="start" layer="toast">
-            <DropdownMenuItem onSelect={() => openView(menu.tab.runId, true)}>
-              <MenuGlyph name="conversations" />
-              Show the thread
-            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => openThread(menu.tab.runId, menu.tab.threadId, menu.tab.title)}>
               <MenuGlyph name="openSide" />
-              Open the thread
+              {menu.tab.workId ? "Open its chat" : "Open the thread"}
+            </DropdownMenuItem>
+            {menu.tab.workId ? (
+              <DropdownMenuItem onSelect={() => continueWork(menu.tab.workId!, "chat")}>
+                <MenuGlyph name="work" />
+                Open the work
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem onSelect={() => openView(menu.tab.runId, true)}>
+              <MenuGlyph name="conversations" />
+              Show it over the island
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             {menu.tab.side === "done" ? (
@@ -1695,14 +1711,17 @@ export function Island() {
               <>
                 <DropdownMenuItem onSelect={() => void dismiss(menu.tab.runId)}>
                   <MenuGlyph name="clock" />
-                  Move to history
+                  {menu.tab.workId ? "Take off the island" : "Move to history"}
                 </DropdownMenuItem>
-                <DropdownMenuItem className="text-[var(--danger)]" onSelect={() => void deleteChat(menu.tab)}>
-                  <span className="grid size-4 shrink-0 place-items-center">
-                    <Icon name="trash" size={16} />
-                  </span>
-                  Delete chat
-                </DropdownMenuItem>
+                {/* A work's chat is part of the work: it goes when that does. */}
+                {menu.tab.workId ? null : (
+                  <DropdownMenuItem className="text-[var(--danger)]" onSelect={() => void deleteChat(menu.tab)}>
+                    <span className="grid size-4 shrink-0 place-items-center">
+                      <Icon name="trash" size={16} />
+                    </span>
+                    Delete chat
+                  </DropdownMenuItem>
+                )}
               </>
             ) : null}
           </DropdownMenuContent>
@@ -1738,6 +1757,8 @@ function PickedTabsMenu({
   onLetGo: () => void;
 }) {
   const finished = tabs.filter((tab) => tab.status !== "working" && tab.status !== "needs").length;
+  // A work's chat goes with the work, not from here.
+  const deletable = tabs.filter((tab) => !tab.workId && tab.status !== "working" && tab.status !== "needs").length;
   const unread = tabs.some((tab) => !tab.seen && (tab.status === "done" || tab.status === "problem"));
   const allDone = tabs.every((tab) => tab.side === "done");
   return (
@@ -1760,12 +1781,14 @@ function PickedTabsMenu({
             <MenuGlyph name="clock" />
             Move {finished === tabs.length ? "all" : finished} to history
           </DropdownMenuItem>
-          <DropdownMenuItem className="text-[var(--danger)]" onSelect={onDelete}>
-            <span className="grid size-4 shrink-0 place-items-center">
-              <Icon name="trash" size={16} />
-            </span>
-            Delete {finished === tabs.length ? `${finished} chats` : `${finished} finished chats`}
-          </DropdownMenuItem>
+          {deletable ? (
+            <DropdownMenuItem className="text-[var(--danger)]" onSelect={onDelete}>
+              <span className="grid size-4 shrink-0 place-items-center">
+                <Icon name="trash" size={16} />
+              </span>
+              Delete {deletable === 1 ? "1 chat" : `${deletable} chats`}
+            </DropdownMenuItem>
+          ) : null}
         </>
       ) : null}
       <DropdownMenuSeparator />

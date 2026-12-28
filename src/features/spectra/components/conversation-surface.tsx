@@ -5,6 +5,8 @@ import { ReplyProposals } from "../proposals/proposal-list";
 import { nextStepsOf, withoutNextSteps } from "../ai/next-steps";
 import { NextStepPills } from "./next-step-pills";
 import { SAID_BUBBLE } from "./said-bubble";
+import { FreshWorkChat, HelperReport, HelpersAtWork, helperJobOf, helperOf, HelperJob, ThreadPlace } from "../work-units/helpers-in-chat";
+import { useWorkChat } from "../work-units/use-work-chat";
 import { isPracticeId } from "../data/practice";
 import { useClosedNotice } from "@/components/ui/closed-notices";
 import { ReplyVisualDrafts } from "./live-visual-draft";
@@ -108,11 +110,11 @@ function operationLabel(
   if (operation.type === "artifact.link")
     return proposed ? "Link the new artifact" : "Linked the new artifact";
   if (operation.type === "workspaceItem.add")
-    return proposed ? "Add to workspace" : "Added to workspace";
+    return proposed ? "Add to space" : "Added to space";
   if (operation.type === "workspaceItem.hide")
     return proposed
-      ? "Remove workspace placement"
-      : "Removed workspace placement";
+      ? "Remove space placement"
+      : "Removed space placement";
   if (operation.type === "workspaceItem.setPinned")
     return proposed ? "Update important item" : "Updated important item";
   if (operation.type === "workspace.create")
@@ -915,7 +917,7 @@ function OperationalTrace({ trace }: { trace: SpectraThreadTrace }) {
                   </div>
                   {operation.affected.length > 0 ? (
                     <div className="mt-1.5 pl-5 text-micro leading-4 text-[var(--text-tertiary)]">
-                      Updated {operation.affected.length} workspace object
+                      Updated {operation.affected.length} space object
                       {operation.affected.length === 1 ? "" : "s"}.
                     </div>
                   ) : null}
@@ -1775,8 +1777,8 @@ function ArtifactResult({
             setChoosing((value) => !value);
           }}
           className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]"
-          aria-label="Add to workspace"
-          title="Add to workspace"
+          aria-label="Add to space"
+          title="Add to space"
         >
           <FolderPlus className="h-3.5 w-3.5" />
         </button>
@@ -1819,7 +1821,7 @@ function ArtifactResult({
           <CatalogProgress catalog={workspaceCatalog} />
           {workspaces.length === 0 && workspaceCatalog.status === "ready" && workspaceCatalog.isDone ? (
             <span className="text-micro text-[var(--text-tertiary)]">
-              Create a workspace first.
+              Create a space first.
             </span>
           ) : null}
         </div>
@@ -1852,7 +1854,7 @@ function WorkspaceResult({
           {workspace.title}
         </span>
         <span className="mt-0.5 line-clamp-2 text-micro leading-4 text-[var(--text-secondary)]">
-          {workspace.description ?? "Workspace updated by Spectra."}
+          {workspace.description ?? "Space updated by Spectra."}
         </span>
       </span>
       <ExternalLink className="mt-1 h-3.5 w-3.5 text-[var(--text-tertiary)]" />
@@ -1952,6 +1954,7 @@ export function ConversationSurface({
   onEditMessage?: (messageId: string, text: string) => Promise<boolean> | boolean;
 }) {
   const observedThreadId = threadId ?? detail?.thread._id;
+  const workChat = useWorkChat();
   // Approvals and retries the thread can act on. The open question of the
   // run shown live is answered in its own panel, not repeated as a card.
   const answeredNotes = useAnsweredNotes();
@@ -2303,11 +2306,13 @@ export function ConversationSurface({
           className={cn("mx-auto", compact ? "max-w-[760px]" : "max-w-[820px]")}
         >
           {/* A message just sent already stands here: no ghost of a conversation above it while the thread loads. */}
+          {renderedDetail?.thread.workUnitId ? <ThreadPlace thread={renderedDetail.thread} /> : null}
           {loading && !liveExchange ? (
             <ConversationGhost />
           ) : null}
           {!loading && loadError ? loadError : null}
           {!loading && !renderedDetail && !liveExchange ? empty : null}
+          {!loading && renderedDetail && !renderedDetail.messages.length && !liveExchange ? <FreshWorkChat thread={renderedDetail.thread} named={!compact} /> : null}
           {(olderPage ?? renderedDetail?.messagePage)?.hasOlder ? (
             <div className="mb-6 flex justify-center">
               <button
@@ -2438,6 +2443,12 @@ export function ConversationSurface({
                   return workspace ? [workspace] : [];
                 },
               );
+              // Spectra's own word to itself that a helper is back is not something anyone said.
+              if (message.role === "user" && message.metadata?.fromSpectra) return null;
+              const helped = helperOf(message.metadata);
+              if (helped) return <HelperReport key={message._id} helper={helped} content={message.content} />;
+              const job = message.role === "user" ? helperJobOf(message.metadata) : null;
+              if (job) return <HelperJob key={message._id} job={job} content={message.content} />;
               // A typed answer shows with its question, inside the reply that asked it.
               if (message.role === "user" && answersShown.has(answeredInputOf(message.metadata) ?? "") && !filesOfMessage(message.metadata).length) return null;
               return (
@@ -2610,13 +2621,16 @@ export function ConversationSurface({
                       !(liveExchange && (!liveExchange.runId || !persistedAssistantRunIds.has(liveExchange.runId))) ? (
                         <NextStepPills
                           steps={nextStepsOf(message.metadata)}
-                          onPick={(text) =>
+                          onPick={({ text, workId }) => {
+                            // Another work's: the question goes on in that one's chat, as it was asked.
+                            const asked = visibleMessages.findLast((other) => other.role === "user" && !other.metadata?.fromSpectra)?.content;
+                            if (workId) return void workChat.ask(workId, asked ?? text, Boolean(asked));
                             spectraBus.emit("island.compose", {
                               text,
                               send: true,
                               thread: { threadId: observedThreadId, title: renderedDetail ? threadName(renderedDetail.thread) : "Thread" },
-                            })
-                          }
+                            });
+                          }}
                         />
                       ) : null}
                       {message.role === "assistant" ? <ReplyProposals threadId={observedThreadId} runId={message.runId} /> : null}
@@ -2812,8 +2826,8 @@ export function ConversationSurface({
           {runtimeMarksShown.atEnd ? <RuntimeMark provider={runtimeMarksShown.atEnd} fresh /> : null}
           {liveExchange ? (
             <>
-              {!liveExchange.runId ||
-              !persistedUserRunIds.has(liveExchange.runId) ? (
+              {(!liveExchange.runId ||
+              !persistedUserRunIds.has(liveExchange.runId)) && !liveExchange.prompt.startsWith("[Spectra]") ? (
                 <article className={cn("relative", compact ? "mb-7" : "mb-10")}>
                   <div className="ml-auto w-fit max-w-[82%]">
                     <div className={SAID_BUBBLE}>
@@ -2964,6 +2978,7 @@ export function ConversationSurface({
               onRevise={onCardRevise}
             />
           ) : null}
+          {observedThreadId && renderedDetail?.thread.workRole === "main" ? <HelpersAtWork threadId={observedThreadId} /> : null}
         </div>
       </div>
       {!following && renderedDetail ? (
@@ -2972,7 +2987,7 @@ export function ConversationSurface({
           onClick={goToEnd}
           aria-label="Go to the latest message"
           ref={centreOverIsland}
-          className="absolute bottom-28 left-1/2 z-chrome grid size-8 -translate-x-1/2 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-card transition-colors hover:text-[var(--text-primary)]"
+          className="conversation-to-end absolute bottom-28 left-1/2 z-chrome grid size-8 -translate-x-1/2 place-items-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-card transition-colors hover:text-[var(--text-primary)]"
         >
           <ArrowDown className="h-3.5 w-3.5" />
         </button>

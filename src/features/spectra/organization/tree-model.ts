@@ -245,7 +245,7 @@ export function canDrop(
       reason:
         destination.kind === "link"
           ? "A reference cannot contain items."
-          : "Only folders and workspaces can contain items.",
+          : "Only folders and spaces can contain items.",
     };
   if (destination?.trashedAt !== undefined && destination !== null)
     return { allowed: false, reason: "That place is in the Trash. Restore it, then try again." };

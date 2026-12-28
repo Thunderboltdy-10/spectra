@@ -327,7 +327,7 @@ Files: 11; 02 (edits by other people); 04 (assignments in Tasks).
 - The Share sheet with **Send a copy** and **Edit together**; Shared with me; "Shared in this class".
 - `sentCopies` and `sentCopyRecipients`; snapshots in R2; the copy made on first edit.
 - `shareInvitations` stays inside the sharer's school: anyone can share with anyone there, never across schools.
-- Leaders and members in workspaces; groups with leaders made by the school admin; `schoolGroupMembers.role` becomes
+- Leaders and members in spaces; groups with leaders made by the school admin; `schoolGroupMembers.role` becomes
   `leader` or `member`.
 - **Assignments**: `assignments` and `handIns`, answer boxes and the lock, quiz hand-ins, Return with feedback, Take
   back, Remind, Export.
@@ -348,11 +348,11 @@ As shipped:
   The copy becomes the member's own artifact the first time they open it. Send a new version and Unsend work from the
   same sheet.
 - **Shared with me** is a band at the top of the Library's Shared view; "Shared in this class" and "Assignments" are
-  sections on a class's shelf (and on a workspace folder's). Sharing notices in the bell are derived and never
+  sections on a class's shelf (and on a space folder's). Sharing notices in the bell are derived and never
   unread; there are no opened receipts for senders.
-- Leaders are the workspace's owner and a school group's `leader` (the old `manager` reads as one). Assign to a class
+- Leaders are the space's owner and a school group's `leader` (the old `manager` reads as one). Assign to a class
   (any work but agents, timetables and tasks) sets a title, instructions, a due time or none and the classes; each
-  member's copy is made on first open, and a quiz is taken from the template shared with the workspace instead.
+  member's copy is made on first open, and a quiz is taken from the template shared with the space instead.
 - Answer boxes are a callout kind; with "Only the answer boxes can be edited" on, the copy's editor refuses any edit
   outside them (sync and undo pass). Hand in freezes the copy (a quiz: its latest finished attempt), with or without
   AI changes; Take back reopens it until it is returned. Return with a score and feedback, Remind (at most hourly),
@@ -365,7 +365,7 @@ As shipped:
   quiet in lists and code, after Escape in that paragraph, waits longer after a quick burst and drops any answer slower
   than 100 ms.
 - Left for later, by rule (smallest safe step): the AI sending or assigning, email invitations, "Can comment",
-  extra leaders on a workspace, a copy's provenance line, comparing a hand-in with the original, and a collaborator's
+  extra leaders on a space, a copy's provenance line, comparing a hand-in with the original, and a collaborator's
   delete of a synced document waiting in the owner's Needs you.
 
 Why here: editing together relies on the sync protocol (Phase 3) for synced artifacts, and assignments appear in Tasks

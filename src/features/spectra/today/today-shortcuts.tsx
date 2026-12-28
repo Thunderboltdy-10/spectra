@@ -12,7 +12,7 @@ import { shortcutKey, type HomeShortcut } from "./home-view";
  * a folder and a work by their mark.
  */
 
-const KIND: Record<HomeShortcut["kind"], string> = { page: "Page", workspace: "Workspace", folder: "Folder", work: "Work" };
+const KIND: Record<HomeShortcut["kind"], string> = { page: "Page", workspace: "Space", folder: "Folder", work: "Work" };
 
 export function TodayShortcuts({ shortcuts }: { shortcuts: readonly HomeShortcut[] }) {
   if (!shortcuts.length) return null;

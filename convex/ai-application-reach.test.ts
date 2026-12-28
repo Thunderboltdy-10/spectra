@@ -49,7 +49,7 @@ describe("AI reach through application commands", () => {
     expect((await f.t.run((ctx) => ctx.db.get(folder.nodeId)))?.pinned).toBe(true);
   });
 
-  it("creates a workspace", async () => {
+  it("creates a space", async () => {
     const f = await fixture();
     const workspaceId = await f.actor.mutation(execute, await f.operation("organize_library", { action: "create_workspace", name: "Physics" })) as Id<"spectraWorkspaces">;
     expect((await f.t.run((ctx) => ctx.db.get(workspaceId)))?.title).toBe("Physics");
@@ -75,7 +75,7 @@ describe("AI reach through application commands", () => {
     expect(items.map((item) => item?.status)).toEqual(["completed", "removed"]);
   });
 
-  it("asks before changing what syncs from school or the class workspaces", async () => {
+  it("asks before changing what syncs from school or the class spaces", async () => {
     const f = await fixture();
     await expect(f.actor.mutation(execute, await f.operation("set_school_sync_mode", { kind: "grades", mode: "manual" }))).rejects.toThrow("AI_APPLICATION_APPROVAL_SCOPE_REQUIRED");
     await expect(f.actor.mutation(execute, await f.operation("manage_class_workspaces", { action: "create", recordIds: ["record"] }))).rejects.toThrow("AI_APPLICATION_APPROVAL_SCOPE_REQUIRED");

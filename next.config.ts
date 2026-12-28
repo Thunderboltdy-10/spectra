@@ -87,6 +87,7 @@ const nextConfig: NextConfig = {
       moved("/tasks", "/calendar/tasks"),
       moved("/timetable", "/calendar?view=timetable"),
       // A workspace is a place in the Library.
+      moved("/space/:workspaceId", "/library?workspaceId=:workspaceId"),
       moved("/workspace/:workspaceId", "/library?workspaceId=:workspaceId"),
       // Without something to open, /workspace is Home (today/home-route.ts).
       {

@@ -7359,7 +7359,7 @@ export const materializeClassWorkspaces = mutation({
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor)
-      throw new Error("AUTH_REQUIRED: Sign in to create class workspaces.");
+      throw new Error("AUTH_REQUIRED: Sign in to create class spaces.");
     const integration = await ctx.db
       .query("schoolIntegrations")
       .withIndex("by_school_provider", (q) =>
@@ -7378,7 +7378,7 @@ export const materializeClassWorkspaces = mutation({
       .unique();
     if (!mapping || mapping.status !== "verified")
       throw new Error(
-        "INTEGRATION_IDENTITY_REQUIRED: Verify your ManageBac email before creating class workspaces.",
+        "INTEGRATION_IDENTITY_REQUIRED: Verify your ManageBac email before creating class spaces.",
       );
     const membershipRows = (
       await Promise.all(
@@ -7523,8 +7523,8 @@ export const purgeAutoCreatedClassWorkspaces = mutation({
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor)
-      throw new Error("AUTH_REQUIRED: Sign in to clean up class workspaces.");
-    if (args.confirmation !== "Remove auto-created ManageBac workspaces")
+      throw new Error("AUTH_REQUIRED: Sign in to clean up class spaces.");
+    if (args.confirmation !== "Remove auto-created ManageBac spaces")
       throw new Error(
         "INTEGRATION_CONFIRMATION_REQUIRED: Type the confirmation phrase to continue.",
       );
@@ -7605,7 +7605,7 @@ export const releaseClassWorkspaces = mutation({
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor)
-      throw new Error("AUTH_REQUIRED: Sign in to update class workspaces.");
+      throw new Error("AUTH_REQUIRED: Sign in to update class spaces.");
     const integration = await ctx.db
       .query("schoolIntegrations")
       .withIndex("by_school_provider", (q) =>

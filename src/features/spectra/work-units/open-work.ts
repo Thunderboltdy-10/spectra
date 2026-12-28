@@ -11,8 +11,8 @@ import type { SetWork } from "../panes/library-sets";
  */
 
 export type OpenWork = { id: string; title: string };
-/** On its own page with what comes next beside it, on its own page alone, or with one of its artifacts full size in it. */
-export type OpenHow = "continue" | "overview" | { full: string };
+/** On its own page with its chat beside it, or with what comes next, or alone; or with one of its artifacts full size in it. */
+export type OpenHow = "chat" | "continue" | "overview" | { full: string };
 
 type State = {
   /** The work in front, which Spectra is told about. */

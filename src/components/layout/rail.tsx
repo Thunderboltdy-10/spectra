@@ -2,45 +2,34 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { presentNode } from "@/features/spectra/artifacts/presentation";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { byRailGroup, RAIL_DESTINATIONS } from "@/features/spectra/app-map";
-import { formatRelativeTime } from "@/features/spectra/components/spectra-view-model";
-import { useWorkspaceCatalog } from "@/features/spectra/data/use-catalog-pages";
-import { getSpectraThreads, keptSpectraThreads, type SpectraThread } from "@/features/spectra/data/api";
-import { threadClick } from "@/features/spectra/components/side-open";
 import { spectraBus } from "@/features/spectra/events";
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { life } from "@/features/spectra/life/life";
-import { isActiveRunStatus, useRunTabs } from "@/features/spectra/island/run-tabs";
-import { useTreeQuickView } from "@/features/spectra/organization/tree-client";
 import { useSpectraPreferences } from "@/features/spectra/settings/preference-store";
 import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
 import { goToDestination, NoticesBell, useRailDestinations, useRailNotices } from "./rail-parts";
-import { RailRecentWorks } from "./rail-recent-works";
-import { useClassBook } from "@/features/spectra/school/use-class-book";
-import { threadName } from "@/features/spectra/threads/threads-model";
+import { RailWork } from "./rail-work";
 import { useLayoutProfile } from "@/features/spectra/shell/layout-profile";
 import { cn } from "@/lib/utils";
 import { CodeRailLink } from "@/features/spectra/code/projects/rail-link";
 import { AccountMenu } from "./account-menu";
 import { FeedbackButton } from "./feedback-button";
-import { WorkingMark } from "@/components/ui/skeleton";
 import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { DevicesIssueMark } from "@/features/spectra/bridge/bridge-issues";
 import { OfflineMark } from "@/features/spectra/bridge/product-offline-banner";
-import { HOME_PATH, threadHref } from "@/features/spectra/chat/home-routes";
-import { cancelPrefetchOnRest, prefetchOnRest } from "@/features/spectra/data/thread-cache";
+import { HOME_PATH } from "@/features/spectra/chat/home-routes";
 
 /*
  * The rail (SHELL.md, "The rail"): the prism and the name as the way home,
- * the destinations, recent threads, a few pinned works, and one account
+ * the destinations, the works and threads last worked on, and one account
  * row. Collapsed, the prism itself opens it again. It is 232 px wide, or 56 px of icons when collapsed — by the
  * user, by a crowded page, or below 1024 px. Its width is one CSS variable,
  * `--spectra-rail-width`, so the stage and the island follow it exactly. A
@@ -130,8 +119,6 @@ function RailResizeHandle() {
   );
 }
 const STORAGE_KEY = "spectra:sidebar-collapsed";
-const PINNED_LIMIT = 6;
-const THREAD_LIMIT = 8;
 
 export type { RailDestination } from "@/features/spectra/app-map";
 export { RAIL_DESTINATIONS };
@@ -371,9 +358,7 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
 
         {collapsed ? <div className="flex-1" /> : (
           <div className="spectra-thin-scrollbar mt-4 min-h-0 flex-1 overflow-y-auto px-2 pb-2" data-sidebar-recents="">
-            <RailRecentWorks />
-            <RailThreads />
-            <PinnedWorks />
+            <RailWork />
           </div>
         )}
 
@@ -429,187 +414,6 @@ export function Rail({ onOpenElsewhere, seenBy }: { /** The page in the person's
         </div>
       </aside>
       {notices.panel}
-    </>
-  );
-}
-
-/**
- * The threads a student comes back to (SHELL.md, "Threads"): the ones Spectra
- * is still moving come first, carrying its light, then the most recent. Each
- * opens as its own page; the + starts a new one right where the student is.
- */
-export function RailThreads() {
-  const { island } = useLayoutProfile();
-  const tabs = useRunTabs();
-  const [threads, setThreads] = useState<SpectraThread[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    const active = (rows: SpectraThread[]) => rows.filter((thread) => thread.status === "active");
-    // The list as last read shows at once; the fresh one replaces it.
-    const kept = keptSpectraThreads({ brief: true });
-    if (kept) setThreads(active(kept.threads));
-    const load = () =>
-      void getSpectraThreads({ brief: true })
-        .then(({ threads: rows }) => live && setThreads(active(rows)))
-        .catch(() => live && setThreads((current) => current ?? []));
-    load();
-    const off = spectraBus.on("threads.changed", load);
-    const offNamed = spectraBus.on("thread.named", ({ threadId, title }) =>
-      setThreads((current) => current?.map((thread) => (thread._id === threadId ? { ...thread, title } : thread)) ?? null),
-    );
-    return () => {
-      live = false;
-      offNamed();
-      off();
-    };
-  }, []);
-  const moving = useMemo(() => new Set(tabs.filter((tab) => isActiveRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
-  const placeOf = useThreadPlaces();
-  const shown = useMemo(
-    () => [...(threads ?? [])].sort((a, b) => Number(moving.has(b._id)) - Number(moving.has(a._id))).slice(0, THREAD_LIMIT),
-    [moving, threads],
-  );
-
-  return (
-    <section aria-label="Threads">
-      <div className="flex h-7 items-center gap-1 pl-2.5 pr-1">
-        <Link
-          href={HOME_PATH}
-          prefetch={false}
-          className="min-w-0 flex-1 truncate text-micro font-medium text-[var(--text-tertiary)] outline-none transition-colors hover:text-[var(--text-primary)] focus-visible:text-[var(--text-primary)]"
-        >
-          Threads
-        </Link>
-        <Tooltip label="Search threads" side="right">
-          <button
-            type="button"
-            aria-label="Search threads"
-            onClick={() => spectraBus.emit("threads.open", {})}
-            className="touch-target grid size-6 phone:size-9 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
-          >
-            <Icon name="search" size={13} />
-          </button>
-        </Tooltip>
-        {/* Without the island there is nothing to write it in: the chat beside is where one starts. */}
-        {island ? (
-          <Tooltip label="New thread" shortcut="Ctrl Shift N" side="right">
-            <button
-              type="button"
-              aria-label="New thread"
-              onClick={(event) => {
-                pulseFrom(event.currentTarget, 0.6);
-                spectraBus.emit("island.compose", { fresh: true });
-              }}
-              className="touch-target grid size-6 phone:size-9 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
-            >
-              <Icon name="add" size={14} />
-            </button>
-          </Tooltip>
-        ) : null}
-      </div>
-      {threads === null ? (
-        <ul aria-hidden className="space-y-px">
-          {Array.from({ length: 4 }, (_, index) => (
-            <li key={index} className="flex h-8 items-center gap-2.5 px-2.5">
-              <span className="grid size-4 place-items-center">
-                <span className="size-1.5 rounded-full bg-[var(--bg-tertiary)]" />
-              </span>
-              <span className="h-2.5 animate-pulse rounded-full bg-[var(--bg-tertiary)]" style={{ width: `${55 + ((index * 19) % 35)}%` }} />
-            </li>
-          ))}
-        </ul>
-      ) : shown.length ? (
-        <ul className="space-y-px">
-          {shown.map((thread) => {
-            const place = placeOf(thread);
-            const name = threadName(thread);
-            return (
-            <li key={thread._id}>
-              <Link
-                href={threadHref(thread._id)}
-                prefetch={false}
-                onPointerEnter={() => prefetchOnRest(thread._id)}
-                onPointerLeave={cancelPrefetchOnRest}
-                onFocus={() => prefetchOnRest(thread._id)}
-                onClick={threadClick(thread)}
-                title={`${name}${place ? `, in ${place.title}` : ""}, ${formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}`}
-                className="flex h-8 phone:h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
-              >
-                <span className="grid size-4 shrink-0 place-items-center">
-                  {moving.has(thread._id) ? (
-                    <WorkingMark />
-                  ) : (
-                    <span
-                      aria-hidden
-                      className="spectra-rail-thread-mark"
-                      style={place ? ({ "--thread-ink": place.ink } as CSSProperties) : undefined}
-                    />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1 truncate">{name}</span>
-              </Link>
-            </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="px-2.5 py-1 text-caption leading-5 text-[var(--text-tertiary)]">Threads you start appear here.</p>
-      )}
-    </section>
-  );
-}
-
-/**
- * The workspace a thread was started in, by its title and ink: a class's in
- * the colour School gives it, any other in its own. A thread from no
- * workspace has none, and keeps the thread colour.
- */
-function useThreadPlaces() {
-  const workspaces = useWorkspaceCatalog().items;
-  const book = useClassBook();
-  return useCallback(
-    (thread: SpectraThread) => {
-      const workspace = thread.workspaceId ? workspaces.find((item) => item._id === thread.workspaceId) : undefined;
-      if (!workspace) return null;
-      const ink = book.named(workspace.title)?.ink ?? workspace.color?.trim();
-      return ink ? { title: workspace.title, ink } : null;
-    },
-    [book, workspaces],
-  );
-}
-
-/** A few pinned works, opened where the page can hold them (the Side), else in the Library. */
-export function PinnedWorks() {
-  const router = useSpectraRouter();
-  const { nodes } = useTreeQuickView("favorites", ["work"]);
-  const pinned = nodes.filter((node) => node.sourceId).slice(0, PINNED_LIMIT);
-  return (
-    <>
-      {pinned.length ? (
-        <section aria-label="Pinned" className="mt-4">
-          <h2 className="px-2.5 pb-1 text-micro font-semibold text-[var(--text-tertiary)]">Pinned</h2>
-          <ul className="space-y-px">
-            {pinned.map((node) => (
-              <li key={node.nodeId}>
-                <button
-                  type="button"
-                  data-life-launch=""
-                  onClick={(event) => {
-                    pulseFrom(event.currentTarget, 0.5);
-                    const handled = spectraBus.command("work.open", { workId: node.sourceId!, surface: "panel" });
-                    if (!handled) router.push(`/library/${encodeURIComponent(node.sourceId!)}`);
-                  }}
-                  title={`${node.name} · ${formatRelativeTime(node.activityAt)}`}
-                  className="flex h-8 phone:h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
-                >
-                  <Icon name={presentNode(node.typeKey, node.source?.title ?? node.name, node.source?.nativeFormat).glyph} size={16} className="shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">{node.name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </>
   );
 }

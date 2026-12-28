@@ -30,7 +30,7 @@ export const PERMISSION_AREA_LABELS: Record<PermissionArea, string> = {
 };
 
 export const PERMISSION_AREA_DESCRIPTIONS: Record<PermissionArea, string> = {
-  library: "Artifacts, folders and workspaces: making, editing, moving and organising them.",
+  library: "Artifacts, folders and spaces: making, editing, moving and organising them.",
   calendar: "Events and tasks without guests.",
   mail: "Writing drafts and sending email.",
   connections: "Connecting accounts and computers, and what syncs from ManageBac.",

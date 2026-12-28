@@ -34,6 +34,8 @@ export type HarnessSession = {
   memoryWritten?: boolean;
   /** A passport run: the app it came from, and the conversations brought across so far. */
   passport?: { app: string; brought: number };
+  /** This run is a work's helper: one job, nobody to ask, and none of the chat's own doings. */
+  helper?: boolean;
   /** The time now, as the run sees it. */
   now: () => number;
   /** Which pages the person can use, for describe_app. */
@@ -50,6 +52,7 @@ export function createSession(input: {
   learner?: boolean;
   suggestEdits?: boolean;
   passport?: { app: string };
+  helper?: boolean;
   now?: () => number;
   app?: AppIndexPerson;
 }): HarnessSession {
@@ -67,6 +70,7 @@ export function createSession(input: {
     ...(input.learner ? { learner: true } : {}),
     ...(input.suggestEdits ? { suggestEdits: true } : {}),
     ...(input.app ? { app: input.app } : {}),
+    ...(input.helper ? { helper: true } : {}),
     ...(input.passport ? { passport: { app: input.passport.app, brought: 0 } } : {}),
     created: new Map(),
     courses: new Map(),
@@ -140,11 +144,14 @@ export function optionalNumber(raw: Record<string, unknown>, key: string) {
   return number;
 }
 
+/** A space is stored as "workspace", its name before; the model says and reads "space". */
+export const spoken = (stored: string) => (stored === "workspace" ? "space" : stored.replace(/_workspace(s?)$/, "_space$1"));
+
 export function oneOf<T extends string>(raw: Record<string, unknown>, key: string, values: readonly T[], fallback?: T): T {
   const value = raw[key] ?? fallback;
-  if (typeof value !== "string" || !values.includes(value as T))
-    throw new ToolInputError(`${key} must be one of ${values.join(", ")}.`);
-  return value as T;
+  const known = values.find((each) => each === value || spoken(each) === value);
+  if (known === undefined) throw new ToolInputError(`${key} must be one of ${values.map(spoken).join(", ")}.`);
+  return known;
 }
 
 export function errorText(error: unknown) {

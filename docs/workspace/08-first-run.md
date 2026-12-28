@@ -24,7 +24,7 @@ What it says and asks is plain data in `onboarding/setup-script.ts`; `setup.tsx`
 | Hello | The stage | Let's go | |
 | The island | The stage | Waits as the icon (to begin with), always open, or out of sight. After sending: stay, or open the thread beside | The island's own settings, seen on it as they are chosen |
 | Brief | Home, showing what a morning looks like | 7, 8, 9, another time, or none | The brief and its time |
-| Workspaces | Library | Which classes are theirs; without a school, which workspaces to make | The classes chosen, each a workspace |
+| Spaces | Library | Which classes are theirs; without a school, which spaces to make | The classes chosen, each a space |
 | Works | Library, Works | Makes sense | |
 | Another AI | Library, Works | ChatGPT, Claude, Gemini, another, or none | Brings over what it knows, then offers to open Spectra there |
 | Desktop | Connections, Computers | Put Spectra for desktop on (Windows and Mac) | Joins the computer |
@@ -44,7 +44,7 @@ Rules:
 - **Asked only what matters.** Theme, clock, calendar, mail and agents are not asked. They never type out their subjects or what they are
   in the middle of: classes, another AI's memory and their accounts say it.
 - **Bringing things in can be skipped**, and skipping says in one line what that means.
-- **Set it all up for me** is on to begin with, once for the classes and once for the memory: what comes in becomes workspaces and works by itself. Off, it
+- **Set it all up for me** is on to begin with, once for the classes and once for the memory: what comes in becomes spaces and works by itself. Off, it
   waits as suggestions ([PROPOSALS.md](../product/PROPOSALS.md#when-something-new-comes-in)).
 - **Yes, get it starts the download by itself.** The steps are on the page beside; the thread says only where it is.
 - **Where work is kept is asked only once the desktop app is there.** Downloaded and not started yet, Setup waits for it at the end, with Ask
@@ -116,7 +116,7 @@ returns.
 | Notion connected | "Your Notion pages, synced both ways" | Add Notion pages |
 | A school joined | "Your classes, lessons and ManageBac tasks" | See your timetable |
 | First thing shared with them | "Things people send you are in Shared with me" | Open it |
-| Leader of a workspace for the first time | "You can create assignments and send things to everyone in it" | Create an assignment |
+| Leader of a space for the first time | "You can create assignments and send things to everyone in it" | Create an assignment |
 
 Abilities not gained yet are never shown as locked tiles or nags. Where a page would need one (Mail with no account,
 a computer folder with no desktop app), the page's empty state says what would bring it, once, with one button.
@@ -171,7 +171,7 @@ readers:
 ## Leaders
 
 Teachers lead their ManageBac classes; anyone the school admin makes a leader (a student running a club) leads that
-group (11). Being a leader changes only what they can do in that workspace, nothing else.
+group (11). Being a leader changes only what they can do in that space, nothing else.
 
 - Setup: the same. The Library step lists the classes they teach.
 
@@ -183,7 +183,7 @@ third-party analytics. Shown in Superadmin, and per school in School admin, as n
 
 ## Edge cases
 
-- **No school**: the Library step offers workspaces to make instead of classes, and can be passed by.
+- **No school**: the Library step offers spaces to make instead of classes, and can be passed by.
 - **Setup left halfway**: it goes on at the same question the next time Spectra is opened, on any device.
 - **A connection that fails during setup**: it says why in plain words (03), with Try again; setup carries on.
 - **Spectra for desktop is there already**: the desktop step shows this computer and goes on.

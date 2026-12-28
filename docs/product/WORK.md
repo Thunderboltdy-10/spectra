@@ -16,6 +16,7 @@ Spectra, ChatGPT or Claude. Never require a project setup step.
 
 | Decision | Where to start |
 |---|---|
+| Where a work is talked about | [One chat](#one-chat) |
 | What agents read and edit | [Shared working record](#the-record-agents-maintain) and [when it changes](#update-timing-by-client) |
 | What the student sees | [A week with one piece of work](#a-week-with-one-piece-of-work) and [Home and Library](#home-and-library) |
 | How one file serves several goals | [Organization within a unit](#organization-within-a-unit) |
@@ -26,6 +27,45 @@ Spectra, ChatGPT or Claude. Never require a project setup step.
 | How work can grow or involve others | [Moving, growing and sharing work](#moving-growing-and-sharing-work) |
 | How the day changes | [Morning brief](#one-morning-brief) |
 | What an agent should build first | [Delivery and tests](#delivery-and-tests) and [MCP guide](../MCP.md) |
+
+## One chat
+
+Agreed on 28 December 2026. Where an older paragraph disagrees, this section wins.
+
+**A work has one chat, and it lasts as long as the work.** Wherever the work is pressed (the sidebar, the island, the
+Library, Home, its page), what is written goes there. Nobody picks a thread, names one or starts a new one to keep
+Spectra quick.
+
+- **It keeps itself short.** A run in it starts from the work's record (goal, decisions, next step, artifacts), short
+  notes on what was said before, and the last few messages. Anything older is looked up when it is needed
+  ([HARNESS.md](../ai/HARNESS.md#a-works-chat)). Nothing is deleted: the person can scroll up to all of it.
+- **How a work gets it.** The thread a work is started from becomes its chat. A work made another way gets one the
+  first time it is opened. A thread about a work can move into it, by the person or by Spectra; it says "This chat is
+  now in Economics IA", with Undo.
+- **Earlier chats.** Other threads about the work, and a chat the person started afresh from, stay with it, folded
+  away. Any of them can be gone on in, which makes it the work's chat again.
+- **Other subjects.** A quick question is answered where it is asked. Real work on another work is offered to that
+  work's chat ("Continue in Biology") and never moved in the middle of an answer.
+- **Outside a work** a thread is an ordinary thread.
+
+**Helpers.** The chat does the work itself. For a separate job, such as checking every source while it goes on
+writing, it can ask a helper: at most two at once, none of their own, never two on one artifact, and none of them asks
+the person anything. A helper is known by its name and can be asked again. While one is at it, it stands at the foot
+of the chat, always in sight, with what it is on this moment under its name; what it brought back is folded under one
+line. The work's page has it too, with Stop, and lists past helpers folded away. The island never shows them
+([HARNESS.md](../ai/HARNESS.md#helpers)).
+
+**Finished or removed.** A finished work leaves the sidebar; a removed one goes to the Trash. Its main
+chat is never deleted: a finished work keeps it, and a removed one's becomes an ordinary thread once the work is gone.
+Its earlier chats and its helpers' are deleted 30 days later, and until then taking the work up again or restoring it
+brings everything back. Its artifacts stay where they are in the Library.
+
+**When it is due** is a day and, when there is one, a time. A day changed alone keeps its time.
+
+**A work and a space.** A **space** is where things belong: a class, a project, an area of life. It has no end. A
+**work** is something to finish, with its chat. Together they are the person's workspace, which is the word for all of
+Spectra and for nothing smaller. Only what people and the AI read says "space": the code and the stored data say `workspace` for it
+everywhere.
 
 ## Added after the first test
 
@@ -52,7 +92,7 @@ awkward to open together. Menus list every action rather than the likely ones.
   by dragging onto the tray, or by describing things ("everything on enzymes") to the search or the assistant.
 - **Few actions.** Open side by side, Make a work, Move, Share, then More. Each applies to everything picked, and
   says plainly when something in the tray can't take it.
-- **Side by side without filing.** Anything the person can open can be tiled together, from any folder, workspace or
+- **Side by side without filing.** Anything the person can open can be tiled together, from any folder, space or
   shared place. **Keep as work** turns the arrangement into one. Nothing moves and nobody gains access.
 - **The assistant can do all of it.** Every action here is also a command, so asking in words is always enough. The
   assistant can fill the tray and leave the choice to the person.
@@ -61,7 +101,7 @@ awkward to open together. Menus list every action rather than the likely ones.
 
 1. **Suggested.** A skeleton card in the chat, on Home or in the Library, with **Accept** and **Decline**. This is
    not a permission prompt. Nothing is created until it is accepted, and a declined one doesn't return from the same
-   evidence. It is a [proposal](PROPOSALS.md), like a suggested workspace, folder or tidy-up.
+   evidence. It is a [proposal](PROPOSALS.md), like a suggested space, folder or tidy-up.
 2. **From the tray**, or from things already open side by side.
 3. **From a goal.** Type or say it. Spectra suggests artifacts from everywhere, to tick together, with
    [the same picker the assistant uses](../MCP.md#questions-people-answer-in-place). Starting empty is fine.
@@ -137,7 +177,7 @@ Keep those meanings stable. A new component such as `WorkUnitCard` can compose t
 
 | Concept | Example | Role |
 |---|---|---|
-| Workspace or project | Economics | A place to file things. Can contain several outcomes |
+| Space or project | Economics | A place to file things. Can contain several outcomes |
 | Work unit | Finish the sugar tax commentary | A result the student wants, with a reason and a way to tell when it's finished |
 | Task or time block | Label the axes on Tuesday | One action or time commitment. Many may contribute to an outcome |
 | Artifact | Draft, diagram, source notes | An independently editable object. A reference can serve several outcomes |
@@ -145,16 +185,16 @@ Keep those meanings stable. A new component such as `WorkUnitCard` can compose t
 | Open tabs | Draft at Evaluation, beside the article | A private way back to a particular working arrangement |
 
 An outcome can start with a conversation and zero files, or with a file and zero conversations. A class,
-folder, stack, topic or chat title alone tells us too little. Give the unit an optional primary workspace.
+folder, stack, topic or chat title alone tells us too little. Give the unit an optional primary space.
 Permit links to material elsewhere without moving it. A folder move, rename, duplicate or deleted tab
 must never silently change the objective. A person can use Spectra indefinitely without organizing units.
 
 ### Organization within a unit
 
-**A workspace answers “Where does this belong?” A unit answers “What am I trying to finish?”**
+**A space answers “Where does this belong?” A unit answers “What am I trying to finish?”**
 The test for creating another unit is whether the student can finish it independently. For an essay,
 the outline, diagram and proofread are usually steps towards the same outcome. The general Economics
-collection remains a workspace. Finishing the essay clears its place at the top without disturbing
+collection remains a space. Finishing the essay clears its place at the top without disturbing
 that collection.
 
 For example, the student has exactly one set of tax notes in **Economics / Class notes**.
@@ -205,7 +245,7 @@ assignment copy, takes a quiz or changes completion. A chat request to act follo
 2. A natural request to work on a clear target goes straight to that target. The **Continue** button
    also restores the relevant Spectra tabs for this unit. Open the active one first,
    load companions lazily and offer **Choose tabs** for other saved arrangements. Preserve unrelated
-   drafts, open tabs and a person's current selection in other windows. Never restore every workspace tab.
+   drafts, open tabs and a person's current selection in other windows. Never restore every space tab.
 3. Reopen live targets at their current revision. Mark material changes since the saved point. Keep
    explicit pins read-only. For a missing anchor use the nearest valid section, then the document, then
    the overview. Omit inaccessible references entirely. Never substitute a similar title.
@@ -414,7 +454,7 @@ drafts. Scope a selection to a view and current request, and let an explicit top
 
 Proposed Convex records below describe responsibilities. Keep artifact content, school records,
 calendar events and messages in their existing stores. Make the first version **private per account
-and school**, including when someone shares an artifact or workspace. Two students can work on one
+and school**, including when someone shares an artifact or space. Two students can work on one
 draft and have different goals, next steps and private conversations.
 
 | Record | Minimum state | Rules |
@@ -490,17 +530,17 @@ IDs from day one.
 |---|---|---|
 | “Move this IA from General to Economics” | Change the unit's primary place after checking destination and scope. Old links still resolve. Offer undo | All existing files, chats, grants, assignment ownership and source bindings |
 | “Show it in Debate too” | Add another authorized placement pointing to the same unit. Deduplicate in Home and search. Removing the extra placement unfiles it there | The primary place, identity, status and other placements |
-| “Turn the school podcast into a workspace” | Create a private workspace named for the unit. Make the original unit its first item and preserve inbound links. Offer to separate episodes, research or promotion into related units | Original decisions, source links, edits, open references, grants and progress |
+| “Turn the school podcast into a space” | Create a private space named for the unit. Make the original unit its first item and preserve inbound links. Offer to separate episodes, research or promotion into related units | Original decisions, source links, edits, open references, grants and progress |
 | “Split the interviews out” | Preview selected links and relevant confirmed decisions. Create a distinct outcome. Let shared sources serve both. Make remaining work clear in each | Thread and artifact identities, source ordering and version history |
 | “Share this with Luis” | Preview who gets which outcome, decisions and materials. Choose view or edit and confirm. Offer to include eligible artifact access separately | Private notes, chats, personal settings, unsent ideas and return locations |
 | “Give Luis his own version” | Copy the selected brief and independently copyable materials into a fresh unit with provenance. Resolve references to the new copies or omit them | Original unit, future edits and every private source |
 
-**When to suggest a workspace.** One outcome with twenty files can still be one unit. Suggest a
-workspace when several outcomes start to have independent due dates, people or completion criteria.
+**When to suggest a space.** One outcome with twenty files can still be one unit. Suggest a
+space when several outcomes start to have independent due dates, people or completion criteria.
 For example, after the first podcast episode, recording the second episode and booking guests may
 become their own units. Preview the proposal and keep the original work reachable. Never auto-promote.
 A failed or replayed request cannot strand the original, create duplicates or widen an audience. Undo
-restores the placement. Keep the new workspace if it has since acquired other contents or members.
+restores the placement. Keep the new space if it has since acquired other contents or members.
 
 **Sharing model.** Begin with the existing [sharing choices](../workspace/11-sharing.md) and
 [workspace controls](../../convex/workspaceSharing.ts). Add an explicit grant for the shared unit.
@@ -522,8 +562,8 @@ a distinct shared title and message from that subset. Never reveal the private c
   context, including cached projections. Independent artifact grants survive unless separately revoked.
   Preview the exact impact. Never imply copies already delivered elsewhere can be recalled.
 - Keep physical file operations separate. [Tree moves](../../convex/orgTree.ts) can reach a device or
-  affect workspace visibility. [Folder conversion](../../convex/spectraWorkspaces.ts) operates on an
-  owned folder and rejects synced roots. For a unit, create and link a workspace using the usual
+  affect space visibility. [Folder conversion](../../convex/spectraWorkspaces.ts) operates on an
+  owned folder and rejects synced roots. For a unit, create and link a space using the usual
   authority and limits. Never convert an enclosing folder or move its children as a shortcut.
 
 ## Home and Library
@@ -601,9 +641,9 @@ Places               In progress                            See all
 
 | Location | Order and behavior |
 |---|---|
-| Library home | In progress across visible places, then workspaces, folders and top-level items. **See all** opens the paged work collection with status filters. Recents stay one press away |
-| Workspace | Its own work first, then folders and contents. In a class retain upcoming tasks, teacher materials and shared sections in both layouts. Link a task to its card once |
-| Deeper folder | Show its actual children immediately. No repeated wall of workspace cards. A linked item can open its work from its menu |
+| Library home | In progress across visible places, then spaces, folders and top-level items. **See all** opens the paged work collection with status filters. Recents stay one press away |
+| Space | Its own work first, then folders and contents. In a class retain upcoming tasks, teacher materials and shared sections in both layouts. Link a task to its card once |
+| Deeper folder | Show its actual children immediately. No repeated wall of space cards. A linked item can open its work from its menu |
 | Search, Recent, Favorites and Shared | Honor the chosen scope. Show matching outcomes separately from matching artifacts. No unrelated featured row. Preserve permitted thread search in Spectra |
 | Trash | Keep explicit recovery controls. Forgetting a unit never trashes the linked artifacts |
 | One unit | Show objective and why, latest progress, one next step, files and sources, linked tasks, accessible Spectra discussions and a dated summary of changes. Hide empty groups and unavailable history. Allow opening any file directly |
@@ -627,9 +667,9 @@ search and history. [Stacks are replaced by folders](#stacks-go-folders-are-the-
 Keep virtualized rows and lazy, bounded previews. A filter must not reveal hidden items.
 
 Migrate [local preferences](../../src/features/spectra/organization/library-view.ts) by interpreting
-`shelf` as Cards and `list` as List. Respect a closed pane. Keep existing workspace and folder URLs and
+`shelf` as Cards and `list` as List. Respect a closed pane. Keep existing space and folder URLs and
 tab reuse. Add an addressable unit detail inside Library with an opaque ID and verified access on load.
-Return to the invoking Home, search, folder or workspace when leaving it. **In progress** is a view,
+Return to the invoking Home, search, folder or space when leaving it. **In progress** is a view,
 never a new filing destination. Reuse these rules in both hosts, including the text-only fallback.
 
 ## One morning brief
@@ -669,6 +709,8 @@ Once a day, with the morning brief, Spectra may read the one work most worth it 
 (`suggested/prepare.ts`). They wait there as suggestions ([HARNESS.md](../ai/HARNESS.md), "Suggested edits"): nothing is
 changed. The work then offers "Look at 3 suggestions in *Physics IA*" among its ways on.
 
+- **What it goes by.** The same as the work's chat: its record, the notes on what was said, the last messages and what
+  helpers found. A work with no other ways on gets up to three from the same look.
 - **Which work.** The soonest due, or the last worked on; touched in the last five days or due within ten; changed since
   Spectra last looked; with nothing waiting in it already. Often there is none, and then nothing runs.
 - **What it costs.** One call at low effort, counted in the person's month. It stops with everything else after three

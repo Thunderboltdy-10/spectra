@@ -77,7 +77,7 @@ async function seed(t: T) {
       level: "read", capabilities: ["read"], source: "direct", createdByAccountId: erased, createdAt: now, updatedAt: now,
     });
     const grantedWorkNode = await node({ accountId: erased, parentId: privateWorkspaceNode, kind: "work", sourceId: grantedWork, workspaceContextId: privateWorkspace });
-    const workspaceWork = await artifact(erased, schoolB, "Notes in the shared workspace");
+    const workspaceWork = await artifact(erased, schoolB, "Notes in the shared space");
     const workspaceWorkNode = await node({ accountId: erased, parentId: sharedWorkspaceNode, kind: "work", sourceId: workspaceWork, workspaceContextId: sharedWorkspace, accessProjection: true });
     const peerWork = await artifact(peer, schoolA, "Peer's lesson");
     const bystanderWork = await artifact(bystander, schoolB, "Bystander essay");
@@ -228,7 +228,7 @@ it("erases an account across two schools, keeps its shared artifacts under a tom
   // Private work is gone; works others can reach keep their content and author id.
   expect(after.privateWork).toBeNull();
   expect(after.grantedWork).toMatchObject({ title: "Shared with the class", ownerAccountId: ids.erased, status: "active" });
-  expect(after.workspaceWork).toMatchObject({ title: "Notes in the shared workspace", ownerAccountId: ids.erased, status: "active" });
+  expect(after.workspaceWork).toMatchObject({ title: "Notes in the shared space", ownerAccountId: ids.erased, status: "active" });
   expect(after.privateWorkspace).toBeNull();
   expect(after.sharedWorkspace).not.toBeNull();
   expect(after.privateWorkspaceNode).toBeNull();

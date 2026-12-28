@@ -35,7 +35,7 @@ type Choice = ArtifactTypeKey | PlaceChoice;
 
 const PLACE_CHOICES: Record<PlaceChoice, { label: string; placeholder: string; hint: string; icon: typeof FolderPlus }> = {
   folder: { label: "Folder", placeholder: "Biology revision, Year 11 essays", hint: "A place to keep things together.", icon: FolderPlus },
-  workspace: { label: "Workspace", placeholder: "Economics SL", hint: "A folder with people, a course and plans. You pick those next.", icon: Columns3 },
+  workspace: { label: "Space", placeholder: "Economics SL", hint: "A folder with people, a course and plans. You pick those next.", icon: Columns3 },
 };
 const isPlace = (choice: Choice): choice is PlaceChoice => choice === "folder" || choice === "workspace";
 

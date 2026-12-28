@@ -114,7 +114,7 @@ export function SuggestionCard(props: Props) {
   const papers = papersOf(proposal);
   const previewOf = useWorkPreviews(papers.filter((paper) => paper.read));
   const { title, line, next } = suggestionLine(proposal);
-  const due = proposal.works.length === 1 && work?.dueDay ? dueWords(work.dueDay) : null;
+  const due = proposal.works.length === 1 && work?.dueDay ? dueWords(work.dueDay, work.dueTime) : null;
   const motif = useEngravingFor(kind === "workspace" ? made!.name : "");
   // Many things at once are looked at before they are taken on.
   const many = Boolean(proposal.setUp) || proposal.works.length > 1;
@@ -242,7 +242,7 @@ export function SuggestedPlace(props: Props) {
     <>
       {cover ? (
         <div className="suggested-cover">
-        <div className="workspace-cover suggestion" data-proposed role="group" aria-label={`Suggested workspace: ${title}`} style={coverInk(workspaceInk(made!.color))}>
+        <div className="space-cover suggestion" data-proposed role="group" aria-label={`Suggested space: ${title}`} style={coverInk(workspaceInk(made!.color))}>
           <Engraving key={motif} motif={motif} seed={made!.id} />
           {press}
           <span className="workspace-cover-name">{title}</span>

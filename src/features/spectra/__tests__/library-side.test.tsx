@@ -72,7 +72,7 @@ describe("the Library's side over a work or an artifact", () => {
     expect(JSON.parse(window.localStorage.getItem("spectra.library.side-open")!)).toEqual(["f1"]);
   });
 
-  it("opens what is pressed, and says which workspace a place is in", () => {
+  it("opens what is pressed, and says which space a place is in", () => {
     const onGo = vi.fn();
     const onOpen = vi.fn();
     useLibrarySide.setState({ expanded: new Set(["f1"]) });
@@ -99,7 +99,7 @@ describe("the Library's side over a work or an artifact", () => {
     render(<Page />);
     act(() => void result.current.update("appearance", { librarySideOrder: ["works", "home"] }));
     const names = [...document.querySelectorAll("[data-reorder-item]")].map((item) => item.textContent);
-    expect(names).toEqual(["Works", "Library", "Recent", "Favorites", "Shared", "Workspaces"]);
+    expect(names).toEqual(["Works", "Library", "Recent", "Favorites", "Shared", "Spaces"]);
   });
 
   it("hands over a view asked for from elsewhere once", () => {

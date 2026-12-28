@@ -152,7 +152,7 @@ start, a status, its source and list, its class or place, and linked artifacts.
 | --- | --- | --- |
 | Spectra | `calendarItems` (kind task), as today | The person's own |
 | School (ManageBac) | The school's record (`externalRecords`) plus one deadline row in `calendarItems`, with the person's own layer on it | Read-only fields from the school |
-| An assignment (11) | `assignments`, one row per workspace, read by every member through membership; the person's state is in `handIns`, created when they first open it | Leaders create them |
+| An assignment (11) | `assignments`, one row per space, read by every member through membership; the person's state is in `handIns`, created when they first open it | Leaders create them |
 | A task inside a Plan | The Plan artifact, shown through today's plan-task read model | A Plan stays an artifact |
 | Google Tasks, To Do | `outsideItems` (below) | Two-way per list |
 

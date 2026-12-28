@@ -106,7 +106,7 @@ function describeWork(work: WorkBrief) {
     `${work.title} (workUnitId ${work.workUnitId}, revision ${work.revision}, ${work.status})`,
     `Goal: ${work.goal}`,
     work.why ? `Why: ${work.why}` : "",
-    work.dueDay ? `Due: ${work.dueDay}` : "",
+    work.dueDay ? `Due: ${work.dueDay}${work.dueTime ? ` ${work.dueTime}` : ""}` : "",
     work.next ? `Next step: ${work.next}` : "",
     work.options.length ? `Other steps: ${work.options.join("; ")}` : "",
     work.criteria.length ? `Criteria: ${work.criteria.join("; ")}` : "",
@@ -118,8 +118,8 @@ function describeWork(work: WorkBrief) {
     .join("\n");
 }
 
-const listCards = (cards: Array<{ workUnitId: string; title: string; message: string; dueDay?: string; next?: string }>) =>
-  cards.map((card) => `- ${card.title} (workUnitId ${card.workUnitId})${card.dueDay ? `, due ${card.dueDay}` : ""}: ${card.message}${card.next ? ` Next: ${card.next}` : ""}`).join("\n");
+const listCards = (cards: Array<{ workUnitId: string; title: string; message: string; dueDay?: string; dueTime?: string; next?: string }>) =>
+  cards.map((card) => `- ${card.title} (workUnitId ${card.workUnitId})${card.dueDay ? `, due ${card.dueDay}${card.dueTime ? ` ${card.dueTime}` : ""}` : ""}: ${card.message}${card.next ? ` Next: ${card.next}` : ""}`).join("\n");
 
 function describeView(payload: ViewPayload, passage?: Region) {
   switch (payload.view) {
@@ -733,7 +733,7 @@ async function buildServer(caller: Caller) {
           title: "Add a file to Spectra",
           description:
             "Add a file from this chat to the user's Spectra Library when they ask to keep it, open it or work on it there. Word, PowerPoint, Excel, CSV, Markdown and code files become artifacts they can edit; a PDF, a picture or anything else is kept as the file. It opens beside the chat. To put a picture inside a document use add_picture.",
-          inputSchema: z.object({ file: CHAT_FILE, title: z.string().min(1).max(200).optional().describe("Only when they want another name than the file's."), placeId: z.string().max(200).optional().describe("Where it belongs: the id of the folder they named, or of the workspace of its subject, from list_library.") }),
+          inputSchema: z.object({ file: CHAT_FILE, title: z.string().min(1).max(200).optional().describe("Only when they want another name than the file's."), placeId: z.string().max(200).optional().describe("Where it belongs: the id of the folder they named, or of the space of its subject, from list_library.") }),
           annotations: WRITE,
           _meta: { ...shows(), ...TAKES_FILE, "openai/toolInvocation/invoking": "Adding your file", "openai/toolInvocation/invoked": "Added your file" },
         },

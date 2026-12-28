@@ -46,7 +46,7 @@ export const DIRECT_TOOLS: readonly Direct[] = [
   {
     name: "list_library",
     title: "Look in the Library",
-    description: "List the user's artifacts and files in Spectra, newest first, with their ids and where each lives. Filter by words of the title, a type, or a folder or workspace id, which lists what is inside it. Unfiltered, it names their folders and workspaces too. If they want your view on how it is arranged, draw it with propose.",
+    description: "List the user's artifacts and files in Spectra, newest first, with their ids and where each lives. Filter by words of the title, a type, or a folder or space id, which lists what is inside it. Unfiltered, it names their folders and spaces too. If they want your view on how it is arranged, draw it with propose.",
     allows: READS,
   },
   {
@@ -62,7 +62,7 @@ export const DIRECT_TOOLS: readonly Direct[] = [
     description:
       "Start, draft or make a piece of the user's schoolwork in Spectra, where they keep it, and open it live beside the chat: an essay, lab report or other document, notes, a revision sheet or study guide, slides, a spreadsheet, a board, flashcards, a quiz, a task or code. Use when they want to start or be helped with something they will hand in, study from or keep editing, whether or not they say where it should go ('help me start my lab report', 'draft my history essay', 'make revision notes on...', 'quiz me on...'). The draft goes here instead of into the chat. The same after you have asked them a few questions about it first. Not for a quick answer or explanation. Read load_skill for that type first: `content` must use its format. Something long is made with its first part and then grown with edit_artifact.",
     allows: CHANGES,
-    says: { content: "The content, in the format load_skill gives for this type.", placeId: "Where it belongs: the id of the workspace of its subject, or of the folder they named, from list_library or from making the folder. Look before leaving it out: only when no place fits." },
+    says: { content: "The content, in the format load_skill gives for this type.", placeId: "Where it belongs: the id of the space of its subject, or of the folder they named, from list_library or from making the folder. Look before leaving it out: only when no place fits." },
     doing: "Making it in Spectra",
     done: "Made it in Spectra",
     shows: true,
@@ -94,7 +94,7 @@ export const DIRECT_TOOLS: readonly Direct[] = [
     name: "organize_library",
     title: "Organise the Library",
     description:
-      "Tidy the user's Library when they ask: create_folder and create_workspace {name, destinationId?}, rename {targetIds: [one], name}, move and link {targetIds, destinationId} (link leaves it where it is too), pin and unpin {targetIds: [one]}. Ids come from list_library.",
+      "Tidy the user's Library when they ask: create_folder and create_space {name, destinationId?}, rename {targetIds: [one], name}, move and link {targetIds, destinationId} (link leaves it where it is too), pin and unpin {targetIds: [one]}. Ids come from list_library.",
     allows: CHANGES,
   },
   {
@@ -110,7 +110,7 @@ export const DIRECT_TOOLS: readonly Direct[] = [
     name: "works",
     title: "Works",
     description:
-      "A work is something the user is trying to finish, with its goal, next step, due day and the artifacts it needs. It links artifacts and never moves them. list, read {workId}. start {title, goal?, add?, dueDay?} only when they ask for one. update {workId, add?, remove?, goal?, dueDay?}; finish, reopen {workId}. To save a decision or next step use update_work.",
+      "A work is something the user is trying to finish, with its goal, next step, due day and the artifacts it needs. It links artifacts and never moves them. list, read {workId}. start {title, goal?, add?, dueDay?, dueTime?} only when they ask for one. update {workId, add?, remove?, goal?, dueDay?, dueTime?}; finish, reopen {workId}. To save a decision or next step use update_work.",
     allows: CHANGES,
   },
   {
@@ -177,7 +177,7 @@ export const PROPOSE = {
   name: "propose",
   title: "Suggestion",
   description:
-    "Draw something you would make or tidy in the user's Spectra, before it exists: a card in the chat shows it as it would look, with Accept and Decline, and nothing changes until they accept. This is how you suggest: show it, never as a table, a list of new names or a folder tree in words. Use it when they ask what you would do with their Library or how to tidy it, starting with the part you are surest of, and on your own initiative, beside your answer, when you notice something worth it: artifacts that belong together, a subject with no workspace, a folder that has become a jumble, a conversation that has become one piece of work with two or more artifacts. When they tell you to do it, do it with organize_library or works; never use this to ask permission. At most one per reply, never for a quick question. offer (the default) {why: one short sentence} with any of make [{key, kind: workspace or folder, name, color?, into?}], move [{ids, into}], rename [{id, name}], work {title, goal?, artifactIds, dueDay?}. into is a key made in the same call, a folder or workspace id, or the into value an earlier proposal gave; leave it out for the top of the Library. Ids come from search and list_library. accept or decline {proposalId, leaveOut?} only when they answer one in words.",
+    "Draw something you would make or tidy in the user's Spectra, before it exists: a card in the chat shows it as it would look, with Accept and Decline, and nothing changes until they accept. This is how you suggest: show it, never as a table, a list of new names or a folder tree in words. Use it when they ask what you would do with their Library or how to tidy it, starting with the part you are surest of, and on your own initiative, beside your answer, when you notice something worth it: artifacts that belong together, a subject with no space, a folder that has become a jumble, a conversation that has become one piece of work with two or more artifacts. When they tell you to do it, do it with organize_library or works; never use this to ask permission. At most one per reply, never for a quick question. offer (the default) {why: one short sentence} with any of make [{key, kind: space or folder, name, color?, into?}], move [{ids, into}], rename [{id, name}], work {title, goal?, artifactIds, dueDay?}. into is a key made in the same call, a folder or space id, or the into value an earlier proposal gave; leave it out for the top of the Library. Ids come from search and list_library. accept or decline {proposalId, leaveOut?} only when they answer one in words.",
   allows: CHANGES,
   doing: "Drawing a suggestion",
   done: "Drew a suggestion",

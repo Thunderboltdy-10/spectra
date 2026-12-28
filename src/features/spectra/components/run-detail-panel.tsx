@@ -175,7 +175,7 @@ export function RunDetailPanel({
       else
         toast.success(
           placeInWorkspace
-            ? "Thread kept and placed in this workspace."
+            ? "Thread kept and placed in this space."
             : "Thread kept.",
         );
       onSaved?.(result.threadId);
@@ -266,7 +266,7 @@ export function RunDetailPanel({
                 Proposed changes need approval
               </div>
               <p className="mt-1 text-micro leading-4 text-[var(--text-secondary)]">
-                Accept only if the affected objects and workspace placement look
+                Accept only if the affected objects and space placement look
                 right.
               </p>
               <div className="mt-2 flex gap-2">
@@ -318,7 +318,7 @@ export function RunDetailPanel({
                 className={buttonVariants({ variant: "secondary" })}
                 aria-label={
                   detail?.run.workspaceId
-                    ? "Save conversation to workspace"
+                    ? "Save conversation to space"
                     : "Save conversation"
                 }
               >
@@ -328,7 +328,7 @@ export function RunDetailPanel({
                   <BookmarkPlus className="h-4 w-4" />
                 )}
                 {detail?.run.workspaceId
-                  ? "Save to workspace"
+                  ? "Save to space"
                   : "Save conversation"}
               </button>
             ) : null}

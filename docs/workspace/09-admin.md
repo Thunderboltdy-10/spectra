@@ -3,7 +3,7 @@
 ## What the person sees
 
 There are three roles and nothing else: **member** (everyone, students and teachers alike), **school admin** and
-**superadmin**. Nobody has rules placed on them. Leading a class or a group is something a person does in a workspace
+**superadmin**. Nobody has rules placed on them. Leading a class or a group is something a person does in a space
 (11), not a role. Admins see numbers, never content: no artifact titles, no threads, no mail, nothing anyone made or
 wrote.
 
@@ -75,7 +75,7 @@ for this school.
 | --- | --- |
 | **Overview** | Set up your school (below) while unfinished; Who is using Spectra for the school; what needs the admin (people waiting to join, ManageBac errors, requests from people) |
 | **People** | Everyone in the school: name, role, classes, last seen, days active (a strip of the last 28 days), AI use this month as a share of their allowance, artifacts made this month. Each column sorts; filters: role, class or group, "Not seen in 14 days". A page per person with their month and actions: change role (member or school admin), groups, message, suspend, remove. CSV export |
-| **Groups** | Classes from ManageBac (as today) and groups the admin makes (clubs, teams, year groups). Each group is a workspace (11). The admin adds members and **leaders**: a club's student leader, a sports coach. ManageBac teachers lead their classes by themselves |
+| **Groups** | Classes from ManageBac (as today) and groups the admin makes (clubs, teams, year groups). Each group is a space (11). The admin adds members and **leaders**: a club's student leader, a sports coach. ManageBac teachers lead their classes by themselves |
 | **Messages** | As today: to the school, a group or a person |
 | **Usage** | The school's statistics with Split by (people), the same charts as the superadmin's Usage, never titles. Limits are shown read-only, with "Ask for more", which sends a request to the superadmin |
 | **ManageBac** | As today, plus **Lesson times**: the periods the timetable uses, each with a start and an end, the one thing ManageBac doesn't share (04). School days, holidays and weeks come from ManageBac and are not set here. School calendars below it |
@@ -150,7 +150,7 @@ yet", never "0". A test fails on unused entries and on cards without an id.
 | AI use this month per person | `aiUsageMonth` (new) in Convex, one row per person per month, for the allowance check; own-subscription use in separate fields |
 | Model prices | `modelPrices` (new): Artificial Analysis prices per model and day, cached by a daily job, 13 months |
 | Limits and overrides | `limitOverrides` (new): scope (everyone, school, person), limit, value, until, set by, set at. Read once per check through an index on scope; the defaults live in code |
-| Groups and leaders | Workspaces and their memberships (11), with the role leader or member |
+| Groups and leaders | Spaces and their memberships (11), with the role leader or member |
 | Timetable settings | `schoolDays` (04) |
 | Google and Microsoft setup state | `schoolIntegrations`, which already holds ManageBac, gains kinds `google_workspace` and `microsoft_365` |
 | School calendars | `calendarLayers` with a school owner, plus `outsideItems` (04) |
@@ -180,7 +180,7 @@ tokens, sign-in, the audit log). When this work starts it gets its own plan file
 
 | Decision | Rule | What would change it |
 | --- | --- | --- |
-| Three roles; leading is per workspace | WORKSPACE decision 29 | None expected |
+| Three roles; leading is per space | WORKSPACE decision 29 | None expected |
 | Admins see numbers, never titles or content | WORKSPACE decision 30 | None expected |
 | Every chart splits one level down with one checkbox; every action takes a scope | WORKSPACE decision 30 | None expected |
 | The superadmin sets limits; the school admin sees them and asks for more | Limits cost Spectra money | Schools paying for their own allowances |

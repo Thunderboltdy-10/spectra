@@ -21,7 +21,7 @@ import { Thought, tone } from "./thought";
 
 const STEPS: Step[] = [
   { name: "Artifact", ink: "#4f9fe6", text: "Anything you make or bring in. A document, some slides, a quiz, a Word file." },
-  { name: "Workspace", ink: "#3cbd8a", text: "One for each class, already made from your ManageBac. Every artifact lives in one." },
+  { name: "Space", ink: "#3cbd8a", text: "One for each class, already made from your ManageBac. Every artifact lives in one." },
   { name: "Work", ink: "#9176e8", text: "One thing you have to finish, like a lab report, with every artifact you need for it." },
 ];
 

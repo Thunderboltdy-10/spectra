@@ -15,7 +15,7 @@ import { Engraving } from "./workspace-motif";
 
 const ASK_AFTER_MS = 500;
 /** The rosette of a workspace that has no id yet. */
-const NEW_SEED = "new workspace";
+const NEW_SEED = "new space";
 
 export const coverInk = (color: string) => ({ "--class-ink": workspaceInk(color) }) as CSSProperties;
 
@@ -54,9 +54,9 @@ export function CoverNameField({ value, onChange, color, motif, seed = NEW_SEED,
   placeholder?: string;
 }) {
   return (
-    <label className="workspace-cover workspace-cover--field" style={coverInk(color)}>
+    <label className="space-cover space-cover--field" style={coverInk(color)}>
       <Engraving key={motif} motif={motif} seed={seed} />
-      <input ref={inputRef} autoFocus aria-label="Workspace name" placeholder={placeholder} value={value} maxLength={120} onChange={(event) => onChange(event.target.value)} className="workspace-cover-name" />
+      <input ref={inputRef} autoFocus aria-label="Space name" placeholder={placeholder} value={value} maxLength={120} onChange={(event) => onChange(event.target.value)} className="workspace-cover-name" />
     </label>
   );
 }

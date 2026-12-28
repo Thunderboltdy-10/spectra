@@ -51,7 +51,9 @@ describe("PPTX actual materialization route", () => {
     const actual = await pptxLens.open(io.upload.mock.calls[0]![1] as Uint8Array);
     const actualBody = actual.projection.slides[0]!.objects.find(object => object.id === body.id)!;
     expect(presentationObjectText(actualBody)).toBe(marker.trim());
-    expect((actualBody.content as { paragraphs: unknown }).paragraphs).toEqual((editedBody.content as { paragraphs: unknown }).paragraphs);
+    // An empty line comes back as a paragraph with nothing in it.
+    const lines = (content: unknown) => (content as { paragraphs: Array<{ runs: Array<{ text: string }> }> }).paragraphs.map((paragraph) => ({ ...paragraph, runs: paragraph.runs.filter((run) => run.text) }));
+    expect(lines(actualBody.content)).toEqual(lines(editedBody.content));
     expect(result.nativeCandidate.queue.nativeReceipt?.semantic.resultDigest).toBe(actual.projection.nativeBinding.semanticDigest);
     // Retry after the same native paragraphs already landed must be unchanged,
     // even when the editor's redundant display string retains a final newline.
@@ -104,7 +106,7 @@ describe("PPTX actual materialization route", () => {
     const { content } = await fixture();
     const slide = content.slides.find((item) => item.objects.length > 1)!;
     if (change === "remove") slide.objects = slide.objects.slice(1);
-    else if (change === "reorder") slide.objects = [...slide.objects].reverse();
+    else if (change === "reorder") slide.objects = [...slide.objects].reverse().map((object, readingOrder) => ({ ...object, readingOrder }));
     else slide.title = "An independently edited native title";
     const expectedIds = slide.objects.map((object) => object.id);
     const result = await materializeOfficeArtifact(workId, content, options);

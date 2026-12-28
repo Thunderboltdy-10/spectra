@@ -137,11 +137,13 @@ export async function chartWorkbook(owner: Owner, folder: "/ppt" | "/word", char
   const part = relation && owner.office.package.relatedPart(chartPart, relation.id);
   let workbook: Workbook | undefined;
   if (part) try { workbook = await Workbook.open(await part.read()); } catch { /* A sheet that can't be opened is replaced by one that can. */ }
+  // One written before the format was settled (an Office 2007 beta) opens with no sheets in it: nothing reads those cells any more.
+  if (!workbook?.sheets().length) workbook = undefined;
   const known = Boolean(workbook);
   return {
     workbook: workbook ?? Workbook.create(),
     known,
-    write: (payload: Uint8Array) => { if (known) part!.write(payload); else attachWorkbook(owner, folder, chartPart, root, payload); },
+    write: (payload: Uint8Array) => { if (part && (known || part.contentType === CT_WORKBOOK)) part.write(payload); else attachWorkbook(owner, folder, chartPart, root, payload); },
   };
 }
 

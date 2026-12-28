@@ -47,7 +47,7 @@ async function workbookFixture() {
   );
   if (!formula) throw new Error("formula fixture failed");
   formula.removeChild(formula.children[0]!);
-  formula.appendChild(new XmlText("XLOOKUP(A2,A2:A2,B2:B2)"));
+  formula.appendChild(new XmlText("OFFSET(A2,0,1)"));
   const value =
     c.find("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "v") ??
     (() => {
@@ -111,7 +111,7 @@ describe("XLSX and PPTX fidelity lenses", () => {
     const cell = opened.projection.sheets[0]!.cells.find(
       (candidate) => candidate.ref === "C2",
     )!;
-    expect(cell.formula).toBe("XLOOKUP(A2,A2:A2,B2:B2)");
+    expect(cell.formula).toBe("OFFSET(A2,0,1)");
     expect(cell.formulaSupport).toBe("cached-only");
     expect(cell.value).toBe(5);
     const edited = await xlsxLens.materialize({
@@ -137,7 +137,7 @@ describe("XLSX and PPTX fidelity lenses", () => {
     const files = unzipSync(edited);
     const sheetXml = strFromU8(files["xl/worksheets/sheet1.xml"]!);
     const workbookXml = strFromU8(files["xl/workbook.xml"]!);
-    expect(sheetXml).toContain("XLOOKUP(A2,A2:A2,B2:B2)");
+    expect(sheetXml).toContain("OFFSET(A2,0,1)");
     const formulaCellXml = sheetXml.match(
       /<c[^>]*r="C2"[^>]*>[\s\S]*?<\/c>/,
     )?.[0];
@@ -149,7 +149,7 @@ describe("XLSX and PPTX fidelity lenses", () => {
     const preserved = reopened.projection.sheets[0]!.cells.find(
       (candidate) => candidate.ref === "C2",
     )!;
-    expect(preserved.formula).toBe("XLOOKUP(A2,A2:A2,B2:B2)");
+    expect(preserved.formula).toBe("OFFSET(A2,0,1)");
     expect(preserved.formulaSupport).toBe("cached-only");
     // The old cache was for the pre-edit inputs. It is omitted rather than
     // presented as a new result; Excel is instructed to recalculate on open.
@@ -185,7 +185,7 @@ describe("XLSX and PPTX fidelity lenses", () => {
           ...sheet,
           cells: {
             ...sheet.cells,
-            C2: { ...cell, formula: "=XLOOKUP(A2,A2:A2,B2:B2)" },
+            C2: { ...cell, formula: "=OFFSET(A2,0,1)" },
           },
         })),
       },
@@ -259,7 +259,7 @@ describe("XLSX and PPTX fidelity lenses", () => {
       "cached-only",
     );
     expect(projected.sheets[0]!.cells.C2?.formula).toBe(
-      "=XLOOKUP(A2,A2:A2,B2:B2)",
+      "=OFFSET(A2,0,1)",
     );
   });
 

@@ -174,7 +174,8 @@ describe("W6-04 native XLSX structure and chart convergence", () => {
     const reopened = await xlsxLens.open(edited, "enhanced");
     expect(reopened.projection.sheets[0]!.tables?.[0]?.range).toBe("A18:C20");
     expect(reopened.projection.sheets[0]!.charts?.[0]?.sourceRange).toContain("$A$6");
-    expect(reopened.projection.sheets[0]!.cells.some((cell) => cell.formulaCache === "absent")).toBe(true);
+    // The formula follows its cells and is worked out again, so Excel and the page both have its answer.
+    expect(reopened.projection.sheets[0]!.cells.find((cell) => cell.formula)).toMatchObject({ ref: "A7", formula: "SUM(A1:A6)", value: 15, formulaCache: "present" });
   });
 
   it("materializes editable validation and conditional-format rules with native metadata", async () => {
@@ -290,7 +291,7 @@ describe("W6-04 native XLSX structure and chart convergence", () => {
     expect(chartXml.some((xml) => xml.includes("barChart") && xml.includes("lineChart"))).toBe(true);
     const comboXml = chartXml.find((xml) => xml.includes("barChart") && xml.includes("lineChart"))!;
     expect(comboXml).toContain('axId val="100000004"');
-    expect(comboXml).toContain('<c:valAx><c:axId val="100000004"');
+    expect(comboXml).toMatch(/<c:valAx[^>]*><c:axId val="100000004"/);
     const histogramPart = chartParts.find((part) => part.includes("chartEx"));
     expect(histogramPart).toBeTruthy();
     expect(packageText(saved, histogramPart!)).toContain("binning");

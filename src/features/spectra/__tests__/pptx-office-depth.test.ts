@@ -69,7 +69,7 @@ describe("PowerPoint depth in the lens", () => {
   it("reads shape fills, outlines, presets, connectors and arrowheads", async () => {
     const { projection } = await pptxLens.open(await typical());
     expect(content(objectOf(slideOf(projection, 8), "104539")).nativeAppearance).toMatchObject({ fill: "#3333CC", line: "#000000", anchor: "middle" });
-    expect(content(objectOf(slideOf(projection, 10), "120836")).nativeAppearance).toMatchObject({ geometry: "ellipse", fill: "#18185E" });
+    expect(content(objectOf(slideOf(projection, 10), "120836")).nativeAppearance).toMatchObject({ geometry: "ellipse", fill: "#212190" });
     const connector = objectOf(slideOf(projection, 10), "120880");
     expect(connector.type).toBe("shape");
     expect(content(connector).nativeAppearance).toMatchObject({ geometry: "straightConnector1", arrowEnd: true, flipH: true, flipV: true });

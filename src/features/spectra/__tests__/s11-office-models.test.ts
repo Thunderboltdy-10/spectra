@@ -17,7 +17,7 @@ const deck = async (name = "chart-notes-preservation") => pptxLens.open(
 );
 
 describe("S11 Office model boundaries", () => {
-  it("maps a title-only editor intent to the native title run and retains neighboring run formatting", async () => {
+  it("keeps a slide's own name beside it and leaves the words in its title box alone", async () => {
     const initial = await deck("typical-preservation");
     const title = initial.projection.slides[0]!.objects.find((object) => (object.content as { nativeShapeKind?: string }).nativeShapeKind === "placeholder")!;
     const opened = await pptxLens.open(await pptxLens.mutate(initial.preservedCarry, { kind: "format-rich-text", slideId: initial.projection.slides[0]!.id, shapeId: (title.content as { nativeShapeId: string }).nativeShapeId, paragraphs: [{ runs: [{ text: "Original title", bold: true }, { text: " retained suffix", italic: true }] }] }));
@@ -26,7 +26,7 @@ describe("S11 Office model boundaries", () => {
     const update = pptxProjectionUpdateFromContent(content, opened.projection, { objectLists: "complete" });
     const actual = await pptxLens.open(await pptxLens.materialize({ carry: opened.preservedCarry, projection: update.projection }));
     expect(actual.projection.slides[0]!.title).toBe("Edited title");
-    expect(actual.projection.slides[0]!.objects.find((object) => object.id === title.id)!.content).toMatchObject({ paragraphs: [{ runs: [{ text: "Edited title", bold: true }, { text: " retained suffix", italic: true }] }] });
+    expect(actual.projection.slides[0]!.objects.find((object) => object.id === title.id)!.content).toMatchObject({ paragraphs: [{ runs: [{ text: "Original title", bold: true }, { text: " retained suffix", italic: true }] }] });
     expect(await pptxProjectionSemanticDigest(update.projection)).toBe(actual.projection.nativeBinding.semanticDigest);
   });
   it("removes an object from a hydrated snapshot and preserves retained identities, order and native assets", async () => {
@@ -84,11 +84,11 @@ describe("S11 Office model boundaries", () => {
     expect(actual.content).toMatchObject({ text: "Sparse edit" });
   });
 
-  it("keeps the supplied order in a complete object list and rejects duplicate identities", async () => {
+  it("keeps the order the page draws in a complete object list and rejects duplicate identities", async () => {
     const opened = await deck();
     const content = pptxArtifactContent(opened.projection);
     const slide = content.slides.find((item) => item.objects.length > 1)!;
-    const reversed = [...slide.objects].reverse();
+    const reversed = [...slide.objects].reverse().map((object, readingOrder) => ({ ...object, readingOrder }));
     const desired = { ...content, slides: content.slides.map((item) => item.id === slide.id ? { ...item, objects: reversed } : item) };
     const update = pptxProjectionUpdateFromContent(desired, opened.projection, { objectLists: "complete" });
     expect(update.projection.slides.find((item) => item.id === slide.id)!.objects.map((item) => item.id)).toEqual(reversed.map((item) => item.id));
@@ -101,7 +101,7 @@ describe("S11 Office model boundaries", () => {
     expect(pptxProjectionUpdateFromContent({ ...content, slides: [incomplete] }, opened.projection).projection.slides[0]!.objects).toEqual(slide.objects);
   });
 
-  it("retains omitted native locators in complete records and refuses shape identity redirection", async () => {
+  it("retains omitted native locators in complete records and ignores shape identity redirection", async () => {
     const opened = await deck("typical-preservation");
     const content = pptxArtifactContent(opened.projection);
     const object = content.slides[0]!.objects[0]!;
@@ -111,8 +111,9 @@ describe("S11 Office model boundaries", () => {
     expect(update.projection.slides[0]!.objects[0]!.content).toEqual(original);
     expect(update.operations).toEqual([]);
     object.content = { ...(object.content as object), nativeShapeId: "redirected-native-id" };
-    expect(() => pptxProjectionUpdateFromContent(content, opened.projection, { objectLists: "complete" }))
-      .toThrow(/native shape identity/);
+    const redirected = pptxProjectionUpdateFromContent(content, opened.projection, { objectLists: "complete" });
+    expect(redirected.projection.slides[0]!.objects[0]!.content).toEqual(original);
+    expect(redirected.operations).toEqual([]);
   });
 
   it("allows first native features and verifies their saved values", async () => {

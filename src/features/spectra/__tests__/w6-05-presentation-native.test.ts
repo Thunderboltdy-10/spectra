@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { Workbook } from "@ariadng/office/xlsx";
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { buildPresentationPptx } from "../presentation/io";
@@ -128,6 +129,11 @@ describe("W6-05 native PowerPoint writer", () => {
     const reopened = await pptxLens.open(edited);
     expect((reopened.projection.slides[0]!.objects.find((object) => object.id === chart.id)!.content as { title?: string }).title).toBe("Updated output");
     expect((reopened.projection.slides[0]!.objects.find((object) => object.id === chart.id)!.content as { series: Array<{ values: number[] }> }).series[0]!.values).toEqual([10, 20, 30, 40]);
+    // This file's workbook is in a beta format nothing opens any more; the graph has to end up with one that does.
+    const embedded = Object.keys(files).filter((name) => name.startsWith("ppt/embeddings/"));
+    expect(embedded).toEqual(["ppt/embeddings/Microsoft_Office_Excel_Worksheet1.xlsx"]);
+    const sheet = (await Workbook.open(files[embedded[0]!]!)).sheets()[0]!;
+    expect(["B2", "B3", "B4", "B5"].map((ref) => sheet.getCell(ref))).toEqual([10, 20, 30, 40]);
   });
 
   it("writes table cell text and formatting without flattening the table graphic frame", async () => {
@@ -152,7 +158,9 @@ describe("W6-05 native PowerPoint writer", () => {
     const updated = reopened.projection.slides[0]!.objects.find((object) => object.id === table.id)!;
     const updatedCell = (updated.content as { rows: Array<Array<{ text: string; style?: Record<string, unknown> }>> }).rows[0]![0]!;
     expect(updatedCell.text).toBe("Metric updated");
-    expect(updatedCell.style?.fill).toBe("#FFFEFD");
+    // PowerPoint is given the colour itself; the page gets its own name for it back, so it follows the theme.
+    expect(strFromU8(unzipSync(edited)["ppt/slides/slide1.xml"]!)).toMatch(/<a:tcPr[^>]*>(?:(?!<\/a:tcPr>)[\s\S])*<a:srgbClr val="FFFEFD"/);
+    expect(updatedCell.style?.fill).toBe("var(--bg-elevated)");
   });
 
   it("keeps native shape identity while applying rich runs and grouping existing objects", async () => {
@@ -188,6 +196,7 @@ describe("W6-05 native PowerPoint writer", () => {
     const editedBody = reopened.projection.slides[0]!.objects.find((object) => object.id === body.id)!;
     expect(editedBody.content).toMatchObject({ text: "Native bold", paragraphs: [{ runs: [{ bold: true, fontSizePt: 26 }] }] });
     expect(reopened.projection.slides[0]!.objects.some((object) => object.type === "group")).toBe(true);
-    expect(editedBody.parentId).toMatch(/:shape:\d+$/);
+    expect(editedBody.parentId).toBe(groupId);
+    expect(reopened.projection.slides[0]!.objects.find((object) => object.id === groupId)?.type).toBe("group");
   });
 });

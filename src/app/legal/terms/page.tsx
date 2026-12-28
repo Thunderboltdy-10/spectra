@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { LegalPage, LegalSection } from "@/components/public-frame";
+
+export const metadata: Metadata = {
+  title: "Terms of Service · Spectra",
+  description: "The terms for using Spectra.",
+  alternates: { canonical: "https://spectra.ink/legal/terms" },
+};
 
 export default function TermsPage() {
   return (

@@ -1,4 +1,11 @@
+import type { Metadata } from "next";
 import { LegalPage, LegalSection } from "@/components/public-frame";
+
+export const metadata: Metadata = {
+  title: "Privacy Notice · Spectra",
+  description: "What data Spectra processes and why.",
+  alternates: { canonical: "https://spectra.ink/legal/privacy" },
+};
 
 export default function PrivacyNoticePage() {
   return (

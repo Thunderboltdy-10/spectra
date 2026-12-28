@@ -1,5 +1,12 @@
+import type { Metadata } from "next";
 import { CookieSettingsButton } from "@/components/cookie-settings-button";
 import { LegalPage, LegalSection } from "@/components/public-frame";
+
+export const metadata: Metadata = {
+  title: "Cookie Policy · Spectra",
+  description: "The cookies Spectra uses and what they are for.",
+  alternates: { canonical: "https://spectra.ink/legal/cookies" },
+};
 
 export default function CookiePolicyPage() {
   return (

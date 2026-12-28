@@ -145,10 +145,10 @@ Tick an entry once it has run on production.
   the Convex deploy. It continues by itself and stops when every account is
   counted; until then workspace counts in the Library may read low (the
   nightly sweeper starts it anyway).
-- [ ] After that release, delete the three unmounted components
+- [x] After that release, delete the three unmounted components
   `orgNodeCountByWorkspace`, `orgNodeCountByParent` and `orgNodeCountByType`
-  in the Convex dashboard (Data, component picker). Needs Pablo's go-ahead:
-  their rows can't come back, and nothing reads them any more.
+  in the Convex dashboard (Data, component picker). Nothing read them any more.
+  Deleted December 28, 2026.
 - [x] After the release where folders replace stacks: `orgTreeIntegrity:stacksToFolders '{}'`,
   then again with each cursor it returns until it reports `done`. The release after it
   can delete `convex/workStacks.ts`, `orgNodes.stackId` and its index.

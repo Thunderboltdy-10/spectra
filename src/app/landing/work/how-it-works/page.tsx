@@ -5,7 +5,7 @@ import { HowPage } from "./how-page";
 export const metadata: Metadata = {
   title: "How Spectra works",
   description: "See what is due, find your notes, study for a test, plan your week and work with friends. Everything on this page can be tried.",
-  robots: { index: false, follow: false },
+  alternates: { canonical: "https://spectra.ink/landing/work/how-it-works" },
 };
 
 export default function HowItWorksPage() {

@@ -3,7 +3,7 @@
 import "../../styles/spectra-landing.css";
 import { SpectraPage } from "./spectra/spectra-page";
 
-/* The public page at / and /landing. */
+/* The first landing page, now only at /dev/landing. The film and a few pages still use its parts. */
 export function LandingClient() {
   return <SpectraPage />;
 }

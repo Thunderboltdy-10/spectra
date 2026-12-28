@@ -1,17 +1,13 @@
 import type { Metadata } from "next";
-import { LandingClient } from "./landing-client";
+import { WorkLanding } from "./work/work-landing";
 
 export const metadata: Metadata = {
-  title: "Spectra landing (preview)",
-  description:
-    "Public marketing landing for Spectra. Signed-in users can open this route to review the landing shell without leaving the product.",
+  title: "Spectra, all your work in one place",
+  description: "Spectra keeps each piece of work together: the instructions, your files, your draft and what to do next.",
+  alternates: { canonical: "https://spectra.ink/" },
 };
 
-/**
- * Explicit landing preview. `/` still sends signed-in users to `/workspace`
- * (product home). `/landing` stays available so admins and record demos can
- * review `.landing-shell` without signing out.
- */
+/** The front page, for someone signed in too: `/` sends them on to Home. */
 export default function LandingPage() {
-  return <LandingClient />;
+  return <WorkLanding />;
 }

@@ -6,7 +6,7 @@ import { DesktopPage } from "./desktop-page";
 export const metadata: Metadata = {
   title: "Spectra for desktop",
   description: "The Word, PowerPoint and Excel files on your computer, in Spectra. Change them in either and they stay the same. For Mac and Windows.",
-  robots: { index: false, follow: false },
+  alternates: { canonical: "https://spectra.ink/landing/work/desktop" },
 };
 
 /** The page is drawn for the computer it is opened on from the start. */

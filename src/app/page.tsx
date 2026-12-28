@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LandingClient } from "./landing/landing-client";
+import { WorkLanding } from "./landing/work/work-landing";
 import { SignedInContinue } from "@/components/signed-in-continue";
 
 export const dynamic = "force-static";
@@ -27,7 +27,7 @@ export default function HomePage() {
   return (
     <>
       <SignedInContinue to="/workspace" keepQuery />
-      <LandingClient />
+      <WorkLanding />
     </>
   );
 }

@@ -29,7 +29,7 @@ export function Header({ at }: { at?: string }) {
   }, [open]);
   return (
     <header className="wk-header">
-      <Link href="/landing/work" className="wk-brand" aria-label="Spectra home">
+      <Link href="/landing" className="wk-brand" aria-label="Spectra home">
         <PrismLoader size={24} optics="dormant" interactive />
         <span>Spectra</span>
       </Link>

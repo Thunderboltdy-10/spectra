@@ -38,7 +38,7 @@ function LiveDataProvider({ children }: { children: React.ReactNode }) {
 /** The life field under and over every page, except the landing page, which has its own. */
 function AppLifeField() {
   const pathname = usePathname();
-  if (pathname === "/" || pathname?.startsWith("/landing")) return null;
+  if (pathname === "/" || pathname?.startsWith("/landing") || pathname === "/dev/landing") return null;
   return <LifeField />;
 }
 

@@ -9,15 +9,14 @@ import { useNear } from "../kit/build";
 /*
  * The end: who makes it, and the question from the top again, now as the way
  * in. Spectra comes through a school, so a student gets a message to send to a
- * teacher and a teacher asks for it here (the same guarded /api/contact the
- * other landing page uses).
+ * teacher and a teacher asks for it here (/api/contact, which guards itself).
  */
 
 type Who = "student" | "teacher";
 type Sending = { state: "idle" } | { state: "sending" } | { state: "sent"; email: string } | { state: "failed"; message: string };
 
 const messageFor = (work: string, origin: string) =>
-  `Hi! I found Spectra. It keeps everything for a piece of work in one place: the instructions, my files, my draft and what to do next. I'd like to use it for my ${work}. Could our class try it? ${origin}/landing/work`;
+  `Hi! I found Spectra. It keeps everything for a piece of work in one place: the instructions, my files, my draft and what to do next. I'd like to use it for my ${work}. Could our class try it? ${origin}`;
 
 /** A piece of the work, showing out of its sleeve. */
 export type Paper = { title: string; lines: string[] };
@@ -105,7 +104,7 @@ export function Start({ name, typed, papers, onName }: StartProps) {
 }
 
 function ForStudents({ work }: { work: string }) {
-  const [origin, setOrigin] = useState("https://spectra.school");
+  const [origin, setOrigin] = useState("https://spectra.ink");
   const [copied, setCopied] = useState(false);
   useEffect(() => setOrigin(window.location.origin), []);
   const message = messageFor(work, origin);

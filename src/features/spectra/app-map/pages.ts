@@ -440,13 +440,12 @@ const PAGES: readonly PageManifest[] = [
   },
 
   // Before sign-in.
-  { id: "landing", route: "/landing", aliases: ["/"], title: "Spectra", purpose: "What Spectra is.", aiPurpose: "The public landing page.", audience: "public", since: FIRST },
+  { id: "landing", route: "/landing", aliases: ["/", "/landing/work"], title: "Spectra", purpose: "What Spectra is.", aiPurpose: "The public landing page.", audience: "public", since: FIRST },
   { id: "landing.film", route: "/landing/film/[shot]", parent: "landing", title: "Film", purpose: "One shot of the landing film.", aiPurpose: "A landing film shot.", audience: "public", since: FIRST },
-  { id: "landing.work", route: "/landing/work", parent: "landing", title: "Spectra, all your work in one place", purpose: "What Spectra is, shown with a piece of work.", aiPurpose: "The new landing page.", audience: "public", since: FIRST },
-  { id: "landing.how-it-works", route: "/landing/work/how-it-works", parent: "landing.work", title: "How Spectra works", purpose: "See what is due, find notes, study and plan, and try it.", aiPurpose: "The public page showing how Spectra works.", audience: "public", since: FIRST },
-  { id: "landing.connectors", route: "/landing/work/connectors", parent: "landing.work", title: "Everything Spectra connects to", purpose: "Google, Microsoft, Notion and ManageBac in Spectra.", aiPurpose: "The public page about connected apps.", audience: "public", since: FIRST },
-  { id: "landing.assistants", route: "/landing/work/chatgpt-and-claude", parent: "landing.work", title: "Spectra in ChatGPT and Claude", purpose: "How Spectra opens inside ChatGPT and Claude.", aiPurpose: "The public page about Spectra in ChatGPT and Claude.", audience: "public", since: FIRST },
-  { id: "landing.desktop", route: "/landing/work/desktop", parent: "landing.work", title: "Spectra for desktop", purpose: "The files on your computer, in Spectra.", aiPurpose: "The public page about the desktop app.", audience: "public", since: FIRST },
+  { id: "landing.how-it-works", route: "/landing/work/how-it-works", parent: "landing", title: "How Spectra works", purpose: "See what is due, find notes, study and plan, and try it.", aiPurpose: "The public page showing how Spectra works.", audience: "public", since: FIRST },
+  { id: "landing.connectors", route: "/landing/work/connectors", parent: "landing", title: "Everything Spectra connects to", purpose: "Google, Microsoft, Notion and ManageBac in Spectra.", aiPurpose: "The public page about connected apps.", audience: "public", since: FIRST },
+  { id: "landing.assistants", route: "/landing/work/chatgpt-and-claude", parent: "landing", title: "Spectra in ChatGPT and Claude", purpose: "How Spectra opens inside ChatGPT and Claude.", aiPurpose: "The public page about Spectra in ChatGPT and Claude.", audience: "public", since: FIRST },
+  { id: "landing.desktop", route: "/landing/work/desktop", parent: "landing", title: "Spectra for desktop", purpose: "The files on your computer, in Spectra.", aiPurpose: "The public page about the desktop app.", audience: "public", since: FIRST },
   { id: "sign-in", route: "/sign-in/[[...sign-in]]", title: "Sign in", purpose: "Sign in to Spectra.", aiPurpose: "Sign-in.", audience: "public", since: FIRST },
   { id: "sign-up", route: "/sign-up/[[...sign-up]]", title: "Sign up", purpose: "Make a Spectra account.", aiPurpose: "Sign-up.", audience: "public", since: FIRST },
   { id: "desktop.overlay", route: "/overlay", title: "Spectra from anywhere", purpose: "Find anything or ask Spectra from any app, with the desktop shortcut.", aiPurpose: "The desktop shortcut's find-and-ask window, shown over other apps.", audience: "public", since: { release: "2026.12", note: "Ctrl+Space opens Spectra over any app: find, run a command or ask." } },
@@ -463,7 +462,7 @@ const PAGES: readonly PageManifest[] = [
 export const APP_PAGES: readonly PageManifest[] = PAGES.map(withGuide);
 
 /** Routes only for building Spectra, never in the map. */
-export const DEVELOPMENT_ROUTES = ["/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks"] as const;
+export const DEVELOPMENT_ROUTES = ["/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/landing", "/dev/life", "/dev/notebooks"] as const;
 
 /**
  * One menu per object type (01, "Object menus"), shown on right-click, on a

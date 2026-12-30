@@ -326,10 +326,15 @@ mod tests {
         std::fs::write(folder.path().join("here.txt"), "x").unwrap();
         let terminals = Terminals::default();
         let terminal = terminals.open(me(), "project:p".into(), folder.path(), 100, 30).unwrap();
-        // A page answers where the cursor is; Windows waits for it.
-        terminal.write(b"\x1b[1;1R".to_vec()).await;
-        terminal.write(b"echo ('a' + 'b' + 'c') ; ls\r".to_vec()).await;
-        if cfg!(windows) { until(&terminal, "abc").await; }
+        // What is typed never says "abc" itself: only the shell's answer does.
+        if cfg!(windows) {
+            // A page answers where the cursor is; Windows waits for it.
+            terminal.write(b"\x1b[1;1R".to_vec()).await;
+            terminal.write(b"echo ('a' + 'b' + 'c') ; ls\r".to_vec()).await;
+        } else {
+            terminal.write(b"echo 'a''b''c' ; ls\r".to_vec()).await;
+        }
+        until(&terminal, "abc").await;
         until(&terminal, "here.txt").await;
         terminal.resize(60, 20);
 

@@ -519,6 +519,8 @@ fn retrying_one_outbound_change_does_not_block_the_next() {
     assert_eq!(still_due[0].op_id, second.op_id);
 }
 
+/// Windows alone says that a program still has a file open for writing (`open_stable_reader`).
+#[cfg(windows)]
 #[test]
 fn slow_writer_pause_longer_than_quiescence_window_never_publishes_partial_bytes() {
     let dir = tempdir().unwrap();
@@ -555,6 +557,39 @@ fn slow_writer_pause_longer_than_quiescence_window_never_publishes_partial_bytes
             .unwrap()
             .is_some()
     );
+}
+
+/// A Mac and Linux don't say who still writes a file, so a copy that pauses may be taken as it
+/// is by then. What must hold there: nothing goes out while it changes, and the whole file follows.
+#[cfg(unix)]
+#[test]
+fn a_copy_that_pauses_is_followed_by_the_whole_file() {
+    use spectra_bridge_core::watcher::stable_file_snapshot;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("slow-copy.docx");
+    let mut writer = File::create(&path).unwrap();
+    writer.write_all(b"partial package bytes").unwrap();
+    writer.sync_all().unwrap();
+
+    let started = Instant::now();
+    let at = |millis| started + Duration::from_millis(millis);
+    let mut tracker = StabilityTracker::new(Duration::from_millis(750));
+    assert_eq!(tracker.observe(&path, started).unwrap(), None);
+    writer.write_all(b", more of them").unwrap();
+    writer.sync_all().unwrap();
+    assert_eq!(tracker.observe(&path, at(700)).unwrap(), None);
+    // The wait began again with the last change.
+    assert_eq!(tracker.observe(&path, at(800)).unwrap(), None);
+    let paused = tracker.observe(&path, at(1_500)).unwrap().unwrap();
+
+    writer.write_all(b" and final package bytes").unwrap();
+    writer.sync_all().unwrap();
+    drop(writer);
+    assert_eq!(tracker.observe(&path, at(1_600)).unwrap(), None);
+    let whole = tracker.observe(&path, at(2_400)).unwrap().unwrap();
+    assert_ne!(whole, paused);
+    assert_eq!(whole, stable_file_snapshot(&path).unwrap().unwrap().fingerprint);
 }
 
 #[test]

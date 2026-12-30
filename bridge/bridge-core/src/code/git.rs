@@ -262,7 +262,8 @@ impl<'a> Photos<'a> {
         }
         paths.extend(but_repositories(&listed));
         output(add.args(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]), Some(&paths))?;
-        output(self.command()?.arg("write-tree"), None).map(|tree| String::from_utf8_lossy(&tree).trim().to_string())
+        // Writing the index looks again at files as new as itself, so the folder's filters are left out here too.
+        output(self.over_files()?.arg("write-tree"), None).map(|tree| String::from_utf8_lossy(&tree).trim().to_string())
     }
 
     fn compare(&self, args: &[&str], from: &str, to: &str, path: Option<&str>) -> Result<Vec<u8>, String> {

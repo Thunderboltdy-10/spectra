@@ -9,9 +9,10 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ConnectorRequestError, folderRound, importNotionTree, notionTreeRound } from "./cloud-links";
 import {
-  COMING_TOAST, FRESH, NOTION_GRACE_MS, afterRound, comingWords, importJobs, nextDue, useImportJobs,
+  FRESH, NOTION_GRACE_MS, afterRound, comingWords, importJobs, nextDue, useImportJobs,
   type Backoff, type Coming, type ImportJob, type RoundEnd,
 } from "./background-imports";
+import { comingOver, sayComing, sayStarted } from "./coming-toast";
 
 /*
  * What comes in after the Add sheet closed:
@@ -224,7 +225,7 @@ export function SourceWalksMount() {
           action: {
             label: "Try again",
             onClick: () => void retryWalk({ sourceMountId: id as Id<"sourceMounts"> })
-              .then(() => toast.loading(`Adding “${walk.title}” again`, { id: COMING_TOAST, description: "Files already in stay as they are." }))
+              .then(() => sayStarted(`Adding “${walk.title}” again`, { description: "Files already in stay as they are." }))
               .catch((again) => toast.error(reasonOf(again))),
           },
         });
@@ -271,32 +272,18 @@ export function SourceWalksMount() {
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waiting, jobs, tick]);
-  const closedFor = useRef<string | null>(null);
-  const showing = useRef(false);
   const words = comingWords(coming);
-  const set = coming.map((entry) => entry.key).sort().join("|");
   const first = coming.find((entry) => entry.nodeId)?.nodeId ?? null;
   useEffect(() => {
-    if (!words) {
-      if (showing.current) toast.dismiss(COMING_TOAST);
-      showing.current = false;
-      closedFor.current = null;
-      return;
-    }
-    if (closedFor.current === set) return;
-    showing.current = true;
-    toast.loading(words.title, {
-      id: COMING_TOAST,
+    if (!words) return comingOver();
+    sayComing(words.title, {
       description: words.description,
-      duration: Infinity,
-      closeButton: true,
-      onDismiss: () => {
-        if (showing.current) closedFor.current = set;
-      },
       ...(first ? { action: { label: "Show", onClick: (event) => { event.preventDefault(); router.push(libraryHref(first)); } } } : {}),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [words?.title, words?.description, set, first]);
+  }, [words?.title, words?.description, first]);
+  // Signed out: nothing is coming in for whoever is next.
+  useEffect(() => comingOver, []);
 
   return null;
 }

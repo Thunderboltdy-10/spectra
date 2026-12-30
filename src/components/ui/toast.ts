@@ -1,7 +1,8 @@
 "use client";
 
-import type { MouseEvent, ReactNode } from "react";
+import { createElement, type MouseEvent, type ReactNode } from "react";
 import { toast as sonner } from "sonner";
+import { Loader2 } from "@/components/icons/glyph-icons";
 
 /*
  * A short word to the user, in the toaster at the right of the screen
@@ -31,13 +32,31 @@ export type ToastOptions = {
 /** A word with something to do (Undo, Retry, Open) stays long enough to reach it; hovering holds it (sonner). */
 const WITH_ACTION_MS = 8_000;
 
+/* Sonner gives a word of its own "loading" kind no close button, no swipe and no end, whatever it is told. So one
+   that is still going is a plain word with this beside it, and goes away like any other. */
+const GOING = createElement(Loader2, { className: "size-4 animate-spin motion-reduce:animate-none", "aria-hidden": true });
+
+/** The newest word said to whoever was here before (`forget`). */
+let forgotten = 0;
+let newest = 0;
+
 function say(tone: ToastTone, message: ReactNode, given?: ToastOptions): string | number {
-  const options = given?.action && given.duration === undefined ? { ...given, duration: WITH_ACTION_MS } : given;
-  const args = (options ? [message, options] : [message]) as Parameters<typeof sonner.message>;
+  // How something went that was begun by the account before this one is not for whoever is here now.
+  if (typeof given?.id === "number" && given.id <= forgotten) return given.id;
+  const duration = given?.duration ?? (tone === "loading" ? Infinity : given?.action ? WITH_ACTION_MS : undefined);
+  const options: Parameters<typeof sonner.message>[1] = { ...given, ...(duration === undefined ? {} : { duration }) };
+  if (tone === "loading") options.icon = GOING;
+  // An update keeps what the word before it had, unless it is told otherwise.
+  else if (given?.id !== undefined) Object.assign(options, { icon: undefined, duration });
+  const id = Object.keys(options).length ? show(tone, message, options) : show(tone, message);
+  if (typeof id === "number") newest = Math.max(newest, id);
+  return id;
+}
+
+function show(tone: ToastTone, ...args: Parameters<typeof sonner.message>): string | number {
   if (tone === "success") return sonner.success(...args);
   if (tone === "error") return sonner.error(...args);
   if (tone === "warning") return sonner.warning(...args);
-  if (tone === "loading") return sonner.loading(...args);
   return sonner.message(...args);
 }
 
@@ -50,6 +69,11 @@ export const toast = Object.assign((message: ReactNode, options?: ToastOptions) 
   loading: (message: ReactNode, options?: ToastOptions) => say("loading", message, options),
   message: (message: ReactNode, options?: ToastOptions) => say("info", message, options),
   dismiss: (id?: string | number) => sonner.dismiss(id),
+  /** Another account, or none, is here now: every word goes, and what is still under way says no more. */
+  forget: () => {
+    forgotten = newest;
+    sonner.dismiss();
+  },
   /** A whole surface of its own. */
   custom: sonner.custom,
 });

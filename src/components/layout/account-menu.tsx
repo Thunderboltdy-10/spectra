@@ -1,10 +1,11 @@
 "use client";
 
-import { useClerk } from "@clerk/nextjs";
 import { Icon, type IconName } from "@/components/icons";
 import { OPEN_SHORTCUTS_EVENT } from "@/components/keyboard-shortcuts";
 import { useTheme } from "@/components/theme-provider";
+import { toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
+import { useSignOut } from "@/components/use-sign-out";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -62,7 +63,7 @@ export function AccountMenu({
 }) {
   const { ownWindow } = useLayoutProfile();
   const router = useSpectraRouter();
-  const { signOut } = useClerk();
+  const signOut = useSignOut();
   const { setTheme } = useTheme();
   const { preferences, update } = useSpectraPreferences();
   const loading = identity === undefined;
@@ -183,7 +184,7 @@ export function AccountMenu({
         ) : null}
         {/* Inside another app the sign-in is the connection's, ended where it was made. */}
         {ownWindow ? (
-          <DropdownMenuItem onSelect={() => void signOut({ redirectUrl: "/" })}>
+          <DropdownMenuItem onSelect={() => void signOut("/").catch(() => void toast.error("Spectra couldn't sign you out. Try again."))}>
             <MenuGlyph name="signOut" />
             Sign out
           </DropdownMenuItem>

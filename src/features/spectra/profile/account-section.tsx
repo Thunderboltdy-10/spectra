@@ -4,6 +4,7 @@ import { useClerk } from "@clerk/nextjs";
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { toast } from "@/components/ui/toast";
+import { useSignOut } from "@/components/use-sign-out";
 import type { AdministrationIdentity } from "../administration/api";
 import { readIdentity } from "../administration/identity";
 
@@ -27,7 +28,8 @@ function Row({ icon, label, detail, danger, onSelect }: { icon: IconName; label:
 }
 
 export function AccountSection() {
-  const { openUserProfile, signOut } = useClerk();
+  const { openUserProfile } = useClerk();
+  const signOut = useSignOut();
   const [identity, setIdentity] = useState<AdministrationIdentity | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   useEffect(() => {
@@ -54,7 +56,7 @@ export function AccountSection() {
           onSelect={() => {
             if (signingOut) return;
             setSigningOut(true);
-            void signOut({ redirectUrl: "/" }).catch(() => {
+            void signOut("/").catch(() => {
               setSigningOut(false);
               toast.error("Spectra couldn't sign you out. Try again.");
             });

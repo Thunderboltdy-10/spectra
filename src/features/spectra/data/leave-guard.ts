@@ -14,9 +14,17 @@ export function wouldLoseChanges(state: Pick<ConnectionState, "hasInflightReques
   return state.timeOfOldestInflightRequest !== null && now - state.timeOfOldestInflightRequest.getTime() > STUCK_MS;
 }
 
+let gone = false;
+
+/** On to another page for good, with nothing asked and nothing of this one left. */
+export function leaveFor(url: string) {
+  gone = true;
+  window.location.assign(url);
+}
+
 export function guardLeaving(client: { connectionState(): ConnectionState }) {
   if (typeof window === "undefined") return;
   window.addEventListener("beforeunload", (event) => {
-    if (wouldLoseChanges(client.connectionState(), Date.now())) event.preventDefault();
+    if (!gone && wouldLoseChanges(client.connectionState(), Date.now())) event.preventDefault();
   });
 }

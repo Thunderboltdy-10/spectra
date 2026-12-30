@@ -15,7 +15,7 @@ import { toast } from "@/components/ui/toast";
 import {
   PROVIDER_NAME, importDriveFolder, pickDriveItems, switchToOneDrive, type CloudConnection, type CloudProvider,
 } from "../connectors/cloud-links";
-import { COMING_TOAST } from "../connectors/background-imports";
+import { sayStarted } from "../connectors/coming-toast";
 import { connectionHref } from "../connections/model";
 
 /*
@@ -182,8 +182,7 @@ export function RouteSwitch({ origin }: { origin: Origin }) {
         }
         await importDriveFolder({ connectionId: connection._id, folderId: picked.id, joinSourceId: source.sourceId });
       }
-      toast.loading(`Switching “${title}” to ${connection.nickname}`, {
-        id: COMING_TOAST,
+      sayStarted(`Switching “${title}” to ${connection.nickname}`, {
         description: "Its files stay where they are and link one by one.",
         duration: 60_000,
       });

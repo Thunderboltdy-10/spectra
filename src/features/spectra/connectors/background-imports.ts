@@ -138,9 +138,6 @@ export function useImportJobs() {
 
 export const newJobId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** The one toast that follows what is coming in (source-walks.tsx; the Add sheet starts it). */
-export const COMING_TOAST = "spectra-coming-in";
-
 /** Something coming in after the Add sheet closed, as the toast says it. */
 export type Coming = { key: string; title: string; count: number; noun: "file" | "page"; nodeId: string | null };
 

@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useAuth, useClerk, useUser } from "@clerk/nextjs";
+import { useAuth, useUser } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useAccountSession } from "@/features/spectra/data/shared-queries";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/auth/auth-shell";
+import { useSignOut } from "@/components/use-sign-out";
 
 /*
  * Spectra opens only for an account that belongs to a school (or a platform
@@ -43,7 +44,7 @@ function Blocked({
   email?: string;
   action?: ReactNode;
 }) {
-  const { signOut } = useClerk();
+  const signOut = useSignOut();
   return (
     <AuthShell home="joining">
       <div role="alert">
@@ -57,7 +58,7 @@ function Blocked({
       </div>
       <div className="flex flex-col gap-2">
         {action}
-        <Button size="lg" variant={action ? "ghost" : "secondary"} className="w-full" onClick={() => signOut({ redirectUrl: "/sign-in" })}>
+        <Button size="lg" variant={action ? "ghost" : "secondary"} className="w-full" onClick={() => void signOut("/sign-in")}>
           Sign out
         </Button>
       </div>

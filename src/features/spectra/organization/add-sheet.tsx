@@ -46,7 +46,8 @@ import {
   type OneDriveHit,
 } from "../connectors/cloud-links";
 import { startConnect } from "../connectors/start-connect";
-import { COMING_TOAST, importJobs, newJobId } from "../connectors/background-imports";
+import { importJobs, newJobId } from "../connectors/background-imports";
+import { sayStarted } from "../connectors/coming-toast";
 import { openConnectSheet } from "../connections/connect-sheet-store";
 import { SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
 import type { SourceData } from "./source-data";
@@ -281,8 +282,8 @@ function AddSheetBody({ request, rehearsal, onClose, onUpload, onShow, onOpen, l
     if (missed) toast.error(missed);
     // Folders still coming in: one word follows them from here until they are in (connectors/source-walks.tsx).
     if (coming.length) {
-      toast.loading(coming.length === 1 ? `Bringing in “${coming[0]}”` : `Bringing in ${coming.length} folders`, {
-        id: COMING_TOAST, description: `Into ${where.name}. Files appear there as they arrive.`, duration: 60_000,
+      sayStarted(coming.length === 1 ? `Bringing in “${coming[0]}”` : `Bringing in ${coming.length} folders`, {
+        description: `Into ${where.name}. Files appear there as they arrive.`, duration: 60_000,
       });
       if (said.id !== undefined) toast.dismiss(said.id);
       if (!outcome.added) return;

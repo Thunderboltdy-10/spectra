@@ -7,6 +7,7 @@ import { forgetListedWorks } from "@/features/spectra/threads/work-list";
 import { clearLibraryIndex } from "@/features/spectra/library-index/library-index";
 import { HANDOFF_STORAGE_KEY } from "@/features/spectra/desktop/handoff";
 import { resetPanes } from "@/features/spectra/panes/pane-store";
+import { toast } from "@/components/ui/toast";
 import { resetTray } from "@/features/spectra/tray/tray-store";
 import { ACCOUNT_SCOPE_KEY, prepareAccountStorageScope, retireAccountStorageRequests } from "./account-storage-scope";
 export { accountScopeOf, keptAccountScope, accountStorageScope, accountStorageRevision, accountStorageMatches, assertAccountStorageRevision, retireAccountStorageRequests } from "./account-storage-scope";
@@ -59,6 +60,7 @@ export function clearAccountScopedStorage() {
   clearLibraryIndex();
   resetPanes();
   resetTray();
+  toast.forget();
   try {
     if (typeof indexedDB !== "undefined")
       indexedDB.deleteDatabase("spectra-yjs-room-v1");

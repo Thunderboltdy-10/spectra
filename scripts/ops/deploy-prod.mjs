@@ -15,7 +15,7 @@ import { missing, prodEnv, ROOT, shellCommand } from "./prod-env.mjs";
  *      assistants worker with any change to the app, whose view it serves
  *   4. the Fly editing gateway, only when a file its image copies changed
  *      (it calls Convex and the blob worker)
- *   5. waits for Vercel when VERCEL_TOKEN is set (or on GitHub's machine, .github/workflows/deploy-production.yml), tags the commit prod-<date>-<time> and lists the one-off jobs still open
+ *   5. waits for Vercel when VERCEL_TOKEN is set, tags the commit prod-<date>-<time> and lists the one-off jobs still open
  * Only what changed since the last prod-* tag is deployed. Workers and the
  * gateway use CLOUDFLARE_API_TOKEN and FLY_API_TOKEN when set, otherwise the
  * wrangler and fly logins of this computer; both are checked before anything runs.
@@ -94,9 +94,6 @@ export function workerDeploy(worker, env, root = ROOT) {
   return { command: "npm", args };
 }
 
-/** Convex sends a preview or development key's deploy to a copy, and says it worked. */
-export const otherConvex = (key = "") => /^(preview|dev):/.test(key.trim());
-
 /** Whether a CLI is signed in, for a part with no token in the env files. */
 function signedIn(command, commandArgs, cwd) {
   const result = spawnSync(shellCommand(command, commandArgs), { cwd, env, encoding: "utf8", shell: true });
@@ -104,33 +101,8 @@ function signedIn(command, commandArgs, cwd) {
   return result.status === 0 && !/not (authenticated|logged in)|no access token/i.test(text);
 }
 
-/** What Vercel last said about a commit on GitHub, from the newest status down. */
-export function vercelSaid(statuses) {
-  return statuses.find((status) => status.context === "Vercel")?.state ?? "not started";
-}
-
-/** On GitHub's own machine: Vercel writes how its build went on the commit, so no Vercel key is needed. */
-async function waitForStatus(sha) {
-  const deadline = Date.now() + 25 * 60_000;
-  let last = "";
-  while (Date.now() < deadline) {
-    const response = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/commits/${sha}/statuses?per_page=100`, {
-      headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: "application/vnd.github+json" },
-    });
-    if (!response.ok) fail(`GitHub said ${response.status} when asked about the Vercel build.`);
-    const state = vercelSaid(await response.json());
-    if (state !== last) say(`  Vercel: ${state}`);
-    last = state;
-    if (state === "success") return;
-    if (state === "failure" || state === "error") fail("The Vercel build failed. Its log is at vercel.com.");
-    await new Promise((done) => setTimeout(done, 15_000));
-  }
-  fail("Vercel hadn't finished after 25 minutes.");
-}
-
 async function waitForVercel(sha) {
   const token = env.VERCEL_TOKEN;
-  if (!token && env.GITHUB_ACTIONS && env.GITHUB_TOKEN) return waitForStatus(sha);
   if (!token) {
     say("  VERCEL_TOKEN is not set: watch the build at vercel.com before going on.");
     return;
@@ -190,7 +162,6 @@ async function main() {
 
   const absent = missing(env, plan.convex && wanted("convex") ? ["CONVEX_DEPLOY_KEY"] : []);
   if (absent.length) fail(`Missing in .env.deploy.production: ${absent.join(", ")}`);
-  if (otherConvex(env.CONVEX_DEPLOY_KEY)) fail("CONVEX_DEPLOY_KEY is a preview or development key. Make one on the Production deployment in the Convex dashboard.");
   const broken = workers.find((item) => item.error);
   if (broken) fail(`Worker ${broken.worker}: ${broken.error}.`);
   if (deployable.length && missing(env, ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]).length &&

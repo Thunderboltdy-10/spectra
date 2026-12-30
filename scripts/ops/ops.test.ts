@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "./prod-env.mjs";
-import { otherConvex, planFor, vercelSaid, workerDeploy } from "./deploy-prod.mjs";
+import { planFor, workerDeploy } from "./deploy-prod.mjs";
 
 describe("production ops", () => {
   it("reads env files with quotes and comments", () => {
@@ -32,15 +32,5 @@ describe("production ops", () => {
     expect(workerDeploy("events", {})).toHaveProperty("error");
     expect(workerDeploy("events", { NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3003" })).toHaveProperty("error");
     expect(workerDeploy("telemetry", {})).toHaveProperty("skip");
-  });
-
-  it("knows a Convex key that would not reach production", () => {
-    expect(["preview:team:app|k", "dev:quick-fox-1|k"].map(otherConvex)).toEqual([true, true]);
-    expect(["prod:quick-fox-1|k", "quick-fox-1|k", undefined].map(otherConvex)).toEqual([false, false, false]);
-  });
-
-  it("goes by the last thing Vercel said about a commit", () => {
-    expect(vercelSaid([])).toBe("not started");
-    expect(vercelSaid([{ context: "Other", state: "failure" }, { context: "Vercel", state: "success" }, { context: "Vercel", state: "pending" }])).toBe("success");
   });
 });

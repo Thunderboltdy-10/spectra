@@ -38,19 +38,11 @@ describe("the desktop release, built in the public repository", () => {
     for (const job of Object.values(open.jobs)) expect(JSON.stringify(job.env ?? {})).not.toContain("secrets.");
   });
 
-  it("is asked for by a tag or by hand, and by hand only once the Bridge's tests pass", () => {
-    expect(own.on.push).toEqual({ tags: ["desktop-v*"] });
-    expect(Object.keys(own.on)).toEqual(["push", "workflow_dispatch"]);
-    expect(own.jobs.start.needs).toEqual(["version", "test"]);
-    expect(own.jobs.start.if).toContain("needs.test.result == 'success' || github.event_name == 'push'");
-    expect(own.jobs.test.strategy.matrix.platform).toEqual(["windows-latest", "macos-latest", "ubuntu-latest"]);
+  it("is asked for by the tag, on one machine that builds nothing", () => {
+    expect(own.on).toEqual({ push: { tags: ["desktop-v*"] } });
+    expect(Object.keys(own.jobs)).toEqual(["start"]);
     const [type] = open.on.repository_dispatch.types;
     expect(own.jobs.start.steps.at(-1).run).toContain(`event_type=${type}`);
-  });
-
-  it("puts nothing a person types into a script as text", () => {
-    const all = [own, parse(read(".github/workflows/deploy-production.yml"))].flatMap((workflow) => Object.values(workflow.jobs).flatMap((job) => job.steps));
-    for (const step of all) expect(step.run ?? "").not.toMatch(/\$\{\{\s*(inputs|github\.event)/);
   });
 
   it("uses scripts that are in the source", () => {

@@ -114,7 +114,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --silent 2>/dev/null ||
-            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${COMMIT}" --silent
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${COMMIT}" --silent || {
+              echo "::error::GitHub refused the tag. It does when main's workflow files changed since this run began: run this again."
+              exit 1
+            }
 
       - name: Start the build there
         env:

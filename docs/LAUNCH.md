@@ -138,7 +138,7 @@ for a build: its whole history could be copied, and a fork stays public after it
      file can sign an update. Keep a copy in a password manager: GitHub never shows a secret again, and without the key installed copies can
      never update.
    - Vercel: `SPECTRA_DESKTOP_RELEASES_REPO` = `Thunderboltdy-10/spectra-desktop` (optional; that is the default).
-4. Release: tag the commit and push the tag, such as
+4. Release: run "Spectra for desktop release" on GitHub's Actions page with the version (`RUNBOOK.md`, "Releasing from anywhere"), or tag the commit and push the tag, such as
    `git tag desktop-v0.2.0 && git push origin desktop-v0.2.0`. The signed installers and
    `latest.json` are built and published in `spectra-desktop`; follow it under Actions there.
 5. Check `https://github.com/Thunderboltdy-10/spectra-desktop/releases/latest/download/latest.json` opens, then

@@ -12,7 +12,7 @@ go in this file or in git.
 | Editing rooms | Fly app `spectra-collaboration-gateway`, one machine | `fly deploy` |
 | File bytes | R2 bucket `spectra-blobs` behind the `spectra-blobs` worker | `wrangler deploy` in `workers/blobs` |
 | Provider pings, Notion proxy | `spectra-events` worker | `wrangler deploy` in `workers/events` |
-| Spectra for desktop | Release of the public `spectra-desktop` repository, built there | a `desktop-v*` tag (`.github/workflows/bridge-release.yml`; LAUNCH, section 5) |
+| Spectra for desktop | Release of the public `spectra-desktop` repository, built there | `.github/workflows/bridge-release.yml`, started by hand or by a `desktop-v*` tag (LAUNCH, section 5) |
 
 Worker URLs: `https://spectra-blobs.pablo-martinez-dovale.workers.dev` and
 `https://spectra-events.pablo-martinez-dovale.workers.dev`.
@@ -65,7 +65,7 @@ runs any command with these loaded, so nothing is pasted into a terminal.
 
 ## Before every commit
 
-There is no web CI. These run locally, and a commit waits until they pass:
+Nothing checks a push. These run locally, and a commit waits until they pass:
 
 ```
 npx tsc --noEmit -p convex
@@ -77,6 +77,26 @@ npm run prebuild                        # the check:* scripts the Vercel build r
 ```
 
 Commits have no `Co-Authored-By` line.
+
+## Releasing from anywhere
+
+Two workflows on GitHub release Spectra without this computer. Start them on the repository's Actions page, in GitHub's
+phone app, or by asking an assistant that can reach the repository. The keys are GitHub's own secrets, so whoever starts
+one never sees them.
+
+**Deploy production** (`deploy-production.yml`) checks a branch and then runs `npm run deploy:prod` on it, in the order below.
+
+- `branch`: the branch to release. It has to hold everything `main` does; the run moves `main` to it after Convex. Don't push to
+  `main` yourself first: Vercel builds that at once, before Convex has the functions it calls.
+- `deploy`: off shows the plan and changes nothing.
+- `job`: a one-off job to run on Convex after it, such as `orgTreeIntegrity:settleImports`.
+- A change to `.github/workflows` can't go this way, because GitHub doesn't let a workflow change workflows. Push it to `main` first, by itself.
+- Secrets: `CONVEX_DEPLOY_KEY`, `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers"), `CLOUDFLARE_ACCOUNT_ID`, `FLY_API_TOKEN` (a
+  deploy token of the gateway app).
+
+**Spectra for desktop release** (`bridge-release.yml`) tests the Bridge on Windows, a Mac and Linux, then tags the commit and starts
+the build. `version` is such as `0.4.0`; left empty, it only tests. Only when Pablo asks: installed copies update by themselves.
+Release the desktop app after production, since it calls it.
 
 ## Deploying
 
@@ -114,8 +134,8 @@ Workers and the gateway use `CLOUDFLARE_API_TOKEN` and `FLY_API_TOKEN` from
 `npx wrangler login` and `fly auth login`. The script checks both before
 anything runs.
 
-Spectra for desktop is never released from here: only Pablo pushes a
-`desktop-v*` tag.
+Spectra for desktop is never released from here: it has its own workflow
+(above), and only when Pablo asks.
 
 ## Checking on production
 

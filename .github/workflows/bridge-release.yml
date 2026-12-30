@@ -1,8 +1,9 @@
 name: Spectra for desktop release
 
-# Pushing a tag `desktop-v<version>` releases Spectra for desktop. The tag alone
-# sets the version: each build stamps it into the app (bridge/scripts/set-version.py),
-# so nothing in the repository is bumped for a release.
+# Releases Spectra for desktop, either started by hand with a version (it tests the
+# Bridge, tags the commit and starts the build), or by pushing a tag `desktop-v<version>`.
+# The tag alone sets the version: each build stamps it into the app
+# (bridge/scripts/set-version.py), so nothing in the repository is bumped for a release.
 #
 # The installers are built in the public releases repository, where GitHub's
 # machines are free: this only asks it to, naming the tag and the commit. What it
@@ -17,37 +18,108 @@ on:
   push:
     tags:
       - "desktop-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, such as 0.4.0. Empty: only test"
+        required: false
+        type: string
 
 permissions: {}
 
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
 jobs:
-  start:
-    name: Start the build
+  version:
+    name: Check the version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.read.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: It names a version, higher than the last
+        id: read
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag="$GITHUB_REF_NAME"
+          elif [ -n "$VERSION" ]; then tag="desktop-v${VERSION}"
+          else echo "Only testing"; exit 0; fi
+          [[ "$tag" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::${tag} is not desktop-v<major>.<minor>.<patch>"; exit 1; }
+          last=$(git tag --list 'desktop-v*' | grep -vxF "$tag" | sort -V | tail -1)
+          [ "$(printf '%s\n%s\n' "$last" "$tag" | sort -V | tail -1)" = "$tag" ] || { echo "::error::${tag} is not higher than ${last}"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" != push ] && git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null && [ "$(git rev-parse "$tag^{commit}")" != "$GITHUB_SHA" ]; then
+            echo "::error::${tag} is another commit already"; exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  # This repository is private, so these minutes count (a Mac's ten times): only when started by hand.
+  test:
+    name: Test on ${{ matrix.platform }}
+    if: github.event_name == 'workflow_dispatch'
+    needs: version
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test the Bridge
+        working-directory: bridge
+        run: cargo test --locked --no-fail-fast
+
+  start:
+    name: Start the build
+    needs: [version, test]
+    if: ${{ !cancelled() && needs.version.outputs.tag != '' && needs.version.result == 'success' && (needs.test.result == 'success' || github.event_name == 'push') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
     env:
-      GH_TOKEN: ${{ secrets.BRIDGE_RELEASES_TOKEN }}
       RELEASES_REPO: ${{ vars.BRIDGE_RELEASES_REPO || 'Thunderboltdy-10/spectra-desktop' }}
+      TAG: ${{ needs.version.outputs.tag }}
       # An annotated tag has an id of its own; this is the commit it names.
       COMMIT: ${{ github.event.head_commit.id || github.sha }}
     steps:
-      - name: Tag names a version
-        run: |
-          [[ "${GITHUB_REF_NAME}" =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "Tag ${GITHUB_REF_NAME} is not desktop-v<major>.<minor>.<patch>" >&2
-            exit 1
-          }
-
       # GitHub accepts a dispatch nobody listens to, so a missing workflow is said here.
       - name: The releases repository can build
+        env:
+          GH_TOKEN: ${{ secrets.BRIDGE_RELEASES_TOKEN }}
         run: |
           gh api "repos/${RELEASES_REPO}/contents/.github/workflows/release.yml" --silent || {
             echo "${RELEASES_REPO} has no release workflow yet: see docs/LAUNCH.md, section 5" >&2
             exit 1
           }
 
+      # A tag this makes starts no workflow, so the build is asked for once, below.
+      - name: Tag the commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --silent 2>/dev/null ||
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${COMMIT}" --silent
+
       - name: Start the build there
+        env:
+          GH_TOKEN: ${{ secrets.BRIDGE_RELEASES_TOKEN }}
         run: |
           gh api "repos/${RELEASES_REPO}/dispatches" -f event_type=desktop-release \
-            -f "client_payload[tag]=${GITHUB_REF_NAME}" -f "client_payload[commit]=${COMMIT}"
+            -f "client_payload[tag]=${TAG}" -f "client_payload[commit]=${COMMIT}"
           echo "Building at https://github.com/${RELEASES_REPO}/actions" >> "$GITHUB_STEP_SUMMARY"

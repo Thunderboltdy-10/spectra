@@ -1994,8 +1994,7 @@ mod tests {
 
     #[tokio::test]
     async fn stored_work_ownership_uses_the_bounded_query_endpoint() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (listener, endpoint) = crate::cloud_gate::test_cloud().await;
         let router = axum::Router::new().route("/api/query", axum::routing::post(|axum::Json(request): axum::Json<serde_json::Value>| async move {
             assert_eq!(request["path"], "bridgeSync:ownedStoredWorks");
             assert_eq!(request["args"], serde_json::json!({"credential":"dummy", "artifactIds":["one", "two"]}));
@@ -2035,8 +2034,7 @@ mod tests {
     /// Answers one request with `status` and `body`, then closes.
     async fn answer_once(status: &'static str, body: &'static str) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        let (listener, endpoint) = crate::cloud_gate::test_cloud().await;
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = vec![0_u8; 16 * 1024];
@@ -2047,7 +2045,7 @@ mod tests {
             );
             let _ = socket.write_all(response.as_bytes()).await;
         });
-        format!("http://{address}")
+        endpoint
     }
 
     async fn refusal_of(deployment: &str) -> anyhow::Error {
@@ -2318,8 +2316,7 @@ mod tests {
                 (axum::http::StatusCode::from_u16(status).unwrap(), axum::Json(body))
             }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (listener, endpoint) = crate::cloud_gate::test_cloud().await;
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         (endpoint, asked)
     }

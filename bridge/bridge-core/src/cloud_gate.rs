@@ -225,6 +225,16 @@ pub fn outage(deployment_url: &str) -> Option<Outage> {
     gates().get(&key(deployment_url))?.closed.as_ref().map(|closed| closed.why.outage)
 }
 
+/// Where a test's own cloud listens, and its address. The system hands a port out
+/// again, and what an earlier test's cloud answered on it says nothing of this one.
+#[cfg(test)]
+pub async fn test_cloud() -> (tokio::net::TcpListener, String) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    heard(&endpoint);
+    (listener, endpoint)
+}
+
 /// Changes each time the cloud can be used again.
 pub fn openings() -> tokio::sync::watch::Receiver<u64> {
     OPENED.subscribe()

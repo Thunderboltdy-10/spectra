@@ -13,6 +13,9 @@ if (missingCorpus.length) {
   );
 }
 
+// Times and dates are written as on a computer set to British English, on every computer: the workers start with this.
+process.env.LC_ALL = "en_GB.UTF-8";
+
 // The spelling lists live in R2, not git: read once into .spectra-local/spelling.
 const SPELLING_SUITES = [
   "src/features/spectra/__tests__/autocorrect.test.ts",

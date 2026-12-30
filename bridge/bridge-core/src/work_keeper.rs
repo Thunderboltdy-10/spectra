@@ -713,8 +713,7 @@ mod tests {
                 })
             }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (listener, endpoint) = crate::cloud_gate::test_cloud().await;
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         (endpoint, asked)
     }

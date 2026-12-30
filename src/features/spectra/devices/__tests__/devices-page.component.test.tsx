@@ -165,6 +165,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   h.pairing.cancel();
   cleanup();
   vi.unstubAllGlobals();
@@ -282,6 +283,8 @@ describe("Devices page", () => {
   });
 
   it("connects this computer: the page shows progress, then the row forms", async () => {
+    // There is a download only for Windows and Mac; the test may run on Linux.
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     h.local = bridge(false);
     h.cloud = { devices: [], mounts: [] };
     render(<DevicesPage embed={SHEET} />);

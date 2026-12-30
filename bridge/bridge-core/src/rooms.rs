@@ -1248,8 +1248,7 @@ mod tests {
                 axum::Json(json!({"status":"success", "value":{"accountId":account,"artifactIds":allowed}}))
             }
         }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (listener, endpoint) = crate::cloud_gate::test_cloud().await;
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap(); });
         let make = || Rooms::for_account(legacy_path.clone(), legacy_path.clone(), endpoint.clone(), "fixture-only".into(), "a".into());
         assert!(make().await.is_err());

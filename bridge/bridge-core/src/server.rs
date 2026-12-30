@@ -1523,8 +1523,7 @@ mod tests {
                 Json(serde_json::json!({"status":"success","value":{"accountId":"a","artifactIds":["a-work"]}}))
             }
         }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let deployment = format!("http://{}", listener.local_addr().unwrap());
+        let (listener, deployment) = crate::cloud_gate::test_cloud().await;
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap(); });
         let state = Arc::new(ServerState::unpaired());
         state.set_device_id("device-a".into());
@@ -1554,8 +1553,7 @@ mod tests {
             let waiting = waiting.clone();
             async move { waiting.notify_one(); std::future::pending::<Json<serde_json::Value>>().await }
         }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let deployment = format!("http://{}", listener.local_addr().unwrap());
+        let (listener, deployment) = crate::cloud_gate::test_cloud().await;
         let cloud = tokio::spawn(async move { axum::serve(listener, cloud).await.unwrap(); });
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("works.db");

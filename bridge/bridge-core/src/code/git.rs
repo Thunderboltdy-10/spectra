@@ -348,7 +348,8 @@ mod tests {
 
     fn repo() -> tempfile::TempDir {
         let folder = tempfile::tempdir().unwrap();
-        let run = |args: &[&str]| output(command(folder.path()).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args), None).unwrap();
+        // Newer versions of git tidy up behind a commit, in the folder's own objects, while the test looks at them.
+        let run = |args: &[&str]| output(command(folder.path()).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "maintenance.auto=false"]).args(args), None).unwrap();
         run(&["init", "-q"]);
         std::fs::write(folder.path().join("a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(folder.path().join("gone.txt"), "x\n").unwrap();

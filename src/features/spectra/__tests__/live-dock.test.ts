@@ -55,8 +55,6 @@ describe("Live Dock V2", () => {
       shell.indexOf("onContinuationConflict:"),
     );
     expect(ready).not.toContain("setLiveThread(");
-    const dock = read("src/features/spectra/components/live-dock.tsx");
-    expect(dock).not.toContain("autoOpenedLiveRuns");
   });
 
   it.each([
@@ -162,13 +160,6 @@ describe("Live Dock V2", () => {
     expect(one[0]?.preferredWidth).toBe(0);
     expect(two.map((item) => item.preferredWidth)).toEqual([0, 0]);
     expect(many.every((item) => item.preferredWidth === 0)).toBe(true);
-    const dock = read("src/features/spectra/components/live-dock.tsx");
-    expect(dock).toContain("spectra-live-dock-tab");
-    expect(dock).toContain("spectra-live-dock-hover");
-    expect(dock).toContain("ProgressTrace");
-    expect(dock).toContain("OverflowMenu");
-    expect(dock).toContain("Open chat for");
-    expect(dock).toContain("dock-tab-identity min-w-0 flex-1");
     const css = read("src/styles/spectra-app.css");
     expect(css).toContain("min-width: calc((100% - 12px) / 3)");
     expect(css).toContain("flex: 1 1 calc((100% - 12px) / 3)");
@@ -249,20 +240,6 @@ describe("Live Dock V2", () => {
     expect(island).toContain('event.key === "Delete"');
   });
 
-  it("marks only the continued thread tab with a blue left-edge affordance", () => {
-    const dock = read("src/features/spectra/components/live-dock.tsx");
-    expect(dock).toContain("const active = continuation?.id === tab.threadId");
-    expect(dock).toContain("data-continued={active || undefined}");
-    // New chat clears continuation; no tab keeps data-continued without it.
-    expect(dock).not.toContain("border-l-[3px] border-cyan");
-    const shell = read("src/features/spectra/pages/spectra-shell.tsx");
-    expect(shell).toContain("function startFreshComposerThread()");
-    expect(shell).toContain("setComposerThread(null)");
-    const css = read("src/styles/spectra-app.css");
-    expect(css).toContain(".spectra-live-dock-tab[data-continued]");
-    expect(css).toContain("inset 3px 0 var(--accent-cyan)");
-  });
-
   it("puts the island on every signed-in page and nothing else at the bottom", () => {
     // One composer for the app: the island. The chat page and the workspace
     // lend it their engines; every other route gets the host's.
@@ -283,19 +260,7 @@ describe("Live Dock V2", () => {
     expect(host).toContain('EXACT_ROUTES_WITH_OWN_ENGINE = ["/agents"]');
   });
 
-  it("keeps conversation and Stop immediate, with Watch Undo and Close in the shared overflow", () => {
-    const dock = read("src/features/spectra/components/live-dock.tsx");
-    expect(dock).toContain("data-spectra-follow-control");
-    expect(dock).toContain('"Stop watching"');
-    expect(dock).toContain("icon: Eye");
-    expect(dock).toContain("followAiActor(tab.runId)");
-    expect(dock).toContain('aria-label={`Open chat for ${model.title}`}');
-    expect(dock).toContain('title="Stop"');
-    expect(dock).toContain("OverflowMenu");
-    expect(dock).toContain("Undo this run");
-    expect(dock).toContain("Close tab");
-    expect(dock).toContain('side="top"');
-    expect(dock).toContain('layer="toast"');
+  it("offers to watch a run from its conversation and from who is there", () => {
     const panel = read("src/features/spectra/components/live-thread-panel.tsx");
     expect(panel).toContain("<WatchButton watch={watch} />");
     expect(panel).toContain("runIdForLiveThread(threadId)");

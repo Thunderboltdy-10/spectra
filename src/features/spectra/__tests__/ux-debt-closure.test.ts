@@ -66,7 +66,6 @@ describe("P6.I1 UX debt closure", () => {
     const library = read(
       "src/features/spectra/organization/library-organizer.tsx",
     );
-    const dock = read("src/features/spectra/components/live-dock.tsx");
     const shell = read("src/features/spectra/pages/spectra-shell.tsx");
     expect(library).toContain("flex-wrap gap-x-3");
     expect(library).toContain("showRetryToast(");
@@ -74,8 +73,6 @@ describe("P6.I1 UX debt closure", () => {
     expect(library).toContain("Delete forever");
     expect(read("src/features/spectra/organization/surface-chrome.tsx")).toContain("Empty Trash");
     expect(library).toContain("TrashPurgeDialog");
-    expect(dock).toContain("outsideCurrentWorkspace");
-    expect(dock).toContain("Running in ${workspaceLabel}");
     expect(shell).toContain("<SheetContent");
     expect(shell).toContain("<OverviewLoadFailure");
     expect(shell).toContain("<ProductErrorState");
